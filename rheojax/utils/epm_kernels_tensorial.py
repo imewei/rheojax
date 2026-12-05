@@ -41,10 +41,12 @@ def make_tensorial_propagator_q(L: int, nu: float, mu: float = 1.0) -> jax.Array
     The propagator G_ij(q) couples stress component i to plastic strain component j.
     For 2D plane strain with σ_zz = ν(σ_xx + σ_yy), we track [σ_xx, σ_yy, σ_xy].
 
-    The Eshelby tensor for a circular inclusion in plane strain gives:
-    G_ij(q) = C_ijkl * q_k * q_l / |q|²
-
-    where C_ijkl is the elastic stiffness tensor.
+    NOTE: this is a simplified closed-form coupling, NOT the exact plane-strain
+    Eshelby (Green) operator. It is symmetric, zero at q=0 and its xy-xy entry equals
+    the scalar EPM quadrupolar propagator -2*mu*qx^2*qy^2/|q|^4, but it does not
+    annihilate a compatible plastic strain sym(q_hat x a) (a true Eshelby operator
+    must) and its normal-stress entries differ from the exact operator by O(1)
+    factors. Treat normal-stress predictions as qualitative.
 
     Args:
         L: Lattice size (assumes square lattice L x L).
@@ -81,7 +83,7 @@ def make_tensorial_propagator_q(L: int, nu: float, mu: float = 1.0) -> jax.Array
     propagator = jnp.zeros((3, 3, L, L // 2 + 1))
 
     # Compute Eshelby tensor components
-    # For plane strain, the Eshelby propagator couples stress to strain
+    # Simplified coupling (not the exact Green operator; see docstring):
     # G_ij = -(2μ) * [δ_ij + (λ+μ)/(λ+2μ) * q̂_i * q̂_j]
 
     # Common factor

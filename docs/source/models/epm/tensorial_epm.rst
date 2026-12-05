@@ -95,13 +95,38 @@ components instead.
 This is the tensorial extension of the scalar EPM evolution equation (see
 :ref:`Discrete State Variables <epm_model>` in :doc:`lattice_epm`).
 
-The tensorial propagator :math:`\mathcal{G}_{ij,kl}` derives from the Eshelby inclusion solution in plane strain:
+The exact plane-strain Eshelby operator is the Green operator of isotropic elasticity,
+:math:`\mathcal{G} = -\left[C - C\,\mathrm{sym}(\hat q\otimes A^{-1}\,\hat q\cdot C)\right]` with the acoustic
+tensor :math:`A = (\lambda+\mu)\hat q\hat q + \mu I`. The model does not use it:
+
+The implemented propagator is a simplified closed-form coupling, **not** the exact
+plane-strain Eshelby (Green) operator. With :math:`\hat q = \mathbf{q}/|\mathbf{q}|`,
+:math:`\lambda = 2\mu\nu/(1-2\nu)` and :math:`c = (\lambda+\mu)/(\lambda+2\mu)`, in the
+component order :math:`(xx, yy, xy)` it uses
 
 .. math::
 
-    \mathcal{G}_{ij,kl}(\mathbf{q}) = C_{ijmn} \frac{q_m q_n}{|\mathbf{q}|^2}
+   \tilde G_{xxxx} = -2\mu\,(1 + c\,\hat q_x^2),\quad
+   \tilde G_{yyyy} = -2\mu\,(1 + c\,\hat q_y^2),\quad
+   \tilde G_{xxyy} = -2\mu\,c\,\hat q_x\hat q_y,
 
-where C is the elastic stiffness tensor with shear modulus :math:`\mu` and Poisson ratio :math:`\nu`.
+.. math::
+
+   \tilde G_{xyxy} = -2\mu\,\frac{q_x^2 q_y^2}{|\mathbf{q}|^4},\quad
+   \tilde G_{xxxy} = -2\mu\,c\,\hat q_x^2\hat q_y,\quad
+   \tilde G_{yyxy} = -2\mu\,c\,\hat q_y^2\hat q_x,
+
+symmetric, with :math:`\tilde G(\mathbf{q}=0)=0`. Measured properties (see the tests in
+``tests/utils/test_epm_kernels_tensorial.py``): the shear-shear entry equals the scalar
+EPM quadrupolar propagator, so a pure-shear reduction matches the scalar model; the
+operator has zero mean. It does **not** annihilate a compatible plastic strain
+:math:`\mathrm{sym}(\hat q\otimes\mathbf{a})` (a true Eshelby operator must, because a
+compatible eigenstrain is stress-free), and its normal-stress entries differ from the
+exact plane-strain operator by factors of order one (for example
+:math:`\tilde G_{xxxx}=-2.74` against :math:`-0.14` at :math:`\nu=0`, one wave vector).
+Treat normal-stress predictions of the tensorial model as qualitative. The strain-component
+convention of the :math:`xy` input is that of the plastic strain rate returned by the flow
+rule, and is not separately verified to be tensor or engineering shear.
 
 Yield Criteria
 ~~~~~~~~~~~~~~
@@ -168,13 +193,8 @@ When a site yields plastically with strain rate :math:`\dot{\gamma}^{pl}_{kl}`, 
 
     \Delta \sigma_{ij}(\mathbf{r}) = \mathcal{G}_{ij,kl}(\mathbf{r}) \dot{\gamma}^{pl}_{kl}
 
-In Fourier space (plane strain, 2D):
-
-.. math::
-
-    \tilde{\mathcal{G}}_{ij,kl}(\mathbf{q}) = C_{ijmn} \frac{q_m q_n}{|\mathbf{q}|^2}
-
-where C is the elastic stiffness tensor. For isotropic elasticity with shear modulus :math:`\mu` and Poisson ratio :math:`\nu`:
+In Fourier space the exact plane-strain operator is built from the elastic stiffness
+tensor :math:`C` (see the note on the implemented simplified coupling above). For isotropic elasticity with shear modulus :math:`\mu` and Poisson ratio :math:`\nu`:
 
 .. math::
 
