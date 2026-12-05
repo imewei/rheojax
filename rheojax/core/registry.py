@@ -714,7 +714,9 @@ class ModelRegistry:
         registered or declares no protocols. Does not import model modules.
         """
         declared: set[str] = set()
-        for info in cls._get_registry()._models.values():
+        # Iterate a snapshot: a concurrent register()/unregister() would
+        # otherwise resize the live dict mid-iteration (RuntimeError).
+        for info in cls._get_registry()._models.copy().values():
             if info.plugin_class is model_class:
                 declared.update(str(p) for p in info.protocols)
         return frozenset(declared) if declared else None
