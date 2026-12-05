@@ -192,18 +192,18 @@ class FIKHBase(BaseModel, FractionalModelMixin):
             "tau_thix",
             value=1.0,
             bounds=(1e-6, 1e12),
-            units="s^alpha",
+            units="s",
             description=(
-                "Thixotropic rebuilding time scale (units s^alpha; equals the "
-                "time in seconds only at alpha = 1)"
+                "Thixotropic rebuilding time scale (relative to t_0 = 1 time "
+                "unit; the zero-flow scale is tau_thix**(1/alpha))"
             ),
         )
         self.parameters.add(
             "Gamma",
             value=0.5,
             bounds=(0.0, 1e4),
-            units="s^(1-alpha)",
-            description="Structural breakdown coefficient (units s^(1-alpha))",
+            units="-",
+            description="Structural breakdown coefficient (relative to t_0)",
         )
 
         # Fractional order

@@ -15,7 +15,7 @@ import pytest
 
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.models import FIKH, FMLIKH
-from rheojax.models.fikh._caputo import compute_l1_coefficients, update_history_buffer
+from rheojax.models.fikh._caputo import update_history_buffer
 from rheojax.models.fikh._kernels import solve_fractional_lambda_explicit
 from rheojax.utils.laplace_inversion import talbot_invert
 
@@ -178,3 +178,31 @@ def test_startup_covariance_on_a_nonuniform_grid_with_exact_substep_multiples(k)
     ref = np.asarray(_model(0.6, 1.0).predict_startup(t, gamma_dot=2.0))
     alt = np.asarray(_model(0.6, k).predict_startup(t * k, gamma_dot=2.0 / k))
     np.testing.assert_allclose(alt, ref, rtol=1e-9, atol=1e-9 * np.max(np.abs(ref)))
+
+
+@pytest.mark.parametrize("thermal", [False, True])
+def test_float32_time_axis_matches_float64(thermal):
+    # float32 underflows tiny weights to 0: zero-width history intervals must
+    # be masked, not divided
+    out = {}
+    for dtype in (np.float32, np.float64):
+        t = np.linspace(0, 2, 201, dtype=dtype)
+        res = []
+        for a in (0.3, 0.9):
+            m = FIKH(include_thermal=thermal, alpha_structure=a, stable_dt=0.02)
+            m.parameters.set_values(
+                {"G": 1e3, "eta": 1e3, "C": 500.0, "tau_thix": 5.0, "Gamma": 0.5}
+            )
+            res.append(np.asarray(m.predict(t, test_mode="startup", strain=2 * t)))
+        out[dtype] = res
+    for lo, hi in zip(out[np.float32], out[np.float64], strict=True):
+        assert np.all(np.isfinite(lo))
+        np.testing.assert_allclose(lo, hi, rtol=1e-3, atol=1e-3 * np.max(np.abs(hi)))
+    # the alpha dependence survives in float32
+    assert np.max(np.abs(out[np.float32][0] - out[np.float32][1])) > 1.0
+
+
+def test_repeated_time_stamp_is_not_a_history_node():
+    t = np.concatenate([[0.1, 0.2, 0.2], np.arange(0.3, 2.0, 0.1)])
+    s = np.asarray(_model(0.6, 1.0).predict_startup(t, gamma_dot=2.0))
+    assert np.all(np.isfinite(s))

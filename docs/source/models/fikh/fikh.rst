@@ -354,26 +354,24 @@ accuracy of the L1 scheme approximation.
 Time convention
 ~~~~~~~~~~~~~~~
 
-The implementation evaluates the history weights on numerical time in
-seconds. A dimensionally consistent reading uses :math:`u=t/t_0`
-with fixed :math:`t_0=1\,\mathrm{s}`. Write the structure equation as
+The structure equation is written with a fixed reference time :math:`t_0`,
 
 .. math::
 
-   D_u^\alpha\lambda =
-   (t_0/\tau_{\mathrm{thix}})(1-\lambda)
-   -\Gamma\lambda|t_0\dot\gamma^p|.
+   D_t^\alpha\lambda=t_0^{1-\alpha}\left[(1-\lambda)/\tau_{\mathrm{thix}}
+   -\Gamma\lambda|\dot\gamma^p|\right],
 
-In this convention the physical zero-flow rebuilding scale is
-:math:`t_r=t_0(\tau_{\mathrm{thix}}/t_0)^{1/\alpha}`.
-Express times and rates in seconds and reciprocal seconds, respectively.
+with :math:`\tau_{\mathrm{thix}}` a time and :math:`\Gamma` dimensionless. The
+implementation has no :math:`t_0` setting. It takes :math:`t_0` equal to one unit
+of the time axis it is given, so the documented convention is time in seconds and
+rates in reciprocal seconds (:math:`t_0=1\,\mathrm s`). The zero-flow rebuilding
+scale is :math:`t_r=t_0(\tau_{\mathrm{thix}}/t_0)^{1/\alpha}`, which equals
+:math:`\tau_{\mathrm{thix}}` only at :math:`\alpha=1`.
 
-*Parameter units.* The parameter table lists times in seconds; because the left
-side is a fractional derivative of order :math:`\alpha`, a value of
-:math:`\tau_{\mathrm{thix}}` is a number of :math:`\mathrm{s}^{\alpha}`, i.e. it carries units of
-:math:`\mathrm{s}^{\alpha}` and :math:`\Gamma` of :math:`\mathrm{s}^{1-\alpha}`.
-Changing the time unit, :math:`t'=kt`, leaves the start-up prediction
-unchanged when
+*Changing the time unit.* Passing the time axis in another unit :math:`t'=kt`
+silently changes :math:`t_0` to one new unit, which is a different material for
+the same numbers. The start-up prediction is unchanged when the parameters are
+re-expressed as
 
 .. math::
 
@@ -382,13 +380,12 @@ unchanged when
    \eta'=k\eta,\;\eta'_\infty=k\eta_\infty,\;\mu_p'=k\mu_p,\quad
    \dot\gamma'=\dot\gamma/k,
 
-with the internal substep ``stable_dt`` rescaled by :math:`k` as well. A fit
-made on time in minutes therefore cannot be reused with times in seconds by
-changing only the data axis. :math:`\tau_{\mathrm{thix}}` equals the
-rebuilding time in seconds only at :math:`\alpha=1`; the zero-flow
-rebuilding scale is :math:`t_r=t_0(\tau_{\mathrm{thix}}/t_0)^{1/\alpha}`.
-The mapping assumes the substep count is the same in both units, which holds
-when ``stable_dt`` is rescaled by :math:`k`. This covariance is tested to round-off for start-up (isothermal).
+with ``stable_dt`` rescaled by :math:`k` (a coarser or finer internal substep
+changes the discretization). These are re-expressions relative to the new
+:math:`t_0`, not unit conversions of :math:`\tau_{\mathrm{thix}}` and
+:math:`\Gamma`. A fit made with the time axis in minutes therefore cannot be
+reused with the axis in seconds by changing only the data. The mapping is tested
+to round-off for isothermal start-up.
 
 .. _fikh-alpha-identifiability:
 
@@ -401,10 +398,11 @@ to the first-order accuracy of the scheme and the exponential as
 :math:`\alpha\to1`. Below yield there is no plastic flow, so small-amplitude
 oscillation is independent of :math:`\alpha`. Start-up and LAOS above yield
 are sensitive to :math:`\alpha`. Creep and relaxation use an ODE formulation
-in which :math:`\lambda` follows first-order kinetics with
-:math:`\tau_{\mathrm{thix}}/\Gamma(1+\alpha)`; they are nearly insensitive
-to :math:`\alpha` and do not follow the :math:`k^\alpha` law above, so fit
-:math:`\alpha` on start-up or LAOS data.
+in which :math:`\lambda` follows first-order kinetics with the rebuilding time
+:math:`\tau_{\mathrm{thix}}/\Gamma(1+\alpha)` (no flow:
+:math:`\lambda=1-(1-\lambda_0)\exp[-\Gamma(1+\alpha)t/\tau_{\mathrm{thix}}]`).
+They are nearly insensitive to :math:`\alpha` and do not follow the
+:math:`k^\alpha` law above, so fit :math:`\alpha` on start-up or LAOS data.
 
 Scaling Groups
 ~~~~~~~~~~~~~~
@@ -518,22 +516,19 @@ Stress Relaxation
 
 **Protocol**: Step strain :math:`\gamma_0` at t = 0, then :math:`\dot{\gamma}` = 0
 
-For strains below yield, structure rebuilds according to:
+For strains below yield, the fractional equation for the structure is
 
 .. math::
 
    D_t^\alpha\lambda=t_0^{1-\alpha}(1-\lambda)/\tau_{thix}
 
-**Solution:**
-
-.. math::
-
-   \lambda(t) = 1 - (1-\lambda_0) E_\alpha\left(-\left(\frac{t}{t_r}\right)^\alpha\right)
-
-**Asymptotics:**
-
-- Short time: :math:`\lambda(t) \approx \lambda_0 + (1-\lambda_0)(t/\tau)^\alpha / \Gamma(1+\alpha)`
-- Long time: :math:`\lambda(t) \approx 1 - (1-\lambda_0)(\tau/t)^\alpha / \Gamma(1-\alpha)` (power-law approach)
+with solution :math:`\lambda(t) = 1 - (1-\lambda_0) E_\alpha(-(t/t_r)^\alpha)`
+(short time :math:`\lambda_0+(1-\lambda_0)(t/\tau)^\alpha/\Gamma(1+\alpha)`,
+power-law approach to 1 at long time). That solution describes the start-up and
+LAOS solver. The ``relaxation`` and ``creep`` test modes integrate an ODE in
+which the structure follows first-order kinetics with the rebuilding time
+:math:`\tau_{thix}/\Gamma(1+\alpha)`, so :math:`\lambda` recovers
+exponentially there and the predictions are nearly independent of :math:`\alpha`.
 
 The stress may **increase** during relaxation (anti-thixotropic recovery) as
 :math:`\lambda \to 1` increases the modulus.
@@ -544,18 +539,14 @@ Creep (Step Stress)
 **Protocol**: Constant stress :math:`\sigma_0` applied at t = 0
 
 **Below fully-structured yield** (:math:`\sigma_0 < \sigma_y(\lambda=1`, T)):
-Only elastic deformation initially. Structure may slowly break due to
-thermal fluctuations, leading to **delayed yielding**.
+Only elastic deformation unless thermal softening or plastic flow lowers the
+yield stress.
 
 **Intermediate stress** (:math:`\sigma_y(\lambda=0) < \sigma_0 < \sigma_y(\lambda=1)`):
-**Viscosity bifurcation** — delay followed by avalanche-like yielding:
-
-.. math::
-
-   t_d \sim \tau_{thix} \left(\frac{\sigma_y(1) - \sigma_0}{\sigma_0}\right)^{1/\alpha}
-
-The 1/:math:`\alpha` exponent means **smaller** :math:`\alpha` **gives longer delays** (stronger memory
-resists yielding).
+yielding is delayed until structure breakdown lowers :math:`\sigma_y` below
+:math:`\sigma_0`. In this implementation the creep ODE uses first-order structure
+kinetics, so the delay is nearly independent of :math:`\alpha`; no
+:math:`\alpha`-dependent delay law is implemented or validated.
 
 **Above yield**: Immediate plastic flow with potential **thermal runaway** if
 dissipation exceeds heat loss.
@@ -583,7 +574,7 @@ introduces:
 
 - Power-law decay of higher harmonics
 - Asymmetric Lissajous figures from back-stress
-- Delayed yielding within cycle (fractional delay)
+- Delayed yielding within the cycle through structure breakdown
 - Cycle-by-cycle thermal softening at high amplitude/frequency
 
 

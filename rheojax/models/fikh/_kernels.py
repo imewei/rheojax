@@ -228,8 +228,15 @@ def solve_fractional_lambda_explicit(
     else:
         t_next = t_history[-1] + dt_safe
         span = t_next - t_history  # (N,), newest entry -> dt_safe
-        h = jnp.maximum(t_history[1:] - t_history[:-1], 1e-300)
-        w = (jnp.power(span[:-1], 1.0 - alpha) - jnp.power(span[1:], 1.0 - alpha)) / h
+        h = t_history[1:] - t_history[:-1]
+        live = h > 0.0  # zero-width intervals carry no increment (and no weight)
+        h_safe = jnp.where(live, h, 1.0)
+        w = jnp.where(
+            live,
+            (jnp.power(span[:-1], 1.0 - alpha) - jnp.power(span[1:], 1.0 - alpha))
+            / h_safe,
+            0.0,
+        )
         memory = jnp.dot(w, lam_history[1:] - lam_history[:-1]) / g2a
 
     update = g2a * jnp.power(dt_safe, alpha) * (f_n - memory)
@@ -388,7 +395,11 @@ def fikh_return_step_isothermal(
     lam_final = jnp.where(is_plastic, lam_next, lam_elastic)
 
     # Update history buffer (lam_final is scalar)
-    lam_history_new = update_history_buffer(lam_history, lam_final)
+    # A zero-width step (the synthetic first step, repeated times) is not a
+    # history node: keep the buffer so the time and lambda buffers stay aligned.
+    lam_history_new = jnp.where(
+        dt > 1e-14, update_history_buffer(lam_history, lam_final), lam_history
+    )
 
     # 5. Total stress (with viscous background)
     sigma_total = sigma_final + eta_inf * gamma_dot
@@ -566,7 +577,11 @@ def fikh_return_step_thermal(
     lam_final = jnp.where(is_plastic, lam_next, lam_elastic)
 
     # Update history
-    lam_history_new = update_history_buffer(lam_history, jnp.atleast_1d(lam_final))
+    lam_history_new = jnp.where(
+        dt > 1e-14,
+        update_history_buffer(lam_history, jnp.atleast_1d(lam_final)),
+        lam_history,
+    )
 
     # Total stress
     sigma_total = sigma_final + eta_inf * gamma_dot
@@ -838,7 +853,9 @@ def fikh_scan_kernel_isothermal(
         new_state, (stress, _), new_history = fikh_return_step_isothermal(
             state, (dt, d_gamma), params_local, history, t_hist, alpha
         )
-        new_t_hist = update_history_buffer(t_hist, t_hist[-1] + dt)
+        new_t_hist = jnp.where(
+            dt > 1e-14, update_history_buffer(t_hist, t_hist[-1] + dt), t_hist
+        )
         return (new_state, new_history, new_t_hist), stress
 
     # Run scan with checkpointed scan function
@@ -903,7 +920,9 @@ def fikh_scan_kernel_thermal(
         new_state, (stress, _, T), new_history = fikh_return_step_thermal(
             state, (dt, d_gamma), params_local, history, t_hist, alpha
         )
-        new_t_hist = update_history_buffer(t_hist, t_hist[-1] + dt)
+        new_t_hist = jnp.where(
+            dt > 1e-14, update_history_buffer(t_hist, t_hist[-1] + dt), t_hist
+        )
         return (new_state, new_history, new_t_hist), (stress, T)
 
     scan_fn = jax.checkpoint(scan_fn)

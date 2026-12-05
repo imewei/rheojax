@@ -213,9 +213,10 @@ Quick Start
    # Create 3-mode model with shared fractional order
    model = FMLIKH(n_modes=3, include_thermal=False, shared_alpha=True)
 
-   # Set per-mode parameters
-   for i, tau in enumerate([1.0, 10.0, 100.0], 1):
-       model.parameters.set_value(f"tau_thix_{i}", tau)
+   # Set per-mode parameters (modes are indexed 0..N-1): stiffness and viscosity
+   for i, tau in enumerate([1.0, 10.0, 100.0]):
+       model.parameters.set_value(f"G_{i}", 1e3 / 3)
+       model.parameters.set_value(f"eta_{i}", 1e3 / 3 * tau)
 
    # Fit to oscillation data
    model.fit(omega, G_star, test_mode='oscillation')
