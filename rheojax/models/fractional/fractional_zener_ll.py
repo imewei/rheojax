@@ -372,6 +372,11 @@ class FractionalZenerLiquidLiquid(BaseModel):
             )
             return False
 
+    _passive_domain = "0 < beta <= alpha <= 1"
+
+    def _admissible_mask(self, p):
+        return p["beta"] <= p["alpha"] * (1.0 + 1e-12)
+
     def _fit(
         self, X: jnp.ndarray, y: jnp.ndarray, **kwargs
     ) -> FractionalZenerLiquidLiquid:

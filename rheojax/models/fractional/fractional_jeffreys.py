@@ -373,6 +373,11 @@ class FractionalJeffreysModel(BaseModel):
 
         return eta
 
+    _passive_domain = "eta2 <= eta1 (eta2 == eta1 is the Newtonian degeneracy)"
+
+    def _admissible_mask(self, p):
+        return p["eta2"] <= p["eta1"] * (1.0 + 1e-12)
+
     def _fit(self, X: jnp.ndarray, y: jnp.ndarray, **kwargs) -> FractionalJeffreysModel:
         """Fit model to data using NLSQ TRF optimization.
 

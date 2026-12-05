@@ -488,6 +488,52 @@ class BaseModel(BayesianMixin, ABC):
             )
             return error
 
+    # ------------------------------------------------------------------
+    # Passive-domain flag (coupled parameter constraints)
+    # ------------------------------------------------------------------
+    # A model whose box bounds cannot express its passive domain (e.g. the
+    # order coupling beta <= alpha) overrides both members. The domain is
+    # flagged, not enforced: a stored fit outside it stays loadable.
+    _passive_domain: str | None = None
+
+    def _admissible_mask(self, p: dict[str, Any]) -> Any:
+        """True where the parameters ``p`` (scalars or draws) are passive."""
+        return True
+
+    def _warn_if_inadmissible(self, draws: dict[str, Any] | None = None) -> None:
+        """Emit ``RheoJaxPhysicsWarning`` when parameters leave the passive domain.
+
+        With ``draws`` (posterior samples) the warning reports the fraction of
+        draws outside the domain; otherwise the current parameter values are
+        checked. Call only from public entry points, never from jitted kernels.
+        """
+        if self._passive_domain is None:
+            return
+        import warnings
+
+        from rheojax.io._exceptions import RheoJaxPhysicsWarning
+
+        if draws is None:
+            p = {
+                k: float(v)
+                for k in self.parameters.keys()
+                if (v := self.parameters.get_value(k)) is not None
+            }
+            where = "parameters"
+        else:
+            p = {k: np.asarray(v) for k, v in draws.items()}
+            where = "posterior draws"
+        bad = 1.0 - float(np.mean(np.asarray(self._admissible_mask(p), dtype=float)))
+        if bad > 0.0:
+            share = "" if draws is None else f" ({bad:.0%} of the draws)"
+            warnings.warn(
+                f"{type(self).__name__} {where} are outside the passive domain "
+                f"{self._passive_domain}{share}; the predicted storage or loss "
+                "modulus can be negative.",
+                RheoJaxPhysicsWarning,
+                stacklevel=3,
+            )
+
     def fit(
         self,
         X: ArrayLike,
@@ -559,7 +605,7 @@ class BaseModel(BayesianMixin, ABC):
             ...                    return_result=True)  # Full pipeline
         """
         reject_removed_options(kwargs)
-        return FitOrchestrator().execute(
+        fitted = FitOrchestrator().execute(
             self,
             X,
             y,
@@ -575,6 +621,9 @@ class BaseModel(BayesianMixin, ABC):
             uncertainty=uncertainty,
             **kwargs,
         )
+        if not check_physics:  # check_fit_physics reports the same domain
+            self._warn_if_inadmissible()
+        return fitted
 
     def precompile(
         self,
@@ -800,6 +849,7 @@ class BaseModel(BayesianMixin, ABC):
 
             # Store result for later access
             self._bayesian_result = result
+            self._warn_if_inadmissible(result.posterior_samples)
 
             # Log completion with diagnostics
             r_hat = result.diagnostics.get("r_hat") if result.diagnostics else None
@@ -884,6 +934,7 @@ class BaseModel(BayesianMixin, ABC):
         # explicit or RheoData-declared mode is checked, never the mode stored
         # by fit(), and unknown mode strings and unregistered classes pass.
         _check_declared_protocol(type(self), test_mode)
+        self._warn_if_inadmissible()
         # Set test_mode if provided (for data generation without fitting)
         _had_test_mode = hasattr(self, "_test_mode")
         _old_test_mode = getattr(self, "_test_mode", None)
@@ -1058,11 +1109,11 @@ class BaseModel(BayesianMixin, ABC):
         """
         return self._bayesian_result
 
-    def get_params(self, deep: bool = True) -> dict[str, Any]:
+    def get_params(self, _deep: bool = True) -> dict[str, Any]:
         """Get model parameters.
 
         Args:
-            deep: If True, return parameters of sub-objects
+            _deep: Accepted for sklearn-style compatibility; unused
 
         Returns:
             Dictionary of parameter names and values

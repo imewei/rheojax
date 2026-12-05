@@ -264,6 +264,11 @@ class FractionalMaxwellModel(BaseModel):
 
         return G_star
 
+    _passive_domain = "0 < beta <= alpha <= 1"
+
+    def _admissible_mask(self, p):
+        return p["beta"] <= p["alpha"] * (1.0 + 1e-12)
+
     def _fit(self, X: np.ndarray, y: np.ndarray, **kwargs) -> FractionalMaxwellModel:
         """Fit model parameters to data.
 
@@ -545,6 +550,7 @@ class FractionalMaxwellModel(BaseModel):
         Returns:
             RheoData with predicted y values
         """
+        self._warn_if_inadmissible()
         # Auto-detect test mode if not provided
         if test_mode is None:
             # Check for explicit test_mode in metadata first
