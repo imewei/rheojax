@@ -365,6 +365,22 @@ class TestMaxEntFidelityWarning:
         rel = info["spectrum_result"].residual_norm / np.linalg.norm(data.y)
         assert rel > 0.1
 
+    def test_known_plateau_does_not_hide_the_warning(self):
+        t = np.logspace(-3, 2, 100)
+        G_e = 1.0e6
+        G = G_e + 5e3 * np.exp(-t / 0.1) + 2e3 * np.exp(-t / 10.0)
+        data = RheoData(x=t, y=G, metadata={"test_mode": "relaxation"})
+        inv = SpectrumInversion(
+            source="relaxation", method="max_entropy", n_tau=80, G_e=G_e
+        )
+        with pytest.warns(UserWarning, match="plateau-subtracted") as rec:
+            _, info = inv.transform(data)
+        # Reported against the plateau-subtracted target, as the solver fits it.
+        rel = info["spectrum_result"].residual_norm / np.linalg.norm(G - G_e)
+        assert rel > 0.1
+        # The warning points at the caller, not at the BaseTransform wrapper.
+        assert rec[0].filename == __file__
+
     def test_tikhonov_resolves_both_modes_without_warning(self):
         import warnings
 
