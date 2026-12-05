@@ -4,9 +4,9 @@
 Transforms
 ==========
 
-The Transform page applies the registered data transforms to datasets in the
-application and adds each result as a new dataset. The guide covers the page
-itself; the physics, assumptions and limits of each transform are in the
+The Transform workspace applies the registered data transforms to datasets in
+the library and lets you save each result as a new dataset. The guide covers
+the workspace itself; the physics, assumptions and limits of each transform are in the
 :doc:`transform handbook <../../transforms/index>`.
 
 Choosing a Transform
@@ -113,24 +113,38 @@ Using Transforms
 Basic Workflow
 --------------
 
-1. Navigate to the **Transform** page.
-2. Choose a transform from the sidebar list. Single-dataset transforms act on
-   the application's active dataset. Mastercurve and SRFS take the datasets
-   you check in the dataset checklist. Cox-Merz has two typed slots, one for
-   the oscillation sweep and one for the flow curve.
-3. Configure the parameters in the auto-generated form.
-4. Review the live before/after preview, which updates (debounced) as you
-   change parameters. The page warns, for example, about too few points,
-   non-increasing x, or datasets with different test modes.
-5. Click **Apply Transform** to commit the result as a new dataset.
+The Transform workspace is a five-step wizard: **transform**, **slots**,
+**run**, **visualize** and **export**.
+
+1. **Transform**: choose a transform from the list (each entry shows its
+   category).
+2. **Slots**: assign datasets from the library and set the parameters in the
+   form generated for the chosen transform. Single-dataset transforms take one
+   dataset. Mastercurve and SRFS take a list of datasets that you add and
+   remove. Cox-Merz has two typed slots, one for the oscillation sweep and one
+   for the flow curve.
+3. **Run**: press **Run transform**. The page shows the status of the run and
+   any error message.
+4. **Visualize**: inspect the result plot, and the extra values the transform
+   returns, such as shift factors.
+5. **Export**: press **Save output → library** to add the result to the dataset
+   library, or **Export Bundle...** to write the transform output, the result
+   and its provenance to a folder.
+
+There is no live preview that updates while you edit parameters; the
+transform runs only when you press **Run transform**. Input checks (too few
+points, non-increasing x for Derivative and Mutation number, datasets with
+different test modes, a non-time-domain SPP input) are written to the
+application log as warnings and are not shown on the page, so check the result
+yourself.
 
 Chaining Transforms
 -------------------
 
-1. Apply the first transform; the result is added as a new dataset and becomes
-   active.
-2. Select the new dataset if it is not already active.
-3. Apply the next transform, and repeat.
+1. Run the first transform and save its output to the library.
+2. Start a new run, choose the next transform, and select the saved output in
+   its slot.
+3. Repeat as needed.
 
 Check that the chain is meaningful: the output of one transform is the input
 of the next, with its own units, domain and metadata.
@@ -138,13 +152,12 @@ of the next, with its own units, domain and metadata.
 Output
 ------
 
-A transform never changes the source dataset. The result is added to the
-dataset list under the id ``<transform>_out`` (``_2``, ``_3`` and so on if
-that id is taken), with the source datasets recorded as its lineage and the
-transform name and parameters appended to the provenance in its metadata. Transforms that also return numbers (Mastercurve and
-SRFS shift factors, SPP yield stresses, the Cox-Merz comparison) report them
-with the result. To export a transformed dataset, select it and use the
-**Export** page.
+A transform never changes the source dataset. **Save output → library** adds
+the result under the id ``<transform>_out`` (``_2``, ``_3`` and so on if that
+id is taken), with the source datasets recorded as its lineage and the
+transform name and parameters appended to the provenance in its metadata.
+Transforms that also return numbers (Mastercurve and SRFS shift factors, SPP
+yield stresses, the Cox-Merz comparison) report them with the result.
 
 Tips
 ====
