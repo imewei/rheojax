@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generalized Maxwell steady-flow predictions broadcast the branch viscosity over the supplied rates. A concrete positive equilibrium modulus triggers a warning.
 - Bingham apparent viscosity matches the stress magnitude divided by rate magnitude above the numerical cutoff.
 - `predict(X, test_mode=...)` raises `ValueError` when the explicit mode names a protocol the registered model does not declare. Previously several models (flow models, fractional models, Fluidity-Saramito Nonlocal) answered an unsupported mode with another protocol's response. A mode stored by `fit()`, unknown mode strings and unregistered subclasses are not checked. The declarations are read from the live registry (all names of a class), and SPP Yield Stress keeps `oscillation` as its LAOS amplitude-sweep spelling.
+- `fit()`, `fit_bayesian()` and `predict()` convert a `RheoData` whose `x_units` is `Hz` or `hertz` to rad/s (x 2π) before evaluating the model. A Hz-tagged container was previously read as rad/s, shifting every frequency by 2π. The GUI Hz-to-rad/s step also retags the stored data as `rad/s`. Models that override `fit` and unpack `RheoData` themselves are not covered.
+- `SpectrumInversion(method="max_entropy")` emits a `UserWarning` when the reconstruction misfit exceeds 0.1 of the data norm. On the two-mode benchmark MaxEnt reaches 0.26–0.56 where Tikhonov reaches 1e-3 to 1e-2; use Tikhonov to resolve distinct relaxation times.
+- HVNM `E_a_diff` is documented as reserved: no prediction path uses it, so it is not identifiable from data.
 - Fluidity-Saramito Local `predict(test_mode='laos')` uses the `gamma_0` and `omega` (or `omega_laos`) passed to the call. They were ignored in favor of the values stored by `fit()` or `simulate_laos()`.
 
 ## [0.7.1] - 2026-08-16
