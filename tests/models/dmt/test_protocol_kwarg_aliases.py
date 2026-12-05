@@ -86,3 +86,13 @@ def test_failed_nonuniform_fit_does_not_change_cached_state():
     with pytest.raises(ValueError, match="uniformly sampled"):
         m.fit(t, np.ones(4), test_mode="creep", sigma_0=50.0)
     assert m._sigma_applied == 7.0
+
+
+@pytest.mark.parametrize("mode,kw,attr", [("startup", {"gamma_dot": 9.0}, "_gamma_dot_applied"), ("relaxation", {"sigma_init": 9.0}, "_relax_sigma_init"), ("laos", {"gamma_0": 0.9}, "_gamma_0")])
+def test_rejected_nonuniform_fit_leaves_every_cache_untouched(mode, kw, attr):
+    m = DMTLocal()
+    setattr(m, attr, 1.25)
+    t = np.array([0.0, 0.01, 0.1, 1.0])
+    with pytest.raises(ValueError, match="uniformly sampled"):
+        m.fit(t, np.ones(4), test_mode=mode, **kw)
+    assert getattr(m, attr) == 1.25

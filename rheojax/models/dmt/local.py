@@ -515,6 +515,7 @@ class DMTLocal(DMTBase):
 
     def _fit_transient(self, t: np.ndarray, stress: np.ndarray, **kwargs) -> DMTLocal:
         """Fit to transient startup data."""
+        _uniform_dt(t)  # reject a non-uniform axis before caching any fit state
         # Extract gamma_dot from kwargs
         gamma_dot = kwargs.get("gamma_dot", 1.0)
         lam_init = kwargs.get("lam_init", 1.0)
@@ -524,7 +525,6 @@ class DMTLocal(DMTBase):
         self._startup_lam_init = lam_init
 
         from rheojax.utils.optimization import fit_with_nlsq
-        _uniform_dt(t)  # reject a non-uniform axis before caching any fit state
 
         t_jax = jnp.array(t)
         stress_jax = jnp.array(stress)

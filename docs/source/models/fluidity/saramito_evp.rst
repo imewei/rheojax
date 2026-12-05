@@ -395,7 +395,8 @@ passes through characteristic stages:
 6. **Steady state** (:math:`t \gg t_a, t_{\rm peak}`):
 
    - Aging = rejuvenation: :math:`(f_{\rm age} - f)/t_a = b|\dot{\gamma}|^{n_{\rm rej}}(f - f_{\rm flow})`
-   - Stress: :math:`\sigma_{ss} = \tau_y(f_{ss}) + K_{\rm HB}\dot{\gamma}^{n_{\rm HB}} + \eta_s\dot{\gamma}`
+   - Stress: the long-time stress of the start-up ODE. It is **not** the value returned by the public
+     ``flow_curve`` closure (see :ref:`the note below <saramito-startup-vs-flow-curve>`).
 
 .. note::
 
@@ -510,7 +511,7 @@ At steady state in simple shear, this scales as :math:`N_1 \sim \lambda \dot{\ga
 Steady-State Flow Curve
 -----------------------
 
-At steady state, the model reduces to Herschel-Bulkley form:
+The public ``flow_curve`` protocol evaluates a Herschel-Bulkley **closure**:
 
 .. math::
 
@@ -530,6 +531,17 @@ at rest toward :math:`\tau_y(f_{\rm flow})` at high rate while the HB term grows
 flow curve can be **non-monotonic** (with the default parameters the stress falls from about 402 Pa at
 :math:`10^{-4}` s\ :sup:`-1` to about 129 Pa near :math:`3\times10^{-2}` s\ :sup:`-1` before rising again).
 The low-rate stress is therefore :math:`\tau_y(f_{ss})`, not :math:`\tau_{y0}`.
+
+.. _saramito-startup-vs-flow-curve:
+
+.. note::
+
+   **The closure is not the long-time limit of the start-up ODE.** With the default parameters the stress
+   after 1000 s of constant-rate start-up is well above the ``flow_curve`` value (minimal coupling:
+   111.0 vs 105.0 Pa at :math:`10^{-2}` s\ :sup:`-1`, 209.9 vs 150.0 Pa at 1 s\ :sup:`-1`, 1107.6 vs
+   258.1 Pa at 10 s\ :sup:`-1`; full coupling: 144.1 vs 138.2, 220.4 vs 160.5, 1117.4 vs 268.2 Pa).
+   Fit ``flow_curve`` data with ``flow_curve`` and start-up data with ``startup``; parameters fitted to one
+   protocol do not reproduce the steady stress of the other. Reconciling the two is an open model issue.
 
 .. note::
 

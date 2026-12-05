@@ -301,7 +301,7 @@ with :math:`\Sigma(t)` determined from the rate constraint at each time step.
    - The shipped model keeps :math:`f(y,t)` uniform (uniform initial condition, no-flux walls), so this reduces
      to the local fluidity ODE
    - **Stress overshoot** if :math:`\theta` is large
-   - A heterogeneous steady profile requires a non-uniform initial fluidity, which the public paths do not take
+   - A non-uniform initial fluidity would not give a heterogeneous steady profile either: every non-uniform mode decays (at least at :math:`1/\theta`). A steady heterogeneous profile needs spatially varying forcing (wall fluidity, a non-uniform local fluidity), which the shipped PDE does not include
 
 Stress Relaxation
 ~~~~~~~~~~~~~~~~~
@@ -580,7 +580,7 @@ Parameter Interpretation
 
 :math:`\theta` **(Reorganization Time)**:
    Timescale for local structural equilibration, analogous to :math:`\tau_{age}` in local model.
-   *For graduate students*: Competes with the diffusive timescale :math:`t_{\text{diff}} = H^2/D_f = \theta\,(H/\xi)^2`. Because :math:`D_f` carries the same :math:`1/\theta`, the ratio :math:`\theta/t_{\text{diff}} = (\xi/H)^2` does not depend on :math:`\theta`: gradients persist for :math:`(H/\xi)^2 \gg 1` and homogenize for :math:`(H/\xi)^2 \lesssim 1`. Fluidity diffusivity :math:`D_f = \xi^2/\theta`.
+   *For graduate students*: Competes with the diffusive timescale :math:`t_{\text{diff}} = H^2/D_f = \theta\,(H/\xi)^2`. Because :math:`D_f` carries the same :math:`1/\theta`, the ratio :math:`t_{\text{diff}}/\theta = (H/\xi)^2` does not depend on :math:`\theta`. Non-uniform modes decay at least at the local rate :math:`1/\theta`; diffusion adds a factor :math:`1+(n\pi\xi/H)^2`, which is negligible for :math:`H/\xi \gg 1` and substantial for :math:`H/\xi \lesssim 1`. Fluidity diffusivity :math:`D_f = \xi^2/\theta`.
    *For practitioners*: Extract from startup dynamics. Typical: :math:`\theta = 0.1\text{--}100` s. Changing :math:`\theta` alone rescales every time (local relaxation and diffusion) by the same factor and does not change how far the profile homogenizes; the degree of homogenization is set by :math:`(\xi/H)^2` (and by the observation time measured in units of :math:`\theta`).
 
 **H (Gap Width)**:

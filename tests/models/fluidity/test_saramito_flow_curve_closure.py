@@ -48,3 +48,11 @@ def test_flow_curve_includes_the_solvent_viscosity_term(coupling):
     # model_function (the Bayesian bridge) must agree with predict
     p = [float(m.parameters.get_value(k)) for k in m.parameters.keys()]
     np.testing.assert_allclose(np.asarray(m.model_function(G, p, test_mode="flow_curve")), with_s, rtol=1e-6)
+
+
+def test_startup_long_time_stress_is_not_the_flow_curve_closure_documented_gap():
+    t = np.linspace(0.1, 1000.0, 400)
+    m = FluiditySaramitoLocal(coupling="minimal")
+    su = float(np.asarray(m.predict(t, test_mode="startup", gamma_dot=10.0))[-1])
+    fc = float(np.asarray(m.predict(np.array([10.0]), test_mode="flow_curve"))[0])
+    assert su > 3.0 * fc  # documented open inconsistency (saramito_evp.rst)
