@@ -12,100 +12,124 @@ the workspace itself; the physics, assumptions and limits of each transform are 
 Choosing a Transform
 ====================
 
-Each row lists the datasets the transform needs and the fields the page shows.
-Field names and defaults are those of the form generated from the transform
-service.
+The chooser lists the registry keys below. The table gives, for each key, what
+the Slots step accepts and what the data must contain for the run to succeed:
+the Slots step only checks that a slot is filled, so a transform can be
+selectable and still fail on unsuitable data. Fields and defaults are those of
+the generated form.
 
 .. list-table::
    :header-rows: 1
-   :widths: 17 25 40 18
+   :widths: 16 34 40 10
 
-   * - Transform
-     - Input datasets
+   * - Key
+     - Input
      - Fields (default)
      - Handbook
-   * - Mastercurve
-     - Two or more oscillation sweeps, each with its temperature in K
-     - Reference Temperature (298.15 K), Auto Shift (off), Shift Method
-       (``wlf``, ``arrhenius`` or ``manual``)
+   * - ``mastercurve``
+     - One list slot. Two or more comparable sweeps, each with its temperature
+       in K in its metadata
+     - Reference Temperature (298.15 K, range 173.15 to 573.15), Auto Shift
+       (off), Shift Method (``wlf``; also ``arrhenius``, ``manual``)
      - :doc:`../../transforms/mastercurve`
-   * - FFT
-     - One time-domain dataset (forward) or a forward result (inverse)
-     - Direction (``forward``), Window Function (``hann``, ``hamming``,
-       ``blackman``, ``bartlett``, ``rectangular``), Detrend (on),
-       Return PSD (off), Normalize (on)
+   * - ``fft_analysis``
+     - One input. Forward: a time series. Inverse: the saved forward result
+     - Direction (``forward``; also ``inverse``), Window Function (``hann``;
+       also ``hamming``, ``blackman``, ``bartlett``, ``rectangular``), Detrend
+       (on), Return PSD (off), Normalize (on)
      - :doc:`../../transforms/fft`
-   * - Derivative
-     - One dataset with increasing x
+   * - ``smooth_derivative``
+     - One input with distinct x, preferably increasing
      - Derivative Order (1), Window Length (11), Polynomial Order (3), Method
-       (``savgol``, ``finite_diff``, ``spline`` or ``total_variation``),
-       Padding Mode (``mirror``), Smooth Before / Smooth After (off),
-       Validate Window (on)
+       (``savgol``; also ``finite_diff``, ``spline``, ``total_variation``),
+       Smooth Before (off), Smooth After (off). Padding Mode (``mirror``) and
+       Validate Window (on) are shown but are not passed to the transform and
+       have no effect
      - :doc:`../../transforms/smooth_derivative`
-   * - SRFS
-     - Two or more flow-state sweeps at different shear rates
+   * - ``srfs``
+     - One list slot. Two or more oscillation-frequency sweeps at distinct
+       positive strain-rate amplitudes; each dataset needs
+       ``reference_gamma_dot`` in its metadata
      - Reference Shear Rate (1 1/s), SGR Noise Temperature x (1.5), SGR
        Attempt Time tau0 (0.01 s)
      - :doc:`../../transforms/srfs`
-   * - OWChirp
-     - One chirped LAOS time series
-     - Min and Max Frequency (0.01 and 100 rad/s), Number of Frequencies (100),
-       Wavelet Width (5), Extract Harmonics (on), Max Harmonic (7)
+   * - ``owchirp``
+     - One input: a time-domain chirped stress or strain signal
+     - Min Frequency (0.01 rad/s), Max Frequency (100 rad/s), Number of
+       Frequencies (100), Wavelet Width (5), Extract Harmonics (on), Max
+       Harmonic (7)
      - :doc:`../../transforms/owchirp`
-   * - Mutation number
-     - One dataset with increasing x
-     - Integration Method (``trapz``, ``simpson`` or ``romberg``), Extrapolate
-       (off), Extrapolation Model (``exponential``, ``power_law`` or
-       ``linear``)
+   * - ``mutation_number``
+     - One input: a relaxation modulus trace G(t) against time
+     - Integration Method (``trapz``; also ``simpson``, ``romberg``),
+       Extrapolate (off), Extrapolation Model (``exponential``; also
+       ``power_law``, ``linear``)
      - :doc:`../../transforms/mutation_number`
-   * - SPP decomposer
-     - One time-domain LAOS waveform (at least about 100 points per cycle)
+   * - ``spp_decomposer``
+     - One input: a time-domain LAOS waveform, with about 100 points per cycle
+       recommended
      - Angular Frequency (1 rad/s), Strain Amplitude (1), Number of Harmonics
-       (39), Yield Tolerance (0.02), Start and End Cycle (0), Numerical Method
-       (off)
+       (39), Yield Tolerance (0.02), Start Cycle (0), End Cycle (0, all
+       cycles), Numerical Method (off)
      - :doc:`../../transforms/spp`
-   * - Cox-Merz
-     - Exactly two datasets: an oscillation sweep and a flow curve
+   * - ``cox_merz``
+     - Two typed slots: an oscillation sweep and a flow curve. The service
+       always receives them in the order oscillation, flow curve
      - Pass Tolerance (0.10), Interpolation Points (50)
      - :doc:`../../transforms/cox_merz`
-   * - LVE envelope
-     - One dataset
+   * - ``lve_envelope``
+     - One input whose x is the evaluation time grid in seconds. The dataset's
+       metadata must carry the Prony arrays ``G_i`` (Pa) and ``tau_i`` (s); the
+       form does not supply them
      - Shear Rate (1 1/s), Equilibrium Modulus (0 Pa)
      - :doc:`../../transforms/lve_envelope`
-   * - Prony conversion
-     - One dataset
-     - Number of Modes (0), Direction (``time_to_freq`` or ``freq_to_time``)
+   * - ``prony_conversion``
+     - One input. ``time_to_freq``: a relaxation modulus against time.
+       ``freq_to_time``: a modulus against angular frequency
+     - Number of Modes (0, automatic), Direction (``time_to_freq``; also
+       ``freq_to_time``)
      - :doc:`../../transforms/prony_conversion`
-   * - Spectrum inversion
-     - One dataset
-     - Method (``tikhonov`` or ``max_entropy``), Tau Grid Points (100), Data
-       Source (``oscillation`` or ``relaxation``), Equilibrium Modulus (0 Pa)
+   * - ``spectrum_inversion``
+     - One input matching Data Source: a relaxation trace, or a dynamic-modulus
+       sweep, with positive finite coordinates
+     - Method (``tikhonov``; also ``max_entropy``), Tau Grid Points (100), Data
+       Source (``oscillation``; also ``relaxation``), Equilibrium Modulus
+       (0 Pa), Regularization lambda (0, which selects it automatically)
      - :doc:`../../transforms/spectrum_inversion`
 
 Several details are easy to miss:
 
 - **Inverse FFT is the FFT transform with Direction set to inverse.** There is
-  no separate IFFT entry. The inverse needs the dataset that the forward
-  transform produced, because it reads the complex coefficients, sample count
-  and spacing from that dataset's metadata. A forward transform with a window
-  or detrending cannot be inverted back to the original samples.
+  no separate IFFT entry. The inverse needs the dataset saved from a forward
+  run, because it reads the complex coefficients, sample count and spacing
+  from that dataset's metadata; the exported CSV alone is not enough. Exact
+  round trips need evenly spaced samples. A forward run with a window or
+  detrending cannot be inverted back to the original samples. Save the forward
+  result to the library to chain it into the inverse.
 - **The FFT is a spectrum, not a modulus.** The forward result is the
   frequency axis and the magnitude (peak-normalized by default) of the input
-  series; it is not :math:`G'` and :math:`G''`. The form has no zero-padding
-  option. Padding would only densify the grid; it would not improve the
-  physical resolution.
-- **Mastercurve temperatures are in kelvin** (the Reference Temperature field
-  accepts 173.15 to 573.15 K), and every selected dataset must carry its
-  temperature in its metadata. The shift factors come from the chosen law (WLF
-  or Arrhenius) and the temperatures. The form has no field for entering
-  shift factors and no overlap or multi-start setting.
-- **SRFS takes the SGR parameters from the form.** The shift factors are
-  calculated from the noise temperature x and the attempt time tau0 that you
-  supply; they are not fitted to collapse the curves. See the
-  :doc:`SRFS handbook <../../transforms/srfs>` for the metadata each sweep
-  needs.
-- **Cox-Merz takes a typed pair**, an oscillation sweep and a flow curve, in
-  that order. Selecting two datasets of the same kind is an error.
+  series, not :math:`G'` and :math:`G''`. The form has no zero-padding option.
+- **Mastercurve temperatures are in kelvin**, and every dataset must carry its
+  temperature in its metadata. With Auto Shift off, the shift factors follow
+  the chosen law (WLF or Arrhenius) with fixed coefficients, and the form
+  fits no law parameters. With Auto Shift on, the shifts are estimated by
+  curve-intersection analysis and **override the law**; the estimate works on
+  real ordinates, so do not read it as a fit to both :math:`G'` and
+  :math:`G''`. **Manual** cannot be used from the form: it raises ``Manual
+  shift factors not set`` because the workspace never supplies shift factors.
+  There is no overlap or multi-start setting.
+- **SRFS shifts depend on x only.** The relative shift of a sweep is
+  ``(rate / reference rate) ** (2 - x)``, so the SGR Attempt Time cancels and
+  changing tau0 does not move the sweeps (it is recorded in the output
+  metadata). The inputs are oscillation sweeps at known strain-rate
+  amplitudes, not steady-flow curves. See the :doc:`SRFS handbook
+  <../../transforms/srfs>`.
+- **Cox-Merz takes a typed pair**, an oscillation sweep and a flow curve; the
+  order in which you fill the two slots does not matter.
+- **Check the data for the one-input transforms.** Selecting a transform makes
+  its slot ready as soon as it holds a dataset, so a bare time series is
+  accepted for LVE envelope and then fails at run time for the missing
+  ``G_i`` and ``tau_i``.
 
 Using Transforms
 ================
@@ -162,13 +186,15 @@ yield stresses, the Cox-Merz comparison) report them with the result.
 Tips
 ====
 
-- **Mastercurve**: use a sufficient temperature range, check that the material
-  is thermorheologically simple, and validate the fitted WLF parameters against
-  the literature.
+- **Mastercurve**: use a sufficient temperature range and check that the
+  material is thermorheologically simple. The law-based route reports shifts
+  from fixed WLF or Arrhenius coefficients, so compare the shifted curves
+  visually before trusting them.
 - **FFT**: the input must be evenly spaced in time; check the Nyquist
   frequency and choose a window to reduce leakage.
 - **Derivative**: smooth noisy data first, compare methods on the same data,
   and validate against a known solution. Savitzky-Golay needs an odd window
   length greater than the polynomial order.
-- **SRFS**: verify the power-law scaling behavior and use consistent strain
+- **SRFS**: verify the power-law scaling behavior, supply the x that you
+  trust (the shifts follow from it alone), and use consistent strain
   amplitudes.

@@ -296,7 +296,8 @@ API Design Principles
 Consistency
 ~~~~~~~~~~~
 
-All rheojax classes follow consistent patterns:
+All rheojax classes follow consistent patterns. The three examples below run in
+order: later blocks use objects created by earlier ones.
 
 **Models**:
 
@@ -349,7 +350,6 @@ All rheojax classes follow consistent patterns:
 scikit-learn Compatibility
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-rheojax models are compatible with scikit-learn:
 
 Models follow the ``fit(X, y)``, ``predict(X)``, ``score(X, y)`` convention but
 are **not** scikit-learn estimators: they do not derive from ``BaseEstimator``,
