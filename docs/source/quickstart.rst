@@ -1,8 +1,8 @@
 Quickstart Guide
 ================
 
-This guide gets you from a data file to a fitted model in a few steps. Every
-code block runs as written.
+This guide gets you from a data file to a fitted model in a few steps. Run the
+code blocks in order: later blocks use objects created by earlier ones.
 
 Example Data
 ------------
@@ -12,7 +12,9 @@ current working directory (it overwrites files with the same names); use your
 own files in practice. The oscillation files carry the headers
 ``Angular Frequency``, ``Storage Modulus`` and ``Loss Modulus``, which the
 reader recognizes automatically. Frequency is angular frequency in rad/s;
-convert Hz first.
+convert Hz first. The headers carry no unit suffixes, so the loaded datasets
+have no unit tags; the values are rad/s, Pa and s by construction. Pass
+``x_units`` and ``y_units`` to a reader to tag them.
 
 .. code-block:: python
 
@@ -116,14 +118,15 @@ Non-Newtonian flow models:
 * ``HerschelBulkley``, ``Bingham``, ``PowerLaw``
 * ``Carreau``, ``CarreauYasuda``, ``Cross``
 
-List what is registered with ``ModelRegistry.list_models()``:
+List what is registered with ``ModelRegistry.list_models()``. It returns
+registry names, and a few classes are registered under two names (for example
+``vlb`` and ``vlb_local``), so the number of names exceeds the number of
+distinct model classes:
 
 .. code-block:: python
 
-   from rheojax.models import _ensure_all_registered
    from rheojax.core.registry import ModelRegistry
 
-   _ensure_all_registered()            # models register on first access
    names = ModelRegistry.list_models()
    print(len(names), names[:5])
 
@@ -185,7 +188,9 @@ Supported Formats
    # Auto-detect format
    data = auto_load("experiment.txt")
 
-   # Explicit format: name the columns when the headers are not recognized
+   # Explicit format: name the columns when the headers are not recognized.
+   # These two examples use magnitude-only data (one y column), unlike the
+   # three-column complex data above.
    pd.DataFrame({"frequency": omega, "modulus": np.abs(noisy)}).to_excel(
        "results.xlsx", sheet_name="Sheet1", index=False)
    with open("data.csv", "w") as f:

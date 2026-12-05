@@ -19,8 +19,9 @@ under a single theoretical picture.
 
    SGR treats soft materials as collections of mesoscopic **trapped elements** that can
    yield and rearrange via an activated hopping process. The single dimensionless parameter
-   :math:`x` (effective noise temperature) controls whether the material behaves as a glass
-   (:math:`x < 1`), a power-law fluid (:math:`1 < x < 2`), or a Newtonian liquid (:math:`x > 2`).
+   :math:`x` (effective noise temperature) controls whether the model is a non-ergodic
+   glass (:math:`x < 1`), shows power-law low-frequency response (:math:`1 < x < 2`), or
+   has a finite zero-shear viscosity and Newtonian low-rate flow (:math:`x > 2`).
 
 Unlike phenomenological models (Maxwell, Kelvin-Voigt) that describe material response
 without microscopic interpretation, SGR provides a **physical picture** connecting
@@ -60,17 +61,33 @@ The SGR framework classifies materials by their effective noise temperature :mat
      - :math:`x < 1`
      - Aging, yield stress, metastable, non-ergodic
    * - **Transition**
-     - :math:`x \approx 1`
-     - Critical behavior, :math:`G' \approx G''`, borderline yield
+     - :math:`x = 1`
+     - Marginal: the elastic dominance of the low-frequency response grows on
+       approaching :math:`x=1` from above
    * - **Power-law Fluid**
      - :math:`1 < x < 2`
-     - :math:`G' \sim G'' \sim \omega^{x-1}`, viscoelastic liquid
-   * - **Newtonian**
+     - Low-frequency :math:`G' \sim G'' \sim \omega^{x-1}` in equilibrium,
+       viscoelastic liquid
+   * - **Newtonian low-rate flow**
      - :math:`x > 2`
-     - Exponential relaxation, simple viscous flow
+     - Finite zero-shear viscosity (it diverges at :math:`x=2`) and a broad
+       relaxation spectrum, not a single exponential
 
 The **glass transition** at :math:`x = 1` is not a thermodynamic phase transition but a
 **dynamical arrest**: below :math:`x = 1`, the system cannot equilibrate on any finite timescale.
+
+.. note::
+
+   The table gives the behavior of the canonical SGR model with an unbounded
+   exponential trap distribution. ``get_phase_regime()`` is a labeling
+   convention of this library: it returns ``'glass'`` for :math:`x<1`,
+   ``'power-law'`` for :math:`1\le x<2` and ``'newtonian'`` for :math:`x\ge 2`,
+   so the endpoints :math:`x=1` and :math:`x=2` fall in the upper class. The
+   label is not a measurement of the regime. Moreover, the steady-flow
+   prediction of the current implementation uses a power-law approximation
+   with viscosity :math:`\propto\dot\gamma^{x-2}` and has no Newtonian
+   plateau for :math:`x>2` (for :math:`x=2.5` the viscosity increases with
+   the rate). Do not use the steady-shear prediction for :math:`x>2`.
 
 Theoretical Foundations
 =======================
@@ -114,25 +131,28 @@ temperature for soft materials). Instead, :math:`x` represents an **effective no
 arising from:
 
 - **Mechanical noise**: Rearrangements of neighbors creating local fluctuations
-- **Shear rejuvenation**: Applied deformation increasing :math:`x`
-- **Aging**: Gradual decrease of :math:`x` as system settles into deeper traps
+- **Shear rejuvenation**: applied deformation raising :math:`x` (in a dynamic-noise extension; the base models hold :math:`x` fixed)
+- **Aging**: in the fixed-:math:`x` model, aging is the evolution of the trap
+  population; a changing :math:`x` belongs to a dynamic-noise extension
 - **External perturbations**: Vibrations, stirring, etc.
 
 Connecting x to Rheology
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-The remarkable power of SGR is that :math:`x` **alone determines rheological character**:
+For given :math:`G_0` and :math:`\tau_0`, :math:`x` **alone determines the
+rheological character**. In the low-frequency, equilibrium regime:
 
 .. math::
 
    G'(\omega) \sim G''(\omega) \sim \omega^{x-1} \quad \text{for } 1 < x < 2
 
-This gives:
+This gives, in that regime:
    - Phase angle: :math:`\delta = \pi(x-1)/2` = constant (frequency-independent)
    - Flow index: :math:`n = x - 1` in Herschel-Bulkley-like steady shear
    - Loss tangent: :math:`\tan(\delta) = \tan(\pi(x-1)/2)` = constant
 
-**How to estimate** :math:`x` **from data**:
+**How to estimate** :math:`x` **from data** (valid only when the data are in the
+low-frequency power-law regime of an equilibrated, non-aging sample):
 
 1. Plot :math:`\log G'` vs :math:`\log \omega`
 2. Fit linear region to get slope :math:`m`
@@ -230,8 +250,18 @@ Thermodynamically consistent version satisfying the GENERIC framework:
 
 .. note::
 
-   Both models give **identical rheological predictions**. Use SGRConventional for
-   standard fitting and SGRGeneric when you need thermodynamic information.
+   At identical parameters the two variants agree exactly on the oscillation,
+   relaxation and creep predictions that were checked. In steady shear the
+   outputs differ in kind: ``SGRConventional.predict(..., test_mode='steady_shear')``
+   returns the **viscosity** in Pa·s, whereas ``SGRGeneric`` returns the
+   **stress** in Pa; the stress equals :math:`\dot\gamma\,\eta` of the
+   conventional result. Use SGRConventional for standard fitting and SGRGeneric
+   when you need thermodynamic information. The thermodynamic check evaluates
+   the supplied state only (the default state is the two-component
+   ``[stress, lambda]``; a dynamic noise temperature adds a third component),
+   and ``compute_entropy_production`` is clamped to be non-negative, so a
+   passing check at one state does not certify other states or validate the
+   constitutive behavior.
 
 Practical Implementation
 ========================
@@ -282,10 +312,17 @@ Bayesian Inference for x
 ------------------------
 
 Since :math:`x` is the critical parameter determining phase behavior, **Bayesian inference
-is highly recommended** to quantify uncertainty:
+is highly recommended** to quantify uncertainty. The example below is a modest
+demonstration of the API (two chains, 500 warmup and 1000 retained draws each).
+The reported R-hat and effective sample size are the classical split
+Gelman-Rubin and classic ESS estimates, not rank-normalized or bulk/tail
+metrics. For inference you rely on, use at least four chains from independent
+starts, rank-normalized split R-hat with bulk and tail ESS (for example through
+ArviZ with ``result.to_inference_data()``), and posterior predictive checks:
 
 .. code-block:: python
 
+   import numpy as np
    from rheojax.models import SGRConventional
 
    model = SGRConventional()
@@ -302,23 +339,31 @@ is highly recommended** to quantify uncertainty:
    )
 
    # Always check convergence before using the intervals
-   print(result.diagnostics['r_hat'])           # want < 1.01 for every parameter
-   print(result.diagnostics['divergences'])     # want 0
+   diag = result.diagnostics
+   print(diag['r_hat'])              # split R-hat per parameter; want < 1.01
+   print(diag['ess'])                # effective sample size per parameter
+   print(diag['divergences'])        # want 0
+   print(diag['diagnostics_valid'])  # True when the checks above passed
 
    # Get credible intervals
    intervals = model.get_credible_intervals(result.posterior_samples, credibility=0.95)
    x_low, x_high = intervals['x']
 
-   print(f"x = {model.parameters.get_value('x'):.3f} "
-         f"[{x_low:.3f}, {x_high:.3f}] (95% CI)")
+   x_nlsq = model.parameters.get_value('x')      # the NLSQ point estimate
+   x_draws = np.asarray(result.posterior_samples['x'])
+   print(f"x: NLSQ {x_nlsq:.3f}, posterior mean {x_draws.mean():.3f}, "
+         f"95% credible interval [{x_low:.3f}, {x_high:.3f}]")
 
-   # Phase classification with uncertainty
-   if x_high < 1.0:
-       print("Material is DEFINITELY in glass phase (95% CI)")
-   elif x_low > 1.0:
-       print("Material is DEFINITELY in fluid phase (95% CI)")
+   # Posterior probability of each regime label, conditional on the model
+   print(f"P(x < 1) = {np.mean(x_draws < 1):.3f}, "
+         f"P(1 <= x < 2) = {np.mean((x_draws >= 1) & (x_draws < 2)):.3f}, "
+         f"P(x >= 2) = {np.mean(x_draws >= 2):.3f}")
+   if x_low > 1.0:
+       print("The 95% credible interval lies above x = 1 under this model")
+   elif x_high < 1.0:
+       print("The 95% credible interval lies below x = 1 under this model")
    else:
-       print("Material straddles glass transition (uncertain phase)")
+       print("The 95% credible interval contains x = 1")
 
 SRFS Transform
 --------------
