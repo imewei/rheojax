@@ -87,8 +87,8 @@ Method                     Returns
 ``get_result()``           the current ``RheoData`` (loaded or transformed data)
 ``get_fitted_parameters()`` ``dict`` of fitted parameter values
 ``get_fit_result()``       the ``FitResult`` of the last fit
-``get_last_model()``       the last fitted model instance
-``get_all_models()``       every fitted model, in order
+``get_last_model()``       the last fitted model, or ``None`` before a fit
+``get_all_models()``       models of this pipeline's fit steps, in order (``[]`` before a fit)
 ``predict(X=None)``        model prediction as ``RheoData`` (default: data grid)
 ``get_history()``          executed steps as ``(step, detail)`` tuples
 ========================== ====================================================
@@ -127,6 +127,13 @@ go to the reader.
        f.write("freq,modulus\n" + "\n".join(
            f"{w:.8g},{abs(g):.8g}" for w, g in zip(omega, maxwell(omega))))
    p = Pipeline().load("custom.csv", format="csv", x_col="freq", y_col="modulus")
+
+   # Complex data with unrecognized headers: name the storage and loss columns
+   with open("custom_complex.csv", "w") as f:
+       f.write("w,storage,loss\n" + "\n".join(
+           f"{w:.8g},{g.real:.8g},{g.imag:.8g}" for w, g in zip(omega, maxwell(omega))))
+   p = Pipeline().load("custom_complex.csv", format="csv", x_col="w",
+                       y_cols=["storage", "loss"], test_mode="oscillation")
 
    # Start from an existing RheoData instead of a file
    data = Pipeline().load("data.txt").get_result()
@@ -218,12 +225,16 @@ Visualization
    p = Pipeline().load("data.txt").fit("maxwell")
 
    p.plot(show=False)                                  # data
-   p.plot(show=False, include_prediction=True)         # data and model
+   p.plot(show=False, include_prediction=True)         # real-valued data only, see note
    p.plot(show=False, style="publication")             # style preset
    p.plot_fit(show=False)                              # fit, residuals, band
    p.save_figure("fit_result.png", dpi=300)            # last figure to a file
 
-``plot`` accepts ``show`` and ``style``; further keyword arguments are passed
+``plot_fit`` is the plot for a complex modulus: it shows the data, the fitted
+``G'`` and ``G''`` and the residuals. ``plot(include_prediction=True)`` is for
+real-valued data; with a complex prediction Matplotlib drops the imaginary part
+and warns, so the figure would show only ``G'``. ``plot`` accepts ``show`` and
+``style``; further keyword arguments are passed
 to the plotting backend, so options such as ``save=`` or ``plot_type=`` are
 not part of ``plot``. Use ``save_figure`` to write a file.
 
@@ -275,14 +286,19 @@ collects one result per model.
 ``metric`` is any numeric key of the table: ``rmse``, ``rel_rmse``,
 ``r_squared``, ``aic`` or ``bic``. The criteria depend on the
 metric: here the RMSE favors the Zener model by a hair while the AIC prefers
-the Maxwell model, because it penalizes the extra parameter. RMSE, AIC and BIC
-are taken from the NLSQ fit result when it provides them, so they are computed
-on the optimizer's normalized (weighted) residuals and are not in Pa (the RMSE
-above is about 0.02 for 2 % noise). Only when no fit result is available are
-they recomputed from the unweighted residual sum of squares. Compare these
-numbers between models of the same dataset only, and treat the AIC as a
-model-selection statistic only to the extent that the fit's weighting
-corresponds to the error model of your data.
+the Maxwell model, because it penalizes the extra parameter. The numbers
+are library diagnostics, taken from the NLSQ fit result when it provides
+them. The RMSE is the optimizer's RMSE of the **normalized** residuals (about
+0.02 for 2 % noise, not Pa). AIC and BIC are computed after the normalization
+is undone, from residuals in the original units, with the library's sample
+count (here 40, the number of frequencies, although 80 real residuals enter).
+R² is a separate calculation, from the fit result when available. When no fit
+result is available, all metrics are recomputed from the magnitude residuals
+:math:`|G^*|-|\hat G^*|`; ``rel_rmse`` divides the reported RMSE by the mean
+modulus, so it is only comparable among entries computed the same way. Compare
+the numbers between models of one dataset only. For an inferential model
+comparison, fit and score every model with one stated likelihood and count the
+observations that enter it.
 
 MastercurvePipeline
 ~~~~~~~~~~~~~~~~~~~
@@ -302,50 +318,75 @@ specific coefficients or another shift law.
    temperatures = [313.15, 323.15, 333.15]          # K
 
    mc = MastercurvePipeline(reference_temp=323.15)
-   mc.run(files, temperatures)
+   mc.run(files, temperatures, x_units="rad/s", y_units="Pa")   # reader kwargs
 
    master = mc.get_result()                         # merged RheoData
+   print(master.domain, master.x_units)             # frequency rad/s
    shifts = mc.get_shift_factors()                  # {temperature: a_T}
    print({T: float(a) for T, a in shifts.items()})
 
    mc.fit("maxwell")
    print(mc.get_fitted_parameters())
 
-Wide temperature spacing needs wide frequency windows: the sweeps must overlap
-after shifting for the shift factors to be determined.
+The shift factors come from the fixed WLF coefficients and the temperatures
+you pass, **not** from the overlap of the sweeps. Overlap after shifting is
+therefore a check: if the shifted sweeps do not collapse, the coefficients (or
+time-temperature superposition itself) are wrong for the material. A workflow
+that infers the shifts from the overlap is a fit of its own, as in the
+Mastercurve transform with ``optimize_shifts=True``.
 
 CreepToRelaxationPipeline
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``run(creep_data, method="approximate")`` converts compliance :math:`J(t)` to
-a modulus using :math:`G(t)\approx 1/J(t)`. This is an elementary
-approximation, exact only when the response is purely elastic; for a viscoelastic
-material it is not the relaxation modulus. For a Maxwell element,
+``run(creep_data, method="approximate")`` reciprocates the compliance,
+:math:`G(t)\approx 1/J(t)`, and returns a modulus in Pa. The compliance must be
+tagged ``1/Pa``, ``1/kPa``, ``1/MPa`` or ``1/GPa`` (untagged is taken as
+``1/Pa``) and must be finite and positive; any other tag, including a modulus
+tagged ``Pa``, raises ``ValueError``. The approximation is exact only for a
+purely elastic response. For a Maxwell element,
 :math:`J(t)=(1+t/\tau)/G_0` gives :math:`1/J=G_0/(1+t/\tau)`, whereas the true
-:math:`G(t)=G_0e^{-t/\tau}`. ``method="exact"`` is not implemented: it warns
-and returns the same approximate result. For quantitative creep-to-relaxation
-conversion use the Prony or spectrum transforms.
+:math:`G(t)=G_0e^{-t/\tau}`, so treat the result as a qualitative estimate.
+``method="exact"`` is not implemented and raises ``NotImplementedError``.
 
 .. code-block:: python
 
-   import warnings
    import numpy as np
    from rheojax.core import RheoData
    from rheojax.pipeline import CreepToRelaxationPipeline
 
    t = np.logspace(-2, 2, 60)
-   creep = RheoData(x=t, y=(1 + t) / 1e5, x_units="s", y_units="1/Pa",
-                    domain="time", metadata={"test_mode": "creep"})
+   J = (1 + t) / 1e5                                  # Maxwell, G0 = 1e5 Pa, tau = 1 s
+   creep = RheoData(x=t, y=J, x_units="s", y_units="1/Pa", domain="time",
+                    metadata={"test_mode": "creep"})
 
    converter = CreepToRelaxationPipeline()
    converter.run(creep, method="approximate")
    relaxation = converter.get_result()
-   print(relaxation.y_units)                      # 'Pa'
+   print(relaxation.y_units)                          # 'Pa'
 
-   with warnings.catch_warnings(record=True) as caught:
-       warnings.simplefilter("always")
+   try:
        CreepToRelaxationPipeline().run(creep, method="exact")
-   print(caught[0].message)                       # not fully implemented
+   except NotImplementedError as exc:
+       print(exc)
+
+For a quantitative relaxation modulus from creep data, fit a model in creep
+mode and evaluate it in relaxation mode. The model supplies the causal
+relation between :math:`J(t)` and :math:`G(t)`; the result is only as good as
+the model's description of the data:
+
+.. code-block:: python
+
+   from rheojax.models import Maxwell
+
+   rng = np.random.default_rng(0)
+   J_noisy = J * (1 + 0.02 * rng.standard_normal(t.size))
+
+   model = Maxwell()
+   model.fit(t, J_noisy, test_mode="creep")
+   G_model = np.asarray(model.predict(t, test_mode="relaxation"))
+
+   G_exact = 1e5 * np.exp(-t)
+   print(np.max(np.abs(G_model - G_exact)) / 1e5)    # error relative to G0
 
 FrequencyToTimePipeline
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -357,13 +398,27 @@ FrequencyToTimePipeline
    G(t)-G_e=\frac{2}{\pi}\int_0^\infty \frac{G''(\omega)}{\omega}
    \cos(\omega t)\,d\omega
 
-by the trapezoid rule in :math:`\ln\omega` over the measured window. It needs
-the loss modulus (complex :math:`G^*` or an ``(N, 2)`` array), positive
-frequencies, and returns :math:`G(t)-G_e`: the equilibrium modulus of a solid
-cannot be recovered from :math:`G''`, and the contributions outside the
-measured window are neglected, so choose ``time_range`` well inside
-:math:`[1/\omega_{max},\,1/\omega_{min}]`. The sampling of :math:`\omega` must
-resolve :math:`\cos(\omega t)`; a dense logarithmic grid is needed.
+by the trapezoid rule in :math:`\ln\omega` over the measured window. Requirements
+and limits:
+
+- The x axis is angular frequency. Data tagged ``Hz`` are converted with
+  :math:`\omega=2\pi f`; an untagged axis is taken as rad/s; any other tag, a
+  non-finite axis or a non-finite modulus raises ``ValueError``.
+- The implementation needs the loss modulus (complex :math:`G^*` or an
+  ``(N, 2)`` array of :math:`G'` and :math:`G''`) and positive frequencies.
+- The output is :math:`G(t)-G_e`: the equilibrium modulus of a solid is not
+  included, and a Newtonian instantaneous term is not resolved. Add a known
+  :math:`G_e` yourself. The returned ``RheoData`` is tagged
+  ``test_mode='relaxation'`` with ``equilibrium_modulus_omitted=True``; the
+  input protocol is kept as ``source_test_mode``.
+- Contributions outside the measured frequency window are neglected, and the
+  quadrature must resolve :math:`\cos(\omega t)`: control
+  :math:`t\,\Delta\omega` where the integrand contributes, not only the
+  density in :math:`\ln\omega`. The default time range
+  :math:`[1/\omega_{max},\,1/\omega_{min}]` is a starting scale, not an
+  accuracy promise. Check convergence by widening the frequency window and
+  refining the grid; a negative transient for a passive material signals
+  truncation or undersampling.
 
 .. code-block:: python
 
@@ -372,12 +427,21 @@ resolve :math:`\cos(\omega t)`; a dense logarithmic grid is needed.
 
    w = np.logspace(-4, 4, 2000)
    freq_data = RheoData(x=w, y=maxwell(w), x_units="rad/s", y_units="Pa",
-                        domain="frequency")
+                        domain="frequency",
+                        metadata={"test_mode": "oscillation"})
 
    f2t = FrequencyToTimePipeline()
    f2t.run(freq_data, time_range=(1e-2, 5.0), n_points=12)
    relax = f2t.get_result()
+   print(relax.metadata["test_mode"], relax.metadata["quantity"])
    print(np.max(np.abs(relax.y - 1e5 * np.exp(-relax.x))) / 1e5)   # < 1e-3
+
+   # The same sweep in Hz gives the same transient
+   f_hz = RheoData(x=w / (2 * np.pi), y=maxwell(w), x_units="Hz", y_units="Pa",
+                   domain="frequency")
+   relax_hz = FrequencyToTimePipeline().run(
+       f_hz, time_range=(1e-2, 5.0), n_points=12).get_result()
+   print(np.allclose(relax_hz.y, relax.y))
 
 PipelineBuilder
 ---------------
@@ -467,7 +531,8 @@ the error handler:
        except (ValueError, KeyError) as exc:
            print(type(exc).__name__, str(exc).splitlines()[0])
 
-   # Try several models; keep the first that fits and describes the data
+   # Try several models and keep the first that does not raise (check the
+   # fit quality yourself: a successful fit is not a good fit)
    for name in ["maxwell", "zener", "springpot"]:
        try:
            pipeline = Pipeline().load("data.txt").fit(name)

@@ -35,6 +35,42 @@ jax, jnp = safe_import_jax()
 logger = get_logger(__name__)
 
 
+
+# Unit tags accepted for frequency and compliance axes. Unrecognized tags are
+# rejected instead of being reinterpreted as rad/s or 1/Pa.
+_RAD_PER_S_TAGS = frozenset({"", "rad/s", "rad/sec", "rad s^-1", "rad*s^-1"})
+_HZ_TAGS = frozenset({"hz", "hertz"})
+_COMPLIANCE_TO_INV_PA = {
+    "1/pa": 1.0,
+    "pa^-1": 1.0,
+    "pa-1": 1.0,
+    "1/kpa": 1e-3,
+    "kpa^-1": 1e-3,
+    "1/mpa": 1e-6,
+    "mpa^-1": 1e-6,
+    "1/gpa": 1e-9,
+    "gpa^-1": 1e-9,
+}
+
+
+def _angular_frequency(data: RheoData) -> np.ndarray:
+    """Return the x axis of ``data`` as finite angular frequency in rad/s.
+
+    An untagged axis is taken as rad/s. Hz is converted with 2*pi; any other
+    tag raises ``ValueError``.
+    """
+    omega = np.asarray(data.x, dtype=float)
+    unit = (data.x_units or "").strip().lower()
+    if unit in _HZ_TAGS:
+        omega = 2.0 * np.pi * omega
+    elif unit not in _RAD_PER_S_TAGS:
+        raise ValueError(
+            f"Unsupported frequency unit {data.x_units!r}; use 'rad/s' or 'Hz'."
+        )
+    if not np.all(np.isfinite(omega)):
+        raise ValueError("Frequency data must be finite.")
+    return omega
+
 class MastercurvePipeline(Pipeline):
     """Pipeline for time-temperature superposition analysis.
 
@@ -220,6 +256,7 @@ class MastercurvePipeline(Pipeline):
                 y=d.y,
                 x_units=d.x_units,
                 y_units=d.y_units,
+                domain=d.domain,
                 metadata={**(d.metadata or {}), "temperature": temp},
             )
             for d, temp in zip(datasets, temperatures, strict=True)
@@ -241,6 +278,11 @@ class MastercurvePipeline(Pipeline):
             y_units=datasets[0].y_units,
             domain=datasets[0].domain,
             metadata={
+                **(
+                    {"test_mode": datasets[0].metadata["test_mode"]}
+                    if "test_mode" in datasets[0].metadata
+                    else {}
+                ),
                 "type": "mastercurve",
                 "reference_temp": self.reference_temp,
                 "temperatures": all_temps.tolist(),
@@ -764,15 +806,25 @@ class CreepToRelaxationPipeline(Pipeline):
         """Execute conversion workflow.
 
         Args:
-            creep_data: RheoData with creep compliance J(t)
-            method: Conversion method ('approximate', 'exact')
+            creep_data: RheoData with creep compliance J(t) tagged 1/Pa,
+                1/kPa, 1/MPa or 1/GPa (untagged is taken as 1/Pa). The output
+                modulus is in Pa.
+            method: Conversion method. Only 'approximate' (G ~ 1/J, exact for
+                a purely elastic response) is implemented.
 
         Returns:
             self for method chaining
 
         Raises:
-            ValueError: If input is not creep data
+            ValueError: If the compliance tag is not a reciprocal pressure or
+                the compliance is not finite and positive.
+            NotImplementedError: For ``method='exact'``.
         """
+        if method == "exact":
+            raise NotImplementedError(
+                "method='exact' is not implemented; use method='approximate' or "
+                "fit a model in creep mode and predict in relaxation mode."
+            )
         self.data = creep_data
 
         logger.info(
@@ -796,8 +848,6 @@ class CreepToRelaxationPipeline(Pipeline):
         try:
             if method == "approximate":
                 self._approximate_conversion()
-            elif method == "exact":
-                self._exact_conversion()
             else:
                 raise ValueError(f"Unknown method: {method}")
 
@@ -828,11 +878,19 @@ class CreepToRelaxationPipeline(Pipeline):
         if self.data is None:
             return
 
-        J_t = np.array(self.data.y)
-
-        # Avoid division by zero
-        J_t = np.maximum(J_t, 1e-20)
-
+        unit = (self.data.y_units or "").strip().lower()
+        if unit == "":
+            factor = 1.0  # untagged compliance is taken as 1/Pa
+        elif unit in _COMPLIANCE_TO_INV_PA:
+            factor = _COMPLIANCE_TO_INV_PA[unit]
+        else:
+            raise ValueError(
+                f"Unsupported compliance unit {self.data.y_units!r}; "
+                "use 1/Pa, 1/kPa, 1/MPa or 1/GPa."
+            )
+        J_t = np.asarray(self.data.y, dtype=float) * factor
+        if not np.all(np.isfinite(J_t)) or np.any(J_t <= 0):
+            raise ValueError("Compliance must be finite and positive.")
         G_t = 1.0 / J_t
 
         self.data = RheoData(
@@ -849,24 +907,6 @@ class CreepToRelaxationPipeline(Pipeline):
             },
             validate=False,
         )
-
-    def _exact_conversion(self):
-        """Apply exact conversion using Laplace transform inversion.
-
-        This is more accurate but computationally intensive.
-        For now, we use a simplified numerical approach.
-        """
-        if self.data is None:
-            return
-
-        # This would use a proper Laplace transform inversion
-        # For now, fall back to approximate
-        warnings.warn(
-            "Exact conversion not fully implemented. Using approximate method.",
-            stacklevel=2,
-        )
-        self._approximate_conversion()
-        self.data.metadata["conversion_method"] = "exact_approximate"
 
 
 class FrequencyToTimePipeline(Pipeline):
@@ -898,7 +938,7 @@ class FrequencyToTimePipeline(Pipeline):
             self for method chaining
         """
         self.data = frequency_data
-        omega = np.asarray(frequency_data.x)
+        omega = _angular_frequency(frequency_data)  # rad/s, finite
 
         logger.info(
             "Starting frequency to time conversion",
@@ -924,6 +964,10 @@ class FrequencyToTimePipeline(Pipeline):
                 t_max = 1.0 / w_min
             else:
                 t_min, t_max = time_range
+                if not (np.isfinite(t_min) and np.isfinite(t_max)) or min(
+                    t_min, t_max
+                ) <= 0:
+                    raise ValueError("time_range must be finite and positive")
 
             t = np.logspace(np.log10(t_min), np.log10(t_max), n_points)
 
@@ -945,6 +989,14 @@ class FrequencyToTimePipeline(Pipeline):
                     **(frequency_data.metadata or {}),
                     "conversion": "frequency_to_time",
                     "original_domain": "frequency",
+                    # The output is a transient, not an oscillation record.
+                    "source_test_mode": (frequency_data.metadata or {}).get(
+                        "test_mode"
+                    ),
+                    "test_mode": "relaxation",
+                    "detected_test_mode": "relaxation",
+                    "quantity": "G(t) - G_e",
+                    "equilibrium_modulus_omitted": True,
                 },
                 validate=False,
             )
@@ -984,7 +1036,7 @@ class FrequencyToTimePipeline(Pipeline):
 
         Args:
             t: Time points
-            omega: Angular frequency points (rad/s, positive)
+            omega: Angular frequency points (rad/s, finite and positive)
             G_star: Complex modulus G' + iG'' or an (N, 2) array [G', G'']
 
         Returns:
@@ -997,6 +1049,8 @@ class FrequencyToTimePipeline(Pipeline):
         from scipy.integrate import trapezoid
 
         G_star = np.asarray(G_star)
+        if not np.all(np.isfinite(G_star)):
+            raise ValueError("Modulus data must be finite.")
         if np.iscomplexobj(G_star):
             G_double_prime = np.imag(G_star)
         elif G_star.ndim == 2 and G_star.shape[1] == 2:

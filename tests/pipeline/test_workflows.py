@@ -305,14 +305,46 @@ class TestCreepToRelaxationPipeline:
 
         assert pipeline.data.y_units == "Pa"
 
-    def test_exact_conversion_fallback(self, creep_data):
-        """Test that exact method falls back to approximate."""
-        pipeline = CreepToRelaxationPipeline()
+    def test_exact_conversion_not_implemented(self, creep_data):
+        """The unimplemented exact method raises instead of faking a result."""
+        with pytest.raises(NotImplementedError, match="exact"):
+            CreepToRelaxationPipeline().run(creep_data, method="exact")
 
-        with pytest.warns(UserWarning, match="not fully implemented"):
-            pipeline.run(creep_data, method="exact")
+    @pytest.mark.parametrize(
+        "unit, J, expected_G",
+        [("1/Pa", 1e-5, 1e5), ("1/kPa", 1e-2, 1e5), ("1/MPa", 10.0, 1e5), (None, 1e-5, 1e5)],
+    )
+    def test_compliance_units_normalized_to_pa(self, unit, J, expected_G):
+        """Equivalent elastic compliances in any reciprocal-pressure unit agree."""
+        t = np.logspace(-2, 2, 5)
+        data = RheoData(
+            x=t, y=np.full_like(t, J), x_units="s", y_units=unit,
+            domain="time", validate=False,
+        )
+        pipeline = CreepToRelaxationPipeline().run(data)
+        np.testing.assert_allclose(pipeline.data.y, expected_G)
+        assert pipeline.data.y_units == "Pa"
 
-        assert "approximate" in pipeline.data.metadata.get("conversion_method", "")
+    @pytest.mark.parametrize("unit", ["Pa", "s", "1/s"])
+    def test_non_compliance_unit_rejected(self, unit):
+        t = np.logspace(-2, 2, 5)
+        data = RheoData(
+            x=t, y=np.full_like(t, 1e-5), x_units="s", y_units=unit,
+            domain="time", validate=False,
+        )
+        with pytest.raises(ValueError, match="compliance unit"):
+            CreepToRelaxationPipeline().run(data)
+
+    @pytest.mark.parametrize("bad", [0.0, -1e-5, np.nan, np.inf])
+    def test_nonpositive_or_nonfinite_compliance_rejected(self, bad):
+        t = np.logspace(-2, 2, 5)
+        y = np.full_like(t, 1e-5)
+        y[2] = bad
+        data = RheoData(
+            x=t, y=y, x_units="s", y_units="1/Pa", domain="time", validate=False
+        )
+        with pytest.raises(ValueError, match="finite and positive"):
+            CreepToRelaxationPipeline().run(data)
 
     def test_invalid_method(self, creep_data):
         """Test invalid conversion method raises error."""
@@ -364,6 +396,56 @@ class TestFrequencyToTimePipeline:
         expected = G0 * np.exp(-np.asarray(pipeline.data.x) / tau)
         np.testing.assert_allclose(np.asarray(pipeline.data.y), expected, rtol=0, atol=1e-3 * G0)
 
+    @staticmethod
+    def _maxwell_sweep(omega, x_units, x):
+        G_star = 1e5 * 1j * omega / (1 + 1j * omega)
+        return RheoData(
+            x=x, y=G_star, x_units=x_units, y_units="Pa", domain="frequency",
+            metadata={"test_mode": "oscillation"}, validate=False,
+        )
+
+    def test_hz_tag_equals_rad_per_s(self):
+        """A sweep tagged Hz gives the same G(t) as the equivalent rad/s sweep."""
+        omega = np.logspace(-4, 4, 2000)
+        kwargs = {"time_range": (1e-2, 5.0), "n_points": 8}
+        rad = FrequencyToTimePipeline().run(
+            self._maxwell_sweep(omega, "rad/s", omega), **kwargs
+        )
+        hz = FrequencyToTimePipeline().run(
+            self._maxwell_sweep(omega, "Hz", omega / (2 * np.pi)), **kwargs
+        )
+        np.testing.assert_allclose(hz.data.y, rad.data.y, rtol=1e-9)
+
+    def test_unknown_frequency_unit_rejected(self):
+        omega = np.logspace(-2, 2, 20)
+        with pytest.raises(ValueError, match="frequency unit"):
+            FrequencyToTimePipeline().run(self._maxwell_sweep(omega, "rpm", omega))
+
+    @pytest.mark.parametrize("bad", [np.nan, np.inf])
+    def test_nonfinite_axis_or_modulus_rejected(self, bad):
+        omega = np.logspace(-2, 2, 20)
+        data = self._maxwell_sweep(omega, "rad/s", omega)
+        x = omega.copy()
+        x[3] = bad
+        with pytest.raises(ValueError, match="finite"):
+            FrequencyToTimePipeline().run(self._maxwell_sweep(omega, "rad/s", x))
+        y = np.asarray(data.y).copy()
+        y[3] = bad
+        data.y = y
+        with pytest.raises(ValueError, match="finite"):
+            FrequencyToTimePipeline().run(data)
+
+    def test_output_is_tagged_relaxation_without_equilibrium_term(self):
+        omega = np.logspace(-3, 3, 400)
+        out = FrequencyToTimePipeline().run(
+            self._maxwell_sweep(omega, "rad/s", omega), n_points=10
+        ).data
+        assert out.domain == "time"
+        assert out.metadata["test_mode"] == "relaxation"
+        assert out.metadata["source_test_mode"] == "oscillation"
+        assert out.metadata["equilibrium_modulus_omitted"] is True
+        assert out.metadata["quantity"] == "G(t) - G_e"
+
     def test_real_valued_input_rejected(self):
         """Without G'' the relaxation modulus is not determined."""
         omega = np.logspace(-2, 2, 20)
@@ -382,6 +464,27 @@ class TestFrequencyToTimePipeline:
         # Time range should be inversely related to frequency range
         assert pipeline.data is not None
         assert len(pipeline.data.x) == 50
+
+
+class TestMastercurveMerge:
+    """The merged master-curve input keeps the frequency domain and protocol."""
+
+    def test_merge_preserves_frequency_domain_and_protocol(self):
+        omega = np.logspace(-1, 1, 6)
+        sweeps = [
+            RheoData(
+                x=omega, y=1e3 * omega / (1 + omega) * (1 + 1j), x_units="rad/s",
+                y_units="Pa", domain="frequency",
+                metadata={"test_mode": "oscillation"}, validate=False,
+            )
+            for _ in range(2)
+        ]
+        merged = MastercurvePipeline(reference_temp=300.0)._merge_datasets(
+            sweeps, [290.0, 300.0]
+        )
+        assert merged.domain == "frequency"
+        assert merged.x_units == "rad/s"
+        assert merged.metadata["test_mode"] == "oscillation"
 
 
 class TestWorkflowIntegration:
