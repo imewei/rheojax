@@ -45,11 +45,13 @@ def test_public_flow_curve_is_odd_and_distinct_from_the_transient_fixed_point():
     assert abs(start - fc[1]) > 0.1 * fc[1]
 
 
-@pytest.mark.parametrize("mode_index", [1, 2])
+@pytest.mark.parametrize("mode_index", [1, 2, 3])
 def test_nonlocal_neumann_mode_decays_at_one_plus_xi2k2_over_theta(mode_index):
-    n, length = 400, 1.0
-    dy = length / n
-    y = (np.arange(n) + 0.5) * dy
+    # vertex-centred grid with nodes on the walls (dy = L/(N-1)), as in the model;
+    # the whole grid including both wall nodes must satisfy the mode relation.
+    n, length = 201, 1.0
+    dy = length / (n - 1)
+    y = np.arange(n) * dy
     theta, xi = 2.0, 0.05
     k = np.pi * mode_index / length
     f0, eps = 1e-3, 1e-7
@@ -62,7 +64,10 @@ def test_nonlocal_neumann_mode_decays_at_one_plus_xi2k2_over_theta(mode_index):
     base = jnp.concatenate([jnp.array([5.0]), jnp.full(n, f0)])
     d = np.asarray(fluidity_nonlocal_pde_rhs(0.0, state, args)[1:])
     d0 = np.asarray(fluidity_nonlocal_pde_rhs(0.0, base, args)[1:])
-    sl = slice(n // 10, -n // 10)  # away from the boundary cells
-    rate = -(d - d0)[sl] / mode[sl]
-    expected = (1.0 + xi**2 * k**2) / theta
-    np.testing.assert_allclose(np.median(rate), expected, rtol=2e-3)
+    # discrete eigenvalue of the endpoint stencil; continuum k^2 within O(dy^2)
+    lam = (2.0 - 2.0 * np.cos(k * dy)) / dy**2
+    expected = (1.0 + xi**2 * lam) / theta
+    resid = (d - d0) + expected * mode
+    assert np.max(np.abs(resid)) < 1e-6 * eps  # exact on the full grid, walls included
+    cont = (1.0 + xi**2 * k**2) / theta
+    assert expected == pytest.approx(cont, rel=2e-3)

@@ -623,13 +623,17 @@ thermodynamic consistency.
 Linear Response (Oscillatory)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Same as conventional SGR:
+Equilibrium-theory form (shared with conventional SGR):
 
 .. math::
 
    G^*(\omega) = G_0 \frac{\Gamma(1-x)(i\omega\tau_0)^{x-1}}{1 + \Gamma(1-x)(i\omega\tau_0)^{x-1}}
 
-The GENERIC formulation allows verification that this response satisfies:
+This is the theory. The shipped ``SGRGeneric`` ``oscillation`` prediction uses the same
+quadrature kernel as ``SGRConventional`` (``rheojax.utils.sgr_kernels.Gp``), which is
+terminal at low frequency for every :math:`x>1` and does not reproduce this
+:math:`\omega^{x-1}` form (see the implementation note in :doc:`sgr_conventional`).
+In theory the GENERIC formulation allows verification that the response satisfies:
    - Kramers-Kronig relations (causality)
    - Fluctuation-dissipation theorem
    - Non-negative dissipation at all frequencies
@@ -733,7 +737,7 @@ Solid-like response below yield stress.
 Oscillatory Shear (SAOS)
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Fluid Regime** (:math:`1 < x < 2`):
+**Fluid Regime** (:math:`1 < x < 2`, equilibrium theory; not reproduced by the shipped kernel, see above):
 
 .. math::
    G'(\omega) &\propto \omega^{x-1} \\
@@ -774,13 +778,13 @@ Scaling Summary Table
      - :math:`G(t) \approx G_{\text{plateau}}`
    * - **Creep**
      - Fluid (:math:`x > 1`)
-     - :math:`J(t) \sim t^{x-1}`
+     - :math:`J(t) \sim t^{x-1}` for :math:`1<x<2`; :math:`J(t) \sim t` for :math:`x\ge2`
    * -
      - Glass (:math:`\sigma < \sigma_y`)
      - :math:`J(t) \to \text{const}`
    * - **Oscillation**
      - Fluid (:math:`x > 1`)
-     - :math:`G', G'' \sim \omega^{x-1}`, :math:`\tan\delta = \tan((x-1)\pi/2)`
+     - Theory: :math:`G', G'' \sim \omega^{x-1}`, :math:`\tan\delta = \tan((x-1)\pi/2)`; not reproduced by the shipped kernel
 
 ----
 

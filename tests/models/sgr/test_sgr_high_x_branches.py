@@ -95,3 +95,14 @@ def test_generic_creep_grows_at_most_linearly_for_x_at_least_two(x):
     J = np.asarray(_generic(x).predict(T, test_mode="creep"))
     local = np.diff(np.log(J)) / np.diff(np.log(T))
     assert np.max(local) <= 1.0 + 1e-9
+
+
+@pytest.mark.parametrize("cls", [SGRConventional, SGRGeneric])
+@pytest.mark.parametrize("x,slope", [(1.5, -0.5), (2.4, 0.0), (3.0, 0.0)])
+def test_thixotropic_stress_viscosity_exponent_is_capped(cls, x, slope):
+    m = cls()
+    m.parameters.set_value("x", x)
+    m.enable_thixotropy()
+    t = np.linspace(0.0, 1.0, GD.size)
+    sigma = m.predict_thixotropic_stress(t, GD, lambda_t=np.ones_like(GD))
+    assert _slope(GD, sigma / GD) == pytest.approx(slope, abs=1e-6)

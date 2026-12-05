@@ -79,3 +79,18 @@ def test_warning_does_not_attribute_a_cause_it_did_not_diagnose():
     msg = str(rec[0].message)
     assert "overshoot" not in msg and "grew far" not in msg
     assert "creep" in msg
+
+
+def test_simulate_laos_warns_on_failed_solve():
+    m = STZConventional(variant="minimal")  # default tau0=1e-12: solve fails
+    with pytest.warns(RuntimeWarning, match="non-finite"):
+        _, stress = m.simulate_laos(0.5, 1.0, n_cycles=1, n_points_per_cycle=32)
+    assert not np.all(np.isfinite(stress))
+
+
+def test_simulate_laos_finite_does_not_warn():
+    m = _soft()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _, stress = m.simulate_laos(0.5, 1.0, n_cycles=1, n_points_per_cycle=32)
+    assert np.all(np.isfinite(stress))

@@ -616,8 +616,10 @@ sgr.fit(omega, G_star, test_mode='oscillation')
 # Parameters: x (noise temp 0.5-3), G0 (modulus), tau0 (attempt time)
 # Canonical model: x < 1 glass, 1 < x < 2 power-law low-frequency response,
 # x > 2 finite zero-shear viscosity; x = 1 and x = 2 are marginal cases.
-# The steady-flow prediction here is a power-law approximation (viscosity ~
-# rate^(x-2)) with no Newtonian plateau for x > 2.
+# The shipped oscillation kernel is terminal at low frequency for every
+# x > 1 (it does not reproduce the omega^(x-1) law of equilibrium theory).
+# The steady-flow prediction is a power-law approximation (viscosity ~
+# rate^(x-2) for x < 2, constant for x >= 2, a clipped surrogate branch).
 
 # GENERIC framework SGR (thermodynamically consistent, Fuereder & Ilg 2013)
 sgr_gen = SGRGeneric()

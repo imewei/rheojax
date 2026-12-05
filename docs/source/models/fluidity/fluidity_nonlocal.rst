@@ -9,7 +9,7 @@ Quick Reference
 
 - **Use when:** Shear banding, wall slip, non-homogeneous flows in yield-stress fluids
 - **Parameters:** 10 (:math:`G`, :math:`\tau_y`, :math:`K`, :math:`n_{\text{flow}}`, :math:`f_{\text{eq}}`, :math:`f_\infty`, :math:`\theta`, :math:`a`, :math:`n_{\text{rejuv}}`, :math:`\xi`); gap_width is a constructor arg
-- **Key equation:** :math:`\partial_t f = (f_{\rm loc}(\sigma) - f)/\theta + \xi^2 \nabla^2 f`
+- **Key equation:** :math:`\partial_t f = (f_{\rm loc}(\sigma) - f)/\theta + (\xi^2/\theta) \nabla^2 f`
 - **Test modes:** Rotation, startup, creep, oscillation (with spatial profiles)
 - **Material examples:** Concentrated emulsions, Carbopol gels, colloidal pastes, suspensions in microchannels
 
@@ -149,11 +149,11 @@ The nonlocal fluidity model consists of a reaction-diffusion equation for :math:
 .. math::
    :label: nonlocal-pde
 
-   \frac{\partial f}{\partial t} = \underbrace{\frac{f_{\rm loc}(\Sigma) - f}{\theta}}_{\text{local relaxation}} + \underbrace{\xi^2 \frac{\partial^2 f}{\partial y^2}}_{\text{cooperativity diffusion}}
+   \frac{\partial f}{\partial t} = \underbrace{\frac{f_{\rm loc}(\Sigma) - f}{\theta}}_{\text{local relaxation}} + \underbrace{\frac{\xi^2}{\theta} \frac{\partial^2 f}{\partial y^2}}_{\text{cooperativity diffusion}}
 
 where:
    - :math:`\theta` is the structural reorganization time (analogous to :math:`\tau_{\rm age}`)
-   - :math:`\xi^2` plays the role of a fluidity diffusivity :math:`D_f = \xi^2/\theta`
+   - :math:`\xi^2/\theta` is the fluidity diffusivity :math:`D_f` (equivalently :math:`\theta\,\partial_t f = f_{\rm loc}-f+\xi^2\partial_y^2 f`); a linear Neumann mode :math:`\cos(m\pi y/H)` decays at rate :math:`(1+\xi^2 m^2\pi^2/H^2)/\theta`
 
 Strain Rate Field
 ~~~~~~~~~~~~~~~~~
@@ -292,7 +292,7 @@ Start-Up Shear
 
 .. math::
 
-   \partial_t f = \frac{f_{\rm loc}(\Sigma(t)) - f}{\theta} + \xi^2 \partial_y^2 f
+   \partial_t f = \frac{f_{\rm loc}(\Sigma(t)) - f}{\theta} + \frac{\xi^2}{\theta} \partial_y^2 f
 
 with :math:`\Sigma(t)` determined from the rate constraint at each time step.
 
@@ -313,7 +313,7 @@ Stress Relaxation
 
 .. math::
 
-   \partial_t f = -\frac{f}{\theta} + \xi^2 \partial_y^2 f \quad \text{(assuming } f_{\rm loc}(\sigma < \tau_y) = 0\text{)}
+   \partial_t f = -\frac{f}{\theta} + \frac{\xi^2}{\theta} \partial_y^2 f \quad \text{(assuming } f_{\rm loc}(\sigma < \tau_y) = 0\text{)}
 
 **Behavior:**
    - Fluidity decays (aging)
@@ -335,7 +335,7 @@ Creep
 
 .. math::
 
-   \partial_t f = \frac{f_{\rm loc}(\Sigma_0) - f}{\theta} + \xi^2 \partial_y^2 f
+   \partial_t f = \frac{f_{\rm loc}(\Sigma_0) - f}{\theta} + \frac{\xi^2}{\theta} \partial_y^2 f
 
 **Strain rate:**
 
@@ -386,11 +386,11 @@ between two characteristic timescales:
    - Governs how fast the microstructure responds to stress changes
    - Typical values: :math:`\theta \sim 0.1-100` s
 
-2. **Diffusion time** :math:`t_{\rm diff} = H^2/\xi^2`:
+2. **Diffusion time** :math:`t_{\rm diff} = H^2/D_f = \theta\,(H/\xi)^2`:
 
    - Timescale for fluidity gradients to homogenize across the gap
    - Derived from the diffusivity :math:`D_f = \xi^2/\theta` acting over distance :math:`H`
-   - Note: The intrinsic diffusion time is :math:`H^2/(D_f) = \theta \cdot (H/\xi)^2`
+   - :math:`\xi` is a length, so :math:`\xi^2/\theta` has units :math:`\mathrm{m^2/s}`
 
 3. **Observation timescale** :math:`t_{\rm obs}`:
 
@@ -467,20 +467,22 @@ Numerical Implementation
 Spatial Discretization
 ~~~~~~~~~~~~~~~~~~~~~~
 
-The 1D PDE is discretized using finite volumes (FVM) or finite differences (FDM) with :math:`N_y` grid points:
+The implementation uses finite differences on a vertex-centred grid whose end nodes sit on the walls, with :math:`N_y` grid points:
 
 .. math::
 
-   y_i = (i - 0.5) \Delta y, \quad \Delta y = H / N_y
+   y_i = i\,\Delta y, \quad i = 0,\dots,N_y-1, \quad \Delta y = H / (N_y - 1)
 
 **Laplacian with Neumann BCs:**
 
 .. code-block:: python
 
    def laplacian_neumann(f, dy):
-       f_left = jnp.concatenate([f[0:1], f[:-1]])
-       f_right = jnp.concatenate([f[1:], f[-1:]])
-       return (f_left - 2*f + f_right) / (dy**2)
+       # interior: (f[i+1] - 2 f[i] + f[i-1]) / dy^2
+       lap = (jnp.roll(f, -1) - 2*f + jnp.roll(f, 1)) / dy**2
+       # walls (nodes 0 and N-1): ghost points reflect, f[-1]=f[1], f[N]=f[N-2]
+       lap = lap.at[0].set(2*(f[1] - f[0]) / dy**2)
+       return lap.at[-1].set(2*(f[-2] - f[-1]) / dy**2)
 
 **Resolution requirement:** :math:`\Delta y < \xi / 3` to resolve boundary layers.
 
@@ -495,11 +497,11 @@ The PDE is integrated using `jax.lax.scan` for efficiency:
    def step_nonlocal(f, dt, Sigma, params, dy):
        f_target = f_loc_bingham(Sigma, params)
        reaction = (f_target - f) / params.theta
-       diffusion = params.xi**2 * laplacian_neumann(f, dy)
+       diffusion = (params.xi**2 / params.theta) * laplacian_neumann(f, dy)
        f_new = f + dt * (reaction + diffusion)
        return f_new
 
-**Stability:** For explicit Euler, :math:`\Delta t < \Delta y^2 / (2 \xi^2)`.
+**Stability:** For explicit Euler, :math:`\Delta t < \theta\,\Delta y^2 / (2 \xi^2)` (i.e. :math:`\Delta y^2/(2D_f)`).
 
 Self-Consistent Rate Control
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

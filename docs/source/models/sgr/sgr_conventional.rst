@@ -1239,7 +1239,7 @@ Material Classification
    * - **:math:`1 < x < 1.5`**
      - Weak power-law fluid
      - Dilute emulsions, soft foams, near-critical suspensions
-     - No true yield stress, :math:`G' \approx G'' \approx \omega^{(x-1)}` with weak frequency dependence, :math:`\tan(\delta) \approx 0.5\text{--}1.0` (constant)
+     - No true yield stress; in equilibrium theory :math:`G' \approx G'' \approx \omega^{(x-1)}` (not reproduced by the shipped oscillation kernel) with weak frequency dependence, :math:`\tan(\delta) \approx 0.5\text{--}1.0` (constant)
    * - **:math:`1.5 < x < 2`**
      - Strong power-law fluid
      - Low-concentration surfactant solutions, polymer-colloid mixtures
@@ -1293,8 +1293,8 @@ Predictive Power
 
 From a single parameter (:math:`x`) and two scales (:math:`G_0`, :math:`\tau_0`), the SGR model predicts:
 
-1. **Frequency-dependent moduli** with correct power-law exponents
-2. **Flow curve shape** (yield stress + power-law or shear thinning)
+1. **Frequency-dependent moduli**: power-law exponents in equilibrium theory; the shipped oscillation kernel is terminal at low frequency for every :math:`x>1`
+2. **Flow curve shape** (yield stress, power-law shear thinning for :math:`x<2`, Newtonian plateau for :math:`x\ge2`; clipped surrogate)
 3. **Creep compliance** functional form
 4. **Stress relaxation after step strain** with aging dependence
 5. **LAOS nonlinearity** through Chebyshev coefficients

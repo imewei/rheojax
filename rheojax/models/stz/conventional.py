@@ -825,7 +825,9 @@ class STZConventional(STZBase):
             t_jax, p_values, gamma_0, omega, self.variant
         )
 
-        return np.array(strain), np.array(stress)
+        strain_np, stress_np = np.array(strain), np.array(stress)
+        _warn_if_nonfinite(stress_np, "laos")
+        return strain_np, stress_np
 
     def extract_harmonics(
         self,
@@ -843,6 +845,7 @@ class STZConventional(STZBase):
         """
         # Use last complete cycle
         stress_cycle = stress[-n_points_per_cycle:]
+        _warn_if_nonfinite(np.asarray(stress_cycle), "laos harmonics input")
 
         # FFT
         stress_fft = np.fft.fft(stress_cycle)
