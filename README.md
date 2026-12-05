@@ -132,7 +132,9 @@ not declare it).
 4. VLB Nonlocal does not implement `predict`; use `simulate_steady_shear` for
    the flow curve.
 5. STZ relaxation, LAOS and (standard and full variants) start-up returned
-   non-finite values at default parameters.
+   non-finite values at default parameters, and fitting the standard variant
+   to a start-up curve did not complete (a JAX forward-mode differentiation
+   error followed by a stall).
 
 ### Data & I/O
 - **Data Support**: Automatic test mode detection (relaxation, creep, oscillation, rotation)
@@ -698,15 +700,17 @@ stz = STZConventional(variant='standard')  # 'minimal', 'standard', or 'full'
 # Steady-state flow curve fitting
 stz.fit(gamma_dot, sigma, test_mode='rotation')
 
-# Transient startup flow (stress overshoot), using the start-up curve above
-stz.fit(t_su, sigma_su, test_mode='startup', gamma_dot=1.0)
+# Transient start-up flow (stress overshoot): the start-up prediction is
+# available, but fitting the 'standard' variant to a start-up curve did not
+# complete in the 2026-12-04 check (JAX forward-mode differentiation error),
+# so no start-up fit is shown here.
 
 # Small-amplitude oscillatory shear (SAOS)
 stz.fit(omega, G_star, test_mode='oscillation')
 
 # Large-amplitude oscillatory shear (LAOS) simulation
-result = stz.simulate_laos(gamma_0=0.1, omega=1.0, n_cycles=5)
-harmonics = stz.extract_harmonics(result)
+strain, stress_laos = stz.simulate_laos(gamma_0=0.1, omega=1.0, n_cycles=5)
+harmonics = stz.extract_harmonics(stress_laos)
 ```
 
 **Key Features:**
