@@ -1435,7 +1435,7 @@ class GeneralizedMaxwell(BaseModel):
         elif test_mode == "startup":
             return self._predict_startup(X)
         elif test_mode == "laos":
-            return self._predict_laos(X, **kwargs)
+            return self._predict_laos(X)
         else:
             raise ValueError(f"Unknown test_mode: {test_mode}")
 
@@ -2406,7 +2406,7 @@ class GeneralizedMaxwell(BaseModel):
         ) + G_double_prime * gamma_0 * jnp.cos(omega * t)
         return stress
 
-    def _predict_laos(self, t: np.ndarray, **kwargs) -> np.ndarray:
+    def _predict_laos(self, t: np.ndarray) -> np.ndarray:
         """Predict LAOS stress response.
 
         For linear model, returns sinusoidal stress (no higher harmonics).
@@ -2418,13 +2418,8 @@ class GeneralizedMaxwell(BaseModel):
             Stress response σ(t) (Pa)
         """
         symbol = "G"
-        # kwargs take priority over stored values (matches model_function)
-        omega = kwargs.get("omega")
-        if omega is None:
-            omega = getattr(self, "_laos_omega", 1.0)
-        gamma_0 = kwargs.get("gamma_0")
-        if gamma_0 is None:
-            gamma_0 = getattr(self, "_laos_gamma_0", 0.01)
+        omega = getattr(self, "_laos_omega", 1.0)
+        gamma_0 = getattr(self, "_laos_gamma_0", 0.01)
 
         E_inf = self.parameters.get_value(f"{symbol}_inf")
         E_i = jnp.array(

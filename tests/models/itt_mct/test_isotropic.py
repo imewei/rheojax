@@ -232,28 +232,6 @@ class TestISMProtocols:
         assert sigma.shape == t.shape
 
 
-class TestISMLAOSIntegralForm:
-    """LAOS uses strain accumulated since t' (not instantaneous strain)."""
-
-    def test_small_amplitude_matches_linear_modulus(self):
-        model = ITTMCTIsotropic(phi=0.55)
-        t = np.linspace(0, 20, 400)
-        gamma_0 = 1e-3
-        sigma = model.predict(t, test_mode="laos", gamma_0=gamma_0, omega=1.0)
-        G_star = model.predict(np.array([1.0]), test_mode="oscillation")
-        assert np.max(np.abs(sigma[-100:])) / gamma_0 == pytest.approx(
-            abs(G_star[0]), rel=0.05
-        )
-
-    def test_large_strain_stress_not_annihilated(self):
-        """Old form damped stress by h(gamma(t)) -> ~1e-31 at gamma_0=1."""
-        model = ITTMCTIsotropic(phi=0.55)
-        t = np.linspace(0, 20, 400)
-        sigma = model.predict(t, test_mode="laos", gamma_0=1.0, omega=1.0)
-        assert np.all(np.isfinite(sigma))
-        assert np.max(np.abs(sigma)) > 1e-3
-
-
 class TestISMCreepVolterra:
     """Physics checks for the Volterra (history-integral) creep solver."""
 

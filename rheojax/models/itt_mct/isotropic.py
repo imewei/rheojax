@@ -1034,17 +1034,7 @@ class ITTMCTIsotropic(ITTMCTBase):
         omega: float = 1.0,
         **kwargs,
     ) -> np.ndarray:
-        """Predict LAOS stress response (integral-through-transients form).
-
-        σ(t) = ∫₀ᵗ γ̇(t') h(γ(t) - γ(t')) G(t - t') dt',   γ(t) = γ₀ sin(ωt)
-
-        with G(s) the exact Prony relaxation modulus (same functional as
-        startup/relaxation) and h(Δγ) = exp[-(Δγ/γ_c)²] the strain
-        decorrelation accumulated since t'. The decorrelation depends on the
-        strain accumulated since t', not on the instantaneous strain γ(t):
-        the latter would damp the stress to ~0 at every strain-amplitude
-        turning point for γ₀ >> γ_c and contradict the flow curve.
-        Startup from rest (γ(0) = 0), so early cycles include the transient.
+        """Predict LAOS stress response.
 
         Parameters
         ----------
@@ -1060,54 +1050,72 @@ class ITTMCTIsotropic(ITTMCTBase):
         np.ndarray
             Stress response σ(t) (Pa)
         """
-        t = np.asarray(t, dtype=float)
+        t = np.asarray(t)
+
+        D0 = self.parameters.get_value("D0")
+        kBT = self.parameters.get_value("kBT")
+        sigma_d = self.parameters.get_value("sigma_d")
         gamma_c = self.parameters.get_value("gamma_c")
+
+        assert D0 is not None
+        assert kBT is not None
+        assert sigma_d is not None
         assert gamma_c is not None
 
-        g, tau, G_inf = self._relaxation_modulus_prony_modes()
+        Gamma_k = self.k_grid**2 * D0 / self.S_k
 
-        t_max_val = float(np.max(t))
-        if t_max_val <= 0.0:
-            return np.zeros_like(t)
+        # Dimensionless wavevector q = k·σ_d and MCT prefactor.
+        q_grid = self.k_grid * sigma_d
+        G_prefactor = kBT / (60.0 * np.pi**2 * sigma_d**3)
 
-        # Resolve >= 64 points per forcing period (and the requested grid),
-        # capped for the O(n^2) memory-kernel sum.
-        n_periods = t_max_val * abs(omega) / (2.0 * np.pi)
-        n_fine = int(min(max(2 * len(t), 64 * np.ceil(n_periods) + 1, 500), 4000))
-        t_fine = np.linspace(0.0, t_max_val, n_fine)
-        dt = t_fine[1] - t_fine[0]
-        if abs(omega) * dt > 2.0 * np.pi / 16.0:
-            warnings.warn(
-                "ITT-MCT LAOS: fewer than 16 points per period on the internal "
-                f"grid (n_fine capped at {n_fine}); stress is under-resolved.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
+        sigma = np.zeros_like(t)
 
-        # Cell-integrated memory kernel (product integration): the Prony times
-        # can be << dt, so G must be integrated exactly over each lag cell
-        # [(m-1/2)dt, (m+1/2)dt] rather than sampled at the lag nodes.
-        def G_int(s: np.ndarray) -> np.ndarray:  # ∫₀ˢ G(s') ds'
-            return G_inf * s + (g * tau * (1.0 - np.exp(-s[:, None] / tau))).sum(
-                axis=1
-            )
+        # R11-ISM-001: TODO — Vectorize over (t, k) dimensions using jnp broadcasting
+        # for better performance. Current double Python loop is O(n_t * n_k).
+        for i, t_val in enumerate(t):
+            gamma_t = gamma_0 * np.sin(omega * t_val)
+            gamma_dot_t = gamma_0 * omega * np.cos(omega * t_val)
 
-        m_idx = np.arange(n_fine)
-        W = G_int((m_idx + 0.5) * dt) - G_int(np.maximum(m_idx - 0.5, 0.0) * dt)
+            h = np.exp(-((gamma_t / gamma_c) ** 2))
 
-        gamma_f = gamma_0 * np.sin(omega * t_fine)
-        gdot_f = gamma_0 * omega * np.cos(omega * t_fine)
+            stress_k = np.zeros(len(self.k_grid))
 
-        sigma_f = np.zeros(n_fine)
-        for i in range(1, n_fine):
-            dgam = gamma_f[i] - gamma_f[: i + 1]
-            F = gdot_f[: i + 1] * np.exp(-((dgam / gamma_c) ** 2))
-            w = W[i::-1].copy()  # w[j] = W[i-j]
-            # t' = 0 cell is only half a cell wide: lag [(i-1/2)dt, i dt]
-            w[0] = G_int(np.array([i * dt]))[0] - G_int(np.array([(i - 0.5) * dt]))[0]
-            sigma_f[i] = np.dot(w, F)
+            for j, k in enumerate(self.k_grid):
+                tau_k = 1.0 / Gamma_k[j]
+                f_k = self._compute_nonergodicity_parameter(k)
 
-        return np.interp(t, t_fine, sigma_f)
+                # G'_k/G''_k must match this model's own Phi(t)^2 stress
+                # functional (see _relaxation_modulus_prony_modes /
+                # _predict_oscillation), not the single-relaxation-time
+                # moduli for a bare linear-in-Phi correlator. Squaring
+                # Phi_q(t) = f_k + (1-f_k) e^{-t/tau_k} gives three terms:
+                # a constant plateau f_k^2, a linear term at rate 1/tau_k
+                # with weight 2 f_k (1-f_k), and a quadratic term at rate
+                # 2/tau_k (relaxation time tau_k/2) with weight (1-f_k)^2.
+                wt = omega * tau_k
+                wt2 = omega * (tau_k / 2.0)
+                G_k = q_grid[j] ** 4 * self.S_k[j] ** 2
+
+                # In-phase and out-of-phase contributions
+                G_prime_k = G_k * (
+                    f_k**2
+                    + 2.0 * f_k * (1.0 - f_k) * wt**2 / (1.0 + wt**2)
+                    + (1.0 - f_k) ** 2 * wt2**2 / (1.0 + wt2**2)
+                )
+                G_double_prime_k = G_k * (
+                    2.0 * f_k * (1.0 - f_k) * wt / (1.0 + wt**2)
+                    + (1.0 - f_k) ** 2 * wt2 / (1.0 + wt2**2)
+                )
+
+                # Nonlinear correction from h(γ)
+                stress_k[j] = h * (
+                    G_prime_k * gamma_t + G_double_prime_k * gamma_dot_t / omega
+                )
+
+            # ∫dq q⁴ S² ... with q_grid as the integration variable
+            sigma[i] = G_prefactor * np.trapezoid(stress_k, q_grid)
+
+        return sigma
 
     def get_laos_harmonics(
         self,
