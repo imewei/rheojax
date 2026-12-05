@@ -147,7 +147,32 @@ Or from loss tangent:
 SGR Model Variants
 ==================
 
-RheoJAX implements two SGR variants:
+RheoJAX implements two SGR variants.
+
+The examples below share one synthetic frequency sweep, generated from the
+model itself at :math:`x=1.5`, :math:`G_0=10^3` Pa and :math:`\tau_0=10^{-2}` s
+with 2 % relative noise on :math:`G'` and :math:`G''` separately. Replace
+``omega`` (angular frequency, rad/s) and ``G_star`` (complex modulus, Pa) with
+your own data. The block also writes the data to ``frequency_sweep.csv``,
+overwriting a file of that name in the working directory:
+
+.. code-block:: python
+
+   import numpy as np
+   from rheojax.models import SGRConventional
+
+   omega = np.logspace(-2, 2, 40)                       # rad/s
+   truth = SGRConventional()
+   truth.parameters.set_values({'x': 1.5, 'G0': 1e3, 'tau0': 1e-2})
+   G_exact = truth.predict(omega, test_mode='oscillation')   # complex G*, Pa
+
+   rng = np.random.default_rng(0)
+   G_star = (G_exact.real * (1 + 0.02 * rng.standard_normal(omega.size))
+             + 1j * G_exact.imag * (1 + 0.02 * rng.standard_normal(omega.size)))
+
+   with open('frequency_sweep.csv', 'w') as f:
+       f.write('omega,Gp,Gpp\n' + '\n'.join(
+           f'{w:.8g},{g.real:.8g},{g.imag:.8g}' for w, g in zip(omega, G_star)))
 
 SGRConventional (Sollich 1998)
 ------------------------------
@@ -163,9 +188,10 @@ The standard SGR model for rheological fitting:
 
    x = model.parameters.get_value('x')
    print(f"Effective temperature: x = {x:.3f}")
-   print(f"Phase: {'glass' if x < 1 else 'fluid'}")
+   print(f"Phase regime: {model.get_phase_regime()}")   # glass, power-law or newtonian
 
-**Parameters**: :math:`x` (noise temperature), :math:`G_0` (modulus scale), :math:`\tau_0` (attempt time)
+**Parameters**: :math:`x` (noise temperature, bounded to 0.5-3 in the fit),
+:math:`G_0` (modulus scale), :math:`\tau_0` (attempt time)
 
 **Use for**: Standard fitting, phase classification, steady shear flow curves
 
@@ -176,20 +202,29 @@ Thermodynamically consistent version satisfying the GENERIC framework:
 
 .. code-block:: python
 
+   import numpy as np
    from rheojax.models import SGRGeneric
 
    model = SGRGeneric()
    model.fit(omega, G_star, test_mode='oscillation')
 
-   # Access thermodynamic functions
-   S_prod = model.entropy_production(gamma_dot=1.0)
-   print(f"Entropy production: {S_prod:.4f} J/(K·m³·s)")
+   # Thermodynamic functions take a state vector [stress (Pa), lambda]
+   state = np.array([50.0, 0.5])
+   print(f"Entropy S = {model.entropy(state):.4f}")
+   print(f"Free energy F = {model.free_energy(state):.4f}")
+   print(f"Entropy production W = {model.compute_entropy_production(state):.4g}")
 
-**Additional features**:
-   - Entropy production calculation
-   - Free energy landscape
-   - Fluctuation-dissipation verification
-   - GENERIC structure validation
+   report = model.verify_thermodynamic_consistency(state)
+   print(report['thermodynamically_consistent'])   # True
+
+**Additional features** (all evaluated at a state vector):
+   - ``entropy``, ``internal_energy``, ``free_energy``
+   - ``compute_entropy_production`` and ``entropy_production_rate``
+   - ``poisson_bracket``, ``friction_matrix`` and the reversible and
+     irreversible dynamics
+   - ``verify_thermodynamic_consistency``: Poisson-bracket antisymmetry,
+     friction-matrix symmetry and positive semidefiniteness, and
+     non-negative entropy production
 
 **Use for**: Thermodynamic research, entropy analysis, theoretical validation
 
@@ -210,7 +245,7 @@ Basic SGR Analysis Workflow
    from rheojax.models import SGRConventional
    from rheojax.io.readers import load_csv
 
-   # 1. Load oscillatory data
+   # 1. Load oscillatory data (written by the example-data block above)
    data = load_csv(
        "frequency_sweep.csv", x_col="omega", y_cols=["Gp", "Gpp"],
        x_units="rad/s", y_units="Pa", test_mode="oscillation",
@@ -231,15 +266,9 @@ Basic SGR Analysis Workflow
    print(f"Plateau modulus G₀ = {G0:.1f} Pa")
    print(f"Attempt time τ₀ = {tau0:.2e} s")
 
-   # 4. Phase classification
-   if x < 0.9:
-       print("Material is in GLASS phase (aging, yield stress)")
-   elif x < 1.1:
-       print("Material is near GLASS TRANSITION")
-   elif x < 2.0:
-       print("Material is a POWER-LAW FLUID")
-   else:
-       print("Material is near NEWTONIAN")
+   # 4. Phase classification from the fitted x
+   #    (x < 1 glass, 1 <= x < 2 power-law fluid, x >= 2 Newtonian)
+   print(f"Phase regime: {model.get_phase_regime()}")
 
    # 5. Predict other test modes
    t = np.logspace(-3, 3, 100)
@@ -266,9 +295,15 @@ is highly recommended** to quantify uncertainty:
    result = model.fit_bayesian(
        omega, G_star,
        test_mode='oscillation',
-       num_warmup=1000,
-       num_samples=2000
+       num_warmup=500,
+       num_samples=1000,
+       num_chains=2,
+       seed=0,
    )
+
+   # Always check convergence before using the intervals
+   print(result.diagnostics['r_hat'])           # want < 1.01 for every parameter
+   print(result.diagnostics['divergences'])     # want 0
 
    # Get credible intervals
    intervals = model.get_credible_intervals(result.posterior_samples, credibility=0.95)
@@ -318,14 +353,14 @@ Visualization
    from rheojax.models import SGRConventional
 
    model = SGRConventional()
-   model.fit(omega, G_star_data, test_mode='oscillation')
+   model.fit(omega, G_star, test_mode='oscillation')
 
    fig, axes = plt.subplots(2, 2, figsize=(12, 10))
 
    # 1. Frequency sweep with fit
    ax = axes[0, 0]
-   ax.loglog(omega, np.real(G_star_data), 'o', label="G' data")
-   ax.loglog(omega, np.imag(G_star_data), 's', label="G'' data")
+   ax.loglog(omega, np.real(G_star), 'o', label="G' data")
+   ax.loglog(omega, np.imag(G_star), 's', label="G'' data")
    G_fit = model.predict(omega, test_mode='oscillation')
    ax.loglog(omega, np.real(G_fit), '-', label="G' fit")
    ax.loglog(omega, np.imag(G_fit), '--', label="G'' fit")
@@ -336,7 +371,7 @@ Visualization
 
    # 2. Loss tangent and the low-frequency asymptote for 1 < x < 2
    ax = axes[0, 1]
-   tan_delta = np.imag(G_star_data) / np.real(G_star_data)
+   tan_delta = np.imag(G_star) / np.real(G_star)
    ax.semilogx(omega, tan_delta, 'o-')
    x = model.parameters.get_value('x')
    if 1.0 < x < 2.0:
