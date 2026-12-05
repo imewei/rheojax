@@ -380,7 +380,7 @@ class HVNMBase(HVMBase):
                 value=120e3,
                 bounds=(50e3, 400e3),
                 units="J/mol",
-                description="Reserved diffusion activation energy (not used by any prediction path)",
+                description="Reserved diffusion activation energy; no prediction path uses it, so it is not identifiable from data",
             )
 
     # =========================================================================
