@@ -25,6 +25,71 @@ When to Use the Modular API
 
 The Modular API gives you complete control at the cost of more verbose code.
 
+Example Data and Helpers
+------------------------
+
+The examples below share one synthetic dataset: the complex modulus
+:math:`G^*=G'+iG''` of a single Maxwell element,
+:math:`G^*(\omega)=G_0\,i\omega\tau/(1+i\omega\tau)` with
+:math:`\tau=\eta/G_0`, sampled in rad/s. Replace ``X`` and ``y`` with your own
+angular frequency (rad/s; convert Hz first) and complex modulus (Pa).
+
+.. code-block:: python
+
+   import numpy as np
+   from rheojax.core import RheoData
+
+   # Synthetic one-mode Maxwell spectrum
+   X = np.logspace(-2, 2, 40)                     # angular frequency, rad/s
+   G0_true, eta_true = 1e5, 1e5                   # Pa, Pa·s (tau = 1 s)
+   tau = eta_true / G0_true                       # s
+   G_exact = G0_true * 1j * X * tau / (1 + 1j * X * tau)
+
+   # 2 % relative noise on G' and G'' separately (fixed seed, finite intervals)
+   rng_data = np.random.default_rng(0)
+   y = (G_exact.real * (1 + 0.02 * rng_data.standard_normal(X.size))
+        + 1j * G_exact.imag * (1 + 0.02 * rng_data.standard_normal(X.size)))   # G*, Pa
+
+   # Synthetic time series for the transform examples
+   t = np.arange(1000) / 100                      # s
+   data = RheoData(
+       x=t, y=np.sin(2 * np.pi * 2 * t) + 0.1 * np.sin(2 * np.pi * 5 * t),
+       x_units="s", y_units="Pa", domain="time",
+   )
+   time_data = data
+
+   def as_complex(prediction):
+       """Return G* as a complex vector for either prediction layout."""
+       p = np.asarray(prediction)
+       return p[:, 0] + 1j * p[:, 1] if p.ndim == 2 else p
+
+   def r_squared(y_true, y_pred):
+       """Coefficient of determination for real or complex data."""
+       residual = np.sum(np.abs(y_true - y_pred) ** 2)
+       total = np.sum(np.abs(y_true - np.mean(y_true)) ** 2)
+       return 1.0 - residual / total
+
+.. note::
+
+   Pass ``test_mode='oscillation'`` when fitting raw arrays. Without it the
+   protocol is inferred from the arrays, and real-valued data are not
+   interpreted as an oscillatory modulus. After a fit the model remembers
+   its protocol, so ``predict(X)`` and ``score(X, y)`` reuse it. Some
+   models return ``G'`` and ``G''`` as two columns; ``as_complex`` and
+   ``r_squared`` above handle both layouts, whereas ``model.score`` expects a
+   prediction layout that matches ``y``.
+
+.. warning::
+
+   The default least-squares objective divides the storage and loss residuals
+   by the magnitude of their own data point. It is well posed when each
+   modulus carries a relative error, as in the data above. If a component
+   (typically ``G'`` at low frequency) is dominated by additive noise near
+   zero, those points receive very large weight, and the fit can converge to a
+   trivial solution at the parameter bounds. Check the fitted parameters and
+   plot the prediction; restrict the frequency range or pass
+   ``use_log_residuals=True`` to ``fit`` when a modulus reaches the noise floor.
+
 Core Components
 ---------------
 
@@ -39,15 +104,16 @@ The ModelRegistry provides centralized model management:
 
    # List all available models
    available_models = ModelRegistry.list_models()
-   print(f"Available models: {available_models}")
+   print(f"Available models: {len(available_models)}")
 
    # Get model information
    info = ModelRegistry.get_info('maxwell')
-   print(f"Description: {info.description}")
-   print(f"Parameters: {info.metadata.get('parameters')}")
+   print(f"Description: {info.doc.splitlines()[0]}")
+   print(f"Protocols: {[p.value for p in info.protocols]}")
 
    # Create model instance
    model = ModelRegistry.create('maxwell')
+   print(f"Parameters: {list(model.parameters.keys())}")   # ['G0', 'eta']
 
    # Alternative: direct import
    from rheojax.models import Maxwell
@@ -82,22 +148,21 @@ Create and configure models directly:
 
 .. code-block:: python
 
-   from rheojax.models import Maxwell, Zener, FractionalMaxwellGel
-   import numpy as np
+   from rheojax.models import Maxwell
 
    # Create model instance
    maxwell = Maxwell()
 
    # Inspect default parameters
-   print(maxwell.parameters)
-   # Output: ParameterSet with G_s and eta_s
+   print(list(maxwell.parameters.keys()))
+   # Output: ['G0', 'eta']
 
    # Get parameter details
-   G_s_param = maxwell.parameters.get_parameter('G_s')
-   print(f"Name: {G_s_param.name}")
-   print(f"Units: {G_s_param.units}")
-   print(f"Bounds: {G_s_param.bounds}")
-   print(f"Value: {G_s_param.value}")
+   G0_param = maxwell.parameters.get('G0')
+   print(f"Name: {G0_param.name}")
+   print(f"Units: {G0_param.units}")
+   print(f"Bounds: {G0_param.bounds}")
+   print(f"Value: {G0_param.value}")
 
 Setting Initial Parameters
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -111,81 +176,84 @@ Control parameter initialization:
    maxwell = Maxwell()
 
    # Set individual parameters
-   maxwell.parameters.set_value('G_s', 1e5)      # Pa
-   maxwell.parameters.set_value('eta_s', 1e3)    # Pa·s
+   maxwell.parameters.set_value('G0', 1e5)       # Pa
+   maxwell.parameters.set_value('eta', 1e5)      # Pa·s
 
    # Set multiple parameters
    maxwell.parameters.set_values({
-       'G_s': 1e5,
-       'eta_s': 1e3
+       'G0': 1e5,
+       'eta': 1e5
    })
 
    # Get parameter values
-   G_s = maxwell.parameters.get_value('G_s')
-   eta_s = maxwell.parameters.get_value('eta_s')
+   G0 = maxwell.parameters.get_value('G0')
+   eta = maxwell.parameters.get_value('eta')
 
-   # Get all parameters as dict
+   # Get all parameters as dict (name -> value, bounds, units, ...)
    params_dict = maxwell.parameters.to_dict()
    print(params_dict)
 
 Setting Parameter Bounds
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-Control optimization search space:
+Control optimization search space. ``set_bounds`` takes the parameter name and a
+``(lower, upper)`` tuple:
 
 .. code-block:: python
 
    from rheojax.models import FractionalMaxwellGel
 
    model = FractionalMaxwellGel()
+   print(list(model.parameters.keys()))   # ['c_alpha', 'alpha', 'eta']
 
    # Set bounds for each parameter
-   model.parameters.set_bounds('G_s', min_value=1e3, max_value=1e7)
-   model.parameters.set_bounds('V', min_value=1e2, max_value=1e6)
-   model.parameters.set_bounds('alpha', min_value=0.1, max_value=0.9)
+   model.parameters.set_bounds('c_alpha', (1e3, 1e7))
+   model.parameters.set_bounds('eta', (1e2, 1e6))
+   model.parameters.set_bounds('alpha', (0.1, 0.9))
 
-   # Alternative: set during initialization
-   model.parameters.get_parameter('G_s').bounds = (1e3, 1e7)
+   # Alternative: assign the bounds of a single parameter object
+   model.parameters.get('c_alpha').bounds = (1e3, 1e7)
 
-   # Get bounds
-   bounds = model.parameters.get_bounds('alpha')
-   print(f"Alpha bounds: {bounds}")
+   # Read the bounds
+   print(f"Alpha bounds: {model.parameters.get('alpha').bounds}")
+   print(model.parameters.get_bounds())    # list in parameter order
 
 Parameter Constraints
 ~~~~~~~~~~~~~~~~~~~~~
 
-Add complex constraints:
+Constraints are ``ParameterConstraint`` objects attached to a parameter. A
+relative constraint compares a parameter with another one and needs a
+``context`` of current values when it is checked:
 
 .. code-block:: python
 
-   from rheojax.core.parameters import Parameter, ParameterSet
+   from rheojax.core.parameters import ParameterConstraint, ParameterSet
 
    params = ParameterSet()
 
-   # Add parameters with constraints
-   params.add(Parameter(
-       name='G_s',
-       value=1e5,
-       bounds=(1e3, 1e7),
-       constraints=['positive']
-   ))
+   params.add(
+       'G_1', value=1e5, bounds=(1e3, 1e7), units='Pa',
+       constraints=[ParameterConstraint(type='positive')],
+   )
 
-   # Relative constraint (e.g., G_s > G_p)
-   params.add(Parameter(
-       name='G_p',
-       value=1e4,
-       bounds=(1e2, 1e6),
+   # Relative constraint: G_2 < G_1
+   params.add(
+       'G_2', value=1e4, bounds=(1e2, 1e6), units='Pa',
        constraints=[
-           'positive',
-           ('relative', 'G_s', 'less_than')  # G_p < G_s
-       ]
-   ))
+           ParameterConstraint(type='positive'),
+           ParameterConstraint(
+               type='relative', relation='less_than', other_param='G_1'
+           ),
+       ],
+   )
 
-   # Validate constraints
-   is_valid = params.validate()
-   if not is_valid:
-       violations = params.get_constraint_violations()
-       print(f"Constraint violations: {violations}")
+   # Validate every parameter against the current values
+   values = {name: params.get_value(name) for name in params.keys()}
+   violations = [
+       name for name, value in values.items()
+       if not params.get(name).validate(value, context=values)
+   ]
+   print(f"Constraint violations: {violations}")
 
 Fitting Models
 --------------
@@ -201,22 +269,22 @@ Fit model to data:
    from rheojax.io import auto_load
    import numpy as np
 
-   # Load data
-   data = auto_load('oscillation_data.txt')
-   X = data.x  # Angular frequency; convert Hz inputs to rad/s before fitting
-   y = data.y  # Complex modulus |G*|
+   # Load data (replace with your own file)
+   # data = auto_load('oscillation_data.txt')
+   # X = data.x   # Angular frequency; convert Hz inputs to rad/s before fitting
+   # y = data.y   # Complex modulus G* = G' + iG'' in Pa
 
    # Create and fit model
    maxwell = Maxwell()
-   maxwell.fit(X, y)
+   maxwell.fit(X, y, test_mode='oscillation')
 
    # Access fitted parameters
-   G_s = maxwell.parameters.get_value('G_s')
-   eta_s = maxwell.parameters.get_value('eta_s')
-   print(f"G_s = {G_s:.2e} Pa")
-   print(f"eta_s = {eta_s:.2e} Pa·s")
+   G0 = maxwell.parameters.get_value('G0')
+   eta = maxwell.parameters.get_value('eta')
+   print(f"G0 = {G0:.2e} Pa")
+   print(f"eta = {eta:.2e} Pa·s")
 
-   # Make predictions
+   # Make predictions (complex G*)
    y_pred = maxwell.predict(X)
 
    # Calculate fit quality
@@ -241,18 +309,18 @@ Provide data-driven initialization:
 
    # Set initial guess
    model.parameters.set_values({
-       'G_s': G_min * 0.8,      # Rubbery modulus ~ low-freq plateau
-       'V': G_max * 2,          # Fractional viscosity ~ high-freq behavior
-       'alpha': 0.5             # Mid-range fractional order
+       'c_alpha': G_max,        # Quasi-property scale (Pa·s^alpha), high-frequency level
+       'alpha': 0.5,            # Mid-range fractional order
+       'eta': G_max,            # Viscosity (Pa·s)
    })
 
    # Set bounds
-   model.parameters.set_bounds('G_s', min_value=G_min*0.1, max_value=G_max*2)
-   model.parameters.set_bounds('V', min_value=G_min*0.1, max_value=G_max*10)
-   model.parameters.set_bounds('alpha', min_value=0.1, max_value=0.9)
+   model.parameters.set_bounds('c_alpha', (G_min * 0.1, G_max * 10))
+   model.parameters.set_bounds('alpha', (0.1, 0.9))
+   model.parameters.set_bounds('eta', (1e-2, 1e8))
 
    # Fit with custom initialization
-   model.fit(X, y)
+   model.fit(X, y, test_mode='oscillation')
 
 Multi-Start Optimization
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -264,7 +332,7 @@ Try multiple initial guesses to avoid local minima:
    from rheojax.models import Zener
    import numpy as np
 
-   # Generate multiple initial guesses
+   rng = np.random.default_rng(0)       # explicit seed for reproducibility
    n_starts = 5
    best_score = -np.inf
    best_model = None
@@ -272,19 +340,15 @@ Try multiple initial guesses to avoid local minima:
    for i in range(n_starts):
        model = Zener()
 
-       # Random initialization within bounds
-       G_s_init = np.random.uniform(1e3, 1e6)
-       G_p_init = np.random.uniform(1e2, 1e5)
-       eta_p_init = np.random.uniform(1e1, 1e4)
-
+       # Log-uniform random initialization within the physical range
        model.parameters.set_values({
-           'G_s': G_s_init,
-           'G_p': G_p_init,
-           'eta_p': eta_p_init
+           'Ge': 10 ** rng.uniform(3, 6),      # Pa
+           'Gm': 10 ** rng.uniform(2, 5),      # Pa
+           'eta': 10 ** rng.uniform(3, 6),     # Pa·s
        })
 
        # Fit
-       model.fit(X, y)
+       model.fit(X, y, test_mode='oscillation')
 
        # Check score
        score = model.score(X, y)
@@ -298,7 +362,9 @@ Try multiple initial guesses to avoid local minima:
 Custom Optimization
 ~~~~~~~~~~~~~~~~~~~
 
-Use custom optimization algorithms:
+Use custom optimization algorithms. ``nlsq_optimize`` minimizes a **residual
+vector** (least squares), so return the residuals, not their sum of squares. A
+complex modulus is passed as its real and imaginary parts:
 
 .. code-block:: python
 
@@ -307,40 +373,29 @@ Use custom optimization algorithms:
    import jax.numpy as jnp
    import jax
 
-   # Create model
    maxwell = Maxwell()
+   y_jax = jnp.asarray(y)
+   scale = jnp.max(jnp.abs(y_jax))
 
-   # Define custom objective function
    @jax.jit
-   def objective(params_array):
-       """Custom objective with weights or constraints."""
-       G_s, eta_s = params_array
+   def residuals(params_array):
+       """Weighted residuals of the Maxwell complex modulus."""
+       G0, eta = params_array
+       tau = eta / G0
+       G_star = G0 * 1j * X * tau / (1 + 1j * X * tau)
 
-       # Predictions
-       omega = X
-       tau = eta_s / G_s
-       G_star = G_s / (1 + 1j * omega * tau)
-       y_pred = jnp.abs(G_star)
+       # Weights (e.g., emphasize low frequency)
+       weights = 1.0 / (1.0 + X)
+       delta = (y_jax - G_star) * weights / scale
+       return jnp.concatenate([delta.real, delta.imag])
 
-       # Weighted residuals (e.g., emphasize low frequency)
-       weights = 1.0 / (1.0 + omega)  # Higher weight at low freq
-       residuals = (y - y_pred) * weights
-
-       return jnp.sum(residuals**2)
-
-   # Get initial parameters
-   p0 = jnp.array([
-       maxwell.parameters.get_value('G_s'),
-       maxwell.parameters.get_value('eta_s')
-   ])
-
-   # Optimize
-   result = nlsq_optimize(objective, maxwell.parameters, use_jax=True)
+   # Optimize; the starting point is the current parameter values
+   result = nlsq_optimize(residuals, maxwell.parameters, use_jax=True)
 
    # Update model with optimized parameters
    maxwell.parameters.set_values({
-       'G_s': result.x[0],
-       'eta_s': result.x[1]
+       'G0': float(result.x[0]),
+       'eta': float(result.x[1]),
    })
 
 Working with Transforms
@@ -357,8 +412,8 @@ Apply transforms directly to RheoData:
    from rheojax.core import RheoData
    from rheojax.io import auto_load
 
-   # Load time-series data
-   data = auto_load('time_series.txt')
+   # Load time-series data (replace with your own file)
+   # data = auto_load('time_series.txt')
 
    # Estimate the first derivative with a Savitzky–Golay filter
    derivative = SmoothDerivative(method='savgol', window_length=11, polyorder=2)
@@ -400,7 +455,9 @@ Chain transforms manually:
 Inverse Transforms
 ~~~~~~~~~~~~~~~~~~
 
-Some transforms are invertible:
+The FFT is invertible when the forward result is kept. The inverse takes the
+spectrum returned by ``transform``; its metadata carries the complex
+coefficients, sample count and spacing:
 
 .. code-block:: python
 
@@ -416,7 +473,7 @@ Some transforms are invertible:
 
    # Check reconstruction error
    import numpy as np
-   error = np.mean(np.abs(time_data.y - time_data_reconstructed.y))
+   error = np.max(np.abs(time_data.y - time_data_reconstructed.y))
    print(f"Reconstruction error: {error:.2e}")
 
 Custom Fitting Workflows
@@ -425,36 +482,28 @@ Custom Fitting Workflows
 Sequential Parameter Estimation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Fit parameters in stages for better convergence:
+Fit parameters in stages for better convergence. The library has no
+"fixed" flag; hold a parameter by narrowing its bounds around a chosen value,
+then release the bounds and refit from the stage-1 solution:
 
 .. code-block:: python
 
    from rheojax.models import FractionalMaxwellModel
-   import numpy as np
 
    model = FractionalMaxwellModel()
+   print(list(model.parameters.keys()))   # ['c1', 'alpha', 'beta', 'tau']
 
-   # Stage 1: Fix alpha, fit G_s and V
-   model.parameters.get_parameter('alpha').fixed = True
+   # Stage 1: hold alpha near 0.5, fit the remaining parameters
+   model.parameters.set_bounds('alpha', (0.49, 0.51))
    model.parameters.set_value('alpha', 0.5)
+   model.fit(X, y, test_mode='oscillation')
 
-   model.fit(X, y)
-
-   # Stage 2: Fix G_s and V, optimize alpha
-   model.parameters.get_parameter('G_s').fixed = True
-   model.parameters.get_parameter('V').fixed = True
-   model.parameters.get_parameter('alpha').fixed = False
-
-   model.fit(X, y)
-
-   # Stage 3: Optimize all together
-   for param in model.parameters.parameters.values():
-       param.fixed = False
-
-   model.fit(X, y)
+   # Stage 2: release alpha and refit from the stage-1 values
+   model.parameters.set_bounds('alpha', (0.0, 1.0))
+   model.fit(X, y, test_mode='oscillation')
 
    print("Final parameters:")
-   print(model.parameters.to_dict())
+   print({n: model.parameters.get_value(n) for n in model.parameters.keys()})
 
 Fitting with Analytical Gradients
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -469,27 +518,31 @@ Leverage JAX automatic differentiation:
    import jax.numpy as jnp
 
    maxwell = Maxwell()
+   y_jax = jnp.asarray(y)
 
-   # Define objective with automatic gradient
-   @jax.jit
-   def objective(params_array):
-       G_s, eta_s = params_array
-       tau = eta_s / G_s
-       G_star = G_s / (1 + 1j * X * tau)
-       y_pred = jnp.abs(G_star)
-       return jnp.sum((y - y_pred)**2)
+   def misfit(params_array):
+       G0, eta = params_array
+       tau = eta / G0
+       G_star = G0 * 1j * X * tau / (1 + 1j * X * tau)
+       return jnp.sum(jnp.abs(y_jax - G_star) ** 2)
 
    # Compute gradient automatically
-   grad_fn = jax.grad(objective)
+   grad_fn = jax.grad(misfit)
 
-   # Check gradient
-   p0 = jnp.array([1e5, 1e3])
+   # Check gradient at a trial point
+   p0 = jnp.array([1e5, 1e5])
    gradient = grad_fn(p0)
    print(f"Gradient at p0: {gradient}")
 
-   # Optimize using gradient
-   result = nlsq_optimize(objective, maxwell.parameters,
-                           use_jax=True, method='L-BFGS-B')
+   # nlsq_optimize differentiates a residual vector with JAX
+   def residuals(params_array):
+       G0, eta = params_array
+       tau = eta / G0
+       G_star = G0 * 1j * X * tau / (1 + 1j * X * tau)
+       delta = (y_jax - G_star) / jnp.max(jnp.abs(y_jax))
+       return jnp.concatenate([delta.real, delta.imag])
+
+   result = nlsq_optimize(residuals, maxwell.parameters, use_jax=True)
 
 Cross-Validation
 ~~~~~~~~~~~~~~~~
@@ -505,22 +558,21 @@ Assess model generalization:
    # K-fold cross-validation
    kf = KFold(n_splits=5, shuffle=True, random_state=42)
 
-   models = [Maxwell(), Zener()]
-   cv_scores = {type(m).__name__: [] for m in models}
+   model_classes = [Maxwell, Zener]
+   cv_scores = {cls.__name__: [] for cls in model_classes}
 
-   for model in models:
-       model_name = type(model).__name__
-
+   for cls in model_classes:
        for train_idx, test_idx in kf.split(X):
            X_train, X_test = X[train_idx], X[test_idx]
            y_train, y_test = y[train_idx], y[test_idx]
 
-           # Fit on training
-           model.fit(X_train, y_train)
+           # Fit a fresh model on the training fold
+           model = cls()
+           model.fit(X_train, y_train, test_mode='oscillation')
 
-           # Score on test
-           score = model.score(X_test, y_test)
-           cv_scores[model_name].append(score)
+           # Score on the held-out fold
+           y_pred = as_complex(model.predict(X_test))
+           cv_scores[cls.__name__].append(r_squared(y_test, y_pred))
 
    # Report cross-validation scores
    print("Cross-Validation R^2 Scores:")
@@ -532,12 +584,17 @@ Assess model generalization:
 Model Comparison
 ~~~~~~~~~~~~~~~~
 
-Systematically compare models:
+Systematically compare models. The residuals are the absolute difference of
+the complex modulus, counted as two real observations per frequency (real and
+imaginary parts), so the information criteria use ``2 * len(y)`` data. The
+criteria below use unweighted residuals in Pa and therefore emphasize the
+high-modulus end of the spectrum; use relative weights for data that span many
+decades:
 
 .. code-block:: python
 
    from rheojax.models import (Maxwell, Zener, SpringPot,
-                            FractionalMaxwellGel, FractionalKelvinVoigt)
+                               FractionalMaxwellGel, FractionalKelvinVoigt)
    import numpy as np
    import pandas as pd
 
@@ -557,20 +614,20 @@ Systematically compare models:
        model_name = type(model).__name__
 
        # Fit
-       model.fit(X, y)
+       model.fit(X, y, test_mode='oscillation')
 
        # Metrics
-       y_pred = model.predict(X)
+       y_pred = as_complex(model.predict(X))
        residuals = y - y_pred
-       r2 = model.score(X, y)
-       rmse = np.sqrt(np.mean(residuals**2))
+       r2 = r_squared(y, y_pred)
+       rmse = np.sqrt(np.mean(np.abs(residuals) ** 2))
        n_params = len(model.parameters)
 
-       # Information criteria
-       n = len(y)
-       rss = np.sum(residuals**2)
-       aic = n * np.log(rss/n) + 2 * n_params
-       bic = n * np.log(rss/n) + n_params * np.log(n)
+       # Information criteria (Gaussian errors, 2 real values per frequency)
+       n = 2 * len(y)
+       rss = np.sum(np.abs(residuals) ** 2)
+       aic = n * np.log(rss / n) + 2 * n_params
+       bic = n * np.log(rss / n) + n_params * np.log(n)
 
        results.append({
            'Model': model_name,
@@ -607,51 +664,49 @@ Analyze how sensitive predictions are to parameters:
    import matplotlib.pyplot as plt
 
    maxwell = Maxwell()
-   maxwell.fit(X, y)
+   maxwell.fit(X, y, test_mode='oscillation')
 
    # Baseline parameters
-   G_s_base = maxwell.parameters.get_value('G_s')
-   eta_s_base = maxwell.parameters.get_value('eta_s')
+   G0_base = maxwell.parameters.get_value('G0')
 
-   # Vary G_s
-   G_s_range = np.linspace(G_s_base*0.5, G_s_base*1.5, 10)
+   # Vary G0
+   G0_range = np.linspace(G0_base * 0.5, G0_base * 1.5, 10)
    predictions = []
 
-   for G_s_test in G_s_range:
-       maxwell.parameters.set_value('G_s', G_s_test)
-       y_pred = maxwell.predict(X)
-       predictions.append(y_pred)
+   for G0_test in G0_range:
+       maxwell.parameters.set_value('G0', G0_test)
+       predictions.append(np.abs(as_complex(maxwell.predict(X))))
 
    # Plot sensitivity
    fig, ax = plt.subplots(figsize=(10, 6))
-   for i, G_s_test in enumerate(G_s_range):
-       alpha = 0.3 + 0.7 * (i / len(G_s_range))
+   for i, G0_test in enumerate(G0_range):
+       alpha = 0.3 + 0.7 * (i / len(G0_range))
        ax.loglog(X, predictions[i], alpha=alpha,
-                 label=f'G_s = {G_s_test:.2e}')
+                 label=f'G0 = {G0_test:.2e}')
 
-   ax.loglog(X, y, 'ko', markersize=8, label='Data')
-   ax.set_xlabel('Frequency (rad/s)')
+   ax.loglog(X, np.abs(y), 'ko', markersize=8, label='Data')
+   ax.set_xlabel('Angular frequency (rad/s)')
    ax.set_ylabel('|G*| (Pa)')
    ax.legend()
-   ax.set_title('Sensitivity to G_s')
+   ax.set_title('Sensitivity to G0')
    plt.show()
 
 Confidence Intervals
 ~~~~~~~~~~~~~~~~~~~~
 
-Estimate parameter uncertainty:
+Estimate parameter uncertainty from the Jacobian-based (Hessian) covariance or
+by bootstrap:
 
 .. code-block:: python
 
    from rheojax.models import Maxwell
-   from rheojax.utils.optimization import calculate_confidence_intervals
-   import numpy as np
+   from rheojax.utils.uncertainty import hessian_ci, bootstrap_ci
 
    maxwell = Maxwell()
-   maxwell.fit(X, y)
+   maxwell.fit(X, y, test_mode='oscillation')
 
-   # Calculate 95% confidence intervals
-   ci = calculate_confidence_intervals(maxwell, X, y, alpha=0.05)
+   # 95% confidence intervals
+   ci = hessian_ci(maxwell, X, y, alpha=0.05, test_mode='oscillation')
 
    print("95% Confidence Intervals:")
    for param_name, (lower, upper) in ci.items():
@@ -659,6 +714,10 @@ Estimate parameter uncertainty:
        rel_error = (upper - lower) / (2 * value) * 100
        print(f"  {param_name}: {value:.2e} [{lower:.2e}, {upper:.2e}] "
              f"(+/-{rel_error:.1f}%)")
+
+   # Bootstrap alternative (resamples the data; slower)
+   ci_boot = bootstrap_ci(maxwell, X, y, n_bootstrap=50, alpha=0.05,
+                          seed=0, test_mode='oscillation')
 
 Parameter Correlation
 ~~~~~~~~~~~~~~~~~~~~~
@@ -669,33 +728,34 @@ Check for parameter correlation:
 
    from rheojax.models import Zener
    import numpy as np
+   import pandas as pd
 
    zener = Zener()
-   zener.fit(X, y)
+   zener.fit(X, y, test_mode='oscillation')
 
    # Bootstrap to estimate correlation
-   n_bootstrap = 100
-   param_samples = {name: [] for name in zener.parameters.parameter_names}
+   rng = np.random.default_rng(0)
+   n_bootstrap = 30
+   names = list(zener.parameters.keys())
+   param_samples = {name: [] for name in names}
 
    for i in range(n_bootstrap):
        # Resample data
-       indices = np.random.choice(len(X), size=len(X), replace=True)
+       indices = rng.choice(len(X), size=len(X), replace=True)
        X_boot = X[indices]
        y_boot = y[indices]
 
        # Fit
        model_boot = Zener()
-       model_boot.fit(X_boot, y_boot)
+       model_boot.fit(X_boot, y_boot, test_mode='oscillation')
 
        # Store parameters
-       for name in param_samples.keys():
+       for name in names:
            param_samples[name].append(model_boot.parameters.get_value(name))
 
    # Calculate correlation matrix
-   import pandas as pd
-
-   df = pd.DataFrame(param_samples)
-   corr = df.corr()
+   samples = pd.DataFrame(param_samples)
+   corr = samples.corr()
 
    print("Parameter Correlation Matrix:")
    print(corr)
@@ -708,7 +768,7 @@ Serialization and Persistence
 Saving Models
 ~~~~~~~~~~~~~
 
-Save fitted models for later use:
+Save fitted models for later use. Unpickle only files that you created:
 
 .. code-block:: python
 
@@ -717,7 +777,7 @@ Save fitted models for later use:
 
    # Fit model
    model = FractionalMaxwellGel()
-   model.fit(X, y)
+   model.fit(X, y, test_mode='oscillation')
 
    # Save to file
    with open('fitted_model.pkl', 'wb') as f:
@@ -738,18 +798,23 @@ Export model parameters as JSON:
 .. code-block:: python
 
    import json
+   from rheojax.models import FractionalMaxwellGel
+   from rheojax.core.registry import ModelRegistry
 
    # Fit model
    model = FractionalMaxwellGel()
-   model.fit(X, y)
+   model.fit(X, y, test_mode='oscillation')
 
-   # Export parameters
+   # Export parameter values (name -> value)
    model_dict = {
-       'model_type': type(model).__name__,
-       'parameters': model.parameters.to_dict(),
+       'model_type': 'fractional_maxwell_gel',
+       'parameters': {
+           name: float(model.parameters.get_value(name))
+           for name in model.parameters.keys()
+       },
        'metadata': {
-           'fit_date': '2025-10-24',
-           'r2': model.score(X, y),
+           'test_mode': 'oscillation',
+           'r2': r_squared(y, as_complex(model.predict(X))),
            'data_source': 'experiment_01.txt'
        }
    }
@@ -761,9 +826,7 @@ Export model parameters as JSON:
    with open('model_params.json', 'r') as f:
        loaded_dict = json.load(f)
 
-   # Reconstruct model
-   from rheojax.core.registry import ModelRegistry
-
+   # Reconstruct model from its registry name
    model_reconstructed = ModelRegistry.create(loaded_dict['model_type'])
    model_reconstructed.parameters.set_values(loaded_dict['parameters'])
 
@@ -773,42 +836,45 @@ Integration with External Libraries
 scikit-learn Compatibility
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-rheojax models follow scikit-learn API:
+RheoJAX models expose ``fit``, ``predict`` and ``score`` like scikit-learn
+estimators, but they do not inherit from ``BaseEstimator``. Wrap one to use
+scikit-learn tools; the wrapper below treats the constructor arguments as the
+starting values of the fit:
 
 .. code-block:: python
 
    from rheojax.models import Maxwell
-   from sklearn.model_selection import GridSearchCV
    from sklearn.base import BaseEstimator
+   from sklearn.model_selection import GridSearchCV, KFold
 
-   # Wrap rheojax model for scikit-learn
    class RheoEstimator(BaseEstimator):
-       def __init__(self, G_s=1e5, eta_s=1e3):
-           self.G_s = G_s
-           self.eta_s = eta_s
+       def __init__(self, G0=1e5, eta=1e5):
+           self.G0 = G0
+           self.eta = eta
 
        def fit(self, X, y):
            self.model_ = Maxwell()
            self.model_.parameters.set_values({
-               'G_s': self.G_s,
-               'eta_s': self.eta_s
+               'G0': self.G0,
+               'eta': self.eta
            })
-           self.model_.fit(X, y)
+           self.model_.fit(X, y, test_mode='oscillation')
            return self
 
        def predict(self, X):
            return self.model_.predict(X)
 
        def score(self, X, y):
-           return self.model_.score(X, y)
+           return r_squared(y, as_complex(self.model_.predict(X)))
 
-   # Grid search over parameters
+   # Grid search over starting values
    param_grid = {
-       'G_s': [1e4, 1e5, 1e6],
-       'eta_s': [1e2, 1e3, 1e4]
+       'G0': [1e4, 1e5, 1e6],
+       'eta': [1e4, 1e5, 1e6]
    }
 
-   grid_search = GridSearchCV(RheoEstimator(), param_grid, cv=3)
+   cv = KFold(n_splits=3, shuffle=True, random_state=0)
+   grid_search = GridSearchCV(RheoEstimator(), param_grid, cv=cv)
    grid_search.fit(X, y)
 
    print(f"Best parameters: {grid_search.best_params_}")
@@ -830,21 +896,20 @@ Direct use of JAX arrays and operations:
    y_jax = jnp.array(y)
 
    maxwell = Maxwell()
-   maxwell.fit(X_jax, y_jax)  # Works with JAX arrays
+   maxwell.fit(X_jax, y_jax, test_mode='oscillation')  # Works with JAX arrays
 
-   # JIT compile predictions
+   # JIT compile a Maxwell complex-modulus function
    @jax.jit
-   def predict_jit(freq, G_s, eta_s):
-       tau = eta_s / G_s
-       G_star = G_s / (1 + 1j * freq * tau)
-       return jnp.abs(G_star)
+   def predict_jit(freq, G0, eta):
+       tau = eta / G0
+       return G0 * 1j * freq * tau / (1 + 1j * freq * tau)
 
    # Vectorize over parameters
-   G_s_array = jnp.array([1e4, 1e5, 1e6])
-   eta_s_array = jnp.array([1e2, 1e3, 1e4])
+   G0_array = jnp.array([1e4, 1e5, 1e6])
+   eta_array = jnp.array([1e4, 1e5, 1e6])
 
    predictions = jax.vmap(lambda g, e: predict_jit(X_jax, g, e))(
-       G_s_array, eta_s_array
+       G0_array, eta_array
    )
 
 Best Practices
@@ -857,12 +922,17 @@ Always provide reasonable initial guesses:
 
 .. code-block:: python
 
-   # Good: data-driven initialization
-   G_typical = np.median(np.abs(y))
-   model.parameters.set_value('G_s', G_typical * 0.5)
+   import numpy as np
+   from rheojax.models import Maxwell
+
+   model = Maxwell()
+
+   # Good: data-driven initialization (the high-frequency plateau of |G*|)
+   G_plateau = np.max(np.abs(y))
+   model.parameters.set_value('G0', G_plateau)
 
    # Bad: no initialization (uses arbitrary defaults)
-   # model.fit(X, y)  # May fail or converge slowly
+   # model.fit(X, y, test_mode='oscillation')  # May converge slowly
 
 Bounds Setting
 ~~~~~~~~~~~~~~
@@ -871,12 +941,16 @@ Set physical bounds to constrain optimization:
 
 .. code-block:: python
 
+   from rheojax.models import Maxwell
+
+   model = Maxwell()
+
    # Good: physical bounds
-   model.parameters.set_bounds('G_s', min_value=1e2, max_value=1e8)
-   model.parameters.set_bounds('eta_s', min_value=1e0, max_value=1e6)
+   model.parameters.set_bounds('G0', (1e2, 1e8))
+   model.parameters.set_bounds('eta', (1e0, 1e6))
 
    # Bad: unbounded (may give non-physical results)
-   # model.fit(X, y)
+   # model.fit(X, y, test_mode='oscillation')
 
 Validation
 ~~~~~~~~~~
@@ -885,21 +959,27 @@ Always validate fitted models:
 
 .. code-block:: python
 
+   from rheojax.models import Maxwell
+   import matplotlib.pyplot as plt
+   import numpy as np
+
+   model = Maxwell()
+   model.fit(X, y, test_mode='oscillation')
+
    # Check parameter values
-   params = model.parameters.to_dict()
-   for name, value in params.items():
+   for name in model.parameters.keys():
+       value = model.parameters.get_value(name)
        if value <= 0:
            print(f"Warning: {name} = {value} is non-physical!")
 
    # Check fit quality
-   r2 = model.score(X, y)
+   r2 = r_squared(y, as_complex(model.predict(X)))
    if r2 < 0.9:
        print(f"Warning: Poor fit (R^2 = {r2:.3f})")
 
    # Visual inspection
-   import matplotlib.pyplot as plt
-   plt.loglog(X, y, 'o', label='Data')
-   plt.loglog(X, model.predict(X), '-', label='Model')
+   plt.loglog(X, np.abs(y), 'o', label='Data')
+   plt.loglog(X, np.abs(as_complex(model.predict(X))), '-', label='Model')
    plt.legend()
    plt.show()
 
@@ -910,7 +990,10 @@ Document custom workflows:
 
 .. code-block:: python
 
-   def fit_with_validation(model, X, y, n_starts=5):
+   import copy
+   import numpy as np
+
+   def fit_with_validation(model, X, y, n_starts=5, seed=0):
        """Fit model with multi-start optimization and validation.
 
        Parameters
@@ -918,44 +1001,52 @@ Document custom workflows:
        model : BaseModel
            Model to fit
        X : array
-           Independent variable
+           Angular frequency (rad/s)
        y : array
-           Dependent variable
+           Complex modulus (Pa)
        n_starts : int
            Number of random starts
+       seed : int
+           Seed of the random starts
 
        Returns
        -------
        model : BaseModel
-           Best fitted model
+           Best fitted model (an independent copy)
        metrics : dict
            Fit quality metrics
        """
+       rng = np.random.default_rng(seed)
        best_score = -np.inf
        best_model = None
 
-       for i in range(n_starts):
-           # Random initialization
-           for param in model.parameters.parameters.values():
-               if param.bounds is not None:
+       for _ in range(n_starts):
+           # Log-uniform random initialization inside positive bounds
+           for name in model.parameters.keys():
+               param = model.parameters.get(name)
+               if param.bounds is not None and param.bounds[0] > 0:
                    low, high = param.bounds
-                   param.value = np.random.uniform(low, high)
+                   param.value = float(np.exp(rng.uniform(np.log(low),
+                                                          np.log(high))))
 
            # Fit
-           model.fit(X, y)
+           model.fit(X, y, test_mode='oscillation')
 
-           # Validate
-           score = model.score(X, y)
+           # Validate; keep a copy because the next start reuses the model
+           score = r_squared(y, as_complex(model.predict(X)))
            if score > best_score:
                best_score = score
-               best_model = model
+               best_model = copy.deepcopy(model)
 
        # Calculate metrics
-       y_pred = best_model.predict(X)
+       y_pred = as_complex(best_model.predict(X))
        metrics = {
            'r2': best_score,
-           'rmse': np.sqrt(np.mean((y - y_pred)**2)),
-           'parameters': best_model.parameters.to_dict()
+           'rmse': np.sqrt(np.mean(np.abs(y - y_pred) ** 2)),
+           'parameters': {
+               n: best_model.parameters.get_value(n)
+               for n in best_model.parameters.keys()
+           },
        }
 
        return best_model, metrics
@@ -969,24 +1060,25 @@ Pattern 1: Custom Weighted Fitting
 .. code-block:: python
 
    from rheojax.models import Maxwell
+   from rheojax.utils.optimization import nlsq_optimize
+   import jax
    import jax.numpy as jnp
 
    @jax.jit
-   def weighted_objective(params_array, X, y, weights):
-       G_s, eta_s = params_array
-       tau = eta_s / G_s
-       G_star = G_s / (1 + 1j * X * tau)
-       y_pred = jnp.abs(G_star)
-       residuals = (y - y_pred) * weights
-       return jnp.sum(residuals**2)
+   def weighted_residuals(params_array, X, y, weights):
+       G0, eta = params_array
+       tau = eta / G0
+       G_star = G0 * 1j * X * tau / (1 + 1j * X * tau)
+       delta = (y - G_star) * weights / jnp.max(jnp.abs(y))
+       return jnp.concatenate([delta.real, delta.imag])
 
    # Emphasize low frequency
    weights = 1.0 / (1.0 + X)
 
-   from rheojax.utils.optimization import nlsq_optimize
    maxwell = Maxwell()
    result = nlsq_optimize(
-       lambda p: weighted_objective(p, X, y, weights),
+       lambda p: weighted_residuals(p, jnp.asarray(X), jnp.asarray(y),
+                                    jnp.asarray(weights)),
        maxwell.parameters,
        use_jax=True
    )
@@ -1002,8 +1094,8 @@ Pattern 2: Hierarchical Model Selection
    models_hierarchy = [Maxwell(), Zener(), FractionalMaxwellGel()]
 
    for model in models_hierarchy:
-       model.fit(X, y)
-       r2 = model.score(X, y)
+       model.fit(X, y, test_mode='oscillation')
+       r2 = r_squared(y, as_complex(model.predict(X)))
 
        if r2 > 0.95:  # Satisfactory fit
            print(f"Selected model: {type(model).__name__} (R^2 = {r2:.4f})")
@@ -1022,14 +1114,15 @@ Pattern 3: Ensemble Prediction
    # Fit multiple models
    models = [Maxwell(), Zener(), SpringPot()]
    for model in models:
-       model.fit(X, y)
+       model.fit(X, y, test_mode='oscillation')
 
-   # Ensemble prediction (average)
-   predictions = np.array([m.predict(X) for m in models])
+   # Ensemble prediction (average of the complex predictions)
+   predictions = np.array([as_complex(m.predict(X)) for m in models])
    ensemble_pred = np.mean(predictions, axis=0)
 
-   # Weighted ensemble (by R^2)
-   weights = np.array([m.score(X, y) for m in models])
+   # Weighted ensemble (by R^2, negative scores get zero weight)
+   weights = np.array([r_squared(y, p) for p in predictions])
+   weights = np.clip(weights, 0.0, None)
    weights /= np.sum(weights)
    weighted_ensemble = np.average(predictions, axis=0, weights=weights)
 
