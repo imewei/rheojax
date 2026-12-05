@@ -1245,9 +1245,9 @@ Material Classification
      - Low-concentration surfactant solutions, polymer-colloid mixtures
      - Fluid-like (:math:`G'' > G'` at low :math:`\omega`), stronger frequency dependence, :math:`\tan(\delta) > 1` (constant), infinite viscosity but fast equilibration
    * - :math:`x > 2`
-     - Newtonian/Maxwell liquid
+     - Liquid with finite zero-shear viscosity
      - Dilute suspensions, simple liquids, polymer solutions below overlap
-     - Exponential relaxation, finite viscosity, :math:`G'' \sim \omega` at low frequencies, single Maxwell time
+     - Power-law relaxation tail :math:`G(t)\sim t^{1-x}`, finite viscosity, :math:`G'' \sim \omega` at low frequencies; it approaches a single Maxwell mode only as :math:`x\to\infty`
 
 Connection to Aging and Rejuvenation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

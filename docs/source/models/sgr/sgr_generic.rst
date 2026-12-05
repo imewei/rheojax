@@ -623,11 +623,16 @@ thermodynamic consistency.
 Linear Response (Oscillatory)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Equilibrium-theory form (shared with conventional SGR):
+Equilibrium-theory form (shared with conventional SGR; see the equilibrium
+integral and its low-frequency asymptote in :doc:`sgr_conventional`):
 
 .. math::
 
-   G^*(\omega) = G_0 \frac{\Gamma(1-x)(i\omega\tau_0)^{x-1}}{1 + \Gamma(1-x)(i\omega\tau_0)^{x-1}}
+   G^*(\omega) = G_0\int_{\tau_0}^\infty p(\tau)\,\frac{i\omega\tau}{1+i\omega\tau}\,d\tau,
+   \qquad p(\tau) = (x-1)\,\tau_0^{x-1}\tau^{-x},
+
+which for :math:`1<x<2` has the positive-storage, positive-loss low-frequency
+asymptote :math:`G_0\Gamma(x)\Gamma(2-x)(i\omega\tau_0)^{x-1}`.
 
 This is the theory. The shipped ``SGRGeneric`` ``oscillation`` prediction uses the same
 quadrature kernel as ``SGRConventional`` (``rheojax.utils.sgr_kernels.Gp``), which is
@@ -744,7 +749,8 @@ Oscillatory Shear (SAOS)
    G''(\omega) &\propto \omega^{x-1} \\
    \delta &= (x-1)\frac{\pi}{2}
 
-Constant loss angle (phase angle) across frequency.
+Constant loss angle (phase angle) across frequency in the low-frequency
+limit, for :math:`1<x<2` only.
 
 **Glass Regime** (:math:`x < 1`):
 

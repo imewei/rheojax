@@ -403,13 +403,15 @@ The ratio of diffusion to thixotropic timescales controls the spatial character:
 
 .. math::
 
-   \text{Péclet-like number:} \quad \text{Pe}_\xi = \frac{t_{\rm diff}}{t_{\rm thixo}} = \frac{H^2/\xi^2}{\theta} \cdot \theta = \left(\frac{H}{\xi}\right)^2
+   \text{Péclet-like number:} \quad \text{Pe}_\xi = \frac{t_{\rm diff}}{t_{\rm thixo}} = \frac{\theta\,(H/\xi)^2}{\theta} = \left(\frac{H}{\xi}\right)^2
 
-More precisely, the relevant ratio for a given observation time is:
+Because the diffusivity :math:`D_f=\xi^2/\theta` carries the same :math:`1/\theta` as the
+local relaxation, :math:`\theta` cancels and the spatial character is set by the gap in units of
+the cooperativity length:
 
 .. math::
 
-   \alpha = \frac{\theta \cdot \xi^2}{H^2} = \frac{D_f \cdot \theta}{H^2}
+   \frac{\theta}{t_{\rm diff}} = \frac{D_f\,\theta}{H^2} = \left(\frac{\xi}{H}\right)^2
 
 **Regime Classification:**
 
@@ -421,15 +423,15 @@ More precisely, the relevant ratio for a given observation time is:
      - Condition
      - Physical Behavior
    * - **Thixotropy-dominated**
-     - :math:`\theta \ll H^2/\xi^2`
+     - :math:`(H/\xi)^2 \gg 1`
      - Local relaxation faster than diffusion. Fluidity responds locally;
        spatial gradients build up and persist. Approaches local model behavior.
    * - **Diffusion-dominated**
-     - :math:`\theta \gg H^2/\xi^2`
+     - :math:`(H/\xi)^2 \ll 1`
      - Diffusion faster than local relaxation. Fluidity homogenizes rapidly;
        quasi-uniform :math:`f(y) \approx \bar{f}` across gap.
    * - **Coupled dynamics**
-     - :math:`\theta \sim H^2/\xi^2`
+     - :math:`(H/\xi)^2 \sim 1`
      - Full PDE dynamics required. Complex spatiotemporal patterns during
        transients. Shear bands form and evolve.
 
@@ -450,10 +452,10 @@ For a typical experiment with :math:`\xi = 50~\mu\text{m}` and :math:`H = 1` mm:
 - **Startup at** :math:`t \ll \theta`: Fluidity evolves locally; spatial gradients from
   initial conditions persist. Wall nucleation of yielding visible.
 
-- **Startup at** :math:`t \gg H^2/\xi^2`: Fluidity has homogenized; flow approaches
+- **Startup at** :math:`t \gg \theta\,(H/\xi)^2`: Fluidity has homogenized; flow approaches
   local model prediction with enhanced apparent fluidity.
 
-- **Oscillatory at** :math:`\omega \gg \xi^2/H^2`: Fluidity cannot follow oscillations;
+- **Oscillatory at** :math:`\omega \gg 1/\theta`: Fluidity cannot follow oscillations;
   frozen heterogeneous profile from previous history.
 
 - **Oscillatory at** :math:`\omega \ll 1/\theta`: Fluidity tracks stress quasi-statically;
@@ -489,7 +491,9 @@ The implementation uses finite differences on a vertex-centred grid whose end no
 Time Integration
 ~~~~~~~~~~~~~~~~
 
-The PDE is integrated using `jax.lax.scan` for efficiency:
+The implementation integrates the stress and fluidity-field system with the adaptive explicit
+Diffrax ``Dopri5`` solver and a PID step-size controller (``rtol=1e-5``, ``atol=1e-7``). The
+fixed-step explicit Euler update below is illustrative only (it is not what the model runs):
 
 .. code-block:: python
 
@@ -501,7 +505,11 @@ The PDE is integrated using `jax.lax.scan` for efficiency:
        f_new = f + dt * (reaction + diffusion)
        return f_new
 
-**Stability:** For explicit Euler, :math:`\Delta t < \theta\,\Delta y^2 / (2 \xi^2)` (i.e. :math:`\Delta y^2/(2D_f)`).
+**Stability of the illustrative Euler update** at fixed stress: the reaction and diffusion terms add,
+the largest eigenvalue of the wall-reflected Laplacian is :math:`4/\Delta y^2`, so
+:math:`\Delta t < 2/\left(1/\theta + 4D_f/\Delta y^2\right) = 2\theta/(1 + 4\xi^2/\Delta y^2)`,
+which reduces to :math:`\theta\,\Delta y^2/(2\xi^2)` for :math:`\Delta y \ll \xi`. The adaptive solver
+chooses its own steps within this explicit-stability limit.
 
 Self-Consistent Rate Control
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -573,7 +581,7 @@ Parameter Interpretation
 
 :math:`\theta` **(Reorganization Time)**:
    Timescale for local structural equilibration, analogous to :math:`\tau_{age}` in local model.
-   *For graduate students*: Competes with diffusive timescale :math:`t_{\text{diff}} \sim H^2/\xi^2`. Ratio :math:`\theta/t_{\text{diff}}` determines if spatial gradients persist (:math:`\theta \gg t_{\text{diff}}`) or homogenize (:math:`\theta \ll t_{\text{diff}}`) during transients. Fluidity diffusivity :math:`D_f = \xi^2/\theta`.
+   *For graduate students*: Competes with the diffusive timescale :math:`t_{\text{diff}} = H^2/D_f = \theta\,(H/\xi)^2`. Because :math:`D_f` carries the same :math:`1/\theta`, the ratio :math:`\theta/t_{\text{diff}} = (\xi/H)^2` does not depend on :math:`\theta`: gradients persist for :math:`(H/\xi)^2 \gg 1` and homogenize for :math:`(H/\xi)^2 \lesssim 1`. Fluidity diffusivity :math:`D_f = \xi^2/\theta`.
    *For practitioners*: Extract from startup dynamics. Typical: :math:`\theta = 0.1\text{--}100` s. Fast relaxation (:math:`\theta < 1` s) = rapidly homogenizing flows, slow relaxation (:math:`\theta > 10` s) = persistent heterogeneity.
 
 **H (Gap Width)**:

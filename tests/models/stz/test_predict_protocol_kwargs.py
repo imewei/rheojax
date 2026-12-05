@@ -94,3 +94,22 @@ def test_simulate_laos_finite_does_not_warn():
         warnings.simplefilter("error")
         _, stress = m.simulate_laos(0.5, 1.0, n_cycles=1, n_points_per_cycle=32)
     assert np.all(np.isfinite(stress))
+
+
+def test_extract_harmonics_nan_input_gets_an_input_specific_warning_and_nan_ratios():
+    m = _soft()
+    stress = np.full(64, np.nan)
+    with pytest.warns(RuntimeWarning, match="supplied stress trace") as rec:
+        h = m.extract_harmonics(stress, n_points_per_cycle=64)
+    assert "ODE" not in str(rec[0].message)
+    assert np.isnan(h["I_3_I_1"]) and np.isnan(h["I_5_I_1"])
+
+
+def test_extract_harmonics_finite_trace_is_unchanged_and_silent():
+    m = _soft()
+    th = np.linspace(0.0, 2 * np.pi, 64, endpoint=False)
+    stress = np.sin(th) + 0.1 * np.sin(3 * th)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        h = m.extract_harmonics(stress, n_points_per_cycle=64)
+    assert h["I_3_I_1"] == pytest.approx(0.1, rel=1e-6)

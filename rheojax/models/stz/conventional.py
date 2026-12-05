@@ -845,7 +845,16 @@ class STZConventional(STZBase):
         """
         # Use last complete cycle
         stress_cycle = stress[-n_points_per_cycle:]
-        _warn_if_nonfinite(np.asarray(stress_cycle), "laos harmonics input")
+        stress_cycle = np.asarray(stress_cycle)
+        bad = int((~np.isfinite(stress_cycle)).sum())
+        if bad:
+            warnings.warn(
+                f"extract_harmonics: the supplied stress trace has {bad} non-finite "
+                f"value(s) in its last {stress_cycle.size} points; the amplitudes "
+                "and ratios are returned as NaN. Check the trace passed in.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
         # FFT
         stress_fft = np.fft.fft(stress_cycle)
@@ -871,8 +880,11 @@ class STZConventional(STZBase):
             I_5 = 0.0
         harmonics["I_5"] = I_5
 
-        # Ratios
-        if I_1 > 0:
+        # Ratios (invalid input stays invalid; a finite zero fundamental gives 0.0)
+        if bad:
+            harmonics["I_3_I_1"] = float("nan")
+            harmonics["I_5_I_1"] = float("nan")
+        elif I_1 > 0:
             harmonics["I_3_I_1"] = I_3 / I_1
             harmonics["I_5_I_1"] = I_5 / I_1
         else:
