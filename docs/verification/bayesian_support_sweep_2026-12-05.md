@@ -4,110 +4,118 @@ Purpose: the physics/math/documentation audit asks that Bayesian support be chec
 
 ## Method
 
-For each registered model class and each of the protocols `flow_curve`, `oscillation` and `relaxation` that the registry lists for it, a fresh instance (default parameters) does the following: `predict` at the defaults, 2 % multiplicative noise, public NLSQ `fit`, then public `fit_bayesian` with `num_warmup=40, num_samples=40, num_chains=1, seed=0`. A cell is **ok** only if every stage completed and returned diagnostics. This is a *smoke* test of the code path: the chains are far too short to say anything about convergence, R-hat or ESS, and a pass does not show that the posterior is well identified. Transient protocols that need extra kwargs (`startup`, `creep`, `laos`) were not probed. The first pass ran with a 240 s limit per job and 3 concurrent workers on a shared machine; every job that timed out was re-run alone with a 900 s limit.
+For each registered model class and each of the protocols `flow_curve`, `oscillation` and `relaxation` that the registry lists for it, a fresh instance with default parameters does the following: `predict`, 2 % multiplicative noise, public NLSQ `fit`, then public `fit_bayesian`. A cell is **completed** only if every stage ran and `fit_bayesian` returned diagnostics. This is a *smoke test of the code path*: 40 warmup and 40 samples on one chain say nothing about convergence, R-hat or ESS, and a completed cell does not show that the posterior is well identified. Transient protocols that need extra kwargs (`startup`, `creep`, `laos`) were not probed.
+
+### Grids, noise and provenance
+
+- `flow_curve` and `oscillation`: `x = np.logspace(-2, 2, 15)` (15 points, 1e-2 to 1e2). `relaxation`: `x = np.linspace(0.05, 5.0, 20)` (20 points). No protocol kwargs were passed, so a model that requires one (for example `gamma_dot` or `gamma0` for relaxation) is reported as not probed.
+- Data: `predict(x, test_mode=protocol)` at default parameters, then `y *= 1 + 0.02 * rng.standard_normal(y.shape)` with `rng = np.random.default_rng(0)`. A non-finite default prediction stops the cell before noise is added.
+- NLSQ: library defaults. Bayesian: `fit_bayesian(x, y, test_mode=protocol, num_warmup=40, num_samples=40, num_chains=1, seed=0)`.
+- First pass: 127 jobs, 3 concurrent workers, 240 s limit per job. Retry: the 10 jobs that timed out were run again with 3 workers and a 900 s limit. Three completed (`fikh` relaxation 501.7 s, `fluidity_local` relaxation 318.4 s, `hvm` relaxation); seven timed out again. A retry result replaces the first-pass result for its cell.
+- Environment: CPU only, one thread per job, on a shared machine that was also running other test jobs, so wall times are upper bounds.
 
 ## Summary
 
-Cells: 127 (UNSUPPORTED 9, not probed 13, ok 98, slow 7).
+127 cells: 98 completed, 8 unavailable, 1 default prediction failed, 13 not probed, 7 timed out.
 
-## Cells that are not ok
+## Cells that are not completed
 
 | Model | Protocol | Status | Reason |
 |---|---|---|---|
-| `dmt_nonlocal` | flow_curve | UNSUPPORTED | NLSQ ok; Bayesian fails: class has no `model_function(X, params, test_mode)` |
-| `fikh` | oscillation | slow (>900 s) | did not finish within the limit on a loaded shared machine; unresolved, not shown to be a defect (a re-run alone with a 900 s limit also timed out) |
-| `fluidity_nonlocal` | relaxation | slow (>900 s) | did not finish within the limit on a loaded shared machine; unresolved, not shown to be a defect (a re-run alone with a 900 s limit also timed out) |
-| `fmlikh` | oscillation | slow (>900 s) | did not finish within the limit on a loaded shared machine; unresolved, not shown to be a defect (a re-run alone with a 900 s limit also timed out) |
-| `hebraud_lequeux` | flow_curve | slow (>900 s) | did not finish within the limit on a loaded shared machine; unresolved, not shown to be a defect (a re-run alone with a 900 s limit also timed out) |
-| `hebraud_lequeux` | oscillation | slow (>900 s) | did not finish within the limit on a loaded shared machine; unresolved, not shown to be a defect (a re-run alone with a 900 s limit also timed out) |
+| `dmt_nonlocal` | flow_curve | unavailable | NLSQ ok; Bayesian stage fails: class has no `model_function(X, params, test_mode)` |
+| `fikh` | oscillation | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
+| `fluidity_nonlocal` | relaxation | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
+| `fmlikh` | oscillation | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
+| `hebraud_lequeux` | flow_curve | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
+| `hebraud_lequeux` | oscillation | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
 | `hebraud_lequeux` | relaxation | not probed | probe omitted required `gamma0` for relaxation |
-| `hvnm` | relaxation | slow (>900 s) | did not finish within the limit on a loaded shared machine; unresolved, not shown to be a defect (a re-run alone with a 900 s limit also timed out) |
-| `itt_mct_isotropic` | flow_curve | UNSUPPORTED | Bayesian inference explicitly unsupported (raises with a clear message) |
-| `itt_mct_isotropic` | oscillation | UNSUPPORTED | Bayesian inference explicitly unsupported (raises with a clear message) |
-| `itt_mct_isotropic` | relaxation | UNSUPPORTED | Bayesian inference explicitly unsupported (raises with a clear message) |
-| `itt_mct_schematic` | flow_curve | UNSUPPORTED | Bayesian inference explicitly unsupported (raises with a clear message) |
-| `itt_mct_schematic` | oscillation | UNSUPPORTED | Bayesian inference explicitly unsupported (raises with a clear message) |
-| `itt_mct_schematic` | relaxation | UNSUPPORTED | Bayesian inference explicitly unsupported (raises with a clear message) |
-| `lattice_epm` | flow_curve | not probed | `predict` returns `RheoData` for array input, probe could not read it |
-| `lattice_epm` | oscillation | not probed | `predict` returns `RheoData` for array input, probe could not read it |
-| `lattice_epm` | relaxation | not probed | `predict` returns `RheoData` for array input, probe could not read it |
+| `hvnm` | relaxation | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
+| `itt_mct_isotropic` | flow_curve | unavailable | `fit_bayesian` raises: Bayesian inference is explicitly unsupported |
+| `itt_mct_isotropic` | oscillation | unavailable | `fit_bayesian` raises: Bayesian inference is explicitly unsupported |
+| `itt_mct_isotropic` | relaxation | unavailable | `fit_bayesian` raises: Bayesian inference is explicitly unsupported |
+| `itt_mct_schematic` | flow_curve | unavailable | `fit_bayesian` raises: Bayesian inference is explicitly unsupported |
+| `itt_mct_schematic` | oscillation | unavailable | `fit_bayesian` raises: Bayesian inference is explicitly unsupported |
+| `itt_mct_schematic` | relaxation | unavailable | `fit_bayesian` raises: Bayesian inference is explicitly unsupported |
+| `lattice_epm` | flow_curve | not probed | `predict` returns `RheoData` for array input; the probe could not read it |
+| `lattice_epm` | oscillation | not probed | `predict` returns `RheoData` for array input; the probe could not read it |
+| `lattice_epm` | relaxation | not probed | `predict` returns `RheoData` for array input; the probe could not read it |
 | `mikh` | oscillation | not probed | oscillation needs a (time, strain) history, probe passed frequencies |
 | `ml_ikh` | oscillation | not probed | oscillation needs a (time, strain) history, probe passed frequencies |
-| `stz_conventional` | relaxation | UNSUPPORTED | default-parameter prediction is non-finite |
-| `tensorial_epm` | flow_curve | not probed | `predict` returns `RheoData` for array input, probe could not read it |
-| `tensorial_epm` | oscillation | not probed | `predict` returns `RheoData` for array input, probe could not read it |
-| `tensorial_epm` | relaxation | not probed | `predict` returns `RheoData` for array input, probe could not read it |
+| `stz_conventional` | relaxation | default prediction failed | default `tau0` gives 0/20 finite predictions on the relaxation grid (20/20 finite at `tau0 = 1e-6`); NLSQ and Bayesian stages were never reached, so Bayesian support is not assessed |
+| `tensorial_epm` | flow_curve | not probed | `predict` returns `RheoData` for array input; the probe could not read it |
+| `tensorial_epm` | oscillation | not probed | `predict` returns `RheoData` for array input; the probe could not read it |
+| `tensorial_epm` | relaxation | not probed | `predict` returns `RheoData` for array input; the probe could not read it |
 | `tnt` | relaxation | not probed | probe omitted required `gamma_dot` for relaxation |
 | `tnt_cates` | relaxation | not probed | probe omitted required `gamma_dot` for relaxation |
-| `tnt_loop_bridge` | flow_curve | slow (>900 s) | did not finish within the limit on a loaded shared machine; unresolved, not shown to be a defect (a re-run alone with a 900 s limit also timed out) |
+| `tnt_loop_bridge` | flow_curve | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
 | `tnt_loop_bridge` | relaxation | not probed | probe omitted required `gamma_dot` for relaxation |
 | `tnt_multi_species` | relaxation | not probed | probe omitted required `gamma_dot` for relaxation |
-| `vlb_nonlocal` | flow_curve | UNSUPPORTED | `predict` raises NotImplementedError (use `simulate_steady_shear`) |
+| `vlb_nonlocal` | flow_curve | unavailable | `predict` raises NotImplementedError (use `simulate_steady_shear`) |
 
 ## Full matrix
 
 | Model | flow_curve | oscillation | relaxation |
 |---|---|---|---|
-| `bingham` | ok | - | - |
-| `carreau` | ok | - | - |
-| `carreau_yasuda` | ok | - | - |
-| `cross` | ok | - | - |
-| `dmt_local` | ok | ok | ok |
-| `dmt_nonlocal` | UNSUPPORTED | - | - |
-| `fikh` | ok | slow (>900 s) | ok |
-| `fluidity_local` | ok | ok | ok |
-| `fluidity_nonlocal` | ok | ok | slow (>900 s) |
-| `fluidity_saramito_local` | ok | ok | ok |
-| `fluidity_saramito_nonlocal` | ok | - | - |
-| `fmlikh` | ok | slow (>900 s) | ok |
-| `fractional_burgers` | - | ok | ok |
-| `fractional_jeffreys` | ok | ok | ok |
-| `fractional_kelvin_voigt` | - | ok | ok |
-| `fractional_kv_zener` | - | ok | ok |
-| `fractional_maxwell_gel` | - | ok | ok |
-| `fractional_maxwell_liquid` | - | ok | ok |
-| `fractional_maxwell_model` | - | ok | ok |
-| `fractional_poynting_thomson` | - | ok | ok |
-| `fractional_zener_ll` | - | ok | ok |
-| `fractional_zener_sl` | - | ok | ok |
-| `fractional_zener_ss` | - | ok | ok |
-| `generalized_maxwell` | ok | ok | ok |
-| `giesekus` | ok | ok | ok |
-| `giesekus_multi` | ok | ok | - |
-| `hebraud_lequeux` | slow (>900 s) | slow (>900 s) | not probed |
-| `herschel_bulkley` | ok | - | - |
-| `hvm` | ok | ok | ok |
-| `hvnm` | ok | ok | slow (>900 s) |
-| `itt_mct_isotropic` | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED |
-| `itt_mct_schematic` | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED |
+| `bingham` | completed | - | - |
+| `carreau` | completed | - | - |
+| `carreau_yasuda` | completed | - | - |
+| `cross` | completed | - | - |
+| `dmt_local` | completed | completed | completed |
+| `dmt_nonlocal` | unavailable | - | - |
+| `fikh` | completed | timed out | completed |
+| `fluidity_local` | completed | completed | completed |
+| `fluidity_nonlocal` | completed | completed | timed out |
+| `fluidity_saramito_local` | completed | completed | completed |
+| `fluidity_saramito_nonlocal` | completed | - | - |
+| `fmlikh` | completed | timed out | completed |
+| `fractional_burgers` | - | completed | completed |
+| `fractional_jeffreys` | completed | completed | completed |
+| `fractional_kelvin_voigt` | - | completed | completed |
+| `fractional_kv_zener` | - | completed | completed |
+| `fractional_maxwell_gel` | - | completed | completed |
+| `fractional_maxwell_liquid` | - | completed | completed |
+| `fractional_maxwell_model` | - | completed | completed |
+| `fractional_poynting_thomson` | - | completed | completed |
+| `fractional_zener_ll` | - | completed | completed |
+| `fractional_zener_sl` | - | completed | completed |
+| `fractional_zener_ss` | - | completed | completed |
+| `generalized_maxwell` | completed | completed | completed |
+| `giesekus` | completed | completed | completed |
+| `giesekus_multi` | completed | completed | - |
+| `hebraud_lequeux` | timed out | timed out | not probed |
+| `herschel_bulkley` | completed | - | - |
+| `hvm` | completed | completed | completed |
+| `hvnm` | completed | completed | timed out |
+| `itt_mct_isotropic` | unavailable | unavailable | unavailable |
+| `itt_mct_schematic` | unavailable | unavailable | unavailable |
 | `lattice_epm` | not probed | not probed | not probed |
-| `maxwell` | ok | ok | ok |
-| `mikh` | ok | not probed | ok |
-| `ml_ikh` | ok | not probed | ok |
-| `power_law` | ok | - | - |
-| `sgr_conventional` | ok | ok | ok |
-| `sgr_generic` | ok | ok | ok |
-| `spp_yield_stress` | ok | - | - |
-| `springpot` | - | ok | ok |
-| `stz_conventional` | ok | ok | UNSUPPORTED |
+| `maxwell` | completed | completed | completed |
+| `mikh` | completed | not probed | completed |
+| `ml_ikh` | completed | not probed | completed |
+| `power_law` | completed | - | - |
+| `sgr_conventional` | completed | completed | completed |
+| `sgr_generic` | completed | completed | completed |
+| `spp_yield_stress` | completed | - | - |
+| `springpot` | - | completed | completed |
+| `stz_conventional` | completed | completed | default prediction failed |
 | `tensorial_epm` | not probed | not probed | not probed |
-| `tnt` | ok | ok | not probed |
-| `tnt_cates` | ok | ok | not probed |
-| `tnt_loop_bridge` | slow (>900 s) | ok | not probed |
-| `tnt_multi_species` | ok | ok | not probed |
-| `tnt_sticky_rouse` | ok | ok | ok |
-| `vlb` | ok | ok | ok |
-| `vlb_multi_network` | ok | ok | ok |
-| `vlb_nonlocal` | UNSUPPORTED | - | - |
-| `vlb_variant` | ok | ok | ok |
-| `zener` | ok | ok | ok |
+| `tnt` | completed | completed | not probed |
+| `tnt_cates` | completed | completed | not probed |
+| `tnt_loop_bridge` | timed out | completed | not probed |
+| `tnt_multi_species` | completed | completed | not probed |
+| `tnt_sticky_rouse` | completed | completed | completed |
+| `vlb` | completed | completed | completed |
+| `vlb_multi_network` | completed | completed | completed |
+| `vlb_nonlocal` | unavailable | - | - |
+| `vlb_variant` | completed | completed | completed |
+| `zener` | completed | completed | completed |
 
-`-` means the registry does not list that protocol for the model. `not probed` means the probe itself was inadequate for that cell (see the reason above), so it says nothing about the model.
+`-`: the registry does not list that protocol for the model. `not probed`: the probe was inadequate for that cell, so the cell says nothing about the model.
 
 ## Consequences for documentation
 
-- Do not state that every model supports NLSQ-to-NUTS fitting. ITT-MCT (both variants) raises an explicit error from `fit_bayesian`; `dmt_nonlocal` flow-curve Bayesian fitting fails for lack of `model_function`; `vlb_nonlocal` has no array `predict`.
-- A pass here is a code-path check only. Convergence needs the diagnostics the audit requires (R-hat, ESS, BFMI) on a production-length run.
-- DMT LAOS `model_function` ignores explicit `gamma_0`/`omega` keyword arguments on an unfitted instance (found in review, not changed).
-- Reproduce a cell with the sweep driver described under Method; the per-job JSON records were kept in `/tmp/claude-1000/p/sweep_results.jsonl` (not committed).
+- Do not state that every model supports NLSQ-to-NUTS fitting. ITT-MCT (both variants) raises from `fit_bayesian`; `dmt_nonlocal` flow-curve Bayesian fitting fails for lack of `model_function`; `vlb_nonlocal` flow curve has no array `predict`.
+- A completed cell is a code-path check only. Convergence claims need R-hat, ESS and BFMI from a production-length run.
+- Known and not changed: DMT LAOS `model_function` ignores explicit `gamma_0`/`omega` keyword arguments on an unfitted instance.
+- Reproduce one cell with `python docs/verification/bayesian_support_sweep_probe.py <model> <protocol>` (prints one `JSON {...}` line). The first-pass and retry logs were kept outside the repository.
 
