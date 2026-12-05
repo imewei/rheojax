@@ -71,13 +71,11 @@ consists of:
   :math:`\eta_2\le\eta_1`; the box bounds cannot express this, so
   :math:`\eta_2>\eta_1` is accepted but flagged by ``fit``, ``predict`` and
   ``fit_bayesian`` with a ``RheoJaxPhysicsWarning`` (storage and relaxation
-  modulus go negative). Equality gives a Newtonian response with
-  :math:`G(t)\equiv0`, and :math:`\tau_1` and :math:`\alpha` are then not
-  identifiable from data. Creep compliance there is the dashpot
-  :math:`J(t)=t/\eta_1`; within :math:`10^{-3}` of the edge in
-  :math:`1-(\eta_2/\eta_1)^\alpha` it uses the first-order expansion
-  :math:`J=(t/\eta_1)[1+\delta(1-E_{\alpha,2}(-(t/\tau_1)^\alpha))]`,
-  because the retardation-series fit is ill-conditioned there.
+  modulus go negative). Equality gives a Newtonian response: the regular
+  relaxation modulus is :math:`G(t)=0` for :math:`t>0` and all of the stress
+  is the dashpot impulse :math:`\eta_1\delta(t)` at :math:`t=0`. Then
+  :math:`\tau_1` and :math:`\alpha` are not identifiable from data, and the
+  creep compliance is :math:`J(t)=t/\eta_1`.
 - **Series branch**: SpringPot + dashpot combination creates fractional
   relaxation with characteristic time :math:`\tau_1`
 - **Liquid behavior**: Both branches dissipate energy; zero equilibrium modulus
@@ -112,8 +110,11 @@ Frequency domain (complex modulus):
 
 The time-domain relaxation prediction for positive times gives the regular
 part. The dashpot impulse is the instantaneous stress from an ideal
-step strain. Creep is approximated by a finite-window Prony interconversion
-of the reciprocal complex modulus. The steady shear route returns the
+step strain. Creep is the numerical inversion (fixed Talbot contour) of the exact
+transform :math:`\tilde J(s)=(1+z)/[\eta_1 s^2(1+rz)]` with
+:math:`z=(s\tau_1)^\alpha` and :math:`r=(\eta_2/\eta_1)^\alpha`. It equals
+:math:`(t/\eta_1)[1+\tfrac{1-r}{r}E_{\alpha,2}(-(t/\tau_1)^\alpha/r)]`
+and is consistent with :math:`G(t)` and :math:`G^*(\omega)` at all times. The steady shear route returns the
 constant viscosity :math:`\eta_1`.
 
 Parameters
