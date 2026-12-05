@@ -366,6 +366,37 @@ In this convention the physical zero-flow rebuilding scale is
 :math:`t_r=t_0(\tau_{\mathrm{thix}}/t_0)^{1/\alpha}`.
 Express times and rates in seconds and reciprocal seconds, respectively.
 
+*Parameter units.* Because the left side is a fractional derivative of order
+:math:`\alpha`, :math:`\tau_{\mathrm{thix}}` carries units of
+:math:`\mathrm{s}^{\alpha}` and :math:`\Gamma` of :math:`\mathrm{s}^{1-\alpha}`.
+Changing the time unit, :math:`t'=kt`, leaves the start-up prediction
+unchanged when
+
+.. math::
+
+   \tau'_{\mathrm{thix}}=k^{\alpha}\tau_{\mathrm{thix}},\quad
+   \Gamma'=k^{1-\alpha}\Gamma,\quad
+   \eta'=k\eta,\;\eta'_\infty=k\eta_\infty,\;\mu_p'=k\mu_p,\quad
+   \dot\gamma'=\dot\gamma/k,
+
+with the internal substep ``stable_dt`` rescaled by :math:`k` as well. A fit
+made on time in minutes therefore cannot be reused with times in seconds by
+changing only the data axis. This covariance is tested to round-off for start-up (isothermal).
+
+*What each protocol identifies.* The structure kernel is the explicit L1
+scheme :math:`\lambda_{n+1}=\lambda_n+\Gamma(2-\alpha)\,\Delta t^\alpha
+f(\lambda_n)-\sum_{j\ge1}b_j(\lambda_{n+1-j}-\lambda_{n-j})`,
+:math:`b_j=(j+1)^{1-\alpha}-j^{1-\alpha}`; it reproduces the exact
+Mittag-Leffler recovery :math:`\lambda=1-E_\alpha(-t^\alpha/\tau_{\mathrm{thix}})`
+to the first-order accuracy of the scheme and the exponential as
+:math:`\alpha\to1`. Below yield there is no plastic flow, so small-amplitude
+oscillation is independent of :math:`\alpha`. Start-up and LAOS above yield
+are sensitive to :math:`\alpha`. Creep and relaxation use an ODE formulation
+in which :math:`\lambda` follows first-order kinetics with
+:math:`\tau_{\mathrm{thix}}/\Gamma(1+\alpha)`; they are nearly insensitive
+to :math:`\alpha` and do not follow the :math:`k^\alpha` law above, so fit
+:math:`\alpha` on start-up or LAOS data.
+
 Scaling Groups
 ~~~~~~~~~~~~~~
 

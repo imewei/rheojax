@@ -122,6 +122,8 @@ As in :doc:`fikh`, the fixed reference time
 :math:`t_0=1\,\mathrm s` gives the numerical seconds convention.
 The physical zero-flow rebuilding scale of mode :math:`i` is
 :math:`t_0(\tau_{thix,i}/t_0)^{1/\alpha_i}`.
+The parameter units and time-unit covariance of :doc:`fikh` apply mode by
+mode. With one mode FMLIKH reproduces FIKH exactly.
 
 Stretched Exponential vs Fractional Modes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

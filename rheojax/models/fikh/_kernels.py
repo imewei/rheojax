@@ -182,73 +182,58 @@ def solve_fractional_lambda_explicit(
     Gamma: float,
     b_coeffs: jnp.ndarray,
 ) -> jnp.ndarray:
-    """Solve for λ_{n+1} using explicit predictor-corrector for fractional ODE.
+    """Advance λ one step with the explicit L1 scheme for D^α λ = f(λ, γ̇ᵖ).
 
-    Uses a first-order fractional (product-integration) explicit Euler step
-    for D^α λ = f(λ, γ̇ᵖ):
+    The L1 approximation at t_{n+1} is
 
-        λ_{n+1} ≈ λ_n + dt^α/Γ(1+α) · (f(λ_n, γ̇ᵖ_n) - memory_correction)
-            + O(dt^{2α})
+        D^α λ ≈ [Γ(2-α) dt^α]⁻¹ Σ_{j=0}^{n} b_j (λ_{n+1-j} - λ_{n-j}),
+        b_j = (j+1)^{1-α} - j^{1-α}  (b_0 = 1).
 
-    NOTE (bug fix): this previously *multiplied* by Γ(1+α) instead of
-    dividing -- a reciprocal error (e.g. at α=0.5, Γ(1.5)≈0.886 vs the
-    correct 1/Γ(1.5)≈1.128, a ~27% leading-order error). The memory
-    correction is now normalized by the same Γ(1+α) factor as the
-    current-step term (previously it used a different, incompatible
-    Γ(2-α) normalization inherited from the L1 derivative-matching scheme
-    used by ``solve_fractional_lambda_implicit``).
+    Evaluating f at the known state λ_n and solving for λ_{n+1}:
+
+        λ_{n+1} = λ_n + Γ(2-α) dt^α f(λ_n) - Σ_{j≥1} b_j (λ_{n+1-j} - λ_{n-j}).
+
+    The memory sum has no dt^α factor. The previous implementation scaled it
+    by dt^α/Γ(1+α)² and paired b_j with the wrong increments, so the recovery
+    was far too fast (λ(6 s) = 0.98 against the exact 0.69 at α = 0.6) and the
+    result changed with the time unit. At α → 1 only b_0 survives and the step
+    reduces to explicit Euler.
+
+    ``lam_history`` is the chronological buffer ending with the current value
+    (``lam_history[-1] == lam_n``), as ``update_history_buffer`` maintains it,
+    so the memory sum covers the last ``len(lam_history) - 1`` increments
+    (short-memory truncation; a window shorter than the run drops the tail).
 
     Args:
         lam_n: Current structure parameter.
-        lam_history: History buffer (used for memory correction).
+        lam_history: History buffer, oldest first, ending with ``lam_n``.
         gamma_dot_p_abs: Absolute plastic shear rate.
         dt: Time step.
         alpha: Fractional order.
-        tau_thix: Thixotropic time scale.
-        Gamma: Breakdown coefficient.
-        b_coeffs: Pre-computed L1 coefficients.
+        tau_thix: Thixotropic time scale (units of time^α).
+        Gamma: Breakdown coefficient (units of time^(1-α)).
+        b_coeffs: L1 coefficients b_0..b_N for a buffer of N entries.
 
     Returns:
-        Updated structure parameter λ_{n+1}.
+        Updated structure parameter λ_{n+1}, clipped to [0, 1].
     """
-    # Handle zero time step (initial condition)
     dt_safe = jnp.maximum(dt, 1e-15)
-
-    # RHS at current state
     f_n = fractional_structure_rhs(lam_n, gamma_dot_p_abs, tau_thix, Gamma)
 
-    gamma_1_plus_alpha = jax.scipy.special.gamma(1.0 + alpha)
-    dt_alpha = jnp.power(dt_safe, alpha)
-
-    # Memory correction from history (normalized by the same Γ(1+α) factor
-    # as the current-step term below, for a self-consistent scheme).
-    # NOTE: ndim/shape checks are static under JIT (see comment in implicit solver)
     if lam_history.ndim == 0 or lam_history.shape[0] < 2:
-        memory_correction = 0.0
+        memory = 0.0
     else:
-        # Compute fractional derivative of history
-        full_history = jnp.concatenate([lam_history, lam_n[None]])
-        n_hist = full_history.shape[0]
-        b_trunc = b_coeffs[: n_hist - 1]
+        # Increments, newest first: [λ_n - λ_{n-1}, λ_{n-1} - λ_{n-2}, ...].
+        # Static shapes, so this is jit-safe.
+        diffs_newest_first = jnp.flip(lam_history[1:] - lam_history[:-1], axis=0)
+        n_terms = diffs_newest_first.shape[0]
+        memory = jnp.dot(b_coeffs[1 : 1 + n_terms], diffs_newest_first)
 
-        diffs = full_history[1:] - full_history[:-1]
-        diffs_reversed = jnp.flip(diffs, axis=0)
-
-        # Past contribution (memory term)
-        if len(b_trunc) > 1:
-            memory_correction = (
-                jnp.dot(b_trunc[1:], diffs_reversed[1:]) / gamma_1_plus_alpha
-            )
-        else:
-            memory_correction = 0.0
-
-    # Explicit update with fractional scaling: divide (not multiply) by
-    # Γ(1+α) -- see docstring note.
-    # For dt ≈ 0, no update (keep initial value)
-    update = (dt_alpha / gamma_1_plus_alpha) * (f_n - memory_correction)
+    update = (
+        jax.scipy.special.gamma(2.0 - alpha) * jnp.power(dt_safe, alpha) * f_n - memory
+    )
+    # For dt ~ 0 keep the value (initial condition)
     lam_next = jnp.where(dt > 1e-14, lam_n + update, lam_n)
-
-    # Clip to valid range
     return jnp.clip(lam_next, 0.0, 1.0)
 
 
