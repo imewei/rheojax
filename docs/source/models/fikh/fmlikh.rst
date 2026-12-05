@@ -122,8 +122,12 @@ As in :doc:`fikh`, the fixed reference time
 :math:`t_0=1\,\mathrm s` gives the numerical seconds convention.
 The physical zero-flow rebuilding scale of mode :math:`i` is
 :math:`t_0(\tau_{thix,i}/t_0)^{1/\alpha_i}`.
-The parameter units and time-unit covariance of :doc:`fikh` apply mode by
-mode. With one mode FMLIKH reproduces FIKH exactly.
+The parameter units and time-unit covariance of :doc:`fikh` apply to a model
+with a **shared** order (``shared_alpha=True``): ``tau_thix`` and ``Gamma`` are
+shared by all modes, so with per-mode orders :math:`\alpha_i` no single
+rescaling satisfies :math:`\tau'=k^{\alpha_i}\tau` for every mode and the
+fitted parameters are tied to the time unit used. With one mode FMLIKH
+reproduces FIKH exactly.
 
 Stretched Exponential vs Fractional Modes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -254,7 +258,8 @@ Mode Selection Guidelines
 
 1. **Start with N=2** and check improvement with N=3
 2. **Use time-domain data**: Count distinct recovery timescales
-3. **Use frequency-domain data**: Count shoulders/features in Cole-Cole plot
+3. **Frequency-domain data** below yield do not constrain the structure orders
+   (no plastic flow), so use start-up or LAOS transients
 4. :math:`\beta` **rule from ML-IKH**: :math:`N \sim (1/\beta)^2` where :math:`\beta` is stretch exponent
 
 **When to use shared vs per-mode** :math:`\alpha` **?**
@@ -272,12 +277,6 @@ Mode Selection Guidelines
    * - Fast modes recover exponentially, slow modes show power-law
      - shared_alpha=False
      - Different physics at each scale
-   * - Cole-Cole shows uniform depression
-     - shared_alpha=True
-     - Single :math:`\alpha` characterizes spectrum
-   * - Cole-Cole shows scale-dependent depression
-     - shared_alpha=False
-     - :math:`\alpha` varies with timescale
 
 
 Mathematical Formulation

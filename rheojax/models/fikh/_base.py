@@ -192,15 +192,18 @@ class FIKHBase(BaseModel, FractionalModelMixin):
             "tau_thix",
             value=1.0,
             bounds=(1e-6, 1e12),
-            units="s",
-            description="Thixotropic rebuilding time scale",
+            units="s^alpha",
+            description=(
+                "Thixotropic rebuilding time scale (units s^alpha; equals the "
+                "time in seconds only at alpha = 1)"
+            ),
         )
         self.parameters.add(
             "Gamma",
             value=0.5,
             bounds=(0.0, 1e4),
-            units="-",
-            description="Structural breakdown coefficient",
+            units="s^(1-alpha)",
+            description="Structural breakdown coefficient (units s^(1-alpha))",
         )
 
         # Fractional order
@@ -358,7 +361,11 @@ class FIKHBase(BaseModel, FractionalModelMixin):
             return 1
         if dt_data_max <= self.stable_dt:
             return 1
-        return max(1, int(np.ceil(dt_data_max / self.stable_dt)))
+        # The 1e-9 relative tolerance keeps an exact multiple (dt = m * stable_dt)
+        # at m substeps when round-off puts the ratio a few ulp above m, so the
+        # substep count does not change with the time unit.
+        ratio = dt_data_max / self.stable_dt
+        return max(1, int(np.ceil(ratio * (1.0 - 1e-9))))
 
     def _densify_grid_for_return_mapping(
         self,

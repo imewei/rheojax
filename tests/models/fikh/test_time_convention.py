@@ -35,52 +35,85 @@ BASE = {
 }
 
 
-def _march(alpha, tau, dt, n):
-    b = compute_l1_coefficients(alpha, n)
+def _march(alpha, tau, dts):
+    """Zero-flow λ(t) from λ(0)=0 with the production kernel on a given step list."""
+    n = len(dts)
     hist = jnp.zeros(n)
-    lam = jnp.asarray(0.0)
+    t_hist = -jnp.arange(
+        n - 1, -1, -1, dtype=jnp.float64
+    )  # strictly increasing, ends at 0
     out = []
-    for _ in range(n):
-        new = solve_fractional_lambda_explicit(lam, hist, 0.0, dt, alpha, tau, 0.0, b)
+    for dt in dts:
+        lam = hist[-1]
+        new = solve_fractional_lambda_explicit(
+            lam, hist, 0.0, dt, alpha, tau, 0.0, t_hist
+        )
+        t_hist = update_history_buffer(t_hist, t_hist[-1] + dt)
         hist = update_history_buffer(hist, new)
-        lam = new
-        out.append(float(lam))
+        out.append(float(new))
     return np.array(out)
 
 
-def _textbook_l1(alpha, tau, dt, n):
-    j = np.arange(n + 1)
-    b = (j + 1.0) ** (1 - alpha) - j ** (1 - alpha)
+def _textbook_l1(alpha, tau, dts):
+    """Independent general-grid L1 loop (full history, no truncation)."""
+    t = np.concatenate([[0.0], np.cumsum(dts)])
     lam = [0.0]
     g = math.gamma(2 - alpha)
-    for i in range(n):
-        mem = sum(b[q] * (lam[i - q + 1] - lam[i - q]) for q in range(1, i + 1))
-        lam.append(lam[-1] + g * dt**alpha * (1.0 - lam[-1]) / tau - mem)
+    for n in range(len(dts)):
+        dt = t[n + 1] - t[n]
+        mem = 0.0
+        for i in range(n):
+            w = (
+                (t[n + 1] - t[i]) ** (1 - alpha) - (t[n + 1] - t[i + 1]) ** (1 - alpha)
+            ) / (t[i + 1] - t[i])
+            mem += w * (lam[i + 1] - lam[i])
+        lam.append(lam[-1] + dt**alpha * (g * (1.0 - lam[-1]) / tau - mem))
     return np.array(lam[1:])
+
+
+def _exact(alpha, tau, t):
+    # λ = 1 - E_α(-t^α/τ),  L{E_α(-b t^α)} = s^(α-1)/(s^α + b)
+    return 1.0 - np.asarray(
+        talbot_invert(
+            lambda s: s ** (alpha - 1) / (s**alpha + 1.0 / tau), jnp.asarray(t)
+        )
+    )
 
 
 @pytest.mark.smoke
 @pytest.mark.parametrize("alpha", [0.3, 0.6, 0.9])
 def test_explicit_kernel_is_the_l1_scheme_and_tracks_mittag_leffler(alpha):
     tau, dt, n = 2.0, 0.01, 400
-    got = _march(alpha, tau, dt, n)
-    np.testing.assert_allclose(got, _textbook_l1(alpha, tau, dt, n), atol=1e-12)
+    dts = np.full(n, dt)
+    got = _march(alpha, tau, dts)
+    np.testing.assert_allclose(got, _textbook_l1(alpha, tau, dts), atol=1e-12)
+    assert np.max(np.abs(got - _exact(alpha, tau, dt * np.arange(1, n + 1)))) < 2e-2
 
-    # exact: λ = 1 - E_α(-(t^α)/τ),  L{E_α(-b t^α)} = s^(α-1)/(s^α + b)
-    t = dt * np.arange(1, n + 1)
-    exact = 1.0 - np.asarray(
-        talbot_invert(
-            lambda s: s ** (alpha - 1) / (s**alpha + 1.0 / tau), jnp.asarray(t)
-        )
-    )
-    assert np.max(np.abs(got - exact)) < 2e-2
+
+@pytest.mark.parametrize("alpha", [0.3, 0.6])
+def test_explicit_kernel_on_a_nonuniform_grid(alpha):
+    # fine steps, then a 10x coarser stretch, then fine again (user grid seams)
+    tau = 2.0
+    dts = np.concatenate([np.full(150, 0.01), np.full(40, 0.1), np.full(100, 0.01)])
+    got = _march(alpha, tau, dts)
+    np.testing.assert_allclose(got, _textbook_l1(alpha, tau, dts), atol=1e-12)
+    t = np.cumsum(dts)
+    assert np.max(np.abs(got - _exact(alpha, tau, t))) < 3e-2
 
 
 def test_explicit_kernel_recovers_exponential_as_alpha_to_one():
     tau, dt, n = 2.0, 0.01, 400
     t = dt * np.arange(1, n + 1)
-    got = _march(1.0 - 1e-9, tau, dt, n)
+    got = _march(1.0 - 1e-9, tau, np.full(n, dt))
     np.testing.assert_allclose(got, 1.0 - np.exp(-t / tau), atol=5e-3)
+
+
+@pytest.mark.parametrize("k", [1.0, 1e3, 1e-3, 60.0])
+def test_substep_count_does_not_depend_on_the_time_unit(k):
+    # dt = 5 * stable_dt exactly in every unit; round-off must not give 6
+    m = FIKH(include_thermal=False, stable_dt=0.02 * k)
+    t = jnp.asarray(np.arange(0.0, 2.01, 0.1) * k)
+    assert m._compute_n_sub(t) == 5
 
 
 def _model(alpha, k):
@@ -133,3 +166,15 @@ def test_one_mode_fmlikh_matches_fikh():
     a = np.asarray(m.predict_startup(t, gamma_dot=2.0))
     b = np.asarray(f.predict(t, test_mode="startup", strain=2.0 * t))
     np.testing.assert_allclose(b, a, rtol=1e-10, atol=1e-10)
+
+
+@pytest.mark.parametrize("k", [1e3, 1e-3])
+def test_startup_covariance_on_a_nonuniform_grid_with_exact_substep_multiples(k):
+    # seam between a 0.1 s and a 0.5 s stretch; every interval is an exact
+    # multiple of stable_dt = 0.02 s (5 and 25 substeps)
+    t = np.concatenate(
+        [np.arange(0.1, 2.0 + 1e-9, 0.1), np.arange(2.5, 10.0 + 1e-9, 0.5)]
+    )
+    ref = np.asarray(_model(0.6, 1.0).predict_startup(t, gamma_dot=2.0))
+    alt = np.asarray(_model(0.6, k).predict_startup(t * k, gamma_dot=2.0 / k))
+    np.testing.assert_allclose(alt, ref, rtol=1e-9, atol=1e-9 * np.max(np.abs(ref)))

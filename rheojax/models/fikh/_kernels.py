@@ -30,7 +30,6 @@ from rheojax.core.jax_config import safe_import_jax
 jax, jnp = safe_import_jax()
 
 from rheojax.models.fikh._caputo import (
-    compute_l1_coefficients,
     update_history_buffer,
 )
 from rheojax.models.fikh._thermal import (
@@ -180,29 +179,32 @@ def solve_fractional_lambda_explicit(
     alpha: float,
     tau_thix: float,
     Gamma: float,
-    b_coeffs: jnp.ndarray,
+    t_history: jnp.ndarray,
 ) -> jnp.ndarray:
     """Advance λ one step with the explicit L1 scheme for D^α λ = f(λ, γ̇ᵖ).
 
-    The L1 approximation at t_{n+1} is
+    On an arbitrary (possibly nonuniform) grid the L1 approximation at
+    t_{n+1} = t_n + dt is
 
-        D^α λ ≈ [Γ(2-α) dt^α]⁻¹ Σ_{j=0}^{n} b_j (λ_{n+1-j} - λ_{n-j}),
-        b_j = (j+1)^{1-α} - j^{1-α}  (b_0 = 1).
+        D^α λ ≈ Γ(2-α)⁻¹ Σ_{i=0}^{n} w_i (λ_{i+1} - λ_i),
+        w_i = [(t_{n+1}-t_i)^{1-α} - (t_{n+1}-t_{i+1})^{1-α}] / (t_{i+1}-t_i),
 
-    Evaluating f at the known state λ_n and solving for λ_{n+1}:
+    and w_n = dt^{-α}. Evaluating f at the known state λ_n and solving for
+    λ_{n+1}:
 
-        λ_{n+1} = λ_n + Γ(2-α) dt^α f(λ_n) - Σ_{j≥1} b_j (λ_{n+1-j} - λ_{n-j}).
+        λ_{n+1} = λ_n + Γ(2-α) dt^α [f(λ_n) - Γ(2-α)⁻¹ Σ_{i<n} w_i Δλ_i].
 
-    The memory sum has no dt^α factor. The previous implementation scaled it
-    by dt^α/Γ(1+α)² and paired b_j with the wrong increments, so the recovery
-    was far too fast (λ(6 s) = 0.98 against the exact 0.69 at α = 0.6) and the
-    result changed with the time unit. At α → 1 only b_0 survives and the step
-    reduces to explicit Euler.
+    On a uniform grid w_i = dt^{-α} b_{n-i} with b_j = (j+1)^{1-α} - j^{1-α}
+    and this is the textbook scheme; the dense start-up/LAOS grid is uniform
+    only within each user interval, so the weights are built from the stored
+    times rather than from the step index. At α → 1 only w_n survives and the
+    step is explicit Euler.
 
-    ``lam_history`` is the chronological buffer ending with the current value
-    (``lam_history[-1] == lam_n``), as ``update_history_buffer`` maintains it,
-    so the memory sum covers the last ``len(lam_history) - 1`` increments
-    (short-memory truncation; a window shorter than the run drops the tail).
+    ``lam_history`` and ``t_history`` are the chronological buffers ending
+    with the current value and time (``lam_history[-1] == lam_n``). The memory
+    sum covers the last ``len(lam_history) - 1`` increments (short-memory
+    truncation). Entries before the start of the run must carry a constant λ
+    and strictly increasing times; their zero increments contribute nothing.
 
     Args:
         lam_n: Current structure parameter.
@@ -212,26 +214,25 @@ def solve_fractional_lambda_explicit(
         alpha: Fractional order.
         tau_thix: Thixotropic time scale (units of time^α).
         Gamma: Breakdown coefficient (units of time^(1-α)).
-        b_coeffs: L1 coefficients b_0..b_N for a buffer of N entries.
+        t_history: Times of the entries of ``lam_history``, same shape.
 
     Returns:
         Updated structure parameter λ_{n+1}, clipped to [0, 1].
     """
     dt_safe = jnp.maximum(dt, 1e-15)
     f_n = fractional_structure_rhs(lam_n, gamma_dot_p_abs, tau_thix, Gamma)
+    g2a = jax.scipy.special.gamma(2.0 - alpha)
 
     if lam_history.ndim == 0 or lam_history.shape[0] < 2:
         memory = 0.0
     else:
-        # Increments, newest first: [λ_n - λ_{n-1}, λ_{n-1} - λ_{n-2}, ...].
-        # Static shapes, so this is jit-safe.
-        diffs_newest_first = jnp.flip(lam_history[1:] - lam_history[:-1], axis=0)
-        n_terms = diffs_newest_first.shape[0]
-        memory = jnp.dot(b_coeffs[1 : 1 + n_terms], diffs_newest_first)
+        t_next = t_history[-1] + dt_safe
+        span = t_next - t_history  # (N,), newest entry -> dt_safe
+        h = jnp.maximum(t_history[1:] - t_history[:-1], 1e-300)
+        w = (jnp.power(span[:-1], 1.0 - alpha) - jnp.power(span[1:], 1.0 - alpha)) / h
+        memory = jnp.dot(w, lam_history[1:] - lam_history[:-1]) / g2a
 
-    update = (
-        jax.scipy.special.gamma(2.0 - alpha) * jnp.power(dt_safe, alpha) * f_n - memory
-    )
+    update = g2a * jnp.power(dt_safe, alpha) * (f_n - memory)
     # For dt ~ 0 keep the value (initial condition)
     lam_next = jnp.where(dt > 1e-14, lam_n + update, lam_n)
     return jnp.clip(lam_next, 0.0, 1.0)
@@ -248,7 +249,7 @@ def fikh_return_step_isothermal(
     inputs: tuple[jnp.ndarray, ...],
     params: dict[str, Any],
     lam_history: jnp.ndarray,
-    b_coeffs: jnp.ndarray,
+    t_history: jnp.ndarray,
     alpha: float,
 ) -> tuple[tuple, tuple, jnp.ndarray]:
     """Radial return mapping step for isothermal FIKH model.
@@ -263,7 +264,7 @@ def fikh_return_step_isothermal(
         inputs: Input tuple (dt, d_gamma).
         params: Model parameters dictionary.
         lam_history: History buffer for λ.
-        b_coeffs: Pre-computed L1 coefficients.
+        t_history: Times of the entries of ``lam_history`` (same shape).
         alpha: Fractional order.
 
     Returns:
@@ -363,7 +364,7 @@ def fikh_return_step_isothermal(
         alpha,
         tau_thix,
         Gamma_thix,
-        b_coeffs,
+        t_history,
     )
 
     # Select elastic or plastic values
@@ -382,7 +383,7 @@ def fikh_return_step_isothermal(
         alpha,
         tau_thix,
         Gamma_thix,
-        b_coeffs,
+        t_history,
     )
     lam_final = jnp.where(is_plastic, lam_next, lam_elastic)
 
@@ -404,7 +405,7 @@ def fikh_return_step_thermal(
     inputs: tuple[jnp.ndarray, ...],
     params: dict[str, Any],
     lam_history: jnp.ndarray,
-    b_coeffs: jnp.ndarray,
+    t_history: jnp.ndarray,
     alpha: float,
 ) -> tuple[tuple, tuple, jnp.ndarray]:
     """Radial return mapping step for thermal FIKH model.
@@ -417,7 +418,7 @@ def fikh_return_step_thermal(
         inputs: Input tuple (dt, d_gamma).
         params: Model parameters dictionary.
         lam_history: History buffer for λ.
-        b_coeffs: Pre-computed L1 coefficients.
+        t_history: Times of the entries of ``lam_history`` (same shape).
         alpha: Fractional order.
 
     Returns:
@@ -540,7 +541,7 @@ def fikh_return_step_thermal(
         alpha,
         tau_thix,
         Gamma_thix,
-        b_coeffs,
+        t_history,
     )
 
     # Select values
@@ -560,7 +561,7 @@ def fikh_return_step_thermal(
         alpha,
         tau_thix,
         Gamma_thix,
-        b_coeffs,
+        t_history,
     )
     lam_final = jnp.where(is_plastic, lam_next, lam_elastic)
 
@@ -807,9 +808,6 @@ def fikh_scan_kernel_isothermal(
     Returns:
         sigma_total_series: Array of stress values.
     """
-    # Pre-compute L1 coefficients
-    b_coeffs = compute_l1_coefficients(alpha, n_history + 1)
-
     # Calculate increments
     dts = jnp.diff(times, prepend=times[0])
     d_gammas = jnp.diff(strains, prepend=strains[0])
@@ -823,8 +821,10 @@ def fikh_scan_kernel_isothermal(
         jnp.array(1.0),
     )
 
-    # Initial history buffer (λ=1 throughout)
+    # Initial history buffers (λ=1 throughout; times strictly increasing and
+    # ending at times[0], pre-run entries have zero increments)
     init_history = jnp.ones(n_history)
+    init_t_history = times[0] - jnp.arange(n_history - 1, -1, -1, dtype=times.dtype)
 
     # Prepare params dict
     params_local = dict(params)
@@ -832,18 +832,21 @@ def fikh_scan_kernel_isothermal(
         params_local["eta_inf"] = 0.0
 
     def scan_fn(carry, inputs):
-        state, history = carry
+        state, history, t_hist = carry
         dt, d_gamma = inputs
 
         new_state, (stress, _), new_history = fikh_return_step_isothermal(
-            state, (dt, d_gamma), params_local, history, b_coeffs, alpha
+            state, (dt, d_gamma), params_local, history, t_hist, alpha
         )
-        return (new_state, new_history), stress
+        new_t_hist = update_history_buffer(t_hist, t_hist[-1] + dt)
+        return (new_state, new_history, new_t_hist), stress
 
     # Run scan with checkpointed scan function
     scan_fn = jax.checkpoint(scan_fn)
     inputs = (dts, d_gammas)
-    _, stress_series = jax.lax.scan(scan_fn, (init_state, init_history), inputs)
+    _, stress_series = jax.lax.scan(
+        scan_fn, (init_state, init_history, init_t_history), inputs
+    )
 
     return stress_series
 
@@ -873,8 +876,6 @@ def fikh_scan_kernel_thermal(
         sigma_total_series: Array of stress values.
         T_series: Array of temperature values.
     """
-    b_coeffs = compute_l1_coefficients(alpha, n_history + 1)
-
     dts = jnp.diff(times, prepend=times[0])
     d_gammas = jnp.diff(strains, prepend=strains[0])
 
@@ -889,23 +890,25 @@ def fikh_scan_kernel_thermal(
     )
 
     init_history = jnp.ones(n_history)
+    init_t_history = times[0] - jnp.arange(n_history - 1, -1, -1, dtype=times.dtype)
 
     params_local = dict(params)
     if not use_viscosity:
         params_local["eta_inf"] = 0.0
 
     def scan_fn(carry, inputs):
-        state, history = carry
+        state, history, t_hist = carry
         dt, d_gamma = inputs
 
         new_state, (stress, _, T), new_history = fikh_return_step_thermal(
-            state, (dt, d_gamma), params_local, history, b_coeffs, alpha
+            state, (dt, d_gamma), params_local, history, t_hist, alpha
         )
-        return (new_state, new_history), (stress, T)
+        new_t_hist = update_history_buffer(t_hist, t_hist[-1] + dt)
+        return (new_state, new_history, new_t_hist), (stress, T)
 
     scan_fn = jax.checkpoint(scan_fn)
     _, (stress_series, T_series) = jax.lax.scan(
-        scan_fn, (init_state, init_history), (dts, d_gammas)
+        scan_fn, (init_state, init_history, init_t_history), (dts, d_gammas)
     )
 
     return stress_series, T_series

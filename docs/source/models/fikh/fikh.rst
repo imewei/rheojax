@@ -85,10 +85,9 @@ The model combines:
 
 The FIKH model captures:
 
-- **Power-law stress relaxation** at long times (not just exponential)
-- **Stretched exponential recovery** after shear cessation
-- **Cole-Cole depression** in frequency sweeps
-- **Delayed yielding** in creep tests
+- **Stretched exponential recovery** of the structure after shear cessation
+  (start-up and LAOS above yield; see :ref:`what each protocol identifies <fikh-alpha-identifiability>`)
+- **Delayed yielding** through structure breakdown and rebuilding
 - **Thermal feedback** effects (shear heating, Arrhenius viscosity)
 
 
@@ -125,7 +124,10 @@ The fractional order :math:`\alpha \in (0, 1)` controls the **memory strength**:
 **Microstructural interpretation**: In complex fluids, :math:`\alpha` relates to the **breadth
 of the relaxation spectrum**. A single exponential relaxation (narrow spectrum)
 corresponds to :math:`\alpha = 1`. As the spectrum broadens (multiple timescales), effective
-:math:`\alpha` decreases. From Cole-Cole analysis, the depression angle :math:`\theta = (1-\alpha)\pi/2`.
+:math:`\alpha` decreases. The Cole-Cole depression angle :math:`\theta=(1-\alpha)\pi/2` belongs to a
+fractional-Maxwell spectrum; this model's small-amplitude response contains no
+plastic flow and is independent of :math:`\alpha`, so :math:`\alpha` cannot be
+read from a frequency sweep.
 
 **Connection to stretched exponentials**: The Mittag-Leffler function :math:`E_{\alpha(-x)}`
 that appears in FIKH solutions interpolates between:
@@ -366,8 +368,9 @@ In this convention the physical zero-flow rebuilding scale is
 :math:`t_r=t_0(\tau_{\mathrm{thix}}/t_0)^{1/\alpha}`.
 Express times and rates in seconds and reciprocal seconds, respectively.
 
-*Parameter units.* Because the left side is a fractional derivative of order
-:math:`\alpha`, :math:`\tau_{\mathrm{thix}}` carries units of
+*Parameter units.* The parameter table lists times in seconds; because the left
+side is a fractional derivative of order :math:`\alpha`, a value of
+:math:`\tau_{\mathrm{thix}}` is a number of :math:`\mathrm{s}^{\alpha}`, i.e. it carries units of
 :math:`\mathrm{s}^{\alpha}` and :math:`\Gamma` of :math:`\mathrm{s}^{1-\alpha}`.
 Changing the time unit, :math:`t'=kt`, leaves the start-up prediction
 unchanged when
@@ -381,7 +384,13 @@ unchanged when
 
 with the internal substep ``stable_dt`` rescaled by :math:`k` as well. A fit
 made on time in minutes therefore cannot be reused with times in seconds by
-changing only the data axis. This covariance is tested to round-off for start-up (isothermal).
+changing only the data axis. :math:`\tau_{\mathrm{thix}}` equals the
+rebuilding time in seconds only at :math:`\alpha=1`; the zero-flow
+rebuilding scale is :math:`t_r=t_0(\tau_{\mathrm{thix}}/t_0)^{1/\alpha}`.
+The mapping assumes the substep count is the same in both units, which holds
+when ``stable_dt`` is rescaled by :math:`k`. This covariance is tested to round-off for start-up (isothermal).
+
+.. _fikh-alpha-identifiability:
 
 *What each protocol identifies.* The structure kernel is the explicit L1
 scheme :math:`\lambda_{n+1}=\lambda_n+\Gamma(2-\alpha)\,\Delta t^\alpha
@@ -594,11 +603,11 @@ Parameter Interpretation
 - :math:`\alpha < 0.3`: "Glassy" dynamics with very long memory (aging-dominated)
 
 *Physical interpretation*: :math:`\alpha` relates to the breadth of the relaxation spectrum.
-From Cole-Cole analysis, depression angle :math:`\theta = (1-\alpha)\pi/2`. Materials with :math:`\alpha \approx 0.5`
-show :math:`45°` depression, indicating a very broad spectrum.
-
-*Practical measurement*: Fit Cole-Cole plot from frequency sweep, or fit
-recovery data to stretched exponential (:math:`\beta \approx \alpha` for moderate stretching).
+*Practical measurement*: fit :math:`\alpha` on start-up or LAOS stress above
+yield. Frequency sweeps below yield and creep/relaxation do not constrain it
+(see :ref:`what each protocol identifies <fikh-alpha-identifiability>`). A stretched-exponential fit to a
+measured recovery curve gives a descriptive exponent :math:`\beta`; use it only
+as a starting value, not as an estimate of :math:`\alpha`.
 
 **Thixotropic Timescale** :math:`\tau_{\text{thix}}` **:**
 
@@ -946,13 +955,14 @@ Fitting Guidance
 Initialization Strategy
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-1. **Estimate** :math:`\alpha` **from Cole-Cole**: Fit frequency sweep, measure depression angle :math:`\theta`,
-   compute :math:`\alpha = 1 - 2\theta/\pi`
+1. **Initialise** :math:`\alpha` at 0.5--0.9; it is fitted last, on start-up or LAOS
+   data above yield (frequency sweeps, creep and relaxation do not identify it)
 2. **Flow curve first**: Fit :math:`\sigma_{y0}, \Delta\sigma_y, \tau_{\text{thix}}, \Gamma, \eta_\infty` from steady-state data
 3. **Startup second**: Fix flow curve params, fit :math:`G`, :math:`C`, :math:`\gamma_{\text{dyn}}` from transient
-4. **Relaxation/creep**: Fine-tune :math:`\eta` (Maxwell viscosity) and verify :math:`\alpha`
+4. **Relaxation/creep**: Fine-tune :math:`\eta` (Maxwell viscosity); these protocols
+   do not constrain :math:`\alpha`
 
-:math:`\alpha` **estimation from recovery data:**
+**Starting value for** :math:`\alpha` **from recovery data (descriptive only):**
 
 .. code-block:: python
 
@@ -967,8 +977,9 @@ Initialization Strategy
                        p0=[10.0, 0.7], bounds=([0.1, 0.1], [1000, 1.0]))
    tau_c, beta = popt
 
-   # β ≈ α for moderate stretching
-   alpha_estimate = beta
+   # β is a descriptive stretching exponent, not an estimate of α: use it
+   # as a starting value, then fit α on start-up/LAOS data
+   alpha_start = beta
 
 Protocol Selection
 ~~~~~~~~~~~~~~~~~~
@@ -984,11 +995,11 @@ Protocol Selection
    * - ``startup``
      - Elasticity (:math:`G`), hardening (:math:`C`, :math:`\gamma_{\text{dyn}}`), transient :math:`\alpha` effects
    * - ``relaxation``
-     - Maxwell viscosity (:math:`\eta`), :math:`\alpha` verification from power-law tail
+     - Maxwell viscosity (:math:`\eta`); :math:`\alpha`-insensitive
    * - ``creep``
-     - Combined viscoelastic-plastic, delayed yielding (:math:`\alpha-dependent`)
+     - Combined viscoelastic-plastic response; :math:`\alpha`-insensitive
    * - ``oscillation``
-     - Cole-Cole depression (:math:`\alpha`), crossover frequency
+     - Linear elastic backbone and crossover; :math:`\alpha` not identifiable below yield
    * - ``laos``
      - Full nonlinear characterization, harmonic content
 
@@ -1047,9 +1058,9 @@ From startup stress overshoot :math:`\sigma(t`; :math:`\dot{\gamma}_0`), fit G a
    model.parameters.unfreeze(['G', 'C', 'gamma_dyn', 'alpha_structure'])
    model.fit(t_startup, sigma_startup, test_mode='startup')
 
-**Stage 3: Relaxation (** :math:`\alpha` **verification)**
+**Stage 3: Relaxation (** :math:`\eta` **refinement)**
 
-From stress relaxation, verify :math:`\alpha` from power-law tail:
+Stress relaxation refines :math:`\eta` and :math:`\mu_p`; it does not constrain :math:`\alpha`:
 
 .. code-block:: python
 
