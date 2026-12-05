@@ -87,9 +87,14 @@ The two series springpots have orders :math:`\alpha` and
 :math:`\alpha-\beta` and coefficients :math:`c_1` and
 :math:`c_1\tau^{-\beta}`, respectively. Use positive coefficients and
 :math:`0\le\alpha-\beta<\alpha\le1` for passive springpots. The second
-exponent is a difference of orders. The independent bounds of the
-current implementation permit inadmissible combinations, so check the
-joint inequality before interpreting a fitted curve.
+exponent is a difference of orders. The box bounds on the two orders cannot express the coupling, so
+:math:`\beta>\alpha` is accepted but flagged: ``fit``, ``predict`` and
+``fit_bayesian`` (the fraction of posterior draws outside the domain) emit a
+``RheoJaxPhysicsWarning``, and ``check_fit_physics`` reports it. The limit
+:math:`\alpha=\beta` is admissible. For :math:`\beta>\alpha` the loss
+modulus can be negative (:math:`c_1=\tau=1`, :math:`\alpha=0.2`,
+:math:`\beta=0.8` gives :math:`G''<0`), so refit rather than interpret such a
+curve.
 
 .. math::
 

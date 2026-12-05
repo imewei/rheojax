@@ -66,7 +66,12 @@ consists of:
 - **Parallel dashpot** :math:`\eta_\infty=\eta_1r` with
   :math:`r=(\eta_2/\eta_1)^\alpha`.
 - **Series dashpot** :math:`\eta_p=\eta_1(1-r)`. Passivity requires
-  :math:`\eta_2\le\eta_1`. Equality gives a Newtonian response.
+  :math:`\eta_2\le\eta_1`; the box bounds cannot express this, so
+  :math:`\eta_2>\eta_1` is accepted but flagged by ``fit``, ``predict`` and
+  ``fit_bayesian`` with a ``RheoJaxPhysicsWarning`` (storage and relaxation
+  modulus go negative). Equality gives a Newtonian response with
+  :math:`G(t)\equiv0`, and :math:`\tau_1` and :math:`\alpha` are then not
+  identifiable from data.
 - **Series branch**: SpringPot + dashpot combination creates fractional
   relaxation with characteristic time :math:`\tau_1`
 - **Liquid behavior**: Both branches dissipate energy; zero equilibrium modulus
