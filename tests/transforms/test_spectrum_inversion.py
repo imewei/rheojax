@@ -381,6 +381,21 @@ class TestMaxEntFidelityWarning:
         # The warning points at the caller, not at the BaseTransform wrapper.
         assert rec[0].filename == __file__
 
+    def test_pure_plateau_has_no_transient_to_warn_about(self):
+        import warnings
+
+        t = np.logspace(-3, 2, 60)
+        G_e = 1.0e6
+        data = RheoData(
+            x=t, y=np.full_like(t, G_e), metadata={"test_mode": "relaxation"}
+        )
+        inv = SpectrumInversion(
+            source="relaxation", method="max_entropy", n_tau=40, G_e=G_e
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            inv.transform(data)
+
     def test_tikhonov_resolves_both_modes_without_warning(self):
         import warnings
 

@@ -168,7 +168,12 @@ class SpectrumInversion(BaseTransform):
             target_norm = float(
                 np.linalg.norm(_inversion_target(x, y, self.source, self.G_e))
             )
-            rel_res = res_norm / max(target_norm, 1e-30)
+            # A pure plateau (G == G_e) leaves no transient to reconstruct; a
+            # relative misfit against a numerically zero target is meaningless.
+            has_transient = target_norm > 1e-9 * max(
+                float(np.linalg.norm(np.abs(y))), 1e-300
+            )
+            rel_res = res_norm / target_norm if has_transient else 0.0
             if rel_res > _MAXENT_FIDELITY_WARN:
                 warnings.warn(
                     "MaxEnt reconstruction misfit is "
