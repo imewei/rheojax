@@ -331,8 +331,9 @@ Each structural mode evolves via fractional kinetics:
 
    D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix,i}-\Gamma_i\lambda_i|\dot\gamma^p|]
 
-The fractional derivative is computed via L1 scheme with mode-specific
-history buffers.
+The fractional derivative is computed via the general-grid L1 scheme of
+:doc:`fikh` with mode-specific history buffers; ``tau_thix`` and ``Gamma`` are
+shared by the modes.
 
 Stress and Backstress
 ~~~~~~~~~~~~~~~~~~~~~

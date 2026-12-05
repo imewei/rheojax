@@ -390,7 +390,8 @@ to round-off for isothermal start-up.
 .. _fikh-alpha-identifiability:
 
 *What each protocol identifies.* The structure kernel is the explicit L1
-scheme :math:`\lambda_{n+1}=\lambda_n+\Gamma(2-\alpha)\,\Delta t^\alpha
+scheme (written here for a uniform grid; see Numerical Implementation for the
+general-grid weights used on the start-up/LAOS grid) :math:`\lambda_{n+1}=\lambda_n+\Gamma(2-\alpha)\,\Delta t^\alpha
 f(\lambda_n)-\sum_{j\ge1}b_j(\lambda_{n+1-j}-\lambda_{n-j})`,
 :math:`b_j=(j+1)^{1-\alpha}-j^{1-\alpha}`; it reproduces the exact
 Mittag-Leffler recovery :math:`\lambda=1-E_\alpha(-t^\alpha/\tau_{\mathrm{thix}})`
@@ -644,23 +645,21 @@ Derived Quantities
 
 **From Creep Analysis:**
 
-.. code-block:: python
-
-   # Delay time for yielding at stress σ₀ (fractional)
-   sigma_y_full = sigma_y0 + delta_sigma_y
-   t_delay = tau_thix * ((sigma_y_full - sigma_0) / sigma_0)**(1/alpha)
+The model has no closed-form yielding delay. Read the delay from a simulated
+creep curve at the applied stress (``model.predict_creep``). In this
+implementation creep uses first-order structure kinetics and is nearly
+independent of :math:`\alpha`, so the delay does not constrain it.
 
 **From Frequency Sweep:**
 
 .. code-block:: python
 
-   import numpy as np
+   # Maxwell relaxation time of the elastic backbone
+   tau_maxwell = eta / G
+   omega_c = 1 / tau_maxwell
 
-   # Cole-Cole depression angle
-   theta = (1 - alpha) * np.pi / 2  # radians
-
-   # Crossover frequency (where G' = G'')
-   omega_c = 1 / tau_maxwell  # where tau_maxwell = eta / G
+The small-amplitude response is independent of :math:`\alpha` (no plastic
+flow below yield), so a frequency sweep gives the backbone parameters only.
 
 **From Startup Overshoot:**
 
@@ -708,7 +707,7 @@ Process Design Insights
 - Fit FIKH to startup data at :math:`T_{\text{restart}}`
 - Compute restart pressure from steady-state stress at desired flow rate
 - Account for thermal effects: higher :math:`h` :math:`\to` less softening :math:`\to` higher restart pressure
-- Use delay time formula to estimate how long the pipeline can sit before gelation
+- Estimate how long the pipeline can sit before gelation from simulated creep at the restart stress; the model has no closed-form delay time
 
 **Product Stability:**
 
@@ -751,9 +750,9 @@ complex relaxation dynamics. Key parameter ranges:
 
 **Engineering implications:**
 
-- Restart pressure scales with :math:`\sigma_y(t_rest)` where t_rest follows fractional kinetics
-- The 1/:math:`\alpha` exponent in delay time formula means :math:`\alpha` = 0.5 gives **4× longer delays**
-  than :math:`\alpha` = 1 for same stress ratio
+- Restart pressure scales with :math:`\sigma_y(t_{rest})`, where the structure rebuilds with
+  the fractional kernel in the start-up/LAOS solver (first-order in creep and relaxation)
+- No :math:`\alpha`-dependent delay-time law is implemented or validated here
 - Monitor thermokinematic memory: temperature cycling affects :math:`\alpha` through wax morphology
 
 Drilling Fluids
@@ -1098,13 +1097,25 @@ For uncertainty quantification, use NumPyro NUTS with NLSQ warm-start:
 Numerical Implementation
 ------------------------
 
-The Caputo fractional derivative is discretized using the **L1 scheme**:
+The Caputo fractional derivative is discretized using the **L1 scheme**. On a
+**uniform** grid:
 
 .. math::
 
    D_t^\alpha \lambda_n \approx \frac{1}{\Gamma(2-\alpha) \Delta t^\alpha} \sum_{k=0}^{n-1} b_k (\lambda_{n-k} - \lambda_{n-k-1})
 
-Where b_k = (k+1)^(1-:math:`\alpha`) - k^(1-:math:`\alpha`).
+where b_k = (k+1)^(1-:math:`\alpha`) - k^(1-:math:`\alpha`). The start-up/LAOS grid
+is uniform only within each user interval, so the implementation uses the
+general-grid form
+
+.. math::
+
+   D_t^\alpha \lambda_{n+1} \approx \frac{1}{\Gamma(2-\alpha)}\sum_{i=0}^{n} w_i
+   (\lambda_{i+1}-\lambda_i),\qquad
+   w_i=\frac{(t_{n+1}-t_i)^{1-\alpha}-(t_{n+1}-t_{i+1})^{1-\alpha}}{t_{i+1}-t_i},
+
+built from the stored step times (zero-width intervals carry no weight), which
+reduces to the uniform form when the steps are equal.
 
 L1 Scheme Details
 ~~~~~~~~~~~~~~~~~
@@ -1119,7 +1130,8 @@ The L1 scheme is a first-order accurate discretization of the Caputo derivative:
 
 where h = :math:`\Delta t`. **Important**: Lower :math:`\alpha` requires finer time steps for same accuracy.
 
-**Coefficient computation** (precomputed for efficiency):
+**Uniform-grid coefficients** (used by the implicit solver and as the reference
+scheme; the explicit start-up/LAOS step builds the weights above from the stored times):
 
 .. code-block:: python
 
