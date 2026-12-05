@@ -12,7 +12,7 @@ For each registered model class and each of the protocols `flow_curve`, `oscilla
 - Data: `predict(x, test_mode=protocol)` at default parameters, then `y *= 1 + 0.02 * rng.standard_normal(y.shape)` with `rng = np.random.default_rng(0)`. A non-finite default prediction stops the cell before noise is added.
 - NLSQ: library defaults. Bayesian: `fit_bayesian(x, y, test_mode=protocol, num_warmup=40, num_samples=40, num_chains=1, seed=0)`.
 - First pass: 127 jobs, 3 concurrent workers, 240 s limit per job. Retry: the 10 jobs that timed out were run again with 3 workers and a 900 s limit. Three completed (`fikh` relaxation 501.7 s, `fluidity_local` relaxation 318.4 s, `hvm` relaxation); seven timed out again. A retry result replaces the first-pass result for its cell.
-- Environment: CPU only, one thread per job, on a shared machine that was also running other test jobs, so wall times are upper bounds.
+- Environment: `JAX_PLATFORMS=cpu` and `OMP_NUM_THREADS=1` were set for every job. The machine was shared with other test jobs, so the times quoted above are the durations observed under that load, not measurements of the models alone.
 
 ## Summary
 
@@ -23,13 +23,13 @@ For each registered model class and each of the protocols `flow_curve`, `oscilla
 | Model | Protocol | Status | Reason |
 |---|---|---|---|
 | `dmt_nonlocal` | flow_curve | unavailable | NLSQ ok; Bayesian stage fails: class has no `model_function(X, params, test_mode)` |
-| `fikh` | oscillation | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
-| `fluidity_nonlocal` | relaxation | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
-| `fmlikh` | oscillation | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
-| `hebraud_lequeux` | flow_curve | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
-| `hebraud_lequeux` | oscillation | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
+| `fikh` | oscillation | timed out | no result within 240 s in the first pass nor within 900 s on the retry (three jobs ran concurrently in both passes); unresolved, not shown to be a defect |
+| `fluidity_nonlocal` | relaxation | timed out | no result within 240 s in the first pass nor within 900 s on the retry (three jobs ran concurrently in both passes); unresolved, not shown to be a defect |
+| `fmlikh` | oscillation | timed out | no result within 240 s in the first pass nor within 900 s on the retry (three jobs ran concurrently in both passes); unresolved, not shown to be a defect |
+| `hebraud_lequeux` | flow_curve | timed out | no result within 240 s in the first pass nor within 900 s on the retry (three jobs ran concurrently in both passes); unresolved, not shown to be a defect |
+| `hebraud_lequeux` | oscillation | timed out | no result within 240 s in the first pass nor within 900 s on the retry (three jobs ran concurrently in both passes); unresolved, not shown to be a defect |
 | `hebraud_lequeux` | relaxation | not probed | probe omitted required `gamma0` for relaxation |
-| `hvnm` | relaxation | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
+| `hvnm` | relaxation | timed out | no result within 240 s in the first pass nor within 900 s on the retry (three jobs ran concurrently in both passes); unresolved, not shown to be a defect |
 | `itt_mct_isotropic` | flow_curve | unavailable | `fit_bayesian` raises: Bayesian inference is explicitly unsupported |
 | `itt_mct_isotropic` | oscillation | unavailable | `fit_bayesian` raises: Bayesian inference is explicitly unsupported |
 | `itt_mct_isotropic` | relaxation | unavailable | `fit_bayesian` raises: Bayesian inference is explicitly unsupported |
@@ -47,7 +47,7 @@ For each registered model class and each of the protocols `flow_curve`, `oscilla
 | `tensorial_epm` | relaxation | not probed | `predict` returns `RheoData` for array input; the probe could not read it |
 | `tnt` | relaxation | not probed | probe omitted required `gamma_dot` for relaxation |
 | `tnt_cates` | relaxation | not probed | probe omitted required `gamma_dot` for relaxation |
-| `tnt_loop_bridge` | flow_curve | timed out | no result within 240 s in the first pass nor within 900 s when re-run alone; unresolved, not shown to be a defect |
+| `tnt_loop_bridge` | flow_curve | timed out | no result within 240 s in the first pass nor within 900 s on the retry (three jobs ran concurrently in both passes); unresolved, not shown to be a defect |
 | `tnt_loop_bridge` | relaxation | not probed | probe omitted required `gamma_dot` for relaxation |
 | `tnt_multi_species` | relaxation | not probed | probe omitted required `gamma_dot` for relaxation |
 | `vlb_nonlocal` | flow_curve | unavailable | `predict` raises NotImplementedError (use `simulate_steady_shear`) |

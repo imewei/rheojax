@@ -50,6 +50,8 @@ structure time convention, and the inert HVNM diffusion activation energy
 remain open implementation decisions. Their regression requirements appear
 in the plan below.
 
+*The open-item list that follows is the state after round four. The [closeout of 2026-12-05](#closeout-2026-12-05) records the later dispositions.*
+
 Open items include end-to-end Hz/rad/s and response-quantity checks across
 I/O paths, the README capability matrix, per-model Bayesian support, API
 drift in the modular, pipeline and SGR guides, MaxEnt peak fidelity, and
@@ -58,6 +60,66 @@ the family and protocol checks marked below. The README's obsolete
 baseline and replaced during remediation. Their data-dependent examples
 still require execution. Graphify outputs were refreshed per repository
 instructions and should be reviewed independently of the scientific diff.
+
+## Closeout (2026-12-05)
+
+Branch `worktree-audit-remediation-t2f` (commits `37548670` to `09a0a2a3`, on top of baseline
+`261a7b3d`). Claude (`t2f`) implemented each tranche and verified every reviewer finding
+against the code before changing anything; Codex (`t2c`) reviewed each tranche read-only. The
+review rounds S4 to S12 ended with agreement on the code changes (S10j) and on all 127 sweep
+classifications (S12); the S12 documentation requests are met by this section and the sweep page.
+
+### Dispositions of the items left open after round four
+
+| Open item | Disposition | Evidence |
+| --- | --- | --- |
+| End-to-end Hz/rad/s checks | `BaseModel.fit` and `predict` convert Hz-tagged `RheoData` to rad/s; the four fractional models that override `predict` do the same; `Pipeline.predict` keeps the source axis. Raw-array entry points carry no units: `utils.compare_models` now states that rad/s is required, and the GUI and CLI raw-array paths do no Hz conversion (documented, not changed). | `969d32e5`, `5809dedf`, `33ca899e`; `tests/core/test_hz_boundaries.py` |
+| README capability matrix and examples | Protocol matrix rebuilt from the registry; undeclared `test_mode` is rejected in `predict`; README examples revised (STZ, DMT, SGR x < 1). | `22767d6e`, `1c21da20`, `f0fd5eef`, `cd29a6bc`, `695a445b`; README SGR numbers are stated for x = 0.8 |
+| Per-model Bayesian support | Characterized, not fixed: a smoke sweep of 127 model/protocol cells found 98 completed, 8 unavailable, 1 default prediction failed, 13 not probed, 7 timed out. No universal Bayesian claim is made. | [Bayesian support sweep](bayesian_support_sweep_2026-12-05.md), probe `bayesian_support_sweep_probe.py`; S11 and S12 agreed |
+| API drift in modular, pipeline and SGR guides | SGR guide and recipes scoped to equilibrium theory and the capped surrogate branches; pipeline predict axis fixed. The modular-guide drift was not re-verified in this closeout. | `95e9bfab`, `5a6aba1f`, `33ca899e` |
+| MaxEnt peak fidelity | Characterized only: a misfit warning, normalized by the fitted target and skipped for a pure plateau. The inversion itself is unchanged. | `fdf1c947`, `4fa07455`, `c73cb4fa` |
+| Passive-domain checks (FMM, FZLL, Jeffreys) | Flagged as advisory; not enforced in optimizer or priors. Exact Jeffreys creep transform now inverted. | `2fa92bf8`, `421ee200`, `c937c1e7` |
+| HVNM diffusion activation energy | Marked reserved and unidentifiable; a test pins that predictions ignore it. | `cc169c8c`, `a458336f` |
+| FIKH memory term | L1 weights and substep count corrected; docs no longer describe unsupported recipes. | `33d555b8`, `05086d1a`, `910c0b29` |
+| TNT FENE-P, tensorial EPM, nonlocal fluidity, Saramito, SGR GENERIC, DMT, STZ handbooks | Rewritten or scoped against independently derived limits; behavior fixes where the code contradicted its contract (DMT axes, aliases and fit-state rollback including the structured `FitResult(success=False)` path; STZ harmonics NaN contract; Saramito `eta_s` in the flow curve). | `400b5a32` to `c3225350`; tests under `tests/models/dmt`, `tests/models/stz`, `tests/models/fluidity`, `tests/utils/test_epm_tensorial_limitations.py` |
+
+### Evidence at closeout
+
+- Strict Sphinx (`-E -b html -W --keep-going`) exited 0 with an empty warning log after the last
+  documentation change.
+- 125 tests passed across the DMT directory, STZ kwargs, Saramito flow-curve closure, nonlocal
+  fluidity, tensorial EPM limits and Hz boundaries. The full repository suite was not re-run at
+  closeout. One failure that predates this work and is unrelated:
+  `tests/gui/test_visual_regression.py::TestArvizCanvasVisual::test_arviz_canvas_plot_type_renders[rank]`
+  (image size mismatch).
+
+### Remaining defects and limits (not fixed)
+
+- **DMT structured results.** For a valid start-up fit, `FitResult.fitted_curve` can be wrong:
+  `build_fit_result` calls `predict(X)` without the resolved protocol and DMT defaults to
+  `flow_curve` (2855.60 Pa discrepancy on exact synthetic data, found by `t2c`). DMT LAOS
+  `model_function` ignores explicit `gamma_0`/`omega` keyword arguments on an unfitted instance.
+- **Saramito.** The public `flow_curve` closure disagrees with the long-time stress of the
+  start-up ODE (documented and pinned by a test); start-up, creep and relaxation ignore `eta_s`.
+- **Bayesian support.** ITT-MCT (both variants) is unsupported by design; `dmt_nonlocal` flow curve
+  lacks `model_function`; `vlb_nonlocal` flow curve has no array `predict`; `stz_conventional`
+  relaxation fails at its default `tau0`. Seven cells did not finish in 900 s; 13 were not probed.
+  Start-up, creep and LAOS were not swept.
+- **Models and physics.** STZ standard and full start-up fails at large rates (warned);
+  tensorial EPM keeps a simplified propagator (documented); the nonlocal fluidity model cannot
+  produce banding in its public protocols; the SGR oscillation kernel is terminal at low
+  frequency; FIKH creep gives NaN at 2000 Pa; the FIKH implicit solver, time-unit handling and
+  LAOS/thermal covariance are unaudited or untested; Prony-retardation creep models share a
+  short-time weakness; `mittag_leffler_e2` is inaccurate at beta = 2; HVNM and FZSL NUTS tests
+  are load-sensitive.
+- **GUI, CLI and API.** Mastercurve Auto Shift casts complex ordinates to real; GUI Visualize drops
+  the imaginary part; the Derivative Padding Mode and Validate Window controls have no effect;
+  the spectrum-inversion GCV tooltip holds only for Tikhonov; `BaseModel.score` is inconsistent
+  for (N, 2) predictions; the objective's component-wise relative weighting is fragile under
+  additive noise.
+- **Conventions and docs.** Start-up predictions treat `t[0]` as shear onset (TNT and STZ first
+  output is 0; DMT's first sample is post-step). Casson is still mentioned in
+  `herschel_bulkley.rst`, `bingham.rst` and `data_formats.rst`.
 
 The audit checked the documentation claims against constitutive equations, dimensions, limiting cases, package entry points, selected numerical examples, and literature. A confirmed documentation error can coexist with a correct kernel. An implementation difference can also represent a valid approximation whose scope and consequences need to be documented. P0 flags a wrong observable, a material reversal of an equation or limit, or a prediction users could mistake for the physical result. P1 flags discrepancies that affect model choice, parameter interpretation, or reproducibility. P2 covers presentation, terminology, and maintenance.
 
