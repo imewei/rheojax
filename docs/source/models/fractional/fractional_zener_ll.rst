@@ -230,8 +230,8 @@ Material Classification
    * - :math:`\alpha \approx \beta \approx \gamma`
      - Single relaxation mechanism
      - Use simpler FMG/FML instead
-   * - :math:`\beta\le\alpha`, any :math:`\gamma` (passive series branch)
-     - Fast-to-slow relaxation; :math:`\beta>\alpha` is outside the passive domain
+   * - :math:`0<\beta\le\alpha\le1` and :math:`0<\gamma\le1`, positive :math:`c_1,c_2`
+     - Passive series branch in parallel with a springpot; :math:`\beta>\alpha` is outside the passive domain
      - Polymer solutions, micellar systems
    * - :math:`\alpha > \gamma, \beta` intermediate
      - Two-scale relaxation

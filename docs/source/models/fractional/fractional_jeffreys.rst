@@ -65,13 +65,19 @@ consists of:
 
 - **Parallel dashpot** :math:`\eta_\infty=\eta_1r` with
   :math:`r=(\eta_2/\eta_1)^\alpha`.
-- **Series dashpot** :math:`\eta_p=\eta_1(1-r)`. Passivity requires
+- **Series dashpot** :math:`\eta_p=\eta_1(1-r)`. For the positive-element
+  dashpot/springpot network of this page (positive :math:`\eta_1,\eta_2,\tau_1`,
+  :math:`0<\alpha<1`) passivity requires
   :math:`\eta_2\le\eta_1`; the box bounds cannot express this, so
   :math:`\eta_2>\eta_1` is accepted but flagged by ``fit``, ``predict`` and
   ``fit_bayesian`` with a ``RheoJaxPhysicsWarning`` (storage and relaxation
   modulus go negative). Equality gives a Newtonian response with
   :math:`G(t)\equiv0`, and :math:`\tau_1` and :math:`\alpha` are then not
-  identifiable from data.
+  identifiable from data. Creep compliance there is the dashpot
+  :math:`J(t)=t/\eta_1`; within :math:`10^{-3}` of the edge in
+  :math:`1-(\eta_2/\eta_1)^\alpha` it uses the first-order expansion
+  :math:`J=(t/\eta_1)[1+\delta(1-E_{\alpha,2}(-(t/\tau_1)^\alpha))]`,
+  because the retardation-series fit is ill-conditioned there.
 - **Series branch**: SpringPot + dashpot combination creates fractional
   relaxation with characteristic time :math:`\tau_1`
 - **Liquid behavior**: Both branches dissipate energy; zero equilibrium modulus
