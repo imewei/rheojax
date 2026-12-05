@@ -34,22 +34,11 @@ jax, jnp = safe_import_jax()
 type ArrayLike = np.ndarray
 
 
-_HZ_TAGS = frozenset({"hz", "hertz"})
-
-
 def _angular_x(data: Any) -> np.ndarray:
-    """Return ``data.x`` in the units models use (rad/s for frequency axes).
+    """Model-input x for a RheoData (Hz tags become rad/s); see core.data."""
+    from rheojax.core.data import angular_frequency_x
 
-    Models evaluate ``omega`` in rad/s. A RheoData tagged ``Hz`` is converted
-    here (x 2*pi) so a tagged container cannot be silently read as rad/s,
-    which shifts every frequency by a factor of 2*pi.
-    """
-    x = np.asarray(data.x)
-    tag = (getattr(data, "x_units", None) or "").strip().lower()
-    if tag in _HZ_TAGS:
-        logger.debug("Converting RheoData x from Hz to rad/s", model_input="x")
-        return x * (2.0 * np.pi)
-    return x
+    return angular_frequency_x(data)
 
 
 _MODE_TO_PROTOCOL = {

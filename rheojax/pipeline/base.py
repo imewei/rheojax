@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 
+from rheojax.core.data import angular_frequency_x
 from rheojax.core._validation import reject_removed_options
 from rheojax.core.base import BaseModel, BaseTransform
 from rheojax.core.data import RheoData
@@ -641,7 +642,7 @@ class _PipelinePlotting(_PipelineState):
         plotter = FitPlotter()
 
         # np.asarray converts JAX arrays to a host-backed numpy array (a copy)
-        X = np.asarray(self.data.x)
+        X = angular_frequency_x(self.data)
         y = np.asarray(self.data.y)
 
         _meta = getattr(self.data, "metadata", None) or {}
@@ -712,7 +713,7 @@ class _PipelinePlotting(_PipelineState):
 
         plotter = FitPlotter()
         # np.asarray converts JAX arrays to a host-backed numpy array (a copy)
-        X = np.asarray(self.data.x)
+        X = angular_frequency_x(self.data)
         y = np.asarray(self.data.y)
 
         # Forward metadata
@@ -1053,7 +1054,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         )
 
         # Fit using model's fit method
-        X = self.data.x
+        X = angular_frequency_x(self.data)
         y = self.data.y
 
         # Convert to numpy for fitting (np.asarray copies JAX arrays to host)
@@ -1131,7 +1132,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 raise ValueError("No data available for prediction.")
             if self.data.x is None:
                 raise ValueError("No data available for prediction.")
-            X = np.asarray(self.data.x)
+            X = angular_frequency_x(self.data)
 
         # Convert to numpy for prediction (np.asarray copies JAX arrays to host)
         if _is_jax_array(X):
@@ -1202,7 +1203,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         else:
             raise ValueError("No model available. Call fit() first or provide a model.")
 
-        X = self.data.x
+        X = angular_frequency_x(self.data)
         y = self.data.y
         if _is_jax_array(X):
             X = np.asarray(X)
@@ -1403,7 +1404,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
 
         from rheojax.utils.model_selection import compare_models as _compare
 
-        X = self.data.x
+        X = angular_frequency_x(self.data)
         y = self.data.y
 
         if _is_jax_array(X):
@@ -1475,7 +1476,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
 
         from rheojax.utils.model_selection import build_fit_result
 
-        X = self.data.x if self.data is not None else None
+        X = angular_frequency_x(self.data) if self.data is not None else None
         y = self.data.y if self.data is not None else None
         test_mode = None
         if self.data is not None:

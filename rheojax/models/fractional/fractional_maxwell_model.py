@@ -566,7 +566,11 @@ class FractionalMaxwellModel(BaseModel):
         )
 
         # Convert input to JAX
-        x = jnp.asarray(rheo_data.x)
+        # Hz-tagged input is evaluated in rad/s; the result keeps the
+        # caller's own axis and units below.
+        from rheojax.core.data import angular_frequency_x
+
+        x = jnp.asarray(angular_frequency_x(rheo_data))
 
         # Route to appropriate prediction method
         if test_mode == "relaxation":
@@ -583,7 +587,7 @@ class FractionalMaxwellModel(BaseModel):
 
         # Create output RheoData
         result = RheoData(
-            x=np.array(x),
+            x=np.asarray(rheo_data.x),
             y=np.array(y_pred),
             x_units=rheo_data.x_units,
             y_units=rheo_data.y_units,

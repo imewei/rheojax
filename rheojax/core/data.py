@@ -1241,3 +1241,21 @@ class RheoData:
             )
 
         return result
+
+
+_HZ_TAGS = frozenset({"hz", "hertz"})
+
+
+def angular_frequency_x(data: Any) -> np.ndarray:
+    """Return ``data.x`` as the array a model should evaluate.
+
+    Models evaluate ``omega`` in rad/s. A container whose ``x_units`` is
+    ``Hz`` or ``hertz`` (case and surrounding spaces ignored) is converted
+    with x 2*pi so that a tagged container is never read as rad/s, which
+    shifts every frequency by a factor of 2*pi. Any other tag, or none, is
+    returned unchanged. Call this where a container is reduced to a raw
+    array that is fed to a model; keep ``data.x`` for the caller's own axis.
+    """
+    x = np.asarray(data.x)
+    tag = (getattr(data, "x_units", None) or "").strip().lower()
+    return x * (2.0 * np.pi) if tag in _HZ_TAGS else x

@@ -246,7 +246,9 @@ class FitOrchestrator:
                 y = np.asarray(X.y)
             if X.x is None:
                 raise ValueError("RheoData.x is None; cannot use as fit input")
-            X = np.asarray(X.x)
+            from rheojax.core.data import angular_frequency_x
+
+            X = angular_frequency_x(X)
         return X, y, kwargs
 
     @staticmethod
