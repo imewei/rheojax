@@ -1194,7 +1194,7 @@ Parameter Interpretation
 
    *For graduate students*: :math:`x` represents the dimensionless "configurational temperature" that governs the statistical mechanics of mesoscopic elements in an energy landscape. When :math:`x < x_g = 1`, the equilibrium Boltzmann distribution :math:`P_{eq}(E) \propto \rho(E)\exp(E/x)` is non-normalizable, meaning no steady state exists and the system must age. The glass transition at :math:`x = 1` is a genuine dynamical phase transition where the relaxation time diverges.
 
-   *For practitioners*: :math:`x < 1` means your material behaves as a solid (yield stress, aging, thixotropic recovery). :math:`1 < x < 2` means it flows but with infinite zero-shear viscosity and power-law rheology. :math:`x > 2` means conventional Newtonian behavior. Fitting :math:`x` from the slope of :math:`\log(G')` vs :math:`\log(\omega)` immediately classifies your material's phase.
+   *For practitioners*: :math:`x < 1` means your material behaves as a solid (yield stress, aging, thixotropic recovery). :math:`1 < x < 2` means it flows but with infinite zero-shear viscosity and power-law rheology. :math:`x > 2` means conventional Newtonian behavior. Estimating :math:`x` from the measured slope of :math:`\log(G')` vs :math:`\log(\omega)` classifies the material in equilibrium SGR theory; the shipped ``SGRConventional`` oscillation kernel does not reproduce that slope (see the :ref:`implementation note <sgr-saos-kernel-note>`), so a fit with it does not return this :math:`x`. For ``SGRConventional`` the flow prediction has a Newtonian viscosity plateau for :math:`x \ge 2`.
 
 **:math:`G_0` (Plateau Modulus)**:
    The characteristic elastic stress scale arising from local element deformation.
@@ -1299,8 +1299,10 @@ From a single parameter (:math:`x`) and two scales (:math:`G_0`, :math:`\tau_0`)
 4. **Stress relaxation after step strain** with aging dependence
 5. **LAOS nonlinearity** through Chebyshev coefficients
 
-**Fitting Strategy**: Start with oscillatory data to extract :math:`x` from the slope
-of :math:`\log(G')` vs :math:`\log(\omega)`. Then verify consistency with flow curve and transient
+**Fitting Strategy**: In theory, oscillatory data give :math:`x` from the slope
+of :math:`\log(G')` vs :math:`\log(\omega)`. For ``SGRConventional`` that slope is
+not reproduced by the oscillation kernel (see the :ref:`implementation note <sgr-saos-kernel-note>`),
+so use the measured slope only as an initial guess and then check against flow curve and transient
 experiments. Discrepancies indicate additional physics (e.g., thixotropy,
 shear banding) requiring extended models.
 
@@ -1467,7 +1469,8 @@ Fitting Guidance
 Parameter Initialization
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Method 1: From Cole-Cole plot slope**
+**Method 1: From the measured** :math:`G'` **slope** (theory-side estimate of the data; the
+``SGRConventional`` oscillation kernel does not reproduce this slope, so treat the result as an initial guess only)
 
 The power-law exponent :math:`x - 1` can be estimated from the slope of log-log plots:
 
@@ -1477,7 +1480,7 @@ The power-law exponent :math:`x - 1` can be estimated from the slope of log-log 
 
 **Step 3**: :math:`x \approx m + 1`
 
-**Method 2: From loss tangent**
+**Method 2: From loss tangent** (same caveat)
 
 .. math::
 

@@ -1225,7 +1225,9 @@ class SGRGeneric(BaseModel):
 
         # Creep compliance: J(t) ~ (1 + t/tau0)^(x-1) / G0
         # This is the inverse relationship to G(t)
-        growth_exp = x - 1.0
+        # Capped at 1 for x >= 2: linear growth (steady viscous flow), a clipped
+        # surrogate branch continuous at x = 2 (exponent > 1 is not passive).
+        growth_exp = jnp.clip(x - 1.0, 0.0, 1.0)
         J_t = jnp.power(1.0 + t_safe, growth_exp) / (G0_scale * G0_dim)
 
         # Monotonicity enforced by physical parameter bounds, not in NUTS path
@@ -1265,7 +1267,11 @@ class SGRGeneric(BaseModel):
 
         # Fluid (x > 1): sigma = G0 * tau0 * gamma_dot * (gamma_dot * tau0)^(x-2)
         # = G0 * (gamma_dot * tau0)^(x-1)
-        sigma_fluid = G0_scale * G0_dim * jnp.power(gamma_dot_scaled, x - 1.0)
+        # Capped at exponent 1 for x >= 2: finite mean trap time means a
+        # Newtonian plateau (a clipped surrogate branch, continuous at x = 2).
+        sigma_fluid = (
+            G0_scale * G0_dim * jnp.power(gamma_dot_scaled, jnp.minimum(x - 1.0, 1.0))
+        )
 
         # Glass (x < 1): finite yield stress sigma_y plus a power-law
         # correction, so stress saturates instead of diverging as

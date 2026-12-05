@@ -43,7 +43,7 @@ metastability similar to glasses but with interaction energies of order :math:`k
 - **Noise-activated hopping**: Elements escape energy traps via effective noise temperature :math:`x`
 - **Glass transition**: Phase transition at :math:`x = 1` (fluid :math:`\leftrightarrow` glass)
 - **Aging**: Time-dependent evolution of trapped state distribution
-- **Power-law rheology**: :math:`G' \sim G'' \sim \omega^{x-1}` in fluid regime
+- **Power-law rheology**: :math:`G' \sim G'' \sim \omega^{x-1}` in the fluid regime of equilibrium SGR theory (the shipped ``SGRConventional`` oscillation kernel is terminal at low frequency for every :math:`x>1`)
 - **Yield stress**: Emerges in glass regime (:math:`x < 1`)
 
 The model was developed by Sollich, Lequeux, Hébraud, and Cates based on
@@ -198,7 +198,7 @@ Quick Start
    if x < 1:
        print(f"Glass regime (x = {x:.2f}): Yield stress expected")
    else:
-       print(f"Fluid regime (x = {x:.2f}): Power-law G' ~ G'' ~ ω^{x-1:.2f}")
+       print(f"Fluid regime (x = {x:.2f}): theory predicts G' ~ G'' ~ ω^{x-1:.2f}")
 
 **Bayesian inference:**
 

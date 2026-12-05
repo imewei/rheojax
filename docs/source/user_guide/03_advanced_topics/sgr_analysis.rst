@@ -84,10 +84,15 @@ The **glass transition** at :math:`x = 1` is not a thermodynamic phase transitio
    ``'power-law'`` for :math:`1\le x<2` and ``'newtonian'`` for :math:`x\ge 2`,
    so the endpoints :math:`x=1` and :math:`x=2` fall in the upper class. The
    label is not a measurement of the regime. Moreover, the steady-flow
-   prediction of the current implementation uses a power-law approximation
-   with viscosity :math:`\propto\dot\gamma^{x-2}` and has no Newtonian
-   plateau for :math:`x>2` (for :math:`x=2.5` the viscosity increases with
-   the rate). Do not use the steady-shear prediction for :math:`x>2`.
+   predictions of both ``SGRConventional`` and ``SGRGeneric`` are power-law
+   surrogates: viscosity :math:`\propto\dot\gamma^{x-2}` for :math:`x<2` and a
+   constant (Newtonian) viscosity for :math:`x\ge2`, a clipped branch that is
+   continuous at :math:`x=2` and does not represent the logarithmic
+   corrections there. Creep compliance grows as :math:`t^{x-1}` for
+   :math:`1<x<2` and linearly for :math:`x\ge2`. Both classes
+   compute the public oscillation prediction with the same shipped quadrature
+   (terminal at low frequency for every :math:`x>1`), so neither returns the
+   equilibrium-theory :math:`\omega^{x-1}` slope from a fit.
 
 Theoretical Foundations
 =======================
@@ -152,7 +157,10 @@ This gives, in that regime:
    - Loss tangent: :math:`\tan(\delta) = \tan(\pi(x-1)/2)` = constant
 
 **How to estimate** :math:`x` **from data** (valid only when the data are in the
-low-frequency power-law regime of an equilibrated, non-aging sample):
+low-frequency power-law regime of an equilibrated, non-aging sample;
+this is a theory-side estimate of the data, not the value the shipped
+``SGRConventional`` oscillation fit returns, whose kernel is terminal at low
+frequency for every :math:`x>1`):
 
 1. Plot :math:`\log G'` vs :math:`\log \omega`
 2. Fit linear region to get slope :math:`m`

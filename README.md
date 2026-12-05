@@ -104,7 +104,8 @@ the output was non-finite in the same check; the cause was not determined.
   steady state only in the liquid limit (a solid with a non-zero equilibrium
   modulus has stress that grows without bound under constant rate). SGR
   steady flow uses a power-law approximation with viscosity proportional to
-  the rate to the power x − 2, so it has no Newtonian plateau for x > 2. The
+  the rate to the power x − 2 for x < 2 and a constant (Newtonian) viscosity
+  for x ≥ 2 (a clipped branch, continuous at x = 2). The
   DMT Local steady stress with its default exponential closure is not
   monotonic at the default parameters: it rises to a maximum near
   0.085 s⁻¹, falls until about 11.7 s⁻¹ and then rises again (the S-shaped

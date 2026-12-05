@@ -65,3 +65,33 @@ def test_creep_is_continuous_across_x_equals_two():
     lo = np.asarray(_model(2.0 - 1e-6).predict(T, test_mode="creep"))
     hi = np.asarray(_model(2.0 + 1e-6).predict(T, test_mode="creep"))
     np.testing.assert_allclose(hi, lo, rtol=1e-4)
+
+
+# --- SGRGeneric: stress law and creep are capped the same way -------------
+
+from rheojax.models import SGRGeneric  # noqa: E402
+
+
+def _generic(x):
+    m = SGRGeneric()
+    m.parameters.set_value("x", x)
+    return m
+
+
+@pytest.mark.parametrize("x", [2.0, 2.5, 3.0])
+def test_generic_stress_is_newtonian_for_x_at_least_two(x):
+    sigma = np.asarray(_generic(x).predict(GD, test_mode="steady_shear"))
+    np.testing.assert_allclose(sigma / GD, (sigma / GD)[0], rtol=1e-9)
+
+
+@pytest.mark.parametrize("x", [1.2, 1.5, 1.8])
+def test_generic_stress_exponent_below_two_is_x_minus_one(x):
+    sigma = np.asarray(_generic(x).predict(GD, test_mode="steady_shear"))
+    assert _slope(GD, sigma) == pytest.approx(x - 1.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("x", [2.5, 3.0])
+def test_generic_creep_grows_at_most_linearly_for_x_at_least_two(x):
+    J = np.asarray(_generic(x).predict(T, test_mode="creep"))
+    local = np.diff(np.log(J)) / np.diff(np.log(T))
+    assert np.max(local) <= 1.0 + 1e-9

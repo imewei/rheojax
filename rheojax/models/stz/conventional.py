@@ -49,6 +49,25 @@ _STZ_RESERVED = {
 }
 
 
+
+def _warn_if_nonfinite(out: np.ndarray, mode: str) -> None:
+    """Warn when a transient/LAOS ODE prediction contains non-finite points.
+
+    A failed ODE solve (step limit reached, or a non-finite right-hand side) is
+    mapped to NaN inside the simulators; surface it instead of returning silent
+    NaNs. The cause is not diagnosed here.
+    """
+    bad = int((~np.isfinite(out)).sum())
+    if bad:
+        warnings.warn(
+            f"STZ {mode} prediction is non-finite ({bad} of {out.size} points): "
+            "the ODE solve failed (step limit or non-finite right-hand side). "
+            "Check the parameters and protocol amplitude, in particular tau0 and "
+            "tau_beta against the time span, and the stress scale sigma_y.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+
 @ModelRegistry.register(
     "stz_conventional",
     protocols=[
@@ -465,19 +484,7 @@ class STZConventional(STZBase):
             self.variant,
         )
         out = np.array(result)
-        if not np.all(np.isfinite(out)):
-            # _simulate_transient_jit maps a failed ODE solve (step limit, or
-            # exp overflow of cosh(sigma/sigma_y) after a large stress overshoot)
-            # to NaN; surface it instead of returning silent NaNs.
-            warnings.warn(
-                f"STZ {mode} prediction is non-finite ({int((~np.isfinite(out)).sum())}"
-                f" of {out.size} points): the ODE solve failed. The stress grew far"
-                " beyond sigma_y before STZ density could respond (stiff or"
-                " overshooting for these parameters, e.g. tau0 << time span or a"
-                " slow tau_beta); check the parameters or the protocol amplitude.",
-                RuntimeWarning,
-                stacklevel=2,
-            )
+        _warn_if_nonfinite(out, mode)
         return out
 
     # =========================================================================
@@ -1009,7 +1016,9 @@ class STZConventional(STZBase):
             _, stress = self._simulate_laos_internal(
                 X_jax, p_values, gamma_0, omega_laos, self.variant
             )
-            return np.array(stress)
+            out = np.array(stress)
+            _warn_if_nonfinite(out, "laos")
+            return out
 
         raise ValueError(
             f"Unsupported or unset test_mode for prediction: {self._test_mode}"
