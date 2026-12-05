@@ -992,7 +992,8 @@ class SGRConventional(BaseModel):
 
         Notes:
             - Uses Gp kernel from rheojax.utils.sgr_kernels
-            - Power-law scaling G' ~ G'' ~ omega^(x-1) for 1 < x < 2
+            - Terminal low-frequency response (G'' ~ omega) for every x > 1; the
+              equilibrium-theory omega^(x-1) law is not reproduced (see Gp)
         """
         # Compute dimensionless frequency
         omega_tau0 = omega * tau0
@@ -1100,7 +1101,8 @@ class SGRConventional(BaseModel):
 
         Notes:
             - Monotonicity enforced by clamping the growth exponent to >= 0
-            - Power-law growth J(t) ~ t^(x-1) for large t
+            - Power-law growth J(t) ~ t^(x-1) for large t when 1 < x < 2,
+              J(t) ~ t (steady viscous flow) for x >= 2
         """
         # Dimensionless time
         t_scaled = t / tau0
@@ -1114,13 +1116,18 @@ class SGRConventional(BaseModel):
         # consistent with the canonical SAOS scaling G', G'' ~ omega^(x-1).
         # See utils.sgr_kernels.power_law_exponent(x) = x - 1.
         # (Earlier versions used 2-x, which only coincides with x-1 at x=1.5.)
+        # For x >= 2 the mean trap time is finite and the equilibrium compliance
+        # grows at most linearly, J ~ t / eta (a constant-stress creep with an
+        # exponent above 1 would accelerate, which a passive linear fluid cannot
+        # do), so the growth exponent is also capped at 1 (a clipped surrogate
+        # branch, continuous at x = 2).
         # Clamp to be non-negative so J(t) is always non-decreasing
         # (causal/thermodynamic monotonicity). For 1 < x < 2 this is the
         # unclamped theoretical growth t^(x-1). For the glass phase x < 1,
         # x-1 < 0 would make J(t) shrink with time, which is unphysical --
         # clamp to 0 so J(t) plateaus instead, mirroring the relaxation-side
         # clamp in _predict_relaxation_jit.
-        growth_exp = jnp.maximum(x - 1.0, 0.0)
+        growth_exp = jnp.clip(x - 1.0, 0.0, 1.0)
 
         epsilon = 1e-12
         t_safe = jnp.maximum(t_scaled, epsilon)
@@ -1164,7 +1171,7 @@ class SGRConventional(BaseModel):
             Viscosity eta(gamma_dot) with shape (M,)
 
         Notes:
-            - Shear-thinning exponent: x - 2
+            - Shear-thinning exponent: x - 2 for x < 2, 0 (Newtonian plateau) for x >= 2
             - Uses relationship: eta ~ G0 * tau0 * (gamma_dot * tau0)^(x-2)
             - Glass phase (x < 1) branch mirrors SGRGeneric's
               _predict_steady_shear_jit stress formula (sigma_glass =
@@ -1183,12 +1190,15 @@ class SGRConventional(BaseModel):
         # Compute equilibrium modulus factor
         G0_dim = G0(x)
 
-        # Viscosity power-law exponent
-        visc_exp = x - 2.0
+        # Viscosity power-law exponent. Capped at 0: for x >= 2 the equilibrium
+        # mean trap time is finite and the fluid is Newtonian, so eta is a
+        # constant (a clipped surrogate branch, continuous at x = 2). The
+        # uncapped x-2 > 0 would make eta grow with shear rate.
+        visc_exp = jnp.minimum(x - 2.0, 0.0)
 
-        # Fluid branch (x >= 1): eta = G0_scale * tau0 * G0_dim * (gamma_dot * tau0)^(x-2)
-        # For x = 2: eta = const (Newtonian)
-        # For x < 2: eta decreases with gamma_dot (shear-thinning)
+        # Fluid branch (x >= 1): eta = G0_scale * tau0 * G0_dim * (gamma_dot * tau0)^visc_exp
+        # For x >= 2: eta = const (Newtonian)
+        # For 1 < x < 2: eta decreases with gamma_dot (shear-thinning)
         eta_fluid = G0_scale * tau0 * G0_dim * jnp.power(gamma_dot_safe, visc_exp)
 
         # Glass branch (x < 1): finite yield stress sigma_y = G0_scale*G0_dim,

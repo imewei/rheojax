@@ -9,7 +9,7 @@ Quick Reference
 
 - **Use when:** Soft glassy materials (foams, emulsions, pastes, colloidal gels), yield stress fluids, aging materials
 - **Parameters:** 3 (:math:`x`, :math:`G_0`, :math:`\tau_0`)
-- **Key equation:** :math:`G'(\omega) \sim G''(\omega) \sim \omega^{x-1}` for :math:`1 < x < 2`
+- **Key equation:** :math:`G'(\omega) \sim G''(\omega) \sim \omega^{x-1}` for :math:`1 < x < 2` (equilibrium theory; the implemented ``oscillation`` kernel does not reproduce it, see the :ref:`implementation note <sgr-saos-kernel-note>`)
 - **Test modes:** Oscillation, relaxation, creep, steady shear, LAOS
 - **Material examples:** Concentrated emulsions, colloidal suspensions, foams, pastes, mayonnaise, hair gel
 
@@ -259,7 +259,7 @@ The glass transition occurs at :math:`x_g = 1`:
      - Critical point; logarithmic corrections to power-law rheology
    * - :math:`1 < x < 2`
      - Power-law fluid
-     - :math:`G' \sim G'' \sim \omega^{x-1}`; viscoelastic liquid with infinite viscosity
+     - Theory: :math:`G' \sim G'' \sim \omega^{x-1}`, viscoelastic liquid with infinite viscosity (the implemented SAOS kernel gives finite viscosity, see the :ref:`implementation note <sgr-saos-kernel-note>`)
    * - :math:`x > 2`
      - Newtonian liquid
      - Finite viscosity; exponential stress relaxation
@@ -512,6 +512,31 @@ For the equilibrium model the short-time storage plateau is
 :math:`G_0` and the high-frequency loss decays as :math:`1/\omega`.
 For :math:`2<x<3`, the low-frequency storage still scales as
 :math:`\omega^{x-1}` while the loss is linear in frequency.
+
+.. _sgr-saos-kernel-note:
+
+.. admonition:: Implementation note (oscillation kernel and surrogates)
+
+   The spectrum above is the theory. The shipped ``oscillation`` kernel
+   (``rheojax.utils.sgr_kernels.Gp``) weights each trap of depth :math:`E` by
+   :math:`\rho(E)E=Ee^{-E}` with :math:`\tau_E=\tau_0e^{E/x}`, that is by the
+   prior trap density rather than the equilibrium occupation
+   :math:`P_{eq}(E)\propto\rho(E)e^{E/x}`, and its integral stops at
+   :math:`E=20`. For every :math:`x>1` it therefore has a terminal low-frequency
+   response with finite zero-shear viscosity: :math:`G''\propto\omega` and
+   :math:`G'` growing faster than :math:`\omega` (at :math:`x=1.5` the fitted
+   local slopes are about 1.0 and 1.4--2.0, not 0.5, and a larger
+   :math:`E` cutoff does not change this). Storage and loss are positive.
+   Fits of ``oscillation`` data with this model therefore do not recover the
+   :math:`\omega^{x-1}` exponent, and :math:`x` is not the theoretical noise
+   temperature. Relaxation, creep and steady shear are separate power-law
+   surrogates, not transforms of this kernel: :math:`G(t)=G_0(1+t/\tau_0)^{1-x}`
+   (:math:`x>1`), :math:`J(t)\propto(1+t/\tau_0)^{\min(x-1,1)}`, and
+   :math:`\eta\propto\dot\gamma^{\min(x-2,0)}` for :math:`x>1`. The caps at
+   :math:`x=2` (Newtonian plateau, linear creep) are clipped branches that are
+   continuous at :math:`x=2`; the logarithmic corrections at :math:`x=2` are not
+   represented. The creep and relaxation surrogates do not satisfy the
+   convolution identity :math:`\int G(t-s)\dot J(s)\,ds=1` exactly.
 
 **Special Cases**
 
@@ -1416,13 +1441,13 @@ Scaling Predictions
      - :math:`G(t) \approx G_{\text{plateau}}` (aging plateau)
    * - **Creep**
      - Fluid (:math:`x > 1`)
-     - :math:`J(t) \sim t^{x-1}`
+     - :math:`J(t) \sim t^{x-1}` for :math:`1<x<2`; :math:`J(t) \sim t` (steady viscous flow) for :math:`x\ge2`
    * -
      - Glass (:math:`\sigma < \sigma_y`)
      - :math:`J(t) \to \text{const}` (solid-like)
    * - **Oscillation**
      - Fluid (:math:`x > 1`)
-     - :math:`G', G'' \sim \omega^{x-1}`, :math:`\tan\delta = \tan\left(\frac{(x-1)\pi}{2}\right)`
+     - Theory: :math:`G', G'' \sim \omega^{x-1}`, :math:`\tan\delta = \tan\left(\frac{(x-1)\pi}{2}\right)`; not reproduced by the implemented kernel (see the :ref:`implementation note <sgr-saos-kernel-note>`)
 
 Aging Scaling (:math:`x < 1`)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

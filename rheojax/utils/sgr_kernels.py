@@ -19,7 +19,8 @@ Key Functions
 Physical Interpretation
 ----------------------
 x < 1: Glass phase with yield stress (solid-like)
-1 < x < 2: Power-law viscoelastic fluid with G' ~ G'' ~ omega^(x-1)
+1 < x < 2: Power-law viscoelastic fluid with G' ~ G'' ~ omega^(x-1) in equilibrium
+    theory (the implemented Gp kernel is terminal at low omega; see Gp Notes)
 x >= 2: Newtonian viscous liquid with constant viscosity
 
 References
@@ -386,7 +387,11 @@ def Gp(x: "float | Array", omega_tau0: "float | Array") -> "tuple[Array, Array]"
 
     Notes
     -----
-    - Power-law scaling for 1 < x < 2: G' ~ G'' ~ omega^(x-1)
+    - This kernel weights traps by rho(E)*E = E*exp(-E), not by the equilibrium
+      occupation rho(E)*exp(E/x), and integrates to E = 20. For every x > 1 the
+      low-frequency response is terminal (G'' ~ omega, finite zero-shear
+      viscosity); it does NOT reproduce the equilibrium-theory law
+      G' ~ G'' ~ omega^(x-1) for 1 < x < 2.
     - At low frequencies (omega → 0): G'' dominates (viscous)
     - At high frequencies (omega → ∞): G' → 1 (dimensionless instantaneous/
       glassy plateau), independent of x. This is a different quantity from
@@ -399,15 +404,15 @@ def Gp(x: "float | Array", omega_tau0: "float | Array") -> "tuple[Array, Array]"
       limit equals G0(x); they are not the same quantity as currently
       implemented.
     - For x < 1: Solid-like with yield stress
-    - For x >= 2: Newtonian with G' ~ omega^2, G'' ~ omega
+    - For every x > 1: terminal G' ~ omega^2, G'' ~ omega at low omega
     - Numerical integration uses adaptive quadrature
 
     Physical Interpretation
     -----------------------
     The frequency-dependent modulus captures the transition from elastic (high freq)
-    to viscous (low freq) response. The characteristic power-law scaling omega^(x-1)
-    is the signature of SGR dynamics, arising from the broad distribution of
-    relaxation times due to the exponential trap distribution.
+    to viscous (low freq) response. Equilibrium SGR theory gives omega^(x-1) scaling
+    from the broad distribution of relaxation times of the exponential trap
+    distribution; this kernel differs from it as stated in the Notes.
     """
     # Ensure arrays
     x_arr = jnp.atleast_1d(jnp.asarray(x, dtype=jnp.float64))
