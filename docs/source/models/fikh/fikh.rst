@@ -707,7 +707,7 @@ Process Design Insights
 - Fit FIKH to startup data at :math:`T_{\text{restart}}`
 - Compute restart pressure from steady-state stress at desired flow rate
 - Account for thermal effects: higher :math:`h` :math:`\to` less softening :math:`\to` higher restart pressure
-- Estimate how long the pipeline can sit before gelation from simulated creep at the restart stress; the model has no closed-form delay time
+- The model does not predict how long a pipeline can sit before it gels: start-up and creep begin from a fully structured state (:math:`\lambda=1`), relaxation from :math:`\lambda=0.5`, and none takes a shutdown or rest history. Simulated creep at the restart stress shows the response after the stress is applied to that initial state, not the effect of the quiescent time; obtain the rest-time dependence of gel strength from separate measurements at each rest time
 
 **Product Stability:**
 
@@ -750,8 +750,11 @@ complex relaxation dynamics. Key parameter ranges:
 
 **Engineering implications:**
 
-- Restart pressure scales with :math:`\sigma_y(t_{rest})`, where the structure rebuilds with
-  the fractional kernel in the start-up/LAOS solver (first-order in creep and relaxation)
+- Restart pressure scales with the gel strength :math:`\sigma_y` at the end of the rest.
+  The model starts from :math:`\lambda=1` and has no rest-time input, so
+  :math:`\sigma_y(t_{rest})` is not computed: fit start-up data measured after each rest time
+  and compare the fitted :math:`\sigma_{y,0}+\Delta\sigma_y`. A supplied rest history is
+  not the same as starting a start-up run directly from :math:`\lambda=1`
 - No :math:`\alpha`-dependent delay-time law is implemented or validated here
 - Monitor thermokinematic memory: temperature cycling affects :math:`\alpha` through wax morphology
 
