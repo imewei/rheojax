@@ -96,3 +96,19 @@ def test_rejected_nonuniform_fit_leaves_every_cache_untouched(mode, kw, attr):
     with pytest.raises(ValueError, match="uniformly sampled"):
         m.fit(t, np.ones(4), test_mode=mode, **kw)
     assert getattr(m, attr) == 1.25
+
+
+def test_rejected_fit_after_a_successful_fit_preserves_the_whole_fitted_state():
+    g = np.logspace(-2, 1, 10)
+    m = DMTLocal()
+    y = m.predict(g, test_mode="flow_curve")
+    m.fit(g, y, test_mode="flow_curve", max_iter=1)
+    before = {k: getattr(m, k) for k in ("_test_mode", "X_data", "y_data")}
+    params = {n: m.parameters.get_value(n) for n in m.parameters.keys()}
+    with pytest.raises(ValueError, match="uniformly sampled"):
+        m.fit(np.array([0.0, 0.01, 0.1, 1.0]), np.ones(4), test_mode="startup", gamma_dot=3.0)
+    assert m._test_mode == before["_test_mode"] == "flow_curve"
+    assert m.X_data is before["X_data"] and m.y_data is before["y_data"]
+    assert {n: m.parameters.get_value(n) for n in m.parameters.keys()} == params
+    p = [params[n] for n in m.parameters.keys()]
+    np.testing.assert_allclose(np.asarray(m.model_function(g, p)), np.asarray(m.predict(g, test_mode="flow_curve")), rtol=1e-6)

@@ -153,6 +153,25 @@ class DMTLocal(DMTBase):
     # Required Abstract Methods
     # =========================================================================
 
+    def fit(self, *args, **kwargs):
+        """Fit the model; a rejected fit leaves the previous fitted state intact.
+
+        ``BaseModel.fit`` and the fit orchestrator write ``_test_mode`` and the
+        stored ``X_data``/``y_data`` before ``_fit`` validates its inputs, so a
+        rejected call (for example a non-uniform time axis) would otherwise
+        leave the instance half-updated and break later ``model_function`` calls.
+        """
+        saved_state = dict(self.__dict__)
+        saved_values = {n: self.parameters.get_value(n) for n in self.parameters.keys()}
+        try:
+            return super().fit(*args, **kwargs)
+        except BaseException:
+            self.__dict__.clear()
+            self.__dict__.update(saved_state)
+            for n, v in saved_values.items():
+                self.parameters.set_value(n, v)
+            raise
+
     def _fit(self, X: np.ndarray, y: np.ndarray, **kwargs) -> DMTLocal:
         """Fit model to data.
 
