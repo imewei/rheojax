@@ -202,7 +202,10 @@ essential for capturing specific physical behaviors.
 
      .. math::
 
-        \tau_y(f) = \tau_{y0} + a_y/(\max(f,f_{\rm floor}))^m
+        \tau_y(f) = \tau_{y0} + a_y/(\max(f,\,10^{-20}))^m
+
+     (the :math:`10^{-20}` Pa\ :sup:`-1`\ s\ :sup:`-1` floor is a fixed numerical guard against division
+     by zero, not a model parameter)
 
    - Captures wait-time dependent yield stress
    - Use when: Materials that strengthen significantly at rest (waxy crude oils,
@@ -501,9 +504,22 @@ At steady state, the model reduces to Herschel-Bulkley form:
 
 .. math::
 
-   \sigma = \tau_y + K_\text{HB}\dot{\gamma}^{n_\text{HB}}
+   \sigma = \tau_y + K_\text{HB}\dot{\gamma}^{n_\text{HB}} + \eta_s\dot{\gamma}
 
-with fluidity-dependent parameters when using full coupling.
+For ``coupling="minimal"`` :math:`\tau_y = \tau_{y0}` and the public ``flow_curve`` equals this
+expression exactly. For ``coupling="full"`` the yield stress is evaluated at the steady fluidity of
+the rate, :math:`\tau_y = \tau_{y0} + a_y/f_{ss}^m` with
+
+.. math::
+
+   f_{ss}(\dot\gamma) = \frac{f_{\rm age}/t_a + r f_{\rm flow}}{1/t_a + r}, \qquad
+   r = b\,\dot\gamma^{n_{\rm rej}}.
+
+Because :math:`f_{ss}` rises with rate, :math:`\tau_y(f_{ss})` falls from :math:`\tau_y(f_{\rm age})`
+at rest toward :math:`\tau_y(f_{\rm flow})` at high rate while the HB term grows, so the full-coupling
+flow curve can be **non-monotonic** (with the default parameters the stress falls from about 402 Pa at
+:math:`10^{-4}` s\ :sup:`-1` to about 129 Pa near :math:`3\times10^{-2}` s\ :sup:`-1` before rising again).
+The low-rate stress is therefore :math:`\tau_y(f_{ss})`, not :math:`\tau_{y0}`.
 
 ----
 
@@ -568,7 +584,7 @@ Parameter Interpretation
 :math:`\tau_y` **(Yield Stress)**:
    Von Mises yield criterion threshold. In minimal coupling, constant. In full coupling: :math:`\tau_y(f) = \tau_{y0} + a_y/f^m` (aged materials are stronger).
    *For graduate students*: Plasticity parameter :math:`\alpha = \max(0, 1 - \tau_y/|\tau|)` controls plastic dissipation term. :math:`\alpha = 0` below yield (elastic), :math:`\alpha > 0` above yield (viscoplastic flow). Full coupling exponent :math:`m` typically 0.3-1.0 captures aging-induced hardening.
-   *For practitioners*: Measure from flow curve low-shear plateau or creep bifurcation stress. Full coupling appropriate if yield stress increases significantly after aging (wait-time dependent startup tests).
+   *For practitioners*: With minimal coupling, measure from the flow-curve low-shear plateau or the creep bifurcation stress. With full coupling the low-shear stress is :math:`\tau_y(f_{ss})` (not :math:`\tau_{y0}`) and the creep bifurcation stress depends on the aged starting state (:math:`\tau_y(f_{\rm age})`). Full coupling appropriate if yield stress increases significantly after aging (wait-time dependent startup tests).
 
 **t_a, b, n_rej (Fluidity Evolution Parameters)**:
    Control aging (:math:`t_a`) and rejuvenation (:math:`b`, :math:`n_{\text{rej}}`) kinetics analogous to local fluidity model.
@@ -780,7 +796,7 @@ Fitting Guidance
 Recommended Workflow
 --------------------
 
-1. **Start with flow curve** to get :math:`\tau_y`, :math:`K_{\text{HB}}`, :math:`n_{\text{HB}}`
+1. **Start with flow curve** to get :math:`\tau_y`, :math:`K_{\text{HB}}`, :math:`n_{\text{HB}}` (minimal coupling; with full coupling these are confounded with :math:`a_y`, :math:`m`, :math:`f_{\rm age}`, :math:`f_{\rm flow}` and :math:`t_a`)
 2. **Add startup** to get :math:`G` and fluidity dynamics (:math:`t_a`, :math:`b`, :math:`n_{\text{rej}}`)
 3. **Use creep** to validate :math:`\tau_y` (bifurcation point)
 4. **Optionally use LAOS** for nonlinear validation
