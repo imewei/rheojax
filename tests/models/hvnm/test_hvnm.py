@@ -915,3 +915,19 @@ class TestHVNMBayesian:
         m = HVNMLocal()
         m.fit(t, G_t_noisy, test_mode="relaxation")
         assert m.fitted_
+
+
+class TestEaDiffIsReserved:
+    """E_a_diff is registered but reaches no prediction path (documented)."""
+
+    def test_prediction_is_independent_of_e_a_diff(self):
+        import numpy as np
+
+        t = np.logspace(-2, 1, 6)
+        out = []
+        for e_a in (60e3, 300e3):
+            m = HVNMLocal(include_diffusion=True)
+            m.parameters.set_value("k_diff_0_mat", 0.05)
+            m.parameters.set_value("E_a_diff", e_a)
+            out.append(np.asarray(m.predict(t, test_mode="relaxation")))
+        np.testing.assert_allclose(out[0], out[1], rtol=0, atol=0)
