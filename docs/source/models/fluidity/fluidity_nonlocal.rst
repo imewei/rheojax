@@ -399,21 +399,29 @@ between two characteristic timescales:
 
 **Dimensionless Control Parameter:**
 
-The ratio of diffusion to thixotropic timescales controls the spatial character:
+Because the diffusivity :math:`D_f=\xi^2/\theta` carries the same :math:`1/\theta` as the local
+relaxation, :math:`\theta` cancels from every ratio of the two processes. The diffusion time is always
+:math:`t_{\rm diff} = \theta\,(H/\xi)^2`, and the spatial character is set by the gap in units of the
+cooperativity length alone:
 
 .. math::
 
-   \text{Péclet-like number:} \quad \text{Pe}_\xi = \frac{t_{\rm diff}}{t_{\rm thixo}} = \frac{\theta\,(H/\xi)^2}{\theta} = \left(\frac{H}{\xi}\right)^2
+   \frac{t_{\rm diff}}{\theta} = \left(\frac{H}{\xi}\right)^2
 
-Because the diffusivity :math:`D_f=\xi^2/\theta` carries the same :math:`1/\theta` as the
-local relaxation, :math:`\theta` cancels and the spatial character is set by the gap in units of
-the cooperativity length:
+**Linearised decay of a non-uniform profile.** At fixed stress a deviation
+:math:`\delta f = \sum_n a_n(t)\cos(n\pi y/H)` obeys
 
 .. math::
 
-   \frac{\theta}{t_{\rm diff}} = \frac{D_f\,\theta}{H^2} = \left(\frac{\xi}{H}\right)^2
+   \dot a_n = -\frac{1}{\theta}\left[1 + \left(\frac{n\pi\xi}{H}\right)^2\right] a_n ,
 
-**Regime Classification:**
+so every mode decays at least as fast as the local rate :math:`1/\theta`; diffusion only speeds up
+short wavelengths (the :math:`n`-th mode by the factor :math:`1+(n\pi\xi/H)^2`). A non-uniform initial
+profile therefore **decays** on a time of order :math:`\theta` and does not persist; sustained spatial
+structure needs forcing (a non-uniform local fluidity, wall fluidity), which the shipped protocols do not
+supply.
+
+**Regime Classification (by** :math:`H/\xi` **only):**
 
 .. list-table::
    :header-rows: 1
@@ -422,43 +430,32 @@ the cooperativity length:
    * - Regime
      - Condition
      - Physical Behavior
-   * - **Thixotropy-dominated**
-     - :math:`(H/\xi)^2 \gg 1`
-     - Local relaxation faster than diffusion. Fluidity responds locally;
-       spatial gradients build up and persist. Approaches local model behavior.
-   * - **Diffusion-dominated**
-     - :math:`(H/\xi)^2 \ll 1`
-     - Diffusion faster than local relaxation. Fluidity homogenizes rapidly;
-       quasi-uniform :math:`f(y) \approx \bar{f}` across gap.
-   * - **Coupled dynamics**
-     - :math:`(H/\xi)^2 \sim 1`
-     - Full PDE dynamics required. Complex spatiotemporal patterns during
-       transients. (Banding requires a non-uniform initial fluidity; the shipped protocols keep it uniform.)
+   * - **Local (wide gap)**
+     - :math:`H/\xi \gg 1`
+     - Diffusion changes the fluidity only within :math:`\sim\xi` of boundaries or of imposed
+       inhomogeneities; the bulk follows the local model.
+   * - **Cooperative (narrow gap)**
+     - :math:`H/\xi \lesssim 1`
+     - Diffusion acts across the whole gap within one :math:`\theta`; the fluidity is quasi-uniform
+       and confinement alters the apparent flow curve.
 
 **Practical Implications:**
 
-For a typical experiment with :math:`\xi = 50~\mu\text{m}` and :math:`H = 1` mm:
-
-.. math::
-
-   \left(\frac{H}{\xi}\right)^2 = \left(\frac{1\text{ mm}}{50\text{ μm}}\right)^2 = 400
-
-- If :math:`\theta = 1` s: Diffusion time :math:`\sim 400` s → thixotropy dominates on short timescales
-- If :math:`\theta = 100` s: Diffusion time :math:`\sim 400` s → coupled regime
-- If :math:`\theta = 1000` s: Still thixotropy-dominated but approaching coupled behavior
+For a typical experiment with :math:`\xi = 50~\mu\text{m}` and :math:`H = 1` mm,
+:math:`H/\xi = 20` and :math:`t_{\rm diff} = 400\,\theta` for **any** :math:`\theta` (400 s for
+:math:`\theta = 1` s, 40 000 s for :math:`\theta = 100` s). The diffusive contribution to the
+decay rate of the slowest mode is :math:`(\pi\xi/H)^2 \approx 0.025` of the local rate
+:math:`1/\theta`, so the gap behaves as a wide-gap (local) system whatever the value of :math:`\theta`.
 
 **Protocol-Specific Considerations:**
 
-- **Startup at** :math:`t \ll \theta`: Fluidity evolves locally; spatial gradients from
-  initial conditions persist (none in the shipped protocols, which start uniform).
+- **Startup, creep, relaxation**: the shipped protocols start from a uniform fluidity, so there is
+  nothing for diffusion to act on and the evolution is that of the local fluidity ODE.
 
-- **Startup at** :math:`t \gg \theta\,(H/\xi)^2`: Fluidity has homogenized; flow approaches
-  local model prediction with enhanced apparent fluidity.
+- **Oscillatory at** :math:`\omega \gg 1/\theta`: the fluidity cannot follow the oscillation and stays
+  near its previous value (uniform in the shipped protocols).
 
-- **Oscillatory at** :math:`\omega \gg 1/\theta`: Fluidity cannot follow oscillations;
-  the fluidity profile is frozen at its previous value (uniform in the shipped protocols).
-
-- **Oscillatory at** :math:`\omega \ll 1/\theta`: Fluidity tracks stress quasi-statically;
+- **Oscillatory at** :math:`\omega \ll 1/\theta`: the fluidity tracks the stress quasi-statically and
   approaches local equilibrium each cycle.
 
 ----

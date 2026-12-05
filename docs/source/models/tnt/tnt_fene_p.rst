@@ -430,17 +430,18 @@ The step-strain damping function for the FENE-P TNT model is:
 
 .. math::
 
-   h(\gamma_0) \approx \frac{L_{\max}^2 - 3}{L_{\max}^2 - (2 + \gamma_0^2)}
+   h(\gamma_0) = \frac{\sigma_{xy}(0^+)}{G\gamma_0} = f_0 = \frac{L_{\max}^2 - 3}{L_{\max}^2 - 3 - \gamma_0^2}
 
 For small strains (:math:`\gamma_0 \ll L_{\max}`), :math:`h \to 1` (linear regime). As
-:math:`\gamma_0 \to \sqrt{L_{\max}^2 - 2}`, the damping function diverges — reflecting
+:math:`\gamma_0 \to \sqrt{L_{\max}^2 - 3}`, the damping function diverges — reflecting
 the stress stiffening as chains approach maximum extension.
 
 **Initial FENE factor after step strain:**
 
 .. math::
 
-   f_0 = \frac{L_{\max}^2}{L_{\max}^2 - (2 + \gamma_0^2)}
+   f_0 = \frac{L_{\max}^2 - 3}{L_{\max}^2 - 3 - \gamma_0^2}, \qquad
+   \text{tr}\,\mathbf{S}(0^+) = 3 + \gamma_0^2 .
 
 This produces a very fast initial relaxation for large :math:`\gamma_0` approaching
 :math:`L_{\max}`, because the high initial FENE force drives rapid stress decay.

@@ -238,7 +238,10 @@ def compare_models(
     and skipped rather than raising.
 
     Args:
-        X: Input array (e.g. time, frequency, shear rate).
+        X: Input array (e.g. time, frequency, shear rate). A raw array carries no
+            units: oscillation frequency must already be **angular frequency in
+            rad/s**. Pass a ``RheoData`` with ``x_units`` set to Hz to a model's
+            ``fit`` (or use the pipeline) if you need automatic Hz to rad/s conversion.
         y: Target array (e.g. G(t), G*, viscosity).
         models: List of model identifiers.  Each entry is either a registry
             name string (e.g. ``"maxwell"``) or an already-instantiated

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from rheojax.models import FluiditySaramitoLocal
 
@@ -35,3 +36,15 @@ def test_full_coupling_flow_curve_is_non_monotonic_with_default_parameters():
         FluiditySaramitoLocal(coupling="full").predict(G, test_mode="flow_curve")
     )
     assert s[0] > s.min() and s[-1] > s.min() and np.argmin(s) not in (0, len(s) - 1)
+
+
+@pytest.mark.parametrize("coupling", ["minimal", "full"])
+def test_flow_curve_includes_the_solvent_viscosity_term(coupling):
+    m = FluiditySaramitoLocal(coupling=coupling)
+    base = np.asarray(m.predict(G, test_mode="flow_curve"))
+    m.parameters.set_value("eta_s", 2.0)
+    with_s = np.asarray(m.predict(G, test_mode="flow_curve"))
+    np.testing.assert_allclose(with_s - base, 2.0 * G, rtol=1e-6)
+    # model_function (the Bayesian bridge) must agree with predict
+    p = [float(m.parameters.get_value(k)) for k in m.parameters.keys()]
+    np.testing.assert_allclose(np.asarray(m.model_function(G, p, test_mode="flow_curve")), with_s, rtol=1e-6)

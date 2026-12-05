@@ -621,8 +621,10 @@ sgr.fit(omega, G_star, test_mode='oscillation')
 # x > 1 (it does not reproduce the omega^(x-1) law of equilibrium theory).
 # The steady-flow prediction is a clipped power-law surrogate: viscosity ~
 # rate^(x-2) for 1 < x < 2 and constant for x >= 2. For x < 1 (glass) the
-# surrogate gives a stress that falls with rate (about 1/rate at x = 0.8) and
-# has no yield stress, so it is not a physical glass flow curve.
+# surrogate returns a nearly constant, weakly rising stress (an apparent yield
+# stress: 815 to 1004 Pa over 1e-6 to 10 1/s at the default G0, tau0). Note that
+# SGRConventional flow_curve output is the viscosity (stress / rate), so it
+# falls as ~1/rate there; multiply by the rate to compare with a stress.
 
 # GENERIC framework SGR (thermodynamically consistent, Fuereder & Ilg 2013)
 sgr_gen = SGRGeneric()

@@ -395,7 +395,17 @@ passes through characteristic stages:
 6. **Steady state** (:math:`t \gg t_a, t_{\rm peak}`):
 
    - Aging = rejuvenation: :math:`(f_{\rm age} - f)/t_a = b|\dot{\gamma}|^{n_{\rm rej}}(f - f_{\rm flow})`
-   - Stress: :math:`\sigma_{ss} = \tau_y(f_{ss}) + K_{\rm HB}\dot{\gamma}^{n_{\rm HB}}`
+   - Stress: :math:`\sigma_{ss} = \tau_y(f_{ss}) + K_{\rm HB}\dot{\gamma}^{n_{\rm HB}} + \eta_s\dot{\gamma}`
+
+.. note::
+
+   The sub-/above-yield split below is the ideal (hard-yield) picture. The implemented plasticity
+   switch :math:`\alpha` is smooth (a softplus with a 1% transition width) and the fluidity
+   rejuvenates slowly, so stresses a few percent *below* the initial :math:`\tau_y(f_{\rm age})` can
+   still flow after a delay. With the default full-coupling parameters (:math:`\tau_y(f_{\rm age}) = 1100` Pa)
+   a 1050 Pa creep test holds :math:`\gamma = 0.105` for 10 s and has flowed (:math:`\gamma \approx 103`)
+   by 100 s, whereas 800 Pa and 1000 Pa stay arrested. Read the creep bifurcation as a narrow,
+   observation-time-dependent band rather than a sharp stress.
 
 **Creep Bifurcation Dynamics:**
 
@@ -521,6 +531,12 @@ flow curve can be **non-monotonic** (with the default parameters the stress fall
 :math:`10^{-4}` s\ :sup:`-1` to about 129 Pa near :math:`3\times10^{-2}` s\ :sup:`-1` before rising again).
 The low-rate stress is therefore :math:`\tau_y(f_{ss})`, not :math:`\tau_{y0}`.
 
+.. note::
+
+   The solvent viscosity ``eta_s`` enters only the steady flow-curve protocol (``flow_curve`` predict, fit and
+   the Bayesian ``model_function``). The start-up, creep and relaxation ODEs of the Local model do not
+   include it (changing ``eta_s`` leaves their output identical), so fit ``eta_s`` from flow-curve data only.
+
 ----
 
 Validity and Assumptions
@@ -584,7 +600,7 @@ Parameter Interpretation
 :math:`\tau_y` **(Yield Stress)**:
    Von Mises yield criterion threshold. In minimal coupling, constant. In full coupling: :math:`\tau_y(f) = \tau_{y0} + a_y/f^m` (aged materials are stronger).
    *For graduate students*: Plasticity parameter :math:`\alpha = \max(0, 1 - \tau_y/|\tau|)` controls plastic dissipation term. :math:`\alpha = 0` below yield (elastic), :math:`\alpha > 0` above yield (viscoplastic flow). Full coupling exponent :math:`m` typically 0.3-1.0 captures aging-induced hardening.
-   *For practitioners*: With minimal coupling, measure from the flow-curve low-shear plateau or the creep bifurcation stress. With full coupling the low-shear stress is :math:`\tau_y(f_{ss})` (not :math:`\tau_{y0}`) and the creep bifurcation stress depends on the aged starting state (:math:`\tau_y(f_{\rm age})`). Full coupling appropriate if yield stress increases significantly after aging (wait-time dependent startup tests).
+   *For practitioners*: With minimal coupling, measure from the flow-curve low-shear plateau or the creep bifurcation stress. With full coupling the low-shear stress is :math:`\tau_y(f_{ss})` (not :math:`\tau_{y0}`) and the creep bifurcation stress depends on the aged starting state (:math:`\tau_y(f_{\rm age})`), as a narrow observation-time-dependent band because the plasticity switch is smooth. Full coupling appropriate if yield stress increases significantly after aging (wait-time dependent startup tests).
 
 **t_a, b, n_rej (Fluidity Evolution Parameters)**:
    Control aging (:math:`t_a`) and rejuvenation (:math:`b`, :math:`n_{\text{rej}}`) kinetics analogous to local fluidity model.

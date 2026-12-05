@@ -58,3 +58,31 @@ def test_non_uniform_time_axis_is_rejected(mode):
     kw = {"creep": {"sigma_applied": 50.0}, "relaxation": {"sigma_0": 50.0}, "startup": {"gamma_dot": 1.0}}[mode]
     with pytest.raises(ValueError, match="uniformly sampled"):
         m.predict(np.array([0.0, 0.01, 0.1, 1.0]), test_mode=mode, **kw)
+
+
+def test_laos_predict_uses_the_supplied_time_axis():
+    m = DMTLocal()
+    t1 = np.linspace(0.0, 20.0, 200)
+    t2 = np.linspace(0.0, 10.0, 200)
+    a = m.predict(t1, test_mode="laos", gamma_0=0.5, omega=1.0)
+    b = m.predict(t2, test_mode="laos", gamma_0=0.5, omega=1.0)
+    assert a.shape == t1.shape and b.shape == t2.shape
+    assert not np.allclose(a, b)
+
+
+def test_laos_fit_recovers_the_prediction_it_was_generated_from():
+    m = DMTLocal()
+    t = np.linspace(0.0, 20.0, 200)
+    y = m.predict(t, test_mode="laos", gamma_0=0.5, omega=1.0)
+    m2 = DMTLocal()
+    m2.fit(t, y, test_mode="laos", gamma_0=0.5, omega=1.0, max_iter=1)
+    np.testing.assert_allclose(m2.predict(t, test_mode="laos"), m2.predict(t, test_mode="laos", gamma_0=0.5, omega=1.0))
+
+
+def test_failed_nonuniform_fit_does_not_change_cached_state():
+    m = DMTLocal()
+    m._sigma_applied = 7.0
+    t = np.array([0.0, 0.01, 0.1, 1.0])
+    with pytest.raises(ValueError, match="uniformly sampled"):
+        m.fit(t, np.ones(4), test_mode="creep", sigma_0=50.0)
+    assert m._sigma_applied == 7.0

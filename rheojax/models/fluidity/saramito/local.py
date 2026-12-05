@@ -261,6 +261,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
                 coupling,
                 tau_y_coupling,
                 m_yield,
+                p_map.get("eta_s", 0.0),
             )
 
         use_log_residuals = kwargs.pop("use_log_residuals", True)
@@ -312,6 +313,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             self.coupling,
             tau_y_coupling,
             m_yield,
+            p.get("eta_s", 0.0),
         )
         return np.array(result)
 
@@ -1268,6 +1270,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
                 self.coupling,
                 tau_y_coupling,
                 m_yield,
+                p_values.get("eta_s", 0.0),
             )
         elif mode == "oscillation":
             return self._predict_saos_jit(

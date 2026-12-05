@@ -524,6 +524,7 @@ class DMTLocal(DMTBase):
         self._startup_lam_init = lam_init
 
         from rheojax.utils.optimization import fit_with_nlsq
+        _uniform_dt(t)  # reject a non-uniform axis before caching any fit state
 
         t_jax = jnp.array(t)
         stress_jax = jnp.array(stress)
@@ -698,6 +699,7 @@ class DMTLocal(DMTBase):
                 Initial structure at cessation (default: 0.5)
         """
         from rheojax.utils.optimization import fit_with_nlsq
+        _uniform_dt(t)  # reject a non-uniform axis before caching any fit state
 
         sigma_init = kwargs.get(
             "sigma_init", kwargs.get("sigma_0", float(stress[0]))
@@ -1003,6 +1005,7 @@ class DMTLocal(DMTBase):
                 Initial structure parameter (default: 1.0)
         """
         from rheojax.utils.optimization import fit_with_nlsq
+        _uniform_dt(t)  # reject a non-uniform axis before caching any fit state
 
         sigma_0 = kwargs.get("sigma_0", kwargs.get("sigma_applied", 10.0))
         lam_init = kwargs.get("lam_init", 1.0)
@@ -1520,6 +1523,71 @@ class DMTLocal(DMTBase):
             "I_n_1": I_n_1,
         }
 
+    def _laos_scan(self, param_dict, strain_rate, dt, lam_init):
+        """Integrate the LAOS response on a given strain-rate trace (shared by fit and predict).
+
+        Sample ``i`` is the stress after the step driven by ``strain_rate[i]``.
+        """
+        if self.include_elasticity:
+
+            def step(state, sr):
+                sigma, lam = state
+                dlam = structure_evolution(
+                    lam, sr, param_dict["t_eq"], param_dict["a"], param_dict["c"]
+                )
+                lam_new = jnp.clip(lam + dt * dlam, 0.0, 1.0)
+                G = elastic_modulus(lam_new, param_dict["G0"], param_dict["m_G"])
+                if self.closure == "exponential":
+                    eta = viscosity_exponential(
+                        lam_new, param_dict["eta_0"], param_dict["eta_inf"]
+                    )
+                else:
+                    eta = viscosity_herschel_bulkley_regularized(
+                        lam_new,
+                        sr,
+                        param_dict["tau_y0"],
+                        param_dict["K0"],
+                        param_dict["n_flow"],
+                        param_dict["eta_inf"],
+                        param_dict["m1"],
+                        param_dict["m2"],
+                    )
+                theta_1 = eta / jnp.maximum(G, 1e-10)
+                dsigma = maxwell_stress_evolution(sigma, sr, G, theta_1)
+                sigma_new = sigma + dt * dsigma
+                return (sigma_new, lam_new), sigma_new
+
+            init_state = (jnp.float64(0.0), jnp.float64(lam_init))
+        else:
+
+            def step(lam, sr):
+                dlam = structure_evolution(
+                    lam, sr, param_dict["t_eq"], param_dict["a"], param_dict["c"]
+                )
+                lam_new = jnp.clip(lam + dt * dlam, 0.0, 1.0)
+                if self.closure == "exponential":
+                    eta = viscosity_exponential(
+                        lam_new, param_dict["eta_0"], param_dict["eta_inf"]
+                    )
+                else:
+                    eta = viscosity_herschel_bulkley_regularized(
+                        lam_new,
+                        sr,
+                        param_dict["tau_y0"],
+                        param_dict["K0"],
+                        param_dict["n_flow"],
+                        param_dict["eta_inf"],
+                        param_dict["m1"],
+                        param_dict["m2"],
+                    )
+                return lam_new, eta * sr
+
+            init_state = jnp.float64(lam_init)
+
+        step = jax.checkpoint(step)
+        _, stress_pred = jax.lax.scan(step, init_state, strain_rate)
+        return jnp.clip(stress_pred, -1e12, 1e12)
+
     def _fit_laos(self, t: np.ndarray, stress: np.ndarray, **kwargs) -> DMTLocal:
         """Fit to LAOS stress waveform σ(t) under oscillatory strain.
 
@@ -1538,6 +1606,7 @@ class DMTLocal(DMTBase):
                 Initial structure parameter (default: 1.0)
         """
         from rheojax.utils.optimization import fit_with_nlsq
+        _uniform_dt(t)  # reject a non-uniform axis before caching any fit state
 
         gamma_0 = kwargs.get("gamma_0", 0.1)
         omega = kwargs.get("omega_laos", kwargs.get("omega", 1.0))
@@ -1556,83 +1625,10 @@ class DMTLocal(DMTBase):
         strain_rate = gamma_0 * omega * jnp.cos(omega * t_jax)
         stress_scale = jnp.maximum(jnp.std(stress_jax), 1.0)
 
-        if self.include_elasticity:
-
-            def residual_fn(params_array):
-                param_dict = self._params_array_to_dict(params_array)
-
-                def step(state, sr):
-                    sigma, lam = state
-                    dlam = structure_evolution(
-                        lam,
-                        sr,
-                        param_dict["t_eq"],
-                        param_dict["a"],
-                        param_dict["c"],
-                    )
-                    lam_new = jnp.clip(lam + dt * dlam, 0.0, 1.0)
-                    G = elastic_modulus(lam_new, param_dict["G0"], param_dict["m_G"])
-                    if self.closure == "exponential":
-                        eta = viscosity_exponential(
-                            lam_new, param_dict["eta_0"], param_dict["eta_inf"]
-                        )
-                    else:
-                        eta = viscosity_herschel_bulkley_regularized(
-                            lam_new,
-                            sr,
-                            param_dict["tau_y0"],
-                            param_dict["K0"],
-                            param_dict["n_flow"],
-                            param_dict["eta_inf"],
-                            param_dict["m1"],
-                            param_dict["m2"],
-                        )
-                    theta_1 = eta / jnp.maximum(G, 1e-10)
-                    dsigma = maxwell_stress_evolution(sigma, sr, G, theta_1)
-                    sigma_new = sigma + dt * dsigma
-                    return (sigma_new, lam_new), sigma_new
-
-                step = jax.checkpoint(step)
-                init_state = (jnp.float64(0.0), jnp.float64(lam_init))
-                _, stress_pred = jax.lax.scan(step, init_state, strain_rate)
-                stress_pred = jnp.clip(stress_pred, -1e12, 1e12)
-                return (stress_pred - stress_jax) / stress_scale
-
-        else:
-
-            def residual_fn(params_array):
-                param_dict = self._params_array_to_dict(params_array)
-
-                def step(lam, sr):
-                    dlam = structure_evolution(
-                        lam,
-                        sr,
-                        param_dict["t_eq"],
-                        param_dict["a"],
-                        param_dict["c"],
-                    )
-                    lam_new = jnp.clip(lam + dt * dlam, 0.0, 1.0)
-                    if self.closure == "exponential":
-                        eta = viscosity_exponential(
-                            lam_new, param_dict["eta_0"], param_dict["eta_inf"]
-                        )
-                    else:
-                        eta = viscosity_herschel_bulkley_regularized(
-                            lam_new,
-                            sr,
-                            param_dict["tau_y0"],
-                            param_dict["K0"],
-                            param_dict["n_flow"],
-                            param_dict["eta_inf"],
-                            param_dict["m1"],
-                            param_dict["m2"],
-                        )
-                    return lam_new, eta * sr
-
-                step = jax.checkpoint(step)
-                _, stress_pred = jax.lax.scan(step, jnp.float64(lam_init), strain_rate)
-                stress_pred = jnp.clip(stress_pred, -1e12, 1e12)
-                return (stress_pred - stress_jax) / stress_scale
+        def residual_fn(params_array):
+            param_dict = self._params_array_to_dict(params_array)
+            stress_pred = self._laos_scan(param_dict, strain_rate, dt, lam_init)
+            return (stress_pred - stress_jax) / stress_scale
 
         params_array, bounds = self._get_params_for_optimization()
 
@@ -1665,12 +1661,11 @@ class DMTLocal(DMTBase):
         omega = _om if _om is not _MISSING else getattr(self, "_omega_laos", 1.0)
         _li = kwargs.get("lam_init", _MISSING)
         lam_init = _li if _li is not _MISSING else getattr(self, "_laos_lam_init", 1.0)
-        n_cycles = kwargs.get("n_cycles", 10)
-        points_per_cycle = max(1, len(t) // n_cycles) if len(t) > n_cycles else 128
-        result = self.simulate_laos(
-            gamma_0, omega, n_cycles, points_per_cycle, lam_init
-        )
-        return result["stress"]
+        t_arr = np.asarray(t, dtype=float)
+        dt = _uniform_dt(t_arr)
+        strain_rate = gamma_0 * omega * jnp.cos(omega * jnp.asarray(t_arr))
+        stress = self._laos_scan(self.get_parameter_dict(), strain_rate, dt, lam_init)
+        return np.asarray(stress)
 
     # =========================================================================
     # Helper Methods
