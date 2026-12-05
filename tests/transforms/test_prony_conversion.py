@@ -193,3 +193,35 @@ class TestFitPronyOscillationValidation:
         G_double_prime = np.array([])
         with pytest.raises(ValueError, match="at least 2 frequency points"):
             _fit_prony_oscillation(omega, G_prime, G_double_prime, n_modes=2)
+
+
+class TestPronyEquilibriumModulusFit:
+    """D5: G_e is fitted, not pinned to the data edge (liquid has G_e = 0)."""
+
+    G0, TAU = 1e4, 1.0
+
+    def test_freq_to_time_maxwell_liquid_has_no_fake_plateau(self):
+        w = np.logspace(np.log10(0.5), 2, 30)
+        x = (w * self.TAU) ** 2
+        G_star = self.G0 * (x + 1j * np.sqrt(x)) / (1 + x)
+        data = RheoData(x=w, y=G_star, x_units="rad/s", domain="frequency")
+        t_eval = np.array([2.0])
+        tr = PronyConversion(direction="freq_to_time", n_modes=12, t_out=t_eval)
+        result, meta = tr.transform(data)
+        assert meta["prony_result"].G_e < 0.02 * self.G0
+        exact = self.G0 * np.exp(-2.0 / self.TAU)
+        assert result.y[0] == pytest.approx(exact, rel=0.1)
+
+    def test_time_to_freq_maxwell_liquid_has_no_fake_plateau(self):
+        t = np.linspace(0.01, 3.0, 60)
+        data = RheoData(x=t, y=self.G0 * np.exp(-t / self.TAU), x_units="s")
+        tr = PronyConversion(direction="time_to_freq", n_modes=5)
+        _, meta = tr.transform(data)
+        assert meta["prony_result"].G_e < 0.02 * self.G0
+
+    def test_solid_plateau_still_recovered(self):
+        t = np.logspace(-2, 2, 60)
+        data = RheoData(x=t, y=100.0 + 900.0 * np.exp(-t), x_units="s")
+        tr = PronyConversion(direction="time_to_freq", n_modes=16)
+        _, meta = tr.transform(data)
+        assert meta["prony_result"].G_e == pytest.approx(100.0, rel=0.05)

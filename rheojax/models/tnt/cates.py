@@ -817,7 +817,8 @@ class TNTCates(TNTBase):
         y0 = jnp.array([1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
 
         term = diffrax.ODETerm(ode_fn)
-        solver = diffrax.Tsit5()
+        # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
+        solver = diffrax.Kvaerno5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
         t0 = t[0]
@@ -1093,7 +1094,8 @@ class TNTCates(TNTBase):
         y0 = jnp.array([1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
 
         term = diffrax.ODETerm(ode_fn)
-        solver = diffrax.Tsit5()
+        # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
+        solver = diffrax.Kvaerno5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
         t0 = t_jax[0]

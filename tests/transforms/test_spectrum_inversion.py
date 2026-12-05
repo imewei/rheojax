@@ -314,3 +314,32 @@ class TestSpectrumInversionMaxEnt:
         transform = SpectrumInversion(n_tau=1)
         with pytest.raises(ValueError, match="n_tau must be >= 2"):
             transform.transform(data)
+
+
+class TestSpectrumInversionRealInput:
+    """D9: real 1-D oscillation input is G' only; G'' rows must not bias H."""
+
+    @pytest.mark.parametrize("method", ["tikhonov"])
+    def test_real_input_matches_complex_total_modulus(self, method):
+        omega = np.logspace(-3, 3, 100)
+        wt2 = omega**2
+        G_p = 1000.0 * wt2 / (1.0 + wt2)
+        G_pp = 1000.0 * omega / (1.0 + wt2)
+
+        def integral(y):
+            tr = SpectrumInversion(method=method, n_tau=80, source="oscillation")
+            res, _ = tr.transform(RheoData(x=omega, y=y))
+            ln_tau = np.log(np.asarray(res.x))
+            return np.trapezoid(np.asarray(res.y), ln_tau)
+
+        assert integral(G_p) == pytest.approx(integral(G_p + 1j * G_pp), rel=0.04)
+
+    def test_real_input_system_has_only_gprime_rows(self):
+        from rheojax.transforms.spectrum_inversion import _build_system
+
+        omega = np.logspace(-2, 2, 20)
+        tau = np.logspace(-3, 3, 10)
+        A, b = _build_system(omega, np.ones(20), tau, "oscillation", 0.0)
+        assert A.shape == (20, 10) and b.shape == (20,)
+        A2, b2 = _build_system(omega, np.ones(20) + 1j, tau, "oscillation", 0.0)
+        assert A2.shape == (40, 10) and b2.shape == (40,)

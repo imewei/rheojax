@@ -251,6 +251,22 @@ def _assemble_target(y: np.ndarray, source: str, G_e: float) -> np.ndarray:
         return y - G_e
 
 
+def _build_system(
+    x: np.ndarray, y: np.ndarray, tau: np.ndarray, source: str, G_e: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Assemble (A, b); real 1-D oscillation input is G' only, so drop G'' rows."""
+    A = _build_kernel(x, tau, source, G_e)
+    b = _assemble_target(y, source, G_e)
+    if (
+        source == "oscillation"
+        and not np.iscomplexobj(y)
+        and not (y.ndim == 2 and y.shape[1] == 2)
+    ):
+        n = len(x)
+        A, b = A[:n], b[:n]
+    return A, b
+
+
 # ---------------------------------------------------------------------------
 # Tikhonov regularization
 # ---------------------------------------------------------------------------
@@ -275,8 +291,7 @@ def _tikhonov_inversion(
 
     where L is the identity (zeroth order) for stability.
     """
-    A = _build_kernel(x, tau, source, G_e)
-    b = _assemble_target(y, source, G_e)
+    A, b = _build_system(x, y, tau, source, G_e)
 
     n_tau = len(tau)
     L = np.eye(n_tau)
@@ -417,8 +432,7 @@ def _max_entropy_inversion(
 
     Uses iterative multiplicative update (Bryan's algorithm).
     """
-    A = _build_kernel(x, tau, source, G_e)
-    b = _assemble_target(y, source, G_e)
+    A, b = _build_system(x, y, tau, source, G_e)
 
     n_tau = len(tau)
     n_data = len(b)

@@ -1187,7 +1187,8 @@ class TNTSingleMode(TNTBase):
         y0 = jnp.array([1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
 
         term = diffrax.ODETerm(ode_fn)
-        solver = diffrax.Tsit5()
+        # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
+        solver = diffrax.Kvaerno5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
         t0 = t[0]
@@ -1639,7 +1640,8 @@ class TNTSingleMode(TNTBase):
         y0 = jnp.array([1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
 
         term = diffrax.ODETerm(ode_fn)
-        solver = self._get_ode_solver()
+        # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
+        solver = diffrax.Kvaerno5()
 
         # Creep with nonlinear breakage/stress is stiff — use relaxed
         # tolerances and very small initial dt for non-basic variants.

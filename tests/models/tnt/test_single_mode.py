@@ -511,6 +511,25 @@ class TestCreepSimulation:
 
         assert np.isclose(gamma_dot[-1], gamma_dot_expected, rtol=0.05)
 
+    @pytest.mark.parametrize("eta_s", [0.0, 1e-3])
+    def test_creep_small_eta_s_not_nan(self, eta_s):
+        """Regression: eta_s ~ 0 made the stress constraint stiff -> all-NaN.
+
+        Dry network limit: gamma = sigma/G + sigma*t/(G*tau_b).
+        """
+        model = TNTSingleMode()
+        model.parameters.set_value("eta_s", eta_s)
+        G, tau_b, sigma = 1000.0, 1.0, 1.0
+        model.parameters.set_value("G", G)
+        model.parameters.set_value("tau_b", tau_b)
+
+        t = np.linspace(0.01, 10.0, 20)
+        gamma = np.asarray(model.predict(t, test_mode="creep", sigma_applied=sigma))
+
+        assert np.all(np.isfinite(gamma))
+        expected = sigma / G * (1.0 + t[1:] / tau_b)
+        np.testing.assert_allclose(gamma[1:], expected, rtol=0.05)
+
 
 # =============================================================================
 # LAOS Simulation Tests
