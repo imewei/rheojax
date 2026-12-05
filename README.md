@@ -619,8 +619,9 @@ sgr.fit(omega, G_star, test_mode='oscillation')
 # x > 2 finite zero-shear viscosity; x = 1 and x = 2 are marginal cases.
 # The shipped oscillation kernel is terminal at low frequency for every
 # x > 1 (it does not reproduce the omega^(x-1) law of equilibrium theory).
-# The steady-flow prediction is a power-law approximation (viscosity ~
-# rate^(x-2) for x < 2, constant for x >= 2, a clipped surrogate branch).
+# The steady-flow prediction is a clipped power-law surrogate: viscosity ~
+# rate^(x-2) for 1 < x < 2 and constant for x >= 2. For x < 1 the same
+# formula is only a surrogate (the glass phase has a yield stress in theory).
 
 # GENERIC framework SGR (thermodynamically consistent, Fuereder & Ilg 2013)
 sgr_gen = SGRGeneric()

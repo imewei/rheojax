@@ -771,13 +771,16 @@ Scaling Summary Table
      - Regime
      - Scaling Prediction
    * - **Flow Curve**
-     - Fluid (:math:`x > 1`)
+     - Fluid (:math:`1 < x < 2`)
      - :math:`\sigma \sim \dot{\gamma}^{x-1}`
+   * -
+     - Fluid (:math:`x \ge 2`)
+     - Newtonian plateau: :math:`\sigma \sim \dot{\gamma}` (stress exponent :math:`\min(x-1, 1)`)
    * -
      - Glass (:math:`x < 1`)
      - :math:`\sigma = \sigma_y + A\dot{\gamma}^{1-x}`
    * - **Relaxation**
-     - Fluid (:math:`x > 1`)
+     - Fluid (:math:`1 < x < 2`)
      - :math:`G(t) \sim t^{-(x-1)}`
    * -
      - Glass (:math:`x < 1`)
@@ -789,7 +792,7 @@ Scaling Summary Table
      - Glass (:math:`\sigma < \sigma_y`)
      - :math:`J(t) \to \text{const}`
    * - **Oscillation**
-     - Fluid (:math:`x > 1`)
+     - Fluid (:math:`1 < x < 2`)
      - Theory: :math:`G', G'' \sim \omega^{x-1}`, :math:`\tan\delta = \tan((x-1)\pi/2)`; not reproduced by the shipped kernel
 
 ----

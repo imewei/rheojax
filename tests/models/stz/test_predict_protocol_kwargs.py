@@ -113,3 +113,10 @@ def test_extract_harmonics_finite_trace_is_unchanged_and_silent():
         warnings.simplefilter("error")
         h = m.extract_harmonics(stress, n_points_per_cycle=64)
     assert h["I_3_I_1"] == pytest.approx(0.1, rel=1e-6)
+
+
+def test_extract_harmonics_short_invalid_trace_returns_nan_for_every_amplitude():
+    m = _soft()
+    with pytest.warns(RuntimeWarning, match="supplied stress trace"):
+        h = m.extract_harmonics(np.full(4, np.nan), n_points_per_cycle=4)
+    assert all(np.isnan(h[k]) for k in ("I_1", "I_3", "I_5", "I_3_I_1", "I_5_I_1"))

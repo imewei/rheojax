@@ -867,14 +867,18 @@ class STZConventional(STZBase):
         harmonics["I_1"] = I_1
 
         # Third harmonic
-        if 3 < n // 2:
+        if bad:
+            I_3 = float("nan")
+        elif 3 < n // 2:
             I_3 = 2.0 * np.abs(stress_fft[3]) / n
         else:
             I_3 = 0.0
         harmonics["I_3"] = I_3
 
         # Fifth harmonic
-        if 5 < n // 2:
+        if bad:
+            I_5 = float("nan")
+        elif 5 < n // 2:
             I_5 = 2.0 * np.abs(stress_fft[5]) / n
         else:
             I_5 = 0.0

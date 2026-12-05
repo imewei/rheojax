@@ -45,6 +45,17 @@ logger = get_logger(__name__)
 _MISSING = object()
 
 
+
+def _t_end_for(t) -> float:
+    """``t_end`` so that ``simulate_*`` returns exactly ``len(t)`` samples.
+
+    The simulators build ``int(t_end / dt)`` post-step samples; passing ``t[-1]``
+    returned ``len(t) - 1`` of them. The half-step margin makes the count robust to
+    float rounding. Sample ``i`` is the state after step ``i + 1`` (as for start-up).
+    """
+    dt = float(t[1] - t[0])
+    return (len(t) + 0.5) * dt
+
 @ModelRegistry.register(
     "dmt_local",
     protocols=[
@@ -669,7 +680,9 @@ class DMTLocal(DMTBase):
         """
         from rheojax.utils.optimization import fit_with_nlsq
 
-        sigma_init = kwargs.get("sigma_init", float(stress[0]))
+        sigma_init = kwargs.get(
+            "sigma_init", kwargs.get("sigma_0", float(stress[0]))
+        )
         lam_init = kwargs.get("lam_init", 0.5)
 
         # Cache for model_function (Bayesian inference bridge)
@@ -749,7 +762,7 @@ class DMTLocal(DMTBase):
         _li = kwargs.get("lam_init", _MISSING)
         lam_init = _li if _li is not _MISSING else getattr(self, "_relax_lam_init", 0.5)
         _, stress, _ = self.simulate_relaxation(
-            float(t[-1]), float(t[1] - t[0]), sigma_init, lam_init
+            _t_end_for(t), float(t[1] - t[0]), sigma_init, lam_init
         )
         return stress
 
@@ -972,7 +985,7 @@ class DMTLocal(DMTBase):
         """
         from rheojax.utils.optimization import fit_with_nlsq
 
-        sigma_0 = kwargs.get("sigma_0", 10.0)
+        sigma_0 = kwargs.get("sigma_0", kwargs.get("sigma_applied", 10.0))
         lam_init = kwargs.get("lam_init", 1.0)
 
         # Cache for model_function (Bayesian inference bridge)
@@ -1107,7 +1120,7 @@ class DMTLocal(DMTBase):
         _li = kwargs.get("lam_init", _MISSING)
         lam_init = _li if _li is not _MISSING else getattr(self, "_creep_lam_init", 1.0)
         _, gamma, _, _ = self.simulate_creep(
-            sigma_0, float(t[-1]), float(t[1] - t[0]), lam_init
+            sigma_0, _t_end_for(t), float(t[1] - t[0]), lam_init
         )
         return gamma
 

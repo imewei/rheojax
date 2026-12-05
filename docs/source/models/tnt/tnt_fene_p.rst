@@ -130,7 +130,7 @@ The base Tanaka-Edwards model assumes **Hookean (Gaussian) springs**, valid only
 - **Nonlinear spring function** :math:`f(\mathbf{S})` that diverges as :math:`\text{tr}(\mathbf{S}) \to L_{\text{max}}^2`
 - **Strain stiffening** at large deformations (stress increases faster than linear)
 - **Bounded chain extension** preventing unphysical infinite stretch
-- **Stress saturation** at high strain rates due to maximum chain extension
+- **Bounded chain extension**: the steady shear stress keeps growing (as :math:`\text{Wi}^{1/3}` at high Wi) while :math:`\text{tr}\,\mathbf{S}` stays below :math:`L_{\text{max}}^2`
 
 **Comparison:**
 
@@ -326,46 +326,57 @@ For **oscillatory shear**, only the elastic contribution matters (assuming :math
 Steady Shear Flow
 -----------------
 
-In steady simple shear at rate :math:`\dot{\gamma}`, the components of :math:`\mathbf{S}` satisfy:
+In steady simple shear at rate :math:`\dot{\gamma}` (:math:`\text{Wi} = \tau_b\dot{\gamma}`), the
+components of :math:`\mathbf{S}` satisfy
 
 .. math::
 
-   \dot{\gamma} S_{yy} - \frac{1}{\tau_b} (f S_{xy} - 0) &= 0 \\
-   \dot{\gamma} (S_{xx} + S_{yy}) - \frac{1}{\tau_b} (f S_{xx} - 1) &= 0 \\
-   -\frac{1}{\tau_b} (f S_{yy} - 1) &= 0 \\
-   -\frac{1}{\tau_b} (f S_{zz} - 1) &= 0
+   -\frac{f S_{xy}}{\tau_b} + \dot{\gamma} S_{yy} &= 0, \qquad
+   2\dot{\gamma} S_{xy} - \frac{f S_{xx} - 1}{\tau_b} = 0, \\
+   S_{yy} = S_{zz} &= \frac{1}{f},
 
-where :math:`f = L_{\text{max}}^2 / (L_{\text{max}}^2 - (S_{xx} + S_{yy} + S_{zz}))`.
+where :math:`f = (L_{\text{max}}^2 - 3)/(L_{\text{max}}^2 - \text{tr}\,\mathbf{S})` is normalised so that
+:math:`f(\mathbf{I}) = 1`. Eliminating the components gives
+:math:`S_{xy} = \text{Wi}/f^2`, :math:`S_{xx} = 1/f + 2\,\text{Wi}^2/f^3`, and the single
+implicit equation (for the cubic root :math:`f \ge 1`)
 
-Unlike the Gaussian case, these equations are **implicit** and must be solved numerically (no closed-form solution exists).
+.. math::
+
+   f^2 (f - 1) = \frac{2\,\text{Wi}^2}{L_{\text{max}}^2}\,,
+
+and the shear stress and first normal-stress difference are
+
+.. math::
+
+   \sigma_{xy} = G\,\frac{\text{Wi}}{f}, \qquad N_1 = \frac{2 G\,\text{Wi}^2}{f^2}.
 
 **Limiting behavior:**
 
-- **Low Wi** (:math:`\text{Wi} = \tau_b \dot{\gamma} \ll 1`): :math:`f \approx f_{\text{eq}} = L_{\text{max}}^2/(L_{\text{max}}^2 - 3)`, recovers Newtonian :math:`\eta \approx G \tau_b f_{\text{eq}}`
-- **High Wi** (:math:`\text{Wi} \gg 1`): :math:`S_{xx}` grows, :math:`f` increases, **stress saturates** near :math:`G L_{\text{max}}^2`
+- **Low Wi**: :math:`f \to 1`, so :math:`\sigma_{xy} \to G\,\text{Wi}` and the viscosity is
+  :math:`\eta \to G\tau_b`. The finite extensibility does **not** change the zero-shear
+  viscosity.
+- **High Wi**: :math:`f \simeq (2\,\text{Wi}^2/L_{\text{max}}^2)^{1/3}`, so the stress grows as
+  :math:`\sigma_{xy} \propto \text{Wi}^{1/3}` (shear thinning with viscosity
+  :math:`\propto \dot\gamma^{-2/3}`) and :math:`N_1 \propto \text{Wi}^{2/3}`. The steady shear
+  stress does **not** saturate; it is the chain extension :math:`\text{tr}\,\mathbf{S}`
+  that is bounded by :math:`L_{\text{max}}^2`.
 
 Small Amplitude Oscillatory Shear (SAOS)
 -----------------------------------------
 
-For infinitesimal strain :math:`\gamma_0 \to 0`, linearize around equilibrium :math:`\mathbf{S} = \mathbf{I}`:
+For infinitesimal strain :math:`\gamma_0 \to 0`, linearize around equilibrium
+:math:`\mathbf{S} = \mathbf{I}`. A shear perturbation changes :math:`\text{tr}\,\mathbf{S}` only at
+second order, so :math:`f = 1` to first order and the linear response is exactly that of the
+Gaussian (Maxwell) model:
 
 .. math::
 
-   f_{\text{eq}} = \frac{L_{\text{max}}^2}{L_{\text{max}}^2 - 3}
+   G'(\omega) = G \, \frac{(\omega \tau_b)^2}{1 + (\omega \tau_b)^2}, \qquad
+   G''(\omega) = G \, \frac{\omega \tau_b}{1 + (\omega \tau_b)^2}.
 
-The linearized ODE gives:
-
-.. math::
-
-   G'(\omega) &= G \, f_{\text{eq}} \, \frac{(\omega \tau_b)^2}{1 + (\omega \tau_b)^2} \\
-   G''(\omega) &= G \, f_{\text{eq}} \, \frac{\omega \tau_b}{1 + (\omega \tau_b)^2}
-
-**Effect of finite extensibility:**
-
-- Moduli are scaled by :math:`f_{\text{eq}} > 1`
-- For :math:`L_{\text{max}} = 10`: :math:`f_{\text{eq}} = 100/97 \approx 1.03` (3% increase)
-- For :math:`L_{\text{max}} = 3`: :math:`f_{\text{eq}} = 9/6 = 1.5` (50% increase)
-- Relaxation time remains :math:`\tau_b` (to leading order)
+The linear moduli and the relaxation time :math:`\tau_b` are independent of
+:math:`L_{\text{max}}`; finite extensibility appears only at finite amplitude (start-up, creep,
+LAOS, steady shear at :math:`\text{Wi} \gtrsim 1`).
 
 Startup of Shear Flow
 ----------------------
@@ -380,10 +391,10 @@ where :math:`\mathbf{S}(t)` is obtained by numerically integrating the ODE.
 
 **Characteristic features:**
 
-1. **Initial linear growth**: :math:`\sigma \approx G f_{\text{eq}} \dot{\gamma} t` for :math:`t \ll \tau_b`
+1. **Initial linear growth**: :math:`\sigma \approx G \dot{\gamma} t` for :math:`t \ll \tau_b`
 2. **Strain stiffening**: As :math:`\text{tr}(\mathbf{S})` increases, :math:`f` increases, leading to an **upturn** in stress
 3. **Overshoot**: For :math:`\text{Wi} > 1`, stress peaks at :math:`t \sim \tau_b`, then relaxes
-4. **Steady state**: Approaches steady-shear solution with :math:`f > f_{\text{eq}}`
+4. **Steady state**: Approaches the steady-shear solution above, with :math:`f > 1` at finite Wi
 
 The **FENE-P overshoot** can be more pronounced than Gaussian due to stiffening before the peak.
 
@@ -441,7 +452,7 @@ Under constant stress :math:`\sigma_0`, the system evolves via 5 coupled ODEs (f
 
 .. math::
 
-   \gamma_e(0^+) = \frac{\sigma_0}{G f_{\text{eq}}}
+   \gamma_e(0^+) = \frac{\sigma_0}{G}
 
 **Viscous flow:** As :math:`\mathbf{S}` evolves, the strain rate :math:`\dot{\gamma}(t) = \sigma_0 / \eta(t)` depends on the instantaneous viscosity:
 
@@ -586,17 +597,17 @@ Relationship Between Parameters
 
 where :math:`\nu` is the network strand density (chains/m³) and :math:`M_c` is the molecular weight between crosslinks.
 
-**Zero-shear viscosity (Gaussian limit):**
+**Zero-shear viscosity:**
 
 .. math::
 
-   \eta_0 = G \tau_b f_{\text{eq}} + \eta_s \approx G \tau_b \left(1 + \frac{3}{L_{\text{max}}^2 - 3}\right)
+   \eta_0 = G \tau_b + \eta_s
 
-For large :math:`L_{\text{max}}`, :math:`f_{\text{eq}} \to 1`, giving :math:`\eta_0 \approx G\tau_b`.
+independent of :math:`L_{\text{max}}` because :math:`f(\mathbf{I}) = 1`.
 
 **Strain at onset of stiffening:**
 
-Heuristic estimate from :math:`f(\mathbf{S}) \approx 1.5 f_{\text{eq}}`:
+Heuristic estimate from :math:`f(\mathbf{S}) \approx 1.5` (that is, :math:`\text{tr}\,\mathbf{S} - 3 \approx (L_{\text{max}}^2 - 3)/3 \approx \gamma^2`):
 
 .. math::
 
@@ -706,15 +717,15 @@ In this regime:
 
 .. math::
 
-   f(\mathbf{S}) \approx f_{\text{eq}} = \frac{L_{\text{max}}^2}{L_{\text{max}}^2 - 3}
+   f(\mathbf{S}) \approx 1
 
 The stress response is **nearly Gaussian**:
 
 .. math::
 
-   \sigma_{xy} \approx G f_{\text{eq}} S_{xy}
+   \sigma_{xy} \approx G S_{xy}
 
-**Observable:** SAOS moduli are :math:`G' \approx G f_{\text{eq}} (\omega\tau_b)^2 / (1 + (\omega\tau_b)^2)`.
+**Observable:** SAOS moduli are :math:`G' \approx G (\omega\tau_b)^2 / (1 + (\omega\tau_b)^2)`.
 
 Moderate Strain Regime
 ----------------------

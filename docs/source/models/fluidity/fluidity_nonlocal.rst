@@ -508,8 +508,10 @@ fixed-step explicit Euler update below is illustrative only (it is not what the 
 **Stability of the illustrative Euler update** at fixed stress: the reaction and diffusion terms add,
 the largest eigenvalue of the wall-reflected Laplacian is :math:`4/\Delta y^2`, so
 :math:`\Delta t < 2/\left(1/\theta + 4D_f/\Delta y^2\right) = 2\theta/(1 + 4\xi^2/\Delta y^2)`,
-which reduces to :math:`\theta\,\Delta y^2/(2\xi^2)` for :math:`\Delta y \ll \xi`. The adaptive solver
-chooses its own steps within this explicit-stability limit.
+which reduces to :math:`\theta\,\Delta y^2/(2\xi^2)` for :math:`\Delta y \ll \xi`. This bound belongs to the
+illustrative Euler update only. The shipped solver is adaptive Diffrax Dopri5, which has a different stability
+region and chooses its own steps from the error tolerances; the Euler bound is shown only to indicate the
+stiffness scale of the stencil.
 
 Self-Consistent Rate Control
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -536,7 +538,7 @@ The Nonlocal Fluidity Model is governed by a reaction-diffusion partial differen
 
 .. math::
 
-   \frac{\partial f(y, t)}{\partial t} = \frac{f_{\rm loc}(\Sigma(t)) - f(y, t)}{\theta} + \xi^2 \frac{\partial^2 f(y, t)}{\partial y^2}
+   \frac{\partial f(y, t)}{\partial t} = \frac{f_{\rm loc}(\Sigma(t)) - f(y, t)}{\theta} + \frac{\xi^2}{\theta} \frac{\partial^2 f(y, t)}{\partial y^2}
 
 **Momentum Balance (Stress Uniformity):**
 
@@ -562,7 +564,7 @@ The Nonlocal Fluidity Model is governed by a reaction-diffusion partial differen
 
    \bar{\dot{\gamma}}(t) = \frac{1}{H} \int_0^H \dot{\gamma}(y, t) \, dy = \Sigma(t) \bar{f}(t) \quad \Rightarrow \quad \Sigma(t) = \frac{\bar{\dot{\gamma}}(t)}{\bar{f}(t)}
 
-These equations couple spatial diffusion (:math:`\xi^2 \nabla^2 f`) with local relaxation dynamics, producing spatial heterogeneity in flow even under uniform stress.
+These equations couple spatial diffusion (:math:`(\xi^2/\theta) \nabla^2 f`) with local relaxation dynamics, producing spatial heterogeneity in flow even under uniform stress.
 
 ----
 
@@ -576,13 +578,13 @@ Parameter Interpretation
 
 :math:`\xi` **(Cooperativity Length)**:
    Characteristic length scale over which plastic rearrangements induce cooperative flow in neighboring regions.
-   *For graduate students*: :math:`\xi \sim 3`-10 × d_particle (colloidal cage size, droplet diameter). Governs fluidity diffusion via :math:`\partial f/\partial t = \ldots + \xi^2 \nabla^2 f`. Dimensionless confinement ratio :math:`H/\xi` controls bulk (:math:`H/\xi \gg 10`) vs nonlocal (:math:`H/\xi \sim 1`-10) regimes. Shear band interface width :math:`\sim \xi`. Relates to correlation length of yielding events.
+   *For graduate students*: :math:`\xi \sim 3`-10 × d_particle (colloidal cage size, droplet diameter). Governs fluidity diffusion via :math:`\partial f/\partial t = \ldots + (\xi^2/\theta) \nabla^2 f`. Dimensionless confinement ratio :math:`H/\xi` controls bulk (:math:`H/\xi \gg 10`) vs nonlocal (:math:`H/\xi \sim 1`-10) regimes. Shear band interface width :math:`\sim \xi`. Relates to correlation length of yielding events.
    *For practitioners*: Measure from gap-dependent flow curves: :math:`\sigma_{y,\text{app}}(H) = \sigma_{y,\text{bulk}} \cdot [1 - c(\xi/H)]`. Typical values: emulsions (10 :math:`\mu\text{m}` droplets) :math:`\xi \sim 30\text{--}50` :math:`\mu\text{m}`, colloidal glasses :math:`\xi \sim 1\text{--}10` :math:`\mu\text{m}`. Critical for microfluidic design (:math:`H < 10\xi` shows strong confinement).
 
 :math:`\theta` **(Reorganization Time)**:
    Timescale for local structural equilibration, analogous to :math:`\tau_{age}` in local model.
    *For graduate students*: Competes with the diffusive timescale :math:`t_{\text{diff}} = H^2/D_f = \theta\,(H/\xi)^2`. Because :math:`D_f` carries the same :math:`1/\theta`, the ratio :math:`\theta/t_{\text{diff}} = (\xi/H)^2` does not depend on :math:`\theta`: gradients persist for :math:`(H/\xi)^2 \gg 1` and homogenize for :math:`(H/\xi)^2 \lesssim 1`. Fluidity diffusivity :math:`D_f = \xi^2/\theta`.
-   *For practitioners*: Extract from startup dynamics. Typical: :math:`\theta = 0.1\text{--}100` s. Fast relaxation (:math:`\theta < 1` s) = rapidly homogenizing flows, slow relaxation (:math:`\theta > 10` s) = persistent heterogeneity.
+   *For practitioners*: Extract from startup dynamics. Typical: :math:`\theta = 0.1\text{--}100` s. Changing :math:`\theta` alone rescales every time (local relaxation and diffusion) by the same factor and does not change how far the profile homogenizes; the degree of homogenization is set by :math:`(\xi/H)^2` (and by the observation time measured in units of :math:`\theta`).
 
 **H (Gap Width)**:
    Geometric parameter controlling confinement effects via dimensionless ratio H/:math:`\xi`.
