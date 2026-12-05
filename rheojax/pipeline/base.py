@@ -25,10 +25,9 @@ from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
 
-from rheojax.core.data import angular_frequency_x
 from rheojax.core._validation import reject_removed_options
 from rheojax.core.base import BaseModel, BaseTransform
-from rheojax.core.data import RheoData
+from rheojax.core.data import RheoData, angular_frequency_x, is_hz_unit
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry, TransformRegistry
 from rheojax.logging import get_logger, log_pipeline_stage
@@ -1127,16 +1126,26 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         if model is None:
             raise ValueError("No model fitted. Call fit() first.")
 
+        # Output axis and label: the source data's own x and units by default.
+        # A caller-supplied raw X follows the rad/s convention, so it must not
+        # inherit an Hz label from the data.
+        out_x = None
+        out_x_units = self.data.x_units if self.data else None
         if X is None:
             if self.data is None:
                 raise ValueError("No data available for prediction.")
             if self.data.x is None:
                 raise ValueError("No data available for prediction.")
+            out_x = np.asarray(self.data.x)
             X = angular_frequency_x(self.data)
+        elif is_hz_unit(out_x_units):
+            out_x_units = "rad/s"
 
         # Convert to numpy for prediction (np.asarray copies JAX arrays to host)
         if _is_jax_array(X):
             X = np.asarray(X)
+        if out_x is None:
+            out_x = X
 
         logger.debug(
             "Generating predictions",
@@ -1148,9 +1157,9 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         predictions = model.predict(X)
 
         return RheoData(
-            x=X,
+            x=out_x,
             y=predictions,
-            x_units=self.data.x_units if self.data else None,
+            x_units=out_x_units,
             y_units=self.data.y_units if self.data else None,
             domain=self.data.domain if self.data else "time",
             metadata={

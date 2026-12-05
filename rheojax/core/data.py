@@ -1246,6 +1246,10 @@ class RheoData:
 _HZ_TAGS = frozenset({"hz", "hertz"})
 
 
+def is_hz_unit(units: Any) -> bool:
+    return isinstance(units, str) and units.strip().lower() in _HZ_TAGS
+
+
 def angular_frequency_x(data: Any) -> np.ndarray:
     """Return ``data.x`` as the array a model should evaluate.
 
@@ -1257,5 +1261,4 @@ def angular_frequency_x(data: Any) -> np.ndarray:
     array that is fed to a model; keep ``data.x`` for the caller's own axis.
     """
     x = np.asarray(data.x)
-    tag = (getattr(data, "x_units", None) or "").strip().lower()
-    return x * (2.0 * np.pi) if tag in _HZ_TAGS else x
+    return x * (2.0 * np.pi) if is_hz_unit(getattr(data, "x_units", None)) else x

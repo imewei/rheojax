@@ -70,6 +70,23 @@ class TestFitBoundaries:
         b = np.asarray(Pipeline(data=rad).fit(model).predict().y)
         np.testing.assert_allclose(a, b, rtol=1e-9)
 
+    def test_pipeline_predict_output_keeps_the_source_axis(self):
+        hz, rad = _pair()
+        model = ModelRegistry.create("maxwell").fit(rad)
+        out = Pipeline(data=hz).fit(model).predict()
+        np.testing.assert_array_equal(np.asarray(out.x), F)
+        assert out.x_units == "Hz"
+        # Feeding the output back must not convert a second time.
+        again = Pipeline(data=out).predict(model=model)
+        np.testing.assert_allclose(np.asarray(again.y), np.asarray(out.y), rtol=1e-9)
+
+    def test_pipeline_predict_raw_x_is_rad_s_not_hz(self):
+        hz, _ = _pair()
+        model = ModelRegistry.create("maxwell").fit(_pair()[1])
+        out = Pipeline(data=hz).fit(model).predict(X=W)
+        np.testing.assert_array_equal(np.asarray(out.x), W)
+        assert out.x_units == "rad/s"
+
 
 @pytest.mark.smoke
 @pytest.mark.parametrize(
