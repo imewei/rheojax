@@ -4,117 +4,108 @@
 Transforms
 ==========
 
-The Transform page provides data transformation tools for rheological analysis.
+The Transform page applies the registered data transforms to datasets in the
+application and adds each result as a new dataset. The guide covers the page
+itself; the physics, assumptions and limits of each transform are in the
+:doc:`transform handbook <../../transforms/index>`.
 
-Available Transforms
+Choosing a Transform
 ====================
 
-Mastercurve (Time-Temperature Superposition)
---------------------------------------------
+Each row lists the datasets the transform needs and the fields the page shows.
+Field names and defaults are those of the form generated from the transform
+service.
 
-Shift multi-temperature data to a reference temperature:
+.. list-table::
+   :header-rows: 1
+   :widths: 17 25 40 18
 
-**Usage**:
+   * - Transform
+     - Input datasets
+     - Fields (default)
+     - Handbook
+   * - Mastercurve
+     - Two or more oscillation sweeps, each with its temperature in K
+     - Reference Temperature (298.15 K), Auto Shift (off), Shift Method
+       (``wlf``, ``arrhenius`` or ``manual``)
+     - :doc:`../../transforms/mastercurve`
+   * - FFT
+     - One time-domain dataset (forward) or a forward result (inverse)
+     - Direction (``forward``), Window Function (``hann``, ``hamming``,
+       ``blackman``, ``bartlett``, ``rectangular``), Detrend (on),
+       Return PSD (off), Normalize (on)
+     - :doc:`../../transforms/fft`
+   * - Derivative
+     - One dataset with increasing x
+     - Derivative Order (1), Window Length (11), Polynomial Order (3), Method
+       (``savgol``, ``finite_diff``, ``spline`` or ``total_variation``),
+       Padding Mode (``mirror``), Smooth Before / Smooth After (off),
+       Validate Window (on)
+     - :doc:`../../transforms/smooth_derivative`
+   * - SRFS
+     - Two or more flow-state sweeps at different shear rates
+     - Reference Shear Rate (1 1/s), SGR Noise Temperature x (1.5), SGR
+       Attempt Time tau0 (0.01 s)
+     - :doc:`../../transforms/srfs`
+   * - OWChirp
+     - One chirped LAOS time series
+     - Min and Max Frequency (0.01 and 100 rad/s), Number of Frequencies (100),
+       Wavelet Width (5), Extract Harmonics (on), Max Harmonic (7)
+     - :doc:`../../transforms/owchirp`
+   * - Mutation number
+     - One dataset with increasing x
+     - Integration Method (``trapz``, ``simpson`` or ``romberg``), Extrapolate
+       (off), Extrapolation Model (``exponential``, ``power_law`` or
+       ``linear``)
+     - :doc:`../../transforms/mutation_number`
+   * - SPP decomposer
+     - One time-domain LAOS waveform (at least about 100 points per cycle)
+     - Angular Frequency (1 rad/s), Strain Amplitude (1), Number of Harmonics
+       (39), Yield Tolerance (0.02), Start and End Cycle (0), Numerical Method
+       (off)
+     - :doc:`../../transforms/spp`
+   * - Cox-Merz
+     - Exactly two datasets: an oscillation sweep and a flow curve
+     - Pass Tolerance (0.10), Interpolation Points (50)
+     - :doc:`../../transforms/cox_merz`
+   * - LVE envelope
+     - One dataset
+     - Shear Rate (1 1/s), Equilibrium Modulus (0 Pa)
+     - :doc:`../../transforms/lve_envelope`
+   * - Prony conversion
+     - One dataset
+     - Number of Modes (0), Direction (``time_to_freq`` or ``freq_to_time``)
+     - :doc:`../../transforms/prony_conversion`
+   * - Spectrum inversion
+     - One dataset
+     - Method (``tikhonov`` or ``max_entropy``), Tau Grid Points (100), Data
+       Source (``oscillation`` or ``relaxation``), Equilibrium Modulus (0 Pa)
+     - :doc:`../../transforms/spectrum_inversion`
 
-1. Load datasets at different temperatures
-2. Select **Mastercurve** transform
-3. Set reference temperature
-4. Choose shift method (auto or manual)
-5. Apply transform
+Several details are easy to miss:
 
-**Parameters**:
-
-- **Reference Temperature**: T_ref in °C or K
-- **Auto Shift**: Automatic shift factor calculation
-- **Manual Shifts**: Enter known shift factors
-
-**Output**:
-
-- Mastercurve at T_ref
-- Shift factors (a_T)
-- Williams-Landel-Ferry (WLF) fit (if applicable)
-
-FFT (Fourier Transform)
------------------------
-
-Convert between time and frequency domains:
-
-**Usage**:
-
-1. Select time-domain dataset
-2. Choose **FFT** transform
-3. Configure window and padding
-4. Apply transform
-
-**Parameters**:
-
-- **Window**: Hanning, Hamming, Blackman, None
-- **Zero Padding**: Extend data for resolution
-- **Nyquist Warning**: Alert for aliasing
-
-**Output**:
-
-- Frequency-domain G*(ω)
-- :math:`G'(\omega)` and :math:`G''(\omega)`
-
-IFFT (Inverse Fourier Transform)
---------------------------------
-
-Convert frequency to time domain:
-
-**Usage**:
-
-1. Select frequency-domain dataset
-2. Choose **IFFT** transform
-3. Apply transform
-
-**Output**:
-
-- Time-domain G(t)
-
-Derivatives
------------
-
-Numerical differentiation:
-
-**Usage**:
-
-1. Select dataset
-2. Choose **Derivative** transform
-3. Select order (1st or 2nd)
-4. Choose method
-
-**Parameters**:
-
-- **Order**: 1 (first derivative), 2 (second derivative)
-- **Method**: Central difference, Savitzky-Golay
-- **Smoothing**: Window size for noise reduction
-
-**Output**:
-
-- dG/dt or d²G/dt²
-
-SRFS (Strain-Rate Frequency Superposition)
-------------------------------------------
-
-Collapse flow curves at different shear rates:
-
-**Usage**:
-
-1. Load datasets at different shear rates
-2. Select **SRFS** transform
-3. Set reference shear rate
-4. Apply transform
-
-**Parameters**:
-
-- **Reference Rate**: γ̇_ref
-- **Power Law Exponent**: For scaling
-
-**Output**:
-
-- Master flow curve
-- Shift factors
+- **Inverse FFT is the FFT transform with Direction set to inverse.** There is
+  no separate IFFT entry. The inverse needs the dataset that the forward
+  transform produced, because it reads the complex coefficients, sample count
+  and spacing from that dataset's metadata. A forward transform with a window
+  or detrending cannot be inverted back to the original samples.
+- **The FFT is a spectrum, not a modulus.** The forward result is the
+  frequency axis and the magnitude (peak-normalized by default) of the input
+  series; it is not :math:`G'` and :math:`G''`. The form has no zero-padding
+  option. Padding would only densify the grid; it would not improve the
+  physical resolution.
+- **Mastercurve temperatures are in kelvin** (the Reference Temperature field
+  accepts 173.15 to 573.15 K), and every selected dataset must carry its
+  temperature in its metadata. The shift factors come from the chosen law (WLF
+  or Arrhenius) and the temperatures. The form has no field for entering
+  shift factors and no overlap or multi-start setting.
+- **SRFS takes the SGR parameters from the form.** The shift factors are
+  calculated from the noise temperature x and the attempt time tau0 that you
+  supply; they are not fitted to collapse the curves. See the
+  :doc:`SRFS handbook <../../transforms/srfs>` for the metadata each sweep
+  needs.
+- **Cox-Merz takes a typed pair**, an oscillation sweep and a flow curve, in
+  that order. Selecting two datasets of the same kind is an error.
 
 Using Transforms
 ================
@@ -122,165 +113,47 @@ Using Transforms
 Basic Workflow
 --------------
 
-1. Navigate to **Transform** page
-2. Choose a transform from the sidebar list. Single-dataset transforms
-   (FFT, IFFT, Derivative) act on the application's active dataset; for
-   multi-dataset transforms (Mastercurve, SRFS) check the datasets to
-   include from the dataset checklist
-3. Configure parameters in the auto-generated form
-4. Review the live before/after preview, which updates automatically as you
-   change parameters
-5. Click **Apply Transform** to commit the result as a new dataset
-
-Transform Preview
------------------
-
-Before applying:
-
-- View the before/after transformed data plot (updates automatically,
-  debounced, as parameters change)
-- Check data ranges
-- Verify expected behavior
-- Adjust parameters if needed
-
-Transform History
------------------
-
-All transforms are tracked:
-
-- Source dataset
-- Transform type
-- Parameters used
-- Timestamp
-- Random seed (if applicable)
-
-This enables reproducibility and audit trails.
+1. Navigate to the **Transform** page.
+2. Choose a transform from the sidebar list. Single-dataset transforms act on
+   the application's active dataset; for multi-dataset transforms (Mastercurve,
+   SRFS, Cox-Merz) check the datasets to include in the dataset checklist.
+3. Configure the parameters in the auto-generated form.
+4. Review the live before/after preview, which updates (debounced) as you
+   change parameters. The page warns, for example, about too few points,
+   non-increasing x, or datasets with different test modes.
+5. Click **Apply Transform** to commit the result as a new dataset.
 
 Chaining Transforms
 -------------------
 
-Apply multiple transforms sequentially:
+1. Apply the first transform; the result is added as a new dataset and becomes
+   active.
+2. Select the new dataset if it is not already active.
+3. Apply the next transform, and repeat.
 
-1. Apply the first transform (result is added as a new dataset and becomes
-   active)
-2. Select the new dataset if it isn't already active
-3. Apply the next transform
-4. Repeat as needed
+Check that the chain is meaningful: the output of one transform is the input
+of the next, with its own units, domain and metadata.
 
-Transform Parameters
-====================
-
-Mastercurve Settings
---------------------
-
-**Shift Method**:
-
-- **Auto WLF**: Automatic WLF fit
-- **Auto Arrhenius**: Automatic Arrhenius fit
-- **Manual**: User-specified shift factors
-
-**Overlap Region**:
-
-- Minimum overlap decades for shifting
-- Default: 0.5 decades
-
-**Optimization**:
-
-- JAX-accelerated shift optimization
-- Multi-start for robustness
-
-FFT Settings
-------------
-
-**Windowing**:
-
-- Reduces spectral leakage
-- Hanning recommended for most cases
-
-**Padding**:
-
-- Zero-padding increases frequency resolution
-- Powers of 2 for efficiency
-
-**Detrending**:
-
-- Remove DC offset
-- Linear detrend option
-
-Derivative Settings
--------------------
-
-**Method Comparison**:
-
-- **Central Difference**: Fast, sensitive to noise
-- **Savitzky-Golay**: Smoother, preserves features
-
-**Window Size**:
-
-- Larger = smoother, less detail
-- Smaller = noisier, more detail
-- Odd numbers only
-
-Output Handling
-===============
-
-New Dataset
------------
-
-Transforms create new datasets:
-
-- Original preserved
-- Transform result added to dataset list
-- Naming: `original_name_transform`
-
-Metadata
---------
-
-Transformed datasets include:
-
-- Source dataset reference
-- Transform parameters
-- Provenance chain
-
-Export
+Output
 ------
 
-Export transformed data:
+A transform never changes the source dataset. The result is added to the
+dataset list with the source dataset, the transform and its parameters
+recorded as provenance. Transforms that also return numbers (Mastercurve and
+SRFS shift factors, SPP yield stresses, the Cox-Merz comparison) report them
+with the result. To export a transformed dataset, select it and use the
+**Export** page.
 
-1. Select transformed dataset
-2. Go to **Export** page
-3. Choose format
+Tips
+====
 
-Tips and Best Practices
-=======================
-
-Mastercurve
------------
-
-1. Ensure sufficient temperature range
-2. Check for thermorheological simplicity
-3. Use auto-shift first, then refine
-4. Validate WLF parameters against literature
-
-FFT
----
-
-1. Use windowing to reduce artifacts
-2. Ensure time data is evenly spaced
-3. Check Nyquist frequency
-4. Zero-pad for smooth spectra
-
-Derivatives
------------
-
-1. Always smooth noisy data first
-2. Start with larger windows
-3. Compare methods on same data
-4. Validate against known solutions
-
-SRFS
-----
-
-1. Verify power-law scaling behavior
-2. Check for shear banding (discontinuities)
-3. Use consistent strain amplitudes
+- **Mastercurve**: use a sufficient temperature range, check that the material
+  is thermorheologically simple, and validate the fitted WLF parameters against
+  the literature.
+- **FFT**: the input must be evenly spaced in time; check the Nyquist
+  frequency and choose a window to reduce leakage.
+- **Derivative**: smooth noisy data first, compare methods on the same data,
+  and validate against a known solution. Savitzky-Golay needs an odd window
+  length greater than the polynomial order.
+- **SRFS**: verify the power-law scaling behavior and use consistent strain
+  amplitudes.
