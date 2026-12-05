@@ -87,8 +87,11 @@ angular frequency (rad/s; convert Hz first) and complex modulus (Pa).
    (typically ``G'`` at low frequency) is dominated by additive noise near
    zero, those points receive very large weight, and the fit can converge to a
    trivial solution at the parameter bounds. Check the fitted parameters and
-   plot the prediction; restrict the frequency range or pass
-   ``use_log_residuals=True`` to ``fit`` when a modulus reaches the noise floor.
+   plot the prediction. For additive or instrument-floor noise, minimize
+   **signed** residuals scaled by an independent uncertainty estimate, as in
+   :ref:`modular-api-weighted-fit`. Do not replace the weighting by log
+   residuals: ``log10|component|`` is blind to the sign of a component, so a
+   sign flip in ``G''`` leaves the residual unchanged.
 
 Core Components
 ---------------
@@ -301,25 +304,28 @@ Provide data-driven initialization:
    from rheojax.models import FractionalMaxwellGel
    import numpy as np
 
-   # Analyze data to inform initial guess
-   G_min = np.min(np.abs(y))
-   G_max = np.max(np.abs(y))
+   # Derive each start from a quantity with the right units
+   alpha0 = 0.5                                   # mid-range fractional order
+   omega_ref = X.max()                            # reference frequency, rad/s
+   c_alpha0 = np.abs(y[-1]) / omega_ref**alpha0   # |G*| = c_alpha*omega^alpha, Pa·s^alpha
+   eta0 = np.median(y.imag[:5] / X[:5])           # low-frequency G''/omega, Pa·s
 
    model = FractionalMaxwellGel()
 
    # Set initial guess
    model.parameters.set_values({
-       'c_alpha': G_max,        # Quasi-property scale (Pa·s^alpha), high-frequency level
-       'alpha': 0.5,            # Mid-range fractional order
-       'eta': G_max,            # Viscosity (Pa·s)
+       'c_alpha': c_alpha0,
+       'alpha': alpha0,
+       'eta': eta0,
    })
 
-   # Set bounds
-   model.parameters.set_bounds('c_alpha', (G_min * 0.1, G_max * 10))
+   # Set bounds: these constrain the fit; the initial values do not
+   model.parameters.set_bounds('c_alpha', (c_alpha0 * 1e-2, c_alpha0 * 1e2))
    model.parameters.set_bounds('alpha', (0.1, 0.9))
-   model.parameters.set_bounds('eta', (1e-2, 1e8))
+   model.parameters.set_bounds('eta', (eta0 * 1e-2, eta0 * 1e2))
 
-   # Fit with custom initialization
+   # Fit with custom initialization (a model's fit may apply its own
+   # initialization instead of these values; the bounds always apply)
    model.fit(X, y, test_mode='oscillation')
 
 Multi-Start Optimization
@@ -359,12 +365,20 @@ Try multiple initial guesses to avoid local minima:
    print(f"Best R^2 = {best_score:.4f}")
    print(f"Best parameters: {best_model.parameters.to_dict()}")
 
+.. _modular-api-weighted-fit:
+
 Custom Optimization
 ~~~~~~~~~~~~~~~~~~~
 
 Use custom optimization algorithms. ``nlsq_optimize`` minimizes a **residual
 vector** (least squares), so return the residuals, not their sum of squares. A
-complex modulus is passed as its real and imaginary parts:
+complex modulus is passed as its real and imaginary parts. The residuals below
+are **signed** and divided by an uncertainty ``sigma``, so the cost is a
+chi-squared statistic. Here ``sigma`` assumes a 2 % error on the total modulus
+plus an instrument floor of :math:`10^{-4}\max|G^*|`, applied to both
+components; replace it with your measured uncertainty. This weighting stays
+well posed when a component passes through zero, unlike the default
+component-relative objective:
 
 .. code-block:: python
 
@@ -375,18 +389,15 @@ complex modulus is passed as its real and imaginary parts:
 
    maxwell = Maxwell()
    y_jax = jnp.asarray(y)
-   scale = jnp.max(jnp.abs(y_jax))
+   sigma = 0.02 * jnp.abs(y_jax) + 1e-4 * jnp.max(jnp.abs(y_jax))   # Pa
 
    @jax.jit
    def residuals(params_array):
-       """Weighted residuals of the Maxwell complex modulus."""
+       """Signed, uncertainty-scaled residuals of the Maxwell G*."""
        G0, eta = params_array
        tau = eta / G0
        G_star = G0 * 1j * X * tau / (1 + 1j * X * tau)
-
-       # Weights (e.g., emphasize low frequency)
-       weights = 1.0 / (1.0 + X)
-       delta = (y_jax - G_star) * weights / scale
+       delta = (y_jax - G_star) / sigma
        return jnp.concatenate([delta.real, delta.imag])
 
    # Optimize; the starting point is the current parameter values
@@ -425,7 +436,7 @@ Apply transforms directly to RheoData:
 
    # Access results
    frequency_hz = freq_data.x
-   rate_amplitude = freq_data.y
+   normalized_spectrum = freq_data.y   # peak-normalized magnitude by default
 
 Transform Composition
 ~~~~~~~~~~~~~~~~~~~~~
@@ -455,9 +466,11 @@ Chain transforms manually:
 Inverse Transforms
 ~~~~~~~~~~~~~~~~~~
 
-The FFT is invertible when the forward result is kept. The inverse takes the
-spectrum returned by ``transform``; its metadata carries the complex
-coefficients, sample count and spacing:
+The FFT is invertible when the forward result is kept and the forward
+transform did not discard information: the samples must be uniformly spaced,
+and no window or detrending may be applied (their effect is not undone by the
+stored metadata). The inverse takes the spectrum returned by ``transform``;
+its metadata carries the complex coefficients, sample count and spacing:
 
 .. code-block:: python
 
@@ -484,26 +497,41 @@ Sequential Parameter Estimation
 
 Fit parameters in stages for better convergence. The library has no
 "fixed" flag; hold a parameter by narrowing its bounds around a chosen value,
-then release the bounds and refit from the stage-1 solution:
+then release the bounds and refit from the stage-1 solution. ``model.fit``
+may apply its own initialization, so the stages below call ``nlsq_optimize``
+directly: it starts from the current parameter values, which makes the
+warm start explicit. The residuals reuse ``y_jax`` and ``sigma`` from the
+weighted-fit example above:
 
 .. code-block:: python
 
    from rheojax.models import FractionalMaxwellModel
+   from rheojax.utils.optimization import nlsq_optimize
 
    model = FractionalMaxwellModel()
-   print(list(model.parameters.keys()))   # ['c1', 'alpha', 'beta', 'tau']
+   names = list(model.parameters.keys())   # ['c1', 'alpha', 'beta', 'tau']
+
+   def fmm_residuals(params_array):
+       # model_function returns the complex modulus (predict may return columns)
+       G_star = model.model_function(X, params_array, test_mode='oscillation')
+       delta = (y_jax - G_star) / sigma
+       return jnp.concatenate([delta.real, delta.imag])
+
+   def chi2(params_array):
+       return float(jnp.sum(fmm_residuals(params_array) ** 2))
+
+   model.parameters.set_values({'c1': 1e5, 'alpha': 0.5, 'beta': 0.5, 'tau': 1.0})
 
    # Stage 1: hold alpha near 0.5, fit the remaining parameters
    model.parameters.set_bounds('alpha', (0.49, 0.51))
-   model.parameters.set_value('alpha', 0.5)
-   model.fit(X, y, test_mode='oscillation')
+   stage1 = nlsq_optimize(fmm_residuals, model.parameters, use_jax=True)
+   print("Stage 1:", dict(zip(names, np.asarray(stage1.x))), chi2(stage1.x))
 
-   # Stage 2: release alpha and refit from the stage-1 values
+   # Stage 2: release alpha and restart from the stage-1 solution
+   model.parameters.set_values({n: float(v) for n, v in zip(names, stage1.x)})
    model.parameters.set_bounds('alpha', (0.0, 1.0))
-   model.fit(X, y, test_mode='oscillation')
-
-   print("Final parameters:")
-   print({n: model.parameters.get_value(n) for n in model.parameters.keys()})
+   stage2 = nlsq_optimize(fmm_residuals, model.parameters, use_jax=True)
+   print("Stage 2:", dict(zip(names, np.asarray(stage2.x))), chi2(stage2.x))
 
 Fitting with Analytical Gradients
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -584,12 +612,16 @@ Assess model generalization:
 Model Comparison
 ~~~~~~~~~~~~~~~~
 
-Systematically compare models. The residuals are the absolute difference of
-the complex modulus, counted as two real observations per frequency (real and
-imaginary parts), so the information criteria use ``2 * len(y)`` data. The
-criteria below use unweighted residuals in Pa and therefore emphasize the
-high-modulus end of the spectrum; use relative weights for data that span many
-decades:
+Systematically compare models. The default fits minimize component-relative
+residuals, so the table reports the same quantity (``Rel. RMS``: the root mean
+square of the relative residuals of ``G'`` and ``G''``) next to ``R^2`` and the
+parameter count. No AIC or BIC column is shown: those criteria require the
+maximized likelihood of one stated error model, and the fits here use a
+different, heteroscedastic objective. To rank models by an information
+criterion, fit and score every model with the same weighted residuals (as in
+the weighted-fit example above) and use the resulting chi-squared; to compare
+generalization, use the cross-validation example. Training error alone always
+favors the model with more parameters:
 
 .. code-block:: python
 
@@ -616,38 +648,26 @@ decades:
        # Fit
        model.fit(X, y, test_mode='oscillation')
 
-       # Metrics
+       # Descriptive metrics (not a likelihood)
        y_pred = as_complex(model.predict(X))
-       residuals = y - y_pred
        r2 = r_squared(y, y_pred)
-       rmse = np.sqrt(np.mean(np.abs(residuals) ** 2))
-       n_params = len(model.parameters)
-
-       # Information criteria (Gaussian errors, 2 real values per frequency)
-       n = 2 * len(y)
-       rss = np.sum(np.abs(residuals) ** 2)
-       aic = n * np.log(rss / n) + 2 * n_params
-       bic = n * np.log(rss / n) + n_params * np.log(n)
+       rel_rms = np.sqrt(np.mean(
+           ((y.real - y_pred.real) / np.abs(y.real)) ** 2
+           + ((y.imag - y_pred.imag) / np.abs(y.imag)) ** 2))
 
        results.append({
            'Model': model_name,
-           'N_params': n_params,
+           'N_params': len(model.parameters),
            'R^2': r2,
-           'RMSE': rmse,
-           'AIC': aic,
-           'BIC': bic
+           'Rel. RMS': rel_rms,
        })
 
    # Create comparison table
    df = pd.DataFrame(results)
-   df = df.sort_values('AIC')  # Sort by AIC (lower is better)
+   df = df.sort_values('Rel. RMS')
 
-   print("\nModel Comparison:")
+   print("\nModel Comparison (training fit):")
    print(df.to_string(index=False))
-
-   # Best model by AIC
-   best_model_name = df.iloc[0]['Model']
-   print(f"\nBest model (AIC): {best_model_name}")
 
 Advanced Parameter Management
 -----------------------------
@@ -695,7 +715,9 @@ Confidence Intervals
 ~~~~~~~~~~~~~~~~~~~~
 
 Estimate parameter uncertainty from the Jacobian-based (Hessian) covariance or
-by bootstrap:
+by bootstrap. The Hessian interval is a local, Gaussian approximation that
+reuses the fit's covariance when available and otherwise builds an unweighted
+one; it is not a validated coverage statement:
 
 .. code-block:: python
 
@@ -715,7 +737,11 @@ by bootstrap:
        print(f"  {param_name}: {value:.2e} [{lower:.2e}, {upper:.2e}] "
              f"(+/-{rel_error:.1f}%)")
 
-   # Bootstrap alternative (resamples the data; slower)
+   # Bootstrap alternative (residual resampling; slower). The residuals are
+   # pooled across frequencies, so the interval does not reflect
+   # frequency-dependent variance such as the relative noise of this dataset;
+   # a standardized-residual, wild or parametric bootstrap preserves a chosen
+   # variance model.
    ci_boot = bootstrap_ci(maxwell, X, y, n_bootstrap=50, alpha=0.05,
                           seed=0, test_mode='oscillation')
 
@@ -760,7 +786,8 @@ Check for parameter correlation:
    print("Parameter Correlation Matrix:")
    print(corr)
 
-   # High correlation (>0.9) indicates parameter redundancy
+   # Strong correlation (|r| > 0.9) signals a possible trade-off between
+   # parameters, not proof that one is redundant
 
 Serialization and Persistence
 -----------------------------
@@ -768,7 +795,12 @@ Serialization and Persistence
 Saving Models
 ~~~~~~~~~~~~~
 
-Save fitted models for later use. Unpickle only files that you created:
+Save fitted models for later use. Unpickling can execute arbitrary code, even
+from a file you created yourself if it was later replaced or modified, so
+unpickle only from a location that you control and that no one else can write
+to. The examples use fixed file names and overwrite same-named files in the
+working directory. The JSON example below is the safer choice; it restores a
+point prediction, not the fitted state or optimizer diagnostics:
 
 .. code-block:: python
 
@@ -829,6 +861,11 @@ Export model parameters as JSON:
    # Reconstruct model from its registry name
    model_reconstructed = ModelRegistry.create(loaded_dict['model_type'])
    model_reconstructed.parameters.set_values(loaded_dict['parameters'])
+
+   # The reconstructed model has no remembered protocol: pass the saved one
+   restored = model_reconstructed.predict(
+       X, test_mode=loaded_dict['metadata']['test_mode'])
+   print(np.allclose(restored, model.predict(X)))   # True
 
 Integration with External Libraries
 -----------------------------------
@@ -1072,8 +1109,9 @@ Pattern 1: Custom Weighted Fitting
        delta = (y - G_star) * weights / jnp.max(jnp.abs(y))
        return jnp.concatenate([delta.real, delta.imag])
 
-   # Emphasize low frequency
-   weights = 1.0 / (1.0 + X)
+   # Emphasize low frequency; omega_ref (rad/s) sets the crossover
+   omega_ref = 1.0
+   weights = 1.0 / (1.0 + X / omega_ref)
 
    maxwell = Maxwell()
    result = nlsq_optimize(
@@ -1123,7 +1161,8 @@ Pattern 3: Ensemble Prediction
    # Weighted ensemble (by R^2, negative scores get zero weight)
    weights = np.array([r_squared(y, p) for p in predictions])
    weights = np.clip(weights, 0.0, None)
-   weights /= np.sum(weights)
+   # If every score is non-positive, fall back to equal weights
+   weights = weights / weights.sum() if weights.sum() > 0 else np.full_like(weights, 1 / len(weights))
    weighted_ensemble = np.average(predictions, axis=0, weights=weights)
 
 Summary
