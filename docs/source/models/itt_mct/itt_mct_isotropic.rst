@@ -268,14 +268,33 @@ with :math:`k`-dependent relaxation rate:
 
    \Gamma(k) = \frac{k^2 D_0}{S(k)}
 
-Stress from :math:`k`-Space Integration
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Stress from the implemented correlator
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The stress tensor involves integration over all wave vectors:
+With dimensionless :math:`q=k\sigma_d`, the implementation uses a finite
+quadrature of the structure factor with a correlator surrogate:
 
 .. math::
 
-   \sigma = \frac{k_B T}{6\pi^2} \int_0^\infty dk \, k^4 S(k)^2 \left[\frac{\partial \ln S}{\partial \ln k}\right]^2 \int_0^\infty d\tau \, \Phi(k,\tau)^2 h(\dot{\gamma}\tau)
+   G(t)=\frac{k_BT}{60\pi^2\sigma_d^3}\int dq\, q^4 S(q)^2\Phi_q(t)^2,
+   \qquad \Phi_q(t)=f_q+(1-f_q)e^{-t/\tau_q}.
+
+Here :math:`\tau_q=S(k)/(D_0 k^2)` and :math:`f_q=0` in the fluid.
+This effective weight and the prescribed :math:`f_q` describe the package's
+surrogate. The microscopic ITT vertex requires a separate derivation.
+
+At constant rate the predicted shear stress is
+
+.. math::
+
+   \sigma(\dot\gamma)=\dot\gamma\int_0^\infty
+     G(t)\exp[-(\dot\gamma t/\gamma_c)^2] \,dt.
+
+The code integrates the plateau and decaying Prony modes analytically.
+The stress is odd in rate. The plateau :math:`G_\infty` gives the positive
+one-sided glass limit :math:`G_\infty\gamma_c\sqrt{\pi}/2`. At exactly
+zero rate the routine returns zero by convention. The structure-factor
+input need not be singular at a dynamical glass transition.
 
 Microscopic Stress Formula Detail
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

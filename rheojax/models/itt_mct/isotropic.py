@@ -37,6 +37,7 @@ from typing import Any, Literal
 import numpy as np
 import scipy.integrate
 from scipy.optimize import nnls
+from scipy.special import erfcx
 
 from rheojax.core.inventory import Protocol
 from rheojax.core.jax_config import safe_import_jax
@@ -679,102 +680,29 @@ class ITTMCTIsotropic(ITTMCTBase):
         gamma_dot: np.ndarray,
         **kwargs,
     ) -> np.ndarray:
-        """Predict steady-state flow curve σ(γ̇).
+        """Predict signed steady shear stress using Gaussian decorrelation.
 
-        For ISM, the stress is computed from k-resolved correlators:
-        σ = (kBT/6π²) ∫ dk k⁴ S(k)² [∂lnS/∂lnk]² ∫ dτ Φ(k,τ)² h(γ̇τ)
-
-        Parameters
-        ----------
-        gamma_dot : np.ndarray
-            Shear rate array (1/s)
-
-        Returns
-        -------
-        np.ndarray
-            Steady-state stress σ (Pa)
+        Each mode contributes the integral of its relaxation exponential
+        multiplied by exp[-(gamma_dot*t/gamma_c)²]. The equilibrium mode
+        produces symmetric one-sided yield limits. At exactly zero rate
+        this function returns zero, the relaxed-state convention.
         """
-        gamma_dot = np.asarray(gamma_dot)
-
-        sigma_d = self.parameters.get_value("sigma_d")
-        D0 = self.parameters.get_value("D0")
-        kBT = self.parameters.get_value("kBT")
+        rates = np.asarray(gamma_dot, dtype=float)
         gamma_c = self.parameters.get_value("gamma_c")
-
-        assert sigma_d is not None
-        assert D0 is not None
-        assert kBT is not None
         assert gamma_c is not None
+        g, tau, plateau = self._relaxation_modulus_prony_modes()
 
-        # Bare relaxation rates: Γ(k) = k²D₀/S(k)
-        Gamma_k = self.k_grid**2 * D0 / self.S_k
-        tau_k_arr = 1.0 / np.maximum(Gamma_k, 1e-30)
-
-        # Dimensionless wavevector and MCT prefactor.
-        # The proper MCT stress integral is dimensionless when written in
-        # q = k·σ_d. Without the σ_d⁵ scaling and the (1/60π²) geometric
-        # prefactor (Brader/Fuchs 2009), a bare Σ_k k⁴ ... would produce
-        # ~10^28 "Pa" — orders of magnitude off the physical kBT/σ_d³ scale.
-        q_grid = self.k_grid * sigma_d
-        G_prefactor = kBT / (60.0 * np.pi**2 * sigma_d**3)
-
-        info = self.get_glass_transition_info()
-        is_glass = info["is_glass"]
-        if is_glass:
-            f_k_arr = np.array(
-                [self._compute_nonergodicity_parameter(k) for k in self.k_grid]
-            )
-        else:
-            f_k_arr = np.zeros(len(self.k_grid))
-
-        sigma = np.zeros_like(gamma_dot)
-
-        # σ(γ̇) = γ̇ · ∫₀^∞ G(t) · h(γ̇t) dt
-        # where G(t) = G_prefactor · ∫ dq q⁴ S(q)² Φ(q,t)²
-        t_max_global = float(100.0 * tau_k_arr.max())
-        t_int = np.linspace(0.0, t_max_global, 500)
-
-        exp_decay = np.exp(-t_int[:, None] / tau_k_arr[None, :])  # (n_t, n_k)
-        if is_glass:
-            phi_k_eq = f_k_arr[None, :] + (1.0 - f_k_arr[None, :]) * exp_decay
-        else:
-            phi_k_eq = exp_decay  # (n_t, n_k)
-
-        # Dimensionless integrand q⁴ S(q)² Φ(q,t)²
-        G_k_weights = q_grid**4 * self.S_k**2  # (n_k,)
-
-        # G(t) = G_prefactor · ∫ dq q⁴ S² Φ²   shape (n_t,)
-        G_t = G_prefactor * np.trapezoid(
-            G_k_weights[None, :] * phi_k_eq**2, q_grid, axis=-1
+        # Complete the square in each exponential's memory integral, using
+        # erfcx to avoid overflow as the shear rate approaches zero.
+        denominator = 2.0 * np.abs(rates[..., None]) * tau
+        argument = np.divide(
+            gamma_c,
+            denominator,
+            out=np.full_like(denominator, np.inf),
+            where=denominator > 0.0,
         )
-
-        for i, gd in enumerate(gamma_dot):
-            if gd < 1e-15:
-                # Zero shear rate: yield stress for glass, zero for fluid.
-                # This is the gd->0+ limit of the finite-rate branch below:
-                # sigma(gd) = gd * int_0^inf G(t) h(gd t) dt. Substituting
-                # x = gd*t, as gd->0 the argument t=x/gd -> inf for any fixed
-                # x, so G(t) -> its t->inf plateau G_prefactor * int dq q^4 S^2 f^2
-                # (the nonergodicity plateau, i.e. "weighted" below with NO
-                # extra k-integral normalization), and
-                # sigma -> G(inf) * int_0^inf h(x) dx = G(inf) * gamma_c * sqrt(pi)/2
-                # for the Gaussian h(x) = exp(-(x/gamma_c)^2) used here.
-                if is_glass:
-                    weighted = float(np.trapezoid(G_k_weights * f_k_arr**2, q_grid))
-                    sigma[i] = G_prefactor * gamma_c * weighted * (np.sqrt(np.pi) / 2.0)
-                else:
-                    sigma[i] = 0.0
-                continue
-
-            # Strain decorrelation on the time grid: h(γ̇t)
-            gamma_t = gd * t_int
-            h_t = np.exp(-((gamma_t / gamma_c) ** 2))
-
-            # σ = γ̇ · ∫ G(t) · h(γ̇t) dt
-            integrand = G_t * h_t
-            sigma[i] = gd * np.trapezoid(integrand, t_int)
-
-        return sigma
+        transient = erfcx(argument) @ g
+        return np.sign(rates) * (gamma_c * np.sqrt(np.pi) / 2.0) * (plateau + transient)
 
     def _predict_oscillation(
         self,

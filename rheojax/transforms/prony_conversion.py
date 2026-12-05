@@ -86,18 +86,24 @@ class PronyConversion(BaseTransform):
         Returns:
             Tuple of (converted RheoData, metadata dict with PronyResult).
         """
+        modulus = np.asarray(data.y)
+        if data.y_units:
+            scale, units = normalize_units(np.ones(1), data.y_units.strip())
+            if units.lower() != "pa":
+                raise ValueError(f"PronyConversion expects a modulus in Pa, got {data.y_units!r}")
+            modulus = modulus * scale[0]
+
         if self.direction == "time_to_freq":
-            return self._time_to_freq(data)
+            return self._time_to_freq(data, modulus)
         elif self.direction == "freq_to_time":
-            return self._freq_to_time(data)
+            return self._freq_to_time(data, modulus)
         else:
             raise ValueError(f"Invalid direction: {self.direction}")
 
-    def _time_to_freq(self, data: RheoData) -> tuple[RheoData, dict]:
+    def _time_to_freq(self, data: RheoData, G_t: np.ndarray) -> tuple[RheoData, dict]:
         """G(t) → G'(ω), G''(ω) via Prony fit."""
 
         t = np.asarray(data.x)
-        G_t = np.asarray(data.y)
 
         # Normalize to seconds before fitting/generating omega — the Prony
         # kernel exp(-t/tau) and the ω ∈ [1/t_max, 1/t_min] range below are
@@ -154,10 +160,9 @@ class PronyConversion(BaseTransform):
         )
         return result_data, {"prony_result": self._prony_result}
 
-    def _freq_to_time(self, data: RheoData) -> tuple[RheoData, dict]:
+    def _freq_to_time(self, data: RheoData, y: np.ndarray) -> tuple[RheoData, dict]:
         """G'(ω), G''(ω) → G(t) via Prony fit to dynamic moduli."""
         omega = np.asarray(data.x)
-        y = np.asarray(data.y)
 
         # Normalize to rad/s before fitting/deriving t_out — the Prony
         # kernel omega*tau below assumes rad/s, so Hz input would bias the

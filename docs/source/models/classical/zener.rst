@@ -204,7 +204,7 @@ Starting from the mechanical analogue with **parallel connection**:
 **Step 3**: Define relaxation times
    :math:`\tau_\epsilon = \eta_p / G_p` (relaxation time at constant strain)
 
-   :math:`\tau_\sigma = \eta_p / (G_s + G_p)` (relaxation time at constant stress)
+   :math:`\tau_\sigma = \eta_p(G_s+G_p)/(G_sG_p)` (relaxation time at constant stress)
 
 **Step 4**: Total stress (parallel)
    :math:`\sigma = \sigma_s + \sigma_p = G_s \gamma + \sigma_p`
@@ -235,7 +235,7 @@ Or equivalently:
 
    \sigma + \tau_\epsilon \dot{\sigma} = G_s (\gamma + \tau_\sigma \dot{\gamma})
 
-where :math:`\tau_\epsilon = \eta_p/G_p` and :math:`\tau_\sigma = \eta_p/(G_s + G_p)`.
+where :math:`\tau_\epsilon = \eta_p/G_p` and :math:`\tau_\sigma = \eta_p(G_s+G_p)/(G_sG_p)`.
 
 Stress Relaxation Solution
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -308,7 +308,7 @@ At low :math:`\omega`: :math:`\tan\delta \sim \omega` (solid-like, tan :math:`\d
 
 At high :math:`\omega`: :math:`\tan\delta \sim 1/\omega` (glassy, tan :math:`\delta` → 0)
 
-At intermediate :math:`\omega`: **maximum dissipation** (tan :math:`\delta` peaks near :math:`\omega \approx 1/\tau_\epsilon`)
+The loss modulus peaks at :math:`\omega\tau_\epsilon=1`. The loss tangent peaks at :math:`\omega\tau_\epsilon=\sqrt{G_s/(G_s+G_p)}`.
 
 **Creep compliance**: Unlike Maxwell, Zener predicts **bounded creep**:
 
@@ -364,14 +364,14 @@ Parameter Interpretation
    - **Typical ranges**: :math:`10^2 - 10^{10}` Pa·s (highly material-dependent)
    - **Derived relaxation times**:
       - :math:`\tau_\epsilon = \eta_p / G_p` (relaxation at constant strain)
-      - :math:`\tau_\sigma = \eta_p / (G_s + G_p)` (relaxation at constant stress)
+      - :math:`\tau_\sigma = \eta_p(G_s+G_p)/(G_sG_p)` (relaxation at constant stress)
    - **Diagnostic**: :math:`\tau_\epsilon^{-1} \approx \omega_{\max}` where :math:`G''(\omega)` peaks
 
 **Important parameter relations**:
 
 .. math::
 
-   \tau_\sigma = \tau_\epsilon \cdot \frac{G_p}{G_s + G_p} < \tau_\epsilon
+   \tau_\sigma = \tau_\epsilon \cdot \frac{G_s+G_p}{G_s} > \tau_\epsilon
 
    \text{Relaxation strength: } \Delta G = G_p = G(0) - G(\infty)
 
@@ -851,10 +851,10 @@ Parameter Initialization Strategies
    :math:`J_0 = 1/(G_s + G_p)` from initial creep response
 
 **Step 3**: Retardation time from recovery
-   Fit recovery curve to :math:`\gamma(t) = \gamma_{\text{rec}}(1 - e^{-t/\tau_\sigma})`
+   Measure the instantaneous recoil separately. The remaining strain after unloading decays as :math:`\gamma(t)=\gamma(0^+)e^{-t/\tau_\sigma}`.
 
 **Step 4**: Calculate parameters
-   :math:`G_s = 1/J_e`, :math:`G_p = 1/J_0 - G_s`, :math:`\eta_p = (G_s + G_p) \tau_\sigma`
+   :math:`G_s = 1/J_e`, :math:`G_p = 1/J_0 - G_s`, :math:`\eta_p = \tau_\sigma G_sG_p/(G_s+G_p)`
 
 Optimization Algorithm Selection
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -937,7 +937,7 @@ Validation Strategies
 
    \text{Check 3: } G_p > 0 \quad (\text{relaxation strength positive})
 
-   \text{Check 4: } \tau_\sigma = \frac{\eta_p}{G_s + G_p} < \tau_\epsilon \quad (\text{always true})
+   \text{Check 4: } \tau_\sigma = \frac{\eta_p(G_s+G_p)}{G_sG_p} > \tau_\epsilon \quad (\text{always true})
 
 **3. Cross-validation Between Test Modes**
 

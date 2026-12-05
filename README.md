@@ -17,7 +17,7 @@ Rheological analysis toolkit with Bayesian inference and parameter optimization:
 - **53 Rheological Models** across 22 families: Classical (3), Flow (6), Fractional Maxwell (4), Fractional Zener (4), Fractional Advanced (3), Multi-Mode (1), SGR (2), STZ (1), EPM (2), Fluidity (2), Fluidity-Saramito (2), IKH (2), FIKH (2), Hébraud-Lequeux (1), SPP LAOS (1), Giesekus (2), DMT (2), ITT-MCT (2), TNT (5), VLB (4), HVM (1), HVNM (1)
 - **11 Data Transforms**: FFT, Mastercurve (TTS), Mutation Number, OWChirp (LAOS), Smooth Derivative, SRFS (Strain-Rate Frequency Superposition), SPP (Sequence of Physical Processes), Cox-Merz, Prony Conversion, Spectrum Inversion, LVE Envelope
 - **Model-Data Compatibility Checking**: Detects when models are inappropriate for data based on physics (exponential vs power-law decay, material type classification)
-- **Bayesian Inference**: All 53 models support NumPyro NUTS sampling with NLSQ warm-start
+- **Bayesian Inference**: NumPyro NUTS with NLSQ warm-start for supported models and protocols. ITT-MCT Isotropic uses deterministic fitting.
 - **Pipeline API**: Fluent interface for load → fit → plot → save workflows
 - **Automatic Initialization**: Parameter initialization for fractional models in oscillation mode
 - **JAX-First Architecture**: 5-270x performance improvement with automatic differentiation and GPU support
@@ -27,16 +27,17 @@ Rheological analysis toolkit with Bayesian inference and parameter optimization:
 | Model Type | Model Name | Flow Curve (Steady Shear) | Creep | Relaxation | Start-up | SAOS (Oscillation) | LAOS (Large Amplitude) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Classical** | **Maxwell** | ✅ (Newtonian) | ✅ | ✅ | ❌ | ✅ | ❌ |
-| | **Zener** (SLS) | ✅ (Newtonian) | ✅ | ✅ | ❌ | ✅ | ❌ |
+| | **Zener** (SLS) | Maxwell branch only | ✅ | ✅ | ❌ | ✅ | ❌ |
 | | **SpringPot** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
 | **Flow** | **Carreau** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| | **Carreau–Yasuda** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | | **Power Law** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | | **Herschel-Bulkley** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | | **Bingham** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | | **Cross** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **Fractional** | **Fractional Maxwell** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
 | | **Fractional Kelvin-Voigt**| ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
-| **Multi-mode** | **Generalized Maxwell** | ✅ (Newtonian) | ✅ | ✅ | ✅ (Linear) | ✅ | ✅ (Linear Only) |
+| **Multi-mode** | **Generalized Maxwell** | ✅ (liquid limit) | ✅ | ✅ | ✅ (stress-growth coefficient) | ✅ | ✅ (linear response) |
 | **SGR** | **SGR Conventional** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | **SGR Generic** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **STZ** | **STZ Conventional** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -46,7 +47,7 @@ Rheological analysis toolkit with Bayesian inference and parameter optimization:
 | | **Fluidity Nonlocal** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **IKH** | **MIKH** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | **ML-IKH** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **SPP** | **SPP Yield Stress** | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ (Amp. Sweep) |
+| **SPP** | **SPP Yield Stress** | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ (yield markers vs. strain amplitude) |
 | **Fluidity-Saramito** | **F-S Local** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | | **F-S Nonlocal** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **FIKH** | **FIKH** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -254,12 +255,12 @@ make install-jax-gpu
 ### Loading and Visualizing Data
 
 ```python
-from rheojax.io.readers import auto_read
+from rheojax.io.readers import auto_load
 from rheojax.visualization import plot_rheo_data
 import matplotlib.pyplot as plt
 
 # Load data (auto-detect format)
-data = auto_read("stress_relaxation.txt")
+data = auto_load("stress_relaxation.txt")
 
 # Check detected test mode
 print(f"Test mode: {data.test_mode}")  # Output: relaxation
@@ -276,12 +277,13 @@ from rheojax.models import Maxwell
 import numpy as np
 
 # Generate or load data
-t = np.logspace(-2, 2, 50)
-G_data = 1e5 * np.exp(-t / 0.01) + np.random.normal(0, 1e3, 50)
+t = np.logspace(-4, -1, 80)  # s
+rng = np.random.default_rng(42)
+G_data = 1e5 * np.exp(-t / 0.01) + rng.normal(0, 1e3, t.size)  # Pa
 
 # Fit with NLSQ (5-270x faster than scipy)
 model = Maxwell()
-model.fit(t, G_data)
+model.fit(t, G_data, test_mode='relaxation')
 
 print(f"G0 = {model.parameters.get_value('G0'):.3e} Pa")
 print(f"eta = {model.parameters.get_value('eta'):.3e} Pa·s")
@@ -295,11 +297,12 @@ import numpy as np
 
 # Create model and data
 model = Maxwell()
-t = np.logspace(-2, 2, 50)
-G_data = 1e5 * np.exp(-t / 0.01) + np.random.normal(0, 1e3, 50)
+t = np.logspace(-4, -1, 80)  # s
+rng = np.random.default_rng(42)
+G_data = 1e5 * np.exp(-t / 0.01) + rng.normal(0, 1e3, t.size)  # Pa
 
 # Step 1: NLSQ optimization (fast point estimate)
-model.fit(t, G_data)
+model.fit(t, G_data, test_mode='relaxation')
 print(f"NLSQ: G0={model.parameters.get_value('G0'):.3e}")
 
 # Step 2: Bayesian inference with warm-start (4 chains by default)
@@ -329,7 +332,7 @@ pipeline = BayesianPipeline()
 
 # Fluent API: load → fit_nlsq → fit_bayesian → plot → save
 (pipeline
-    .load('data.csv', x_col='time', y_col='stress')
+    .load('data.csv', x_col='time', y_col='relaxation_modulus')
     .fit_nlsq('maxwell')
     .fit_bayesian(num_samples=2000, num_warmup=1000)  # num_chains=4 by default
     .plot_posterior()
@@ -376,7 +379,7 @@ compat = check_model_compatibility(
 print(format_compatibility_message(compat))
 # Output:
 # ⚠ Model may not be appropriate for this data
-#   Confidence: 90%
+#   Confidence: 90% (heuristic score)
 #   Detected decay: exponential
 #   Material type: viscoelastic_liquid
 #
@@ -420,10 +423,10 @@ params.set_value("tau", 2.5)
 ```python
 from rheojax.transforms import FFTAnalysis, Mastercurve, MutationNumber
 
-# FFT analysis for frequency spectrum
+# Analyze a regularly sampled signal. The frequency axis is in Hz.
 fft = FFTAnalysis(window='hann', detrend=True)
-freq_data = fft.transform(data)
-tau_char = fft.get_characteristic_time(freq_data)
+freq_data = fft.transform(time_signal)
+dominant_period = fft.get_characteristic_time(freq_data)
 
 # Time-temperature superposition (mastercurves)
 mc = Mastercurve(reference_temp=298.15, method='wlf')
@@ -438,9 +441,9 @@ mastercurve, shift_factors = mc.transform(datasets)
 wlf_params = mc.get_wlf_parameters()
 temps, shifts = mc.get_shift_factors_array()
 
-# Mutation number (viscoelastic character)
+# Plateau-subtracted relaxation moment ratio. Use G(t) versus time.
 mn = MutationNumber()
-delta = mn.calculate(data)  # 0=elastic, 1=viscous
+delta = mn.calculate(relaxation_data)
 ```
 
 ### Soft Glassy Rheology (SGR) Models
@@ -453,7 +456,8 @@ from rheojax.models import SGRConventional, SGRGeneric
 sgr = SGRConventional()
 sgr.fit(omega, G_star, test_mode='oscillation')
 # Parameters: x (noise temp 0.5-3), G0 (modulus), tau0 (attempt time)
-# x < 1: glass, 1 < x < 2: power-law fluid, x >= 2: Newtonian
+# x < 1: glass, 1 < x < 2: power-law fluid, x > 2: finite zero-shear viscosity
+# x = 1 and x = 2 are marginal cases.
 
 # GENERIC framework SGR (thermodynamically consistent, Fuereder & Ilg 2013)
 sgr_gen = SGRGeneric()
@@ -468,7 +472,7 @@ from rheojax.visualization.epm_plots import plot_lattice_fields, plot_normal_str
 
 # Lattice EPM for amorphous solids (mesoscopic simulation)
 # Spatial heterogeneity, avalanches, shear banding
-epm = LatticeEPM(L=64, yielding_mode='smooth')
+epm = LatticeEPM(L=64)
 
 # Fit steady-state flow curve
 epm.fit(shear_rate, stress, test_mode='rotation')
@@ -496,16 +500,15 @@ plot_normal_stress_field(stress_tensor, nu=0.48)
 ### Strain-Rate Frequency Superposition (SRFS)
 
 ```python
-from rheojax.transforms import SRFS
+from rheojax.transforms import SRFS, detect_shear_banding
 
-# Collapse flow curves at different shear rates (analogous to TTS)
-srfs = SRFS(reference_gamma_dot=1.0, auto_shift=True)
-master_curve, shifts = srfs.transform(datasets)
+# Each frequency sweep stores its fixed oscillatory rate amplitude (s^-1)
+# in metadata["reference_gamma_dot"].
+srfs = SRFS(reference_gamma_dot=1.0)
+master_curve, shifts = srfs.transform(sweeps, x=1.5, tau0=0.01, return_shifts=True)
 
-# Power-law shift: a(γ̇) ~ (γ̇)^(2-x)
-# Includes thixotropy detection and shear banding analysis
-from rheojax.transforms import detect_shear_banding, compute_shear_band_coexistence
-is_banding = detect_shear_banding(flow_curve)
+# Screen a separate steady constitutive curve for decreasing branches.
+has_decreasing_branch, details = detect_shear_banding(shear_rate, stress)
 ```
 
 ### Fluidity Models (Cooperative Flow)
@@ -517,16 +520,13 @@ from rheojax.models import FluidityLocal, FluidityNonlocal
 # For yield stress fluids with cooperative rearrangements
 fluidity = FluidityLocal()
 fluidity.fit(gamma_dot, sigma, test_mode='flow_curve')
-# Parameters: sigma_y (yield stress), f0 (microstructural relaxation rate),
-#             n (flow index), mu_inf (high-shear viscosity)
+# The steady curve constrains tau_y (Pa), K (Pa·s^n_flow), and n_flow.
 
 # Nonlocal fluidity model with spatial correlations
 # For shear-banding and spatial heterogeneity in YSFs
-nonlocal = FluidityNonlocal(xi=0.1)  # Cooperativity length
-nonlocal.fit(gamma_dot, sigma, test_mode='flow_curve')
-
-# Predict velocity profiles (flow heterogeneity)
-velocity_profile = nonlocal.predict_velocity_profile(stress, gap_width=1e-3)
+nonlocal_model = FluidityNonlocal(gap_width=1e-3)
+nonlocal_model.parameters.set_value("xi", 1e-5)  # Cooperativity length (m)
+nonlocal_model.fit(gamma_dot, sigma, test_mode='flow_curve')
 ```
 
 ### Isotropic-Kinematic Hardening (IKH) Models
@@ -584,18 +584,19 @@ harmonics = stz.extract_harmonics(result)
 from rheojax.transforms import SPPDecomposer
 from rheojax.models import SPPYieldStress
 
-# Time-domain LAOS analysis (no Fourier decomposition)
+# Analyze a time-domain stress waveform using Fourier reconstruction.
 spp = SPPDecomposer(
     omega=1.0,          # Angular frequency (rad/s)
     gamma_0=1.0,        # Strain amplitude
     n_harmonics=39,     # Rogers-parity default
 )
-result = spp.transform(rheo_data)
+spp.transform(rheo_data)
 
 # Extract SPP quantities
-G_cage = result.cage_modulus           # Cage modulus
-sigma_y_static = result.static_yield   # Static yield stress
-sigma_y_dynamic = result.dynamic_yield # Dynamic yield stress
+result = spp.get_results()
+G_cage = result["G_cage"]  # Time-resolved apparent cage modulus, Pa
+sigma_y_static = result["sigma_sy"]  # Operational stress marker, Pa
+sigma_y_dynamic = result["sigma_dy"]  # Operational stress marker, Pa
 
 # Fit yield stress model with Bayesian inference
 model = SPPYieldStress()

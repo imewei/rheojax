@@ -68,40 +68,28 @@ The SpringPot provides power-law elasticity while the dashpot guarantees liquid-
 Governing Equations
 -------------------
 
-**Relaxation Modulus:**
+This implementation is a springpot of order :math:`\alpha` in series with
+a Newtonian dashpot. With :math:`q=1-\alpha` and
+:math:`\tau=(\eta/c_\alpha)^{1/q}`, the series compliance gives
 
 .. math::
 
-   G(t) = c_\alpha t^{-\alpha} E_{1-\alpha,1-\alpha}\left(-\frac{t^{1-\alpha}}{\tau}\right)
+   J(t)=\frac{t^\alpha}{c_\alpha\Gamma(1+\alpha)}+\frac{t}{\eta},
+   \qquad
+   G^*(\omega)=c_\alpha(i\omega)^\alpha
+     \frac{(i\omega\tau)^q}{1+(i\omega\tau)^q}.
 
-where:
-
-- :math:`E_{\alpha,\beta}(z)` = two-parameter Mittag-Leffler function
-- :math:`\tau = \eta / c_\alpha^{1/(1-\alpha)}` = characteristic relaxation time (s)
-- :math:`c_\alpha` = SpringPot quasi-property (Pa·s\ :sup:`\alpha`)
-- :math:`\alpha` = fractional order in (0, 1)
-- :math:`\eta` = dashpot viscosity (Pa·s)
-
-**Complex Modulus (Oscillatory):**
+Applying the Laplace relation for zero prehistory gives
 
 .. math::
 
-   G^*(\omega) = c_\alpha (i\omega)^\alpha \cdot \frac{i\omega\tau}{1 + i\omega\tau}
+   G(t)=c_\alpha t^{-\alpha} E_{q,q}[-(t/\tau)^q].
 
-Decomposed into storage and loss moduli:
-
-.. math::
-
-   G'(\omega) &= c_\alpha \omega^{\alpha} \left[\cos\left(\frac{\alpha\pi}{2}\right) \frac{(\omega\tau)^2}{1 + (\omega\tau)^2} + \sin\left(\frac{\alpha\pi}{2}\right) \frac{\omega\tau}{1 + (\omega\tau)^2}\right] \\
-   G''(\omega) &= c_\alpha \omega^{\alpha} \left[\sin\left(\frac{\alpha\pi}{2}\right) \frac{(\omega\tau)^2}{1 + (\omega\tau)^2} - \cos\left(\frac{\alpha\pi}{2}\right) \frac{\omega\tau}{1 + (\omega\tau)^2}\right]
-
-**Creep Compliance:**
-
-.. math::
-
-   J(t) = \frac{1}{c_\alpha} t^\alpha E_{1+\alpha,1+\alpha}\left(-\left(\frac{t}{\tau}\right)^{1-\alpha}\right)
-
-Shows bounded creep at short times transitioning to unbounded viscous flow at long times.
+For interior orders, :math:`G(t)\sim t^{-(2-\alpha)}` at long times.
+The finite terminal viscosity is :math:`\eta`. At low frequency
+:math:`G''\sim\eta\omega` and :math:`G'\propto\omega^{2-\alpha}`.
+A storage/loss crossover exists only for :math:`\alpha<1/2`. The
+model name does not establish a gel point in experimental data.
 
 Mittag-Leffler Function
 ------------------------

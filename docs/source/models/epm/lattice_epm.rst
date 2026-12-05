@@ -215,7 +215,7 @@ where :math:`\mathcal{F}` denotes the discrete Fourier transform.
 
 **Key properties:**
 
-- :math:`\tilde{\mathcal{G}}(0) = 0`: Plastic events conserve total stress (controlled by boundary loading)
+- :math:`\tilde{\mathcal{G}}(0) = 0`: Redistribution has zero spatial mean. The local plastic relaxation term still changes the mean stress.
 - **Long-range coupling**: :math:`\mathcal{G}(\mathbf{r}) \sim 1/r^2` in real space (power-law decay)
 - **Quadrupolar structure**: Stress redistribution has four lobes (compression/extension pattern)
 
@@ -1319,8 +1319,8 @@ Fourier Grid and Eshelby Kernel
         q2 = qx * qx + qy * qy
         q2_safe = jnp.where(q2 == 0.0, 1.0, q2)
 
-        # Quadrupolar Eshelby kernel: G(q) ∝ -(qx² - qy²)² / q⁴
-        Ghat = -((qx * qx - qy * qy) ** 2) / (q2_safe * q2_safe)
+        # Quadrupolar kernel for the scalar simple-shear geometry.
+        Ghat = -2 * mu * (qx * qy) ** 2 / q2_safe**2
         Ghat = jnp.where(q2 == 0.0, 0.0, Ghat)
 
         # Effective kernel

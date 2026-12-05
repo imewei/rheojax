@@ -12,6 +12,23 @@ from rheojax.transforms.prony_conversion import (
 )
 
 
+def test_complex_modulus_kpa_and_pa_give_the_same_relaxation():
+    omega = np.logspace(-2, 2, 41)
+    z = 1j * omega
+    modulus = 500 + 1000 * z / (1 + z)
+    converter = PronyConversion(direction="freq_to_time", n_modes=7)
+    si, _ = converter.transform(
+        RheoData(x=omega, y=modulus, x_units="rad/s", y_units="Pa", domain="frequency")
+    )
+    scaled, _ = converter.transform(
+        RheoData(
+            x=omega, y=modulus / 1000, x_units="rad/s", y_units="kPa", domain="frequency"
+        )
+    )
+    np.testing.assert_allclose(scaled.y, si.y, atol=1e-8)
+    assert scaled.y_units == "Pa"
+
+
 class TestPronyConversionAnalytical:
     """Test analytical Prony functions with known solutions."""
 

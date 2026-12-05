@@ -25,6 +25,14 @@ jax, jnp = safe_import_jax()
 class TestGMMBayesianInference:
     """Test GMM Bayesian inference capabilities."""
 
+    def test_steady_flow_returns_branch_viscosity_with_warning(self):
+        model = GeneralizedMaxwell(n_modes=1)
+        with pytest.warns(UserWarning, match="no finite steady-state viscosity"):
+            viscosity = model.model_function(
+                np.array([1, 2]), np.array([1.0, 2.0, 0.25]), test_mode="flow_curve"
+            )
+        np.testing.assert_allclose(viscosity, [0.5, 0.5])
+
     def test_model_function_relaxation_mode(self):
         """Test model_function works in relaxation mode."""
         # Create model

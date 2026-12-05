@@ -1,6 +1,28 @@
 """Tests for TransformService parameter spec completeness."""
 
+import numpy as np
+
+from rheojax.core.data import RheoData
 from rheojax.gui.services.transform_service import TransformService
+
+
+def test_srfs_service_passes_the_requested_shift_parameters():
+    omega = np.array([1.0, 10.0])
+    sweeps = [
+        RheoData(
+            x=omega,
+            y=np.array([1.0 + 1.0j, 2.0 + 0.5j]),
+            x_units="rad/s",
+            domain="frequency",
+            metadata={"reference_gamma_dot": rate},
+        )
+        for rate in (1.0, 10.0)
+    ]
+    master, info = TransformService().apply_transform(
+        "srfs", sweeps, {"reference_gamma_dot": 1.0, "x": 1.5, "tau0": 0.01}
+    )
+    np.testing.assert_allclose(info["shift_factors"][10.0], np.sqrt(10))
+    np.testing.assert_allclose(master.x, np.sort(np.r_[omega, omega * np.sqrt(10)]))
 
 
 def test_all_params_have_label_and_type():

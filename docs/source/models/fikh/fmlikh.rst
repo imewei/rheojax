@@ -116,7 +116,12 @@ where each :math:`\lambda_i` evolves via fractional kinetics:
 
 .. math::
 
-   D_t^{\alpha_i} \lambda_i = \frac{1-\lambda_i}{\tau_{thix,i}} - \Gamma_i \lambda_i |\dot{\gamma}^p|
+   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix,i}-\Gamma_i\lambda_i|\dot\gamma^p|]
+
+As in :doc:`fikh`, the fixed reference time
+:math:`t_0=1\,\mathrm s` gives the numerical seconds convention.
+The physical zero-flow rebuilding scale of mode :math:`i` is
+:math:`t_0(\tau_{thix,i}/t_0)^{1/\alpha_i}`.
 
 Stretched Exponential vs Fractional Modes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -181,7 +186,7 @@ Each mode has its own fractional order :math:`\alpha_i`:
 
 .. math::
 
-   D_t^{\alpha_i} \lambda_i = \frac{1-\lambda_i}{\tau_{thix,i}} - \Gamma_i \lambda_i |\dot{\gamma}^p|
+   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix,i}-\Gamma_i\lambda_i|\dot\gamma^p|]
 
 *Physical interpretation*: Different structural levels have different memory
 characteristics (e.g., fast modes are more Markovian, slow modes are glassy).
@@ -323,7 +328,7 @@ Each structural mode evolves via fractional kinetics:
 
 .. math::
 
-   D_t^{\alpha_i} \lambda_i = \frac{1-\lambda_i}{\tau_{thix,i}} - \Gamma_i \lambda_i |\dot{\gamma}^p|
+   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix,i}-\Gamma_i\lambda_i|\dot\gamma^p|]
 
 The fractional derivative is computed via L1 scheme with mode-specific
 history buffers.
@@ -391,7 +396,7 @@ The complete FMLIKH system:
 
 .. math::
 
-   D_t^{\alpha_i} \lambda_i = \frac{1-\lambda_i}{\tau_{thix,i}} - \Gamma_i \lambda_i |\dot{\gamma}^p|
+   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix,i}-\Gamma_i\lambda_i|\dot\gamma^p|]
 
 **Weighted yield stress:**
 

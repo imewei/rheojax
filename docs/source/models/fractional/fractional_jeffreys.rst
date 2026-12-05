@@ -59,12 +59,14 @@ consists of:
 
 .. code-block:: text
 
-   [Dashpot η₁] ---- parallel ---- [Dashpot η₂ in series with SpringPot (α, τ₁)]
+   [Dashpot η∞] ---- parallel ---- [Dashpot ηp in series with SpringPot]
 
 **Microstructural Interpretation:**
 
-- **Parallel dashpot** (:math:`\eta_1`): Provides zero-shear viscosity from long-range
-  molecular motion (chain reptation, solvent flow)
+- **Parallel dashpot** :math:`\eta_\infty=\eta_1r` with
+  :math:`r=(\eta_2/\eta_1)^\alpha`.
+- **Series dashpot** :math:`\eta_p=\eta_1(1-r)`. Passivity requires
+  :math:`\eta_2\le\eta_1`. Equality gives a Newtonian response.
 - **Series branch**: SpringPot + dashpot combination creates fractional
   relaxation with characteristic time :math:`\tau_1`
 - **Liquid behavior**: Both branches dissipate energy; zero equilibrium modulus
@@ -82,8 +84,8 @@ Time domain (relaxation modulus):
    :nowrap:
 
    \[
-   G(t) \;=\; \frac{\eta_1}{\tau_1}\, t^{-\alpha}\,
-   E_{1-\alpha,\,1-\alpha}\!\left(-\left(\frac{t}{\tau_1}\right)^{1-\alpha}\right).
+   G(t) = \eta_\infty\delta(t)+\frac{\eta_p}{\tau_1^\alpha}\,
+   t^{\alpha-1}E_{\alpha,\alpha}\!\left(-\left(\frac{t}{\tau_1}\right)^\alpha\right).
    \]
 
 Frequency domain (complex modulus):
@@ -97,7 +99,11 @@ Frequency domain (complex modulus):
    \quad \tau_2 = \frac{\eta_2}{\eta_1}\,\tau_1 .
    \]
 
-Steady shear (rotation): Newtonian-like at low rates with viscosity dominated by :math:`\eta_1`.
+The time-domain relaxation prediction for positive times gives the regular
+part. The dashpot impulse is the instantaneous stress from an ideal
+step strain. Creep is approximated by a finite-window Prony interconversion
+of the reciprocal complex modulus. The steady shear route returns the
+constant viscosity :math:`\eta_1`.
 
 Parameters
 ----------
@@ -137,7 +143,7 @@ Validity and Assumptions
 
 - Linear viscoelastic assumption; strain amplitudes remain small.
 - Isothermal, time-invariant material parameters throughout the experiment.
-- Supported RheoJAX test modes: relaxation, oscillation, steady shear.
+- Supported RheoJAX test modes: relaxation, oscillation, creep, steady shear.
 - Fractional orders stay within (0, 1) to keep kernels causal and bounded.
 
 Regimes and Behavior
@@ -145,13 +151,14 @@ Regimes and Behavior
 
 - Low :math:`\omega`: liquid-like; :math:`G' \ll G'' \approx \eta_{\mathrm{eff}}\omega`.
 - Intermediate: fractional dispersion with order :math:`\alpha`.
-- High :math:`\omega`: elastic upturn from branch dynamics.
+- High :math:`\omega`: :math:`G''\sim\eta_\infty\omega` when :math:`\eta_\infty>0`.
 
 Limiting Behavior
 -----------------
 
 - :math:`\alpha \to 1`: classical Jeffreys model.
-- :math:`\eta_2 \to 0`: Maxwell-like liquid dominated by :math:`\eta_1`.
+- :math:`\eta_2 \to 0`: the springpot–dashpot series branch alone. With
+  :math:`\alpha=1`, this further reduces to classical Maxwell.
 
 What You Can Learn
 ------------------

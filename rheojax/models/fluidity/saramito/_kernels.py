@@ -63,7 +63,7 @@ def von_mises_stress_2d(tau_xx: float, tau_yy: float, tau_xy: float) -> float:
     # Von Mises: |τ| = √(0.5 * τ:τ) for deviatoric tensor
     # Note: Some formulations use √(3/2 * τ':τ') for deviatoric part
     # We use the second invariant form: √(0.5 * τ_ij * τ_ij)
-    # For simple shear where τ_xy dominates: |τ| ≈ √3 * |τ_xy|
+    # For simple shear where τ_xy dominates: |τ| ≈ |τ_xy|
     tau_mag = jnp.sqrt(0.5 * tau_sq + 1e-30)
 
     return tau_mag

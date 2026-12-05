@@ -125,10 +125,10 @@ The stress evolution follows the upper-convected Maxwell model with plasticity:
 
 where:
 
-- :math:`\lambda = 1/f` is the fluidity-dependent relaxation time
+- :math:`\lambda = 1/(Gf)` is the fluidity-dependent relaxation time
 - :math:`\overset{\nabla}{\boldsymbol{\tau}}` is the upper-convected derivative
 - :math:`\alpha = \max(0, 1 - \tau_y/|\boldsymbol{\tau}|)` is the Von Mises plasticity
-- :math:`\eta_p = G/f` is the polymeric viscosity
+- :math:`\eta_p = 1/f` is the polymeric viscosity
 - :math:`\mathbf{D}` is the rate of deformation tensor
 
 Von Mises Yield Criterion
@@ -141,11 +141,11 @@ the Von Mises equivalent stress exceeds the yield stress:
 
    \alpha = \max\left(0, 1 - \frac{\tau_y}{|\boldsymbol{\tau}|}\right)
 
-where the Von Mises stress is:
+where the shear-normalized deviatoric stress invariant is:
 
 .. math::
 
-   |\boldsymbol{\tau}| = \sqrt{\frac{1}{2}\boldsymbol{\tau}:\boldsymbol{\tau}}
+   |\boldsymbol{\tau}| = \sqrt{\frac{1}{2}\boldsymbol{\tau}':\boldsymbol{\tau}'}
 
 Fluidity Evolution
 ------------------
@@ -169,13 +169,13 @@ Coupling Modes
 
 **Minimal Coupling** (``coupling="minimal"``):
 
-- Relaxation time: :math:`\lambda = 1/f`
+- Relaxation time: :math:`\lambda = 1/(Gf)`
 - Yield stress: :math:`\tau_y = \tau_{y0}` (constant)
 - Fewer parameters, easier to identify
 
 **Full Coupling** (``coupling="full"``):
 
-- Relaxation time: :math:`\lambda = 1/f`
+- Relaxation time: :math:`\lambda = 1/(Gf)`
 - Yield stress: :math:`\tau_y(f) = \tau_{y0} + a_y/f^m`
 - Captures aging yield stress (stronger when aged)
 
@@ -190,19 +190,19 @@ essential for capturing specific physical behaviors.
 
 1. **Minimal Coupling** (``coupling="minimal"``):
 
-   - Only relaxation time depends on fluidity: :math:`\lambda = 1/f`
+   - Only relaxation time depends on fluidity: :math:`\lambda = 1/(Gf)`
    - Yield stress constant: :math:`\tau_y = \tau_{y0}`
    - Fewest parameters, most identifiable from data
    - Use when: Standard thixotropic EVP, no aging-dependent yield
 
 2. **Aging Yield Coupling** (``coupling="full"``):
 
-   - Relaxation time: :math:`\lambda = 1/f`
+   - Relaxation time: :math:`\lambda = 1/(Gf)`
    - Yield stress increases with aging (lower fluidity):
 
      .. math::
 
-        \tau_y(f) = \tau_{y,\min} + \Delta\tau_y \left(\frac{f_*}{f + f_*}\right)^m
+        \tau_y(f) = \tau_{y0} + a_y/(\max(f,f_{\rm floor}))^m
 
    - Captures wait-time dependent yield stress
    - Use when: Materials that strengthen significantly at rest (waxy crude oils,
@@ -235,7 +235,7 @@ When selecting coupling options, consider these "knobs" in order of priority:
      - Effect
      - Recommendation
    * - **1.** :math:`\lambda(f)`
-     - :math:`\lambda = 1/f`
+     - :math:`\lambda = 1/(Gf)`
      - Thixotropic viscosity, stress relaxation rate
      - **Always recommended** — core physics
    * - **2.** :math:`\tau_y(f)`
@@ -360,7 +360,7 @@ passes through characteristic stages:
 1. **Initial state** (:math:`t = 0`):
 
    - Fluidity at aged value: :math:`f = f_{\rm aged}` (low, from prior rest)
-   - Relaxation time large: :math:`\lambda = 1/f \gg 1`
+   - Relaxation time large: :math:`\lambda = 1/(Gf) \gg 1`
    - Stress tensor: :math:`\boldsymbol{\tau} = \mathbf{0}`
 
 2. **Elastic loading** (:math:`t < t_{\rm yield}`, typically :math:`\gamma < \gamma_y \sim 0.01-0.1`):
@@ -385,7 +385,7 @@ passes through characteristic stages:
 5. **Rejuvenation-dominated decay** (:math:`t > t_{\rm peak}`):
 
    - Fluidity increases: :math:`df/dt = b|\dot{\gamma}|^{n_{\rm rej}}(f_{\rm flow} - f) > 0`
-   - Relaxation time decreases: :math:`\lambda = 1/f \downarrow`
+   - Relaxation time decreases: :math:`\lambda = 1/(Gf) \downarrow`
    - Stress decays toward steady state
    - For full coupling: :math:`\tau_y(f)` also decreases
 
@@ -556,8 +556,8 @@ Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 **f (Fluidity)**:
-   Time-dependent inverse relaxation time controlling both viscosity :math:`\eta_p = G/f` and relaxation time :math:`\lambda = 1/f` in tensorial UCM framework.
-   *For graduate students*: Unlike scalar fluidity models, here f couples to tensorial stress evolution: :math:`\lambda \cdot \overset{\nabla}{\boldsymbol{\tau}} + \alpha(\boldsymbol{\tau}) \boldsymbol{\tau} = 2\eta_p \mathbf{D}` where :math:`\lambda = 1/f`. Evolution: :math:`df/dt = (f_{\text{age}} - f)/t_a + b|\dot{\gamma}|^{n_{\text{rej}}}(f_{\text{flow}} - f)`. Plasticity :math:`\alpha = \max(0, 1 - \tau_y/|\boldsymbol{\tau}|)` activates only when Von Mises stress :math:`|\boldsymbol{\tau}| = \sqrt{\frac{1}{2}\boldsymbol{\tau}:\boldsymbol{\tau}} > \tau_y`. Normal stresses :math:`N_1 \sim \lambda \dot{\gamma} \tau_{xy} \sim \dot{\gamma}/f^2` (aged materials with low f exhibit larger :math:`N_1`).
+   Time-dependent inverse relaxation time controlling both viscosity :math:`\eta_p = 1/f` and relaxation time :math:`\lambda = 1/(Gf)` in tensorial UCM framework.
+   *For graduate students*: Unlike scalar fluidity models, here f couples to tensorial stress evolution: :math:`\lambda \cdot \overset{\nabla}{\boldsymbol{\tau}} + \alpha(\boldsymbol{\tau}) \boldsymbol{\tau} = 2\eta_p \mathbf{D}` where :math:`\lambda = 1/(Gf)`. Evolution: :math:`df/dt = (f_{\text{age}} - f)/t_a + b|\dot{\gamma}|^{n_{\text{rej}}}(f_{\text{flow}} - f)`. Plasticity :math:`\alpha = \max(0, 1 - \tau_y/|\boldsymbol{\tau}|)` activates only when Von Mises stress :math:`|\boldsymbol{\tau}| = \sqrt{\frac{1}{2}\boldsymbol{\tau}':\boldsymbol{\tau}'} > \tau_y`. Normal stresses :math:`N_1 \sim \lambda \dot{\gamma} \tau_{xy} \sim \dot{\gamma}/f^2` (aged materials with low f exhibit larger :math:`N_1`).
    *For practitioners*: :math:`f_{\text{age}} \approx 10^{-6}` to :math:`10^{-3}` s\ :sup:`-1` (solid-like), :math:`f_{\text{flow}} \approx 10^{-2}` to 1 s\ :sup:`-1` (liquid-like). Measure via startup overshoot magnitude (larger overshoot = lower initial :math:`f` after aging).
 
 **G (Elastic Modulus)**:
@@ -879,10 +879,10 @@ Extract elastic modulus :math:`G` and estimate initial fluidity:
    G = G_prime_plateau
 
    # Estimate fluidity from loss tangent at intermediate frequency
-   # tan(δ) = G''/G' ≈ 1/(ωλ) = f·ω for Maxwell-like response
+   # tan(δ) = G''/G' ≈ 1/(ωλ) = G*f/ω for a single Maxwell branch without solvent
    omega_mid = omega[len(omega)//2]
    tan_delta_mid = G_double_prime[len(omega)//2] / G_prime[len(omega)//2]
-   f_initial_estimate = tan_delta_mid * omega_mid
+   f_initial_estimate = tan_delta_mid * omega_mid / G
 
    print(f"Estimated G: {G:.1f} Pa")
    print(f"Estimated initial f: {f_initial_estimate:.2e} 1/(Pa·s)")

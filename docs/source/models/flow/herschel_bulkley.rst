@@ -583,15 +583,14 @@ The model uses JIT-compiled evaluation:
 Regularization for Numerics
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The true HB model has a discontinuity at yield. For numerical stability,
-RheoJAX uses a regularized form:
-
-.. math::
-   \sigma = \sigma_y \left(1 - e^{-m \dot{\gamma}}\right) + K \dot{\gamma}^n
-
-where :math:`m` is a large regularization parameter (default :math:`m = 10^6`).
-This produces smooth gradients while matching the true HB to high precision
-for :math:`\dot{\gamma} > 10^{-4}` s\ :sup:`-1`.
+The ideal unyielded law permits :math:`|\sigma|\le\sigma_y` at zero
+rate. The yielded signed law is
+:math:`\sigma=\operatorname{sgn}(\dot\gamma)(\sigma_y+K|\dot\gamma|^n)`.
+The RheoJAX prediction kernels return the stress magnitude above the
+numerical cutoff of :math:`10^{-9}\,\mathrm{s}^{-1}`. At and below the
+cutoff they return zero stress magnitude and a finite apparent-viscosity
+sentinel of :math:`10^{30}\,\mathrm{Pa\,s}`. These numerical values
+do not specify a physical stress or viscosity in the unyielded region.
 
 See Also
 --------

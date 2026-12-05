@@ -206,11 +206,19 @@ class TransformService:
                     "range": (0.001, 1000),
                     "description": "Reference shear rate (1/s)",
                 },
-                "auto_shift": {
-                    "type": "bool",
-                    "default": False,
-                    "label": "Auto Shift",
-                    "description": "Auto-calculate shift factors",
+                "x": {
+                    "type": "float",
+                    "default": 1.5,
+                    "label": "SGR Noise Temperature",
+                    "range": (0.01, 10.0),
+                    "description": "Dimensionless SGR noise temperature",
+                },
+                "tau0": {
+                    "type": "float",
+                    "default": 0.01,
+                    "label": "SGR Attempt Time",
+                    "range": (1e-9, 1e3),
+                    "description": "SGR attempt time (s)",
                 },
             },
             "owchirp": {
@@ -716,6 +724,8 @@ class TransformService:
 
                 reference_gamma_dot = params.get("reference_gamma_dot", 1.0)
                 auto_shift = params.get("auto_shift", False)
+                x = params.get("x")
+                tau0 = params.get("tau0")
 
                 logger.debug(
                     "Applying SRFS transform",
@@ -726,7 +736,9 @@ class TransformService:
                 srfs = SRFS(
                     reference_gamma_dot=reference_gamma_dot, auto_shift=auto_shift
                 )
-                master_curve, shift_factors = srfs.transform(data)
+                master_curve, shift_factors = srfs.transform(
+                    data, x=x, tau0=tau0, return_shifts=True
+                )
 
                 logger.info(
                     "Transform complete",

@@ -568,14 +568,10 @@ can relax, and the Gaussian chain assumption breaks down.
 
 **Safety clamping in RheoJAX:**
 
-The implementation clamps :math:`\mu_{11}` to prevent numerical overflow:
-
-.. code-block:: python
-
-   # In _kernels.py: safety clamp for extensional flows
-   mu_11 = jnp.minimum(mu_11, L_max_sq)  # FENE-P bound
-   # Or for Gaussian chains:
-   mu_11 = jnp.minimum(mu_11, 1e6)  # numerical safety
+The Hookean steady predictor floors :math:`k_d-2\dot{\varepsilon}` at
+:math:`10^{-10}\,\mathrm{s}^{-1}` to keep evaluation finite. Values at
+:math:`\text{Wi}_{ext} \geq 1/2` are numerically regularized outputs with
+no physical steady-state interpretation.
 
 **Regularization options:**
 

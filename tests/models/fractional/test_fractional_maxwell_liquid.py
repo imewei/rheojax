@@ -9,6 +9,7 @@ import pytest
 
 import rheojax.models  # Import to trigger all model registrations
 from rheojax.core.data import RheoData
+from rheojax.core.inventory import Protocol
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
 from rheojax.models import FractionalMaxwellLiquid
@@ -48,6 +49,25 @@ class TestFractionalMaxwellLiquidInitialization:
     def test_factory_creation(self):
         model = ModelRegistry.create("fractional_maxwell_liquid")
         assert isinstance(model, FractionalMaxwellLiquid)
+
+    @pytest.mark.parametrize("mode", ["flow_curve", "rotation"])
+    def test_rejects_steady_flow(self, mode):
+        model = FractionalMaxwellLiquid()
+        rates = np.array([0.1, 1.0])
+        info = ModelRegistry.get_info("fractional_maxwell_liquid")
+        assert Protocol.FLOW_CURVE not in info.protocols
+        with pytest.raises(ValueError, match="test mode|Test mode|supported"):
+            model.predict(rates, test_mode=mode)
+        with pytest.raises(ValueError, match="test mode"):
+            model.model_function(rates, np.array([1000.0, 0.5, 1.0]), test_mode=mode)
+        data = RheoData(
+            x=rates, y=rates, x_units="1/s", y_units="Pa",
+            metadata={"test_mode": mode},
+        )
+        with pytest.raises(ValueError, match="test mode|Test mode|supported"):
+            model.predict(data, test_mode=mode)
+        with pytest.raises(ValueError, match="test mode|Test mode|supported"):
+            model.fit(rates, rates, test_mode=mode)
 
 
 class TestFractionalMaxwellLiquidRelaxation:

@@ -792,14 +792,15 @@ class TestGMMModelFunction:
         out = np.asarray(model.model_function(t, self._params(), test_mode="creep"))
         assert out.shape == (20,) and np.all(np.isfinite(out))
 
-    def test_model_function_steady_shear_returns_scalar_viscosity(self):
+    def test_model_function_steady_shear_returns_viscosity_at_each_rate(self):
         model = GeneralizedMaxwell(n_modes=2)
         gamma_dot = np.logspace(-1, 1, 20)
         eta_0 = np.asarray(
             model.model_function(gamma_dot, self._params(), test_mode="steady_shear")
         )
         expected = 1e5 * 0.01 + 1e4 * 1.0
-        np.testing.assert_allclose(float(eta_0), expected, rtol=1e-6)
+        assert eta_0.shape == gamma_dot.shape
+        np.testing.assert_allclose(eta_0, expected, rtol=1e-6)
 
     @pytest.mark.parametrize("alias", ["flow_curve", "rotation"])
     def test_model_function_accepts_steady_shear_aliases(self, alias):
@@ -812,7 +813,8 @@ class TestGMMModelFunction:
             model.model_function(gamma_dot, self._params(), test_mode=alias)
         )
         expected = 1e5 * 0.01 + 1e4 * 1.0
-        np.testing.assert_allclose(float(eta_0), expected, rtol=1e-6)
+        assert eta_0.shape == gamma_dot.shape
+        np.testing.assert_allclose(eta_0, expected, rtol=1e-6)
 
     def test_model_function_startup(self):
         model = GeneralizedMaxwell(n_modes=2)

@@ -5,6 +5,17 @@ All notable changes to RheoJAX will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Fractional Maxwell Liquid rejects steady-flow modes. Use relaxation, creep, or oscillation with this model.
+- Spectrum inversion converts supported frequency, time and modulus units and rejects incompatible unit tags. Untagged values use rad/s, seconds and Pa.
+- Prony conversion normalizes tagged moduli to Pa and preserves both components of complex input.
+- Isotropic ITT-MCT computes signed steady shear using the analytical Gaussian memory integral. A glass has one-sided yield limits and the exactly zero-rate output is zero by convention.
+- Generalized Maxwell steady-flow predictions broadcast the branch viscosity over the supplied rates. A concrete positive equilibrium modulus triggers a warning.
+- Bingham apparent viscosity matches the stress magnitude divided by rate magnitude above the numerical cutoff.
+
 ## [0.7.1] - 2026-08-16
 
 ### Fixed

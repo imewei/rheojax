@@ -69,7 +69,7 @@ where f(Wi) decreases with Weissenberg number Wi = :math:`\lambda\dot{\gamma}`.
 
 .. math::
 
-   \frac{N_2}{N_1} = -\frac{\alpha}{2}
+   \frac{N_2}{N_1} \to -\frac{\alpha}{2}\quad(\mathrm{Wi}\to0)
 
 This provides a direct experimental route to determine :math:`\alpha`.
 

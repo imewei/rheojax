@@ -104,8 +104,11 @@ where :math:`\boldsymbol{\mu}` is the left Cauchy-Green strain tensor.
 
 .. math::
 
-   \frac{d\boldsymbol{\mu}^E}{dt} &= \dot{\boldsymbol{\mu}} - 2 k_{\text{BER}} \, \boldsymbol{\mu}^E \\
-   \frac{d\boldsymbol{\mu}^E_{\text{nat}}}{dt} &= - 2 k_{\text{BER}} \, \boldsymbol{\mu}^E_{\text{nat}}
+   \frac{d\boldsymbol{\mu}^E}{dt} &=
+      \mathbf L\boldsymbol{\mu}^E+\boldsymbol{\mu}^E\mathbf L^T
+      +k_{\text{BER}}(\boldsymbol{\mu}^E_{\text{nat}}-\boldsymbol{\mu}^E), \\
+   \frac{d\boldsymbol{\mu}^E_{\text{nat}}}{dt} &=
+      k_{\text{BER}}(\boldsymbol{\mu}^E-\boldsymbol{\mu}^E_{\text{nat}}).
 
 - Stress: :math:`\boldsymbol{\sigma}_E = G_E (\boldsymbol{\mu}^E - \boldsymbol{\mu}^E_{\text{nat}})`
 - **Factor-of-2**: Both :math:`\boldsymbol{\mu}^E` and :math:`\boldsymbol{\mu}^E_{\text{nat}}` relax toward each other, doubling the effective rate
@@ -117,7 +120,9 @@ where :math:`\boldsymbol{\mu}` is the left Cauchy-Green strain tensor.
 
 .. math::
 
-   \frac{d\boldsymbol{\mu}^D}{dt} = \dot{\boldsymbol{\mu}} - 2 k_{d,D} \, \boldsymbol{\mu}^D
+   \frac{d\boldsymbol{\mu}^D}{dt} =
+      \mathbf L\boldsymbol{\mu}^D+\boldsymbol{\mu}^D\mathbf L^T
+      +k_{d,D}(\mathbf I-\boldsymbol{\mu}^D).
 
 - Stress: :math:`\boldsymbol{\sigma}_D = G_D \, \boldsymbol{\mu}^D`
 
@@ -136,14 +141,17 @@ where:
 
 - :math:`\nu_0` = attempt frequency (Hz)
 - :math:`E_a` = activation energy (J/mol)
-- :math:`V_{\text{act}}` = activation volume (:math:`\text{m}^3`)
+- :math:`V_{\text{act}}` = molar activation volume (:math:`\mathrm{m^3/mol}`)
 - :math:`\sigma_{\text{VM}}` = von Mises stress
 
 **Stretch-Dependent (alternative)**
 
 .. math::
 
-   k_{\text{BER}} = \nu_0 \exp\left(-\frac{E_a}{RT}\right) \exp\left(\alpha \text{tr}(\boldsymbol{\mu}^E)\right)
+   k_{\text{BER}} = \nu_0 \exp\left(-\frac{E_a}{RT}\right)
+   \cosh\left[\frac{V_{\mathrm{act}}G_E}{RT}
+      \sqrt{\frac{|\mathrm{tr}(\boldsymbol\mu^E-\boldsymbol\mu^E_{\mathrm{nat}})|}{3}}
+   \right].
 
 .. note::
    The :math:`\cosh` form allows both positive and negative stresses to accelerate exchange (symmetric activation).

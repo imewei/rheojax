@@ -22,7 +22,7 @@ Quick Reference
    * - **Parameters**
      - 4 parameters: :math:`G` (modulus, Pa), :math:`\tau_b` (bond lifetime, s), :math:`L_{\text{max}}` (maximum extensibility, dimensionless), :math:`\eta_s` (solvent viscosity, Pa·s)
    * - **Key equation**
-     - FENE-P stress: :math:`\boldsymbol{\sigma} = G \, f(\mathbf{S}) \, (\mathbf{S} - \mathbf{I}) + 2\eta_s \mathbf{D}` where :math:`f(\mathbf{S}) = L_{\text{max}}^2 / (L_{\text{max}}^2 - \text{tr}(\mathbf{S}))`
+     - FENE-P stress: :math:`\boldsymbol{\sigma} = G \, f(\mathbf{S}) \, (\mathbf{S} - \mathbf{I}) + 2\eta_s \mathbf{D}` where :math:`f(\mathbf{S}) = (L_{\text{max}}^2-3)/(L_{\text{max}}^2-\text{tr}(\mathbf S))`
    * - **Test modes**
      - All 6 protocols: FLOW_CURVE, OSCILLATION, STARTUP, CREEP, RELAXATION, LAOS
    * - **Material examples**
@@ -143,7 +143,7 @@ The base Tanaka-Edwards model assumes **Hookean (Gaussian) springs**, valid only
      - FENE-P
    * - Spring function
      - :math:`f = 1`
-     - :math:`f = L_{\text{max}}^2 / (L_{\text{max}}^2 - \text{tr}(\mathbf{S}))`
+     - :math:`f = (L_{\text{max}}^2-3)/(L_{\text{max}}^2-\text{tr}(\mathbf S))`
    * - Small extension
      - Linear
      - Linear (recovers Gaussian)
@@ -259,13 +259,13 @@ The central feature of the FENE-P model is the **nonlinear spring function**:
 
 .. math::
 
-   f(\mathbf{S}) = \frac{L_{\text{max}}^2}{L_{\text{max}}^2 - \text{tr}(\mathbf{S})}
+   f(\mathbf{S}) = \frac{L_{\text{max}}^2-3}{L_{\text{max}}^2 - \text{tr}(\mathbf{S})}
 
 where :math:`\text{tr}(\mathbf{S}) = S_{xx} + S_{yy} + S_{zz}` is the trace of the conformation tensor.
 
 **Properties:**
 
-- :math:`f(\mathbf{I}) = L_{\text{max}}^2 / (L_{\text{max}}^2 - 3)` at equilibrium (isotropic state :math:`\mathbf{S} = \mathbf{I}`)
+- :math:`f(\mathbf{I})=1` at equilibrium (isotropic state :math:`\mathbf{S} = \mathbf{I}`)
 - :math:`f(\mathbf{S}) > 1` for :math:`\text{tr}(\mathbf{S}) > 3` (extension)
 - :math:`f(\mathbf{S}) \to \infty` as :math:`\text{tr}(\mathbf{S}) \to L_{\text{max}}^2` (singularity at maximum extension)
 - :math:`f(\mathbf{S}) \to 1` as :math:`L_{\text{max}} \to \infty` (recovers Gaussian limit)
@@ -1065,7 +1065,7 @@ The FENE-P stress kernel is implemented in ``rheojax/models/tnt/_kernels.py`` as
        epsilon = 1e-6
        tr_S_safe = jnp.minimum(tr_S, L_max**2 - epsilon)
 
-       f = L_max**2 / (L_max**2 - tr_S_safe)
+       f = (L_max**2 - 3) / (L_max**2 - tr_S_safe)
        sigma = G * f * (S - jnp.eye(3))
        return sigma
 
@@ -1087,7 +1087,7 @@ This prevents division by zero while allowing :math:`f` to become very large (up
 
 .. math::
 
-   f_{\text{smooth}}(\mathbf{S}) = \frac{L_{\text{max}}^2}{L_{\text{max}}^2 - \text{tr}(\mathbf{S}) + \epsilon}
+   f_{\text{smooth}}(\mathbf{S}) = \frac{L_{\text{max}}^2-3}{L_{\text{max}}^2 - \text{tr}(\mathbf{S}) + \epsilon}
 
 This avoids sharp cutoffs but changes the physics slightly at high extension.
 

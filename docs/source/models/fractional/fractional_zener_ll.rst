@@ -79,28 +79,29 @@ be described by simpler fractional models (FMG, FML, FZSS with 3-4 parameters).
 Governing Equations
 -------------------
 
-Frequency domain (complex modulus; analytical):
+The model has six parameters. A generalized series branch
+:math:`(c_1,\alpha,\beta,\tau)` is in parallel with an independent
+springpot :math:`(c_2,\gamma)`. Use :math:`0\le\alpha-\beta<\alpha\le1`
+and :math:`0<\gamma\le1` for the passive physical domain.
 
 .. math::
-   :nowrap:
 
-   \[
-   G^{*}(\omega) \;=\;
-   \frac{c_1\,(i\omega)^{\alpha}}{1 + (i\omega\tau)^{\beta}} \;+\; c_2\,(i\omega)^{\gamma}.
-   \]
-
-Time domain (relaxation modulus; general case):
+   G^*(\omega)=\frac{c_1(i\omega)^\alpha}{1+(i\omega\tau)^\beta}
+        +c_2(i\omega)^\gamma .
 
 .. math::
-   :nowrap:
 
-   \[
-   G(t) \;=\; \mathcal{L}^{-1}\!\left\{G^{*}(s)\right\}(t)
-   \;\;\text{which, for distinct orders, involves generalized
-   Mittag\text{-}Leffler (Prabhakar) functions } E^{\delta}_{\mu,\nu}(t) .
-   \]
+   G(t)=c_1\tau^{-\beta}t^{\beta-\alpha}
+   E_{\beta,1+\beta-\alpha}[-(t/\tau)^\beta]
+       +\frac{c_2t^{-\gamma}}{\Gamma(1-\gamma)}
+       \quad (0<\gamma<1).
 
-Special cases (e.g., :math:`\beta=\alpha`, :math:`c_2=0`) reduce to two-parameter Mittag-Leffler forms.
+The endpoint :math:`\gamma=1` contributes a dashpot impulse to
+:math:`G(t)`. For positive weights the magnitude slopes are
+:math:`\min(\alpha,\gamma)` at low frequency and
+:math:`\max(\alpha-\beta,\gamma)` at high frequency in the passive
+interior. There is no equilibrium spring for positive interior orders.
+Creep is computed using a finite-window Prony interconversion.
 
 Parameters
 ----------

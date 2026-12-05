@@ -56,7 +56,6 @@ logger = get_logger(__name__)
         Protocol.RELAXATION,
         Protocol.CREEP,
         Protocol.OSCILLATION,
-        Protocol.FLOW_CURVE,
     ],
 )
 class FractionalMaxwellLiquid(BaseModel):
@@ -85,8 +84,6 @@ class FractionalMaxwellLiquid(BaseModel):
         >>> data.metadata['test_mode'] = 'relaxation'
         >>> G_t = model.predict(data)
     """
-
-    flow_quantity = "stress"
 
     def __init__(self):
         """Initialize Fractional Maxwell Liquid model."""
@@ -359,6 +356,9 @@ class FractionalMaxwellLiquid(BaseModel):
                 "test_mode", "oscillation" if _y_is_complex else "relaxation"
             )
 
+        if test_mode not in ("relaxation", "creep", "oscillation"):
+            raise ValueError(f"Unsupported test mode: {test_mode}")
+
         # R13-FML-001: Store test_mode so Bayesian inference picks up the correct
         # protocol (otherwise _resolve_test_mode defaults to 'relaxation').
         self._test_mode = test_mode
@@ -554,8 +554,7 @@ class FractionalMaxwellLiquid(BaseModel):
             TestMode.FLOW_CURVE,
             TestMode.ROTATION,
         ):
-            # Flow curve: use relaxation-based prediction
-            result = self._predict_relaxation_jax(x, Gm, alpha, tau_alpha)
+            raise ValueError(f"Unsupported test mode: {test_mode}")
         else:
             result = self._predict_relaxation_jax(x, Gm, alpha, tau_alpha)
         return np.array(result)
@@ -595,8 +594,7 @@ class FractionalMaxwellLiquid(BaseModel):
             complex_result = self._predict_oscillation_jax(X, **params_dict)
             return complex_result[..., 0] + 1j * complex_result[..., 1]
         elif test_mode in ("rotation", "flow_curve"):
-            # FML: no yield stress, so flow curve falls back to relaxation-based prediction
-            return self._predict_relaxation_jax(X, **params_dict)
+            raise ValueError(f"Unsupported test mode: {test_mode}")
         else:
             # Default to relaxation for unknown modes
             return self._predict_relaxation_jax(X, **params_dict)
@@ -663,8 +661,8 @@ class FractionalMaxwellLiquid(BaseModel):
 
         Args:
             X: RheoData object or array of x-values
-            test_mode: Test mode for prediction ('relaxation', 'creep', 'oscillation',
-                       'flow_curve'). If None, defaults to 'relaxation'.
+            test_mode: Test mode for prediction ('relaxation', 'creep', or
+                       'oscillation'). If None, use the stored or detected mode.
             **kwargs: Additional arguments passed to BaseModel.predict()
 
         Returns:

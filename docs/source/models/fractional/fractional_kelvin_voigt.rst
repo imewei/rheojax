@@ -274,14 +274,14 @@ Regimes and Behavior
 The Fractional Kelvin-Voigt model exhibits characteristic behavior in different regimes:
 
 **Short-Time / High-Frequency Regime** (:math:`t \ll \tau_\varepsilon` or :math:`\omega \gg \omega_c`):
-   Instantaneous elastic response with additional power-law contribution:
+   The springpot dominates:
 
 
    .. math::
 
-      G(t) \sim G_e + \frac{c_\alpha t^{-\alpha}}{\Gamma(1-\alpha)}, \quad G^*(\omega) \sim G_e + c_\alpha (i\omega)^\alpha
+      G(t) \sim \frac{c_\alpha t^{-\alpha}}{\Gamma(1-\alpha)}, \quad G^*(\omega) \sim c_\alpha (i\omega)^\alpha
 
-   The material behaves as a stiff solid with frequency-dependent damping.
+   Both storage and loss grow as :math:`\omega^\alpha` for :math:`0<\alpha<1`.
 
 **Long-Time / Low-Frequency Regime** (:math:`t \gg \tau_\varepsilon` or :math:`\omega \ll \omega_c`):
    Equilibrium elastic plateau:
@@ -294,7 +294,7 @@ The Fractional Kelvin-Voigt model exhibits characteristic behavior in different 
    The material reaches a constant equilibrium modulus, confirming solid-like behavior without terminal flow.
 
 **Intermediate Regime**:
-   The Mittag-Leffler function in the creep compliance produces a smooth power-law transition from initial response to equilibrium. The characteristic frequency :math:`\omega_c \sim 1/\tau_\varepsilon` marks the crossover region where viscoelastic dissipation is most pronounced.
+   The Mittag-Leffler function controls the approach to equilibrium. The springpot contribution has magnitude :math:`G_e` at :math:`\omega=1/\tau_\varepsilon`. The creep fraction at :math:`t=\tau_\varepsilon` is :math:`1-E_\alpha(-1)` and depends on :math:`\alpha`.
 
 **Loss Tangent**:
 
@@ -303,14 +303,14 @@ The Fractional Kelvin-Voigt model exhibits characteristic behavior in different 
 
    \tan\delta = \frac{G''}{G'} = \frac{c_\alpha \omega^\alpha \sin(\alpha\pi/2)}{G_e + c_\alpha \omega^\alpha \cos(\alpha\pi/2)}
 
-The loss tangent exhibits a maximum at intermediate frequencies, indicating peak energy dissipation.
+For :math:`0<\alpha<1`, the loss tangent increases monotonically from zero to :math:`\tan(\alpha\pi/2)`.
 
 Limiting Behavior
 -----------------
 
 The FKV model connects to classical models in limiting cases:
 
-- **alpha -> 1**: Approaches classical Kelvin-Voigt model with Newtonian damping: :math:`G^*(\omega) \approx G_e + i\omega c_\alpha`
+- **alpha -> 1**: Approaches classical Kelvin–Voigt with :math:`G^*(\omega) = G_e + i\omega c_1` and relaxation kernel :math:`G_e+c_1\delta(t)`.
 - **alpha -> 0**: Reduces to purely elastic solid: :math:`G^*(\omega) \to G_e`
 - **c\ :sub:`alpha` -> 0**: Pure elastic spring with :math:`G^*(\omega) = G_e`
 - **c\ :sub:`alpha` -> inf**: Diverging damping, non-physical limit

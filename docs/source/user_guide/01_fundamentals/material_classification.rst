@@ -69,7 +69,7 @@ In a **frequency sweep** (Small-Amplitude Oscillatory Shear, SAOS):
 **High frequencies**:
 
 - :math:`G' > G''` (storage dominates --- elastic-like on short timescales)
-- Both :math:`G'` and :math:`G''` increase
+- The moduli can exhibit a plateau, a loss peak or a power law, depending on the relaxation spectrum and any solvent term.
 
 **Crossover frequency** (:math:`\omega_c`):
 
@@ -160,10 +160,10 @@ In a **frequency sweep**:
 
 **High frequencies**:
 
-- Both :math:`G'` and :math:`G''` increase
-- :math:`G'` remains larger than :math:`G''`
+- The moduli can exhibit a plateau, a loss peak or a power law, depending on the relaxation spectrum and any solvent term.
+- Either modulus can dominate over an intermediate frequency range.
 
-**No terminal flow**: Unlike liquids, there is NO crossover where :math:`G''` exceeds :math:`G'` at low frequencies.
+**No terminal flow**: A solid retains a nonzero equilibrium modulus. A loss-dominated frequency interval can still occur. For a Zener model with a small equilibrium spring it does not imply a liquid.
 
 **Physical interpretation**: The crosslinked network can store elastic energy indefinitely. Even at long timescales, the material does not flow—it remains solid-like.
 
@@ -475,7 +475,7 @@ Key Concepts
 
    1. **Viscoelastic liquids**: :math:`G'' > G'` at low frequencies, flow at long times (Maxwell, FML)
 
-   2. **Viscoelastic solids**: :math:`G' > G''` everywhere, :math:`G'` plateaus at :math:`G_e` (Zener, FZSS)
+   2. **Viscoelastic solids**: :math:`G'` tends to a nonzero :math:`G_e` as frequency tends to zero (Zener, FZSS)
 
    3. **Gels**: :math:`G' \approx G''` with power-law scaling :math:`G' \sim \omega^\alpha` (FMG, SpringPot)
 

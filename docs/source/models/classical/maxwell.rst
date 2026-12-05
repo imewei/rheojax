@@ -725,7 +725,7 @@ Verify causality:
 
 .. math::
 
-   G'(\omega) = \frac{2}{\pi} \int_0^\infty \frac{x G''(x)}{x^2 - \omega^2} dx
+   G'(\omega) = G'(\infty) - \frac{2}{\pi}\operatorname{PV}\int_0^\infty \frac{x G''(x)}{x^2 - \omega^2}\,dx
 
 For Maxwell model, this is **automatically satisfied** (analytical model). Use for experimental data validation.
 

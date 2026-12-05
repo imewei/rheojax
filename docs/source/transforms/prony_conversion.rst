@@ -146,16 +146,15 @@ Fitting Procedure
 
 **Time-domain fitting** (:math:`G(t) \to` Prony parameters):
 
-1. Log-space the relaxation times: :math:`\tau_i` from :math:`t_{\min}` to :math:`t_{\max}`
-2. Estimate :math:`G_e = G(t_{\max})` (long-time plateau)
-3. Build kernel matrix :math:`A_{ji} = \exp(-t_j / \tau_i)`
-4. Solve **non-negative least squares** (NNLS): :math:`\min_{\mathbf{G} \ge 0} \|A \mathbf{G} - (G(t) - G_e)\|^2`
+1. Fix log-spaced relaxation times strictly inside the measured positive-time range.
+2. Build kernel columns :math:`A_{ji}=\exp(-t_j/\tau_i)` plus a constant column for :math:`G_e`.
+3. Fit all mode strengths and the constant jointly with nonnegative least squares.
 
 **Frequency-domain fitting** (:math:`G'(\omega), G''(\omega) \to` Prony parameters):
 
-1. Log-space :math:`\tau_i` from :math:`1/\omega_{\max}` to :math:`1/\omega_{\min}`
-2. Estimate :math:`G_e = \min(G')`
-3. Build stacked kernel:
+1. Fix log-spaced :math:`\tau_i` strictly inside
+   :math:`[1/\omega_{\max},1/\omega_{\min}]`.
+2. Build the stacked mode kernel:
 
    .. math::
 
@@ -164,7 +163,12 @@ Fitting Procedure
       \omega \tau / (1 + \omega^2 \tau^2)
       \end{bmatrix}
 
-4. Solve NNLS jointly on :math:`[G' - G_e, \; G'']`
+3. Add a constant column in the storage rows and zeros in the loss rows.
+   Solve NNLS jointly on storage and loss.
+
+The transform normalizes supported tagged time and frequency units to
+seconds and rad/s, and modulus units to Pa. Supply numeric SI units
+if tags are absent.
 
 **NNLS guarantees** :math:`G_i \ge 0`, ensuring thermodynamic consistency (positive
 relaxation spectrum).
@@ -304,7 +308,7 @@ Integration with LVE Envelope
        tau_i=result.tau_i,
        G_e=result.G_e,
    )
-   envelope_data, _ = lve.transform()
+   envelope_data, _ = lve.transform(None)
 
    # Compare with experimental startup data
    import matplotlib.pyplot as plt

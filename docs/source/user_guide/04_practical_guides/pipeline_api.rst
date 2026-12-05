@@ -97,8 +97,10 @@ Loading Data
 
    # Create data programmatically
    freq = np.logspace(-1, 2, 50)
-   modulus = 1000 + 500 * freq**0.5
-   data = RheoData(x=freq, y=modulus, x_units='Hz', y_units='Pa',
+   omega = 2 * np.pi * freq  # convert Hz to rad/s for model fitting
+   z = 1j * omega * 0.5
+   modulus = 1000 * z / (1 + z)  # synthetic complex G*, Pa
+   data = RheoData(x=omega, y=modulus, x_units='rad/s', y_units='Pa',
                    domain='frequency')
 
    # Load into pipeline
@@ -345,33 +347,28 @@ Specialized Workflows
 MastercurvePipeline
 ~~~~~~~~~~~~~~~~~~~
 
-Pre-configured pipeline for time-temperature superposition:
+For frequency sweeps, this workflow applies the built-in WLF coefficients
+:math:`C_1=17.44` and :math:`C_2=51.6\,\mathrm{K}`. Use the
+:doc:`Mastercurve transform <../../transforms/mastercurve>` to supply
+material-specific coefficients or use another shift law.
 
 .. code-block:: python
 
    from rheojax.pipeline import MastercurvePipeline
 
    # Create mastercurve pipeline
-   mc_pipeline = MastercurvePipeline(
-       reference_temp=50,      # Reference temperature ( degC)
-       method='wlf',           # 'wlf' or 'arrhenius'
-       optimize=True           # Optimize WLF/Arrhenius parameters
-   )
+   mc_pipeline = MastercurvePipeline(reference_temp=323.15)
 
    # Load multi-temperature data
    files = ['data_25C.txt', 'data_40C.txt', 'data_55C.txt', 'data_70C.txt']
-   temperatures = [25, 40, 55, 70]
+   temperatures = [298.15, 313.15, 328.15, 343.15]  # K
 
    # Run mastercurve analysis
-   results = mc_pipeline.run(files, temperatures)
+   mc_pipeline.run(files, temperatures)
 
    # Access results
-   mastercurve = results['mastercurve']
-   shift_factors = results['shift_factors']
-   wlf_params = results['wlf_parameters']  # C1, C2
-
-   print(f"WLF C1 = {wlf_params['C1']:.2f}")
-   print(f"WLF C2 = {wlf_params['C2']:.2f} K")
+   mastercurve = mc_pipeline.get_result()
+   shift_factors = mc_pipeline.get_shift_factors()
 
    # Fit model to mastercurve
    mc_pipeline.fit('fractional_maxwell_model')
@@ -382,13 +379,13 @@ Pre-configured pipeline for time-temperature superposition:
 .. code-block:: python
 
    # Create mastercurve and fit in one step
-   mc_pipeline = (MastercurvePipeline(reference_temp=50, method='wlf')
+   mc_pipeline = (MastercurvePipeline(reference_temp=323.15)
        .run(files, temperatures)
        .fit('fractional_maxwell_gel')
        .plot(show=True)
        .save('mastercurve_analysis.hdf5'))
 
-   results = mc_pipeline.get_results()
+   mastercurve = mc_pipeline.get_result()
 
 ModelComparisonPipeline
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -907,8 +904,8 @@ Pattern 3: Multi-Temperature Analysis
 
    from rheojax.pipeline import MastercurvePipeline
 
-   mc = (MastercurvePipeline(reference_temp=50, method='wlf')
-       .run(['25C.txt', '50C.txt', '75C.txt'], [25, 50, 75])
+   mc = (MastercurvePipeline(reference_temp=323.15)
+       .run(['25C.txt', '50C.txt', '75C.txt'], [298.15, 323.15, 348.15])
        .fit('fractional_maxwell_gel')
        .plot(show=True)
        .save('mastercurve_analysis.hdf5'))

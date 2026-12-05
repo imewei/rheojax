@@ -8,7 +8,7 @@ Quick Reference
 
 - **Parameters:** 12 (base), 20 (with thermal), 22 (full thermal + isotropic hardening)
 
-- **Key equation:** :math:`D_t^\alpha \lambda = \frac{1-\lambda}{\tau_{thix}} - \Gamma \lambda |\dot{\gamma}^p|` (Caputo fractional structure evolution)
+- **Key equation:** :math:`D_t^\alpha\lambda = t_0^{1-\alpha}[(1-\lambda)/\tau_{thix}-\Gamma\lambda|\dot\gamma^p|]` (Caputo fractional structure evolution)
 
 - **Test modes:** flow_curve, startup, relaxation, creep, oscillation, laos
 
@@ -243,7 +243,7 @@ The defining feature of FIKH is the **fractional structure evolution**:
 
 .. math::
 
-   D_t^\alpha \lambda = \frac{1-\lambda}{\tau_{thix}} - \Gamma \lambda |\dot{\gamma}^p|
+   D_t^\alpha\lambda = t_0^{1-\alpha}[(1-\lambda)/\tau_{thix}-\Gamma\lambda|\dot\gamma^p|]
 
 Where:
 
@@ -349,6 +349,23 @@ Plus a **history buffer** for the fractional derivative:
 The history buffer size N determines the memory truncation length and
 accuracy of the L1 scheme approximation.
 
+Time convention
+~~~~~~~~~~~~~~~
+
+The implementation evaluates the history weights on numerical time in
+seconds. A dimensionally consistent reading uses :math:`u=t/t_0`
+with fixed :math:`t_0=1\,\mathrm{s}`. Write the structure equation as
+
+.. math::
+
+   D_u^\alpha\lambda =
+   (t_0/\tau_{\mathrm{thix}})(1-\lambda)
+   -\Gamma\lambda|t_0\dot\gamma^p|.
+
+In this convention the physical zero-flow rebuilding scale is
+:math:`t_r=t_0(\tau_{\mathrm{thix}}/t_0)^{1/\alpha}`.
+Express times and rates in seconds and reciprocal seconds, respectively.
+
 Scaling Groups
 ~~~~~~~~~~~~~~
 
@@ -356,18 +373,10 @@ Scaling Groups
 
 .. math::
 
-   \Lambda_\alpha = \dot{\gamma} \cdot \tau_{thix}^{1/\alpha}
+   \Lambda_\alpha=\dot\gamma\,t_r
 
-Scaling parameter relating shear rate to the effective (fractional) structure
-buildup rate. Note the :math:`1/\alpha` exponent reflecting fractional time scaling.
-
-.. note::
-
-   :math:`\Lambda_\alpha` is **not dimensionless** for :math:`\alpha \neq 1`
-   (it has dimensions :math:`\text{s}^{1/\alpha - 1}`). It is a useful heuristic
-   scaling parameter for comparing flow regimes within the FIKH model at fixed
-   :math:`\alpha`, but cannot be directly compared to the standard Weissenberg
-   number :math:`Wi = \dot{\gamma} \cdot \tau`.
+This dimensionless group compares shear rate with the physical
+rebuilding rate :math:`1/t_r`.
 
 **Deborah Number (De):**
 
@@ -408,7 +417,7 @@ The complete FIKH system:
 
 .. math::
 
-   D_t^\alpha \lambda = \frac{1-\lambda}{\tau_{thix}} - \Gamma\lambda|\dot{\gamma}^p|
+   D_t^\alpha\lambda=t_0^{1-\alpha}[(1-\lambda)/\tau_{thix}-\Gamma\lambda|\dot\gamma^p|]
 
 **Plastic flow rate:**
 
@@ -473,13 +482,13 @@ For strains below yield, structure rebuilds according to:
 
 .. math::
 
-   D_t^\alpha \lambda = \frac{1-\lambda}{\tau_{thix}}
+   D_t^\alpha\lambda=t_0^{1-\alpha}(1-\lambda)/\tau_{thix}
 
 **Solution:**
 
 .. math::
 
-   \lambda(t) = 1 - (1-\lambda_0) E_\alpha\left(-\left(\frac{t}{\tau_{thix}}\right)^\alpha\right)
+   \lambda(t) = 1 - (1-\lambda_0) E_\alpha\left(-\left(\frac{t}{t_r}\right)^\alpha\right)
 
 **Asymptotics:**
 
@@ -516,26 +525,13 @@ SAOS (Small Amplitude Oscillatory)
 
 **Protocol**: :math:`\gamma(t) = \gamma_0 \cdot \sin(\omega t)`, :math:`\gamma_0 \ll 1` (linear regime)
 
-For fractional viscoelastic response at equilibrium :math:`\lambda_eq`, the complex modulus
-follows a **fractional Maxwell** form:
-
-.. math::
-
-   G^*(\omega) = G_0 \frac{(i\omega\tau)^\alpha}{1 + (i\omega\tau)^\alpha}
-
-**Storage modulus:**
-
-.. math::
-
-   G'(\omega) = G_0 \frac{(\omega\tau)^{2\alpha} + (\omega\tau)^\alpha \cos(\pi\alpha/2)}{1 + 2(\omega\tau)^\alpha \cos(\pi\alpha/2) + (\omega\tau)^{2\alpha}}
-
-**Loss modulus:**
-
-.. math::
-
-   G''(\omega) = G_0 \frac{(\omega\tau)^\alpha \sin(\pi\alpha/2)}{1 + 2(\omega\tau)^\alpha \cos(\pi\alpha/2) + (\omega\tau)^{2\alpha}}
-
-**Cole-Cole signature**: Depressed arc with depression angle :math:`\theta = (1-\alpha)\pi/2`.
+The fractional derivative acts on the internal structure, while stress
+evolves through the elastoviscoplastic backbone. The implementation
+extracts moduli from the fundamental of the simulated stress. It does
+not prescribe a fractional-Maxwell complex modulus for the structure
+order. When plastic flow is absent, the modulus follows the elastic
+backbone and the structure order cannot be inferred from a universal
+Cole–Cole phase relation.
 
 LAOS (Large Amplitude Oscillatory)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

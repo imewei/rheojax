@@ -25,6 +25,46 @@ class TestSpectrumInversionTikhonov:
         G_star = G_prime + 1j * G_double_prime
         return omega, G_star, tau_0
 
+    @pytest.mark.parametrize("two_columns", [False, True])
+    def test_frequency_and_modulus_units(self, two_columns):
+        omega, modulus, _ = self._make_single_mode_data()
+        if two_columns:
+            modulus = np.column_stack((modulus.real, modulus.imag))
+        inversion = SpectrumInversion(n_tau=60, regularization=0.01)
+        si, _ = inversion.transform(
+            RheoData(x=omega, y=modulus, x_units="rad/s", y_units="Pa")
+        )
+        converted, _ = inversion.transform(
+            RheoData(x=omega / (2 * np.pi), y=modulus / 1000, x_units="Hz", y_units="kPa")
+        )
+        np.testing.assert_allclose(converted.x, si.x)
+        np.testing.assert_allclose(converted.y, si.y, atol=1e-8)
+        assert (converted.x_units, converted.y_units) == ("s", "Pa")
+
+    @pytest.mark.parametrize(
+        "x_units,y_units,expected_message",
+        [("rad/s", "Pa·s", "modulus in Pa"), ("1/s", "Pa", "rad/s on the x axis")],
+    )
+    def test_rejects_incompatible_units(self, x_units, y_units, expected_message):
+        omega, modulus, _ = self._make_single_mode_data()
+        data = RheoData(x=omega, y=modulus, x_units=x_units, y_units=y_units)
+        with pytest.raises(ValueError, match=expected_message):
+            SpectrumInversion().transform(data)
+
+    def test_relaxation_input_minutes_and_pressure_units(self):
+        time = np.logspace(-2, 2, 51)
+        relaxation = 1e3 * np.exp(-time) + 700
+        inv = SpectrumInversion(source="relaxation", n_tau=60, G_e=700,
+                                regularization=0.01)
+        baseline, _ = inv.transform(
+            RheoData(x=time, y=relaxation, x_units="s", y_units="Pa")
+        )
+        converted, _ = inv.transform(
+            RheoData(x=time / 60, y=relaxation / 1000, x_units="min", y_units="kPa")
+        )
+        np.testing.assert_allclose(converted.x, baseline.x)
+        np.testing.assert_allclose(converted.y, baseline.y, atol=1e-8)
+
     @pytest.mark.smoke
     def test_single_mode_peak(self):
         """Spectrum should peak near the true relaxation time."""

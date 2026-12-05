@@ -31,7 +31,8 @@ Let's fit a **Maxwell model** to stress relaxation data:
    from rheojax.models import Maxwell
    import numpy as np
 
-   # Load experimental data (time, stress)
+   # Load time (s) and relaxation modulus (Pa). Divide a stress export
+   # by the applied dimensionless strain step first.
    t = np.loadtxt('relaxation.csv', delimiter=',', usecols=0)
    G_t = np.loadtxt('relaxation.csv', delimiter=',', usecols=1)
 
@@ -47,7 +48,7 @@ That's it! You've fitted a rheological model.
 
 **What just happened?**
 
-1. Loaded time and stress data from CSV
+1. Loaded time and relaxation modulus from CSV
 2. Created a Maxwell model instance
 3. Fitted the model using NLSQ optimization (GPU-accelerated if available)
 4. Extracted fitted parameters (G0 = modulus, eta = viscosity)
@@ -172,7 +173,8 @@ RheoJAX models support multiple experimental techniques. The **test_mode** param
 
 **Data**: Time vs. relaxation modulus G(t)
 
-**Input**: 1D arrays (time, stress/modulus)
+**Input**: 1D arrays for time in seconds and relaxation modulus in Pa.
+For raw stress divide by the applied step strain.
 
 .. code-block:: python
 
@@ -184,24 +186,24 @@ RheoJAX models support multiple experimental techniques. The **test_mode** param
 
 **Data**: Frequency vs. :math:`G'` and :math:`G''`
 
-**Input**: Frequency (1D) + complex modulus :math:`G^* = [G', G'']` (2D array)
+**Input**: Angular frequency in rad/s and modulus in Pa. Either supply
+a 1D complex array :math:`G^*=G'+iG''` or an ``(N, 2)`` real array
+with storage and loss as its columns.
 
 .. code-block:: python
 
    from rheojax.models import Maxwell
 
    omega = np.array([0.1, 1.0, 10.0, 100.0])  # rad/s
-   G_prime = np.array([100, 500, 2000, 5000])   # Storage modulus (Pa)
-   G_double_prime = np.array([200, 600, 1500, 2500])  # Loss modulus (Pa)
-
-   # Stack G' and G" into complex modulus
-   G_star = np.column_stack([G_prime, G_double_prime])
+   z = 1j * omega * 0.5  # tau = 0.5 s
+   G_star = 5000 * z / (1 + z)  # synthetic Maxwell modulus, Pa
 
    # Fit
    model = Maxwell()
    model.fit(omega, G_star, test_mode='oscillation')
 
-**Note**: For oscillation mode, y must be a 2D array with shape (N, 2) where column 0 is :math:`G'` and column 1 is :math:`G''`.
+Use ``np.column_stack([G_star.real, G_star.imag])`` for the equivalent
+two-column form.
 
 3. Creep
 ~~~~~~~~
@@ -357,18 +359,19 @@ Pitfall 1: Wrong Test Mode
 
 .. code-block:: python
 
-   # WRONG: Using viscoelastic model for flow data
+   # WRONG: Passing viscosity in Pa·s as if it were stress in Pa
    from rheojax.models import Maxwell
    model = Maxwell()
-   model.fit(shear_rate, viscosity, test_mode='rotation')  # Will fail!
+   model.fit(shear_rate, viscosity, test_mode='flow_curve')
 
-**Solution**: Use flow models for steady shear data:
+**Solution**: Maxwell predicts Newtonian shear stress. Convert the measured
+viscosity to stress when fitting this model. For rate-dependent viscosity,
+choose an appropriate flow model with a documented viscosity response.
 
 .. code-block:: python
 
-   from rheojax.models import PowerLaw
-   model = PowerLaw()
-   model.fit(shear_rate, viscosity, test_mode='rotation')  # ✓
+   stress = viscosity * shear_rate
+   Maxwell().fit(shear_rate, stress, test_mode='flow_curve')
 
 Pitfall 2: Incorrect Data Shape for Oscillation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

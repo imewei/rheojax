@@ -54,7 +54,7 @@ a parallel equilibrium spring:
 
 .. code-block:: text
 
-   [Spring Ge] ---- parallel ---- [SpringPot (c_α, α) in series with relaxation τ]
+   [Spring Ge] ---- parallel ---- [SpringPot (c_α, α) in series with dashpot η]
 
 **Microstructural Interpretation:**
 
@@ -71,23 +71,25 @@ relaxation dynamics.
 
 Governing Equations
 -------------------
-Time domain (relaxation modulus):
+
+The implementation places a permanent spring :math:`G_e` in parallel
+with a springpot–dashpot series branch. Write :math:`q=1-\alpha` and
+:math:`\eta=c_\alpha\tau^{1-\alpha}` for the branch viscosity. Then
 
 .. math::
-   :nowrap:
 
-   \[
-   G(t) = G_e + c_\alpha t^{-\alpha} E_{1-\alpha,1}\left(-\left(\frac{t}{\tau}\right)^{1-\alpha}\right).
-   \]
+   G(t)=G_e+c_\alpha t^{-\alpha}E_{q,q}[-(t/\tau)^q],
+   \qquad
+   G^*(\omega)=G_e+c_\alpha(i\omega)^\alpha
+      \frac{(i\omega\tau)^q}{1+(i\omega\tau)^q}.
 
-Frequency domain (complex modulus):
-
-.. math::
-   :nowrap:
-
-   \[
-   G^{*}(\omega) = G_e + \frac{c_\alpha (i\omega)^{\alpha}}{1 + (i\omega\tau)^{1-\alpha}}.
-   \]
+At low frequency :math:`G^*\to G_e`; at high frequency the branch modulus
+grows as :math:`(i\omega)^\alpha` for interior orders. The exact creep
+compliance is bounded by :math:`1/G_e`. RheoJAX computes creep by a
+finite-window Prony approximation. Check the initial and asymptotic
+values before extrapolating. With fixed :math:`c_\alpha,\tau`, the
+formal limits :math:`\alpha\to0` and :math:`\alpha\to1` give
+classical Zener and Kelvin–Voigt, respectively.
 
 Parameters
 ----------
@@ -143,7 +145,7 @@ Limiting Behavior
 What You Can Learn
 ------------------
 
-This section explains what insights you can extract from fitting the Fractional Zener Solid-Liquid model to your experimental data, emphasizing the dual-modulus solid structure with one solid springpot (:math:`\alpha`) and one liquid springpot (1-:math:`\alpha`).
+This section explains what insights you can extract from fitting the Fractional Zener Solid-Liquid model to your experimental data, emphasizing the dual-modulus solid structure with a permanent spring and a springpot–dashpot series arm.
 
 Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -155,11 +157,11 @@ Parameter Interpretation
    *For practitioners*: Higher Ge means stiffer equilibrium behavior. Compare to target specifications for structural applications. If Ge → 0, material flows—consider FMG instead.
 
 **Fractional Order (** :math:`\alpha` **)**:
-   Controls the breadth of relaxation spectrum and power-law decay character. This model uses a "solid" springpot (:math:`\alpha`) paired with a "liquid" springpot (1-:math:`\alpha`) in series.
+   Controls the breadth of relaxation spectrum and power-law decay character. The order controls the power law of the series springpot.
 
-   - :math:`\alpha` **→ 0**: Very broad spectrum, solid-like response dominates, nearly elastic at short times
-   - :math:`\alpha` **→ 0.5**: Critical gel behavior, balanced solid-liquid character, maximum spectrum breadth
-   - :math:`\alpha` **→ 1**: Narrow spectrum, approaches classical Zener with exponential relaxation
+   - :math:`\alpha\to0`: classical Zener at fixed :math:`c_\alpha,\tau`.
+   - :math:`\alpha=0.5`: a fractional arm with square-root high-frequency scaling.
+   - :math:`\alpha\to1`: Kelvin–Voigt with the limiting branch viscosity :math:`c_\alpha/2`.
 
    *For graduate students*: :math:`\alpha` quantifies polydispersity in the relaxation time distribution. Lower :math:`\alpha` indicates greater microstructural heterogeneity (filler dispersion, crosslink density variation, molecular weight distribution).
    *For practitioners*: Lower :math:`\alpha` means relaxation spreads over more time decades. Critical for predicting long-term creep and stress relaxation.

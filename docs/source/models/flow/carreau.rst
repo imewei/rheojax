@@ -274,7 +274,7 @@ This simplified form is commonly used when high-shear data is unavailable.
 
 .. math::
 
-   \eta \approx K \dot{\gamma}^{n-1}, \quad K = \eta_0 \lambda^{1-n}
+   \eta \approx K \dot{\gamma}^{n-1}, \quad K = (\eta_0-\eta_\infty)\lambda^{n-1}
 
 ----
 
@@ -412,7 +412,7 @@ Stress vs Strain Rate
 The stress :math:`\sigma = \eta \dot{\gamma}` is always monotonically increasing with :math:`\dot{\gamma}`:
 
 - **Low** :math:`\dot{\gamma}`: :math:`\sigma \approx \eta_0 \dot{\gamma}` (slope = 1 on log-log)
-- **High** :math:`\dot{\gamma}`: :math:`\sigma \approx K \dot{\gamma}^n` where :math:`K = \eta_0 \lambda^{1-n}` (slope = n)
+- **High** :math:`\dot{\gamma}`: :math:`\sigma \approx K \dot{\gamma}^n` where :math:`K = (\eta_0-\eta_\infty)\lambda^{n-1}` (slope = n)
 
 This monotonicity ensures flow stability (no constitutive instabilities).
 

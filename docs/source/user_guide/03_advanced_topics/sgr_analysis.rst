@@ -20,7 +20,7 @@ under a single theoretical picture.
    SGR treats soft materials as collections of mesoscopic **trapped elements** that can
    yield and rearrange via an activated hopping process. The single dimensionless parameter
    :math:`x` (effective noise temperature) controls whether the material behaves as a glass
-   (:math:`x < 1`), a power-law fluid (:math:`1 < x < 2`), or a Newtonian liquid (:math:`x \geq 2`).
+   (:math:`x < 1`), a power-law fluid (:math:`1 < x < 2`), or a Newtonian liquid (:math:`x > 2`).
 
 Unlike phenomenological models (Maxwell, Kelvin-Voigt) that describe material response
 without microscopic interpretation, SGR provides a **physical picture** connecting
@@ -66,7 +66,7 @@ The SGR framework classifies materials by their effective noise temperature :mat
      - :math:`1 < x < 2`
      - :math:`G' \sim G'' \sim \omega^{x-1}`, viscoelastic liquid
    * - **Newtonian**
-     - :math:`x \geq 2`
+     - :math:`x > 2`
      - Exponential relaxation, simple viscous flow
 
 The **glass transition** at :math:`x = 1` is not a thermodynamic phase transition but a
@@ -208,10 +208,13 @@ Basic SGR Analysis Workflow
 
    import numpy as np
    from rheojax.models import SGRConventional
-   from rheojax.io.readers import auto_read
+   from rheojax.io.readers import load_csv
 
    # 1. Load oscillatory data
-   data = auto_read("frequency_sweep.csv")
+   data = load_csv(
+       "frequency_sweep.csv", x_col="omega", y_cols=["Gp", "Gpp"],
+       x_units="rad/s", y_units="Pa", test_mode="oscillation",
+   )
    omega = data.x  # Angular frequency
    G_star = data.y  # Complex modulus
 
@@ -243,7 +246,8 @@ Basic SGR Analysis Workflow
    G_t = model.predict(t, test_mode='relaxation')  # Stress relaxation
 
    gamma_dot = np.logspace(-3, 2, 50)
-   sigma = model.predict(gamma_dot, test_mode='steady_shear')  # Flow curve
+   viscosity = model.predict(gamma_dot, test_mode='steady_shear')
+   sigma = gamma_dot * viscosity
 
 Bayesian Inference for x
 ------------------------
@@ -281,85 +285,28 @@ is highly recommended** to quantify uncertainty:
    else:
        print("Material straddles glass transition (uncertain phase)")
 
-SRFS Transform (Flow Curve Analysis)
-------------------------------------
+SRFS Transform
+--------------
 
-The **Strain-Rate Frequency Superposition (SRFS)** transform creates flow curve
-mastercurves analogous to time-temperature superposition:
-
-.. code-block:: python
-
-   from rheojax.transforms import SRFS
-   import numpy as np
-
-   # Flow curves at different shear rates
-   datasets = [
-       {'gamma_dot': gamma_dot_1, 'sigma': sigma_1},
-       {'gamma_dot': gamma_dot_2, 'sigma': sigma_2},
-       # ...
-   ]
-
-   srfs = SRFS(reference_gamma_dot=1.0, auto_shift=True)
-   master_curve, shift_factors = srfs.transform(datasets)
-
-   # Shift factor scaling reveals x
-   # a(γ̇) ~ γ̇^(2-x) for SGR materials
-   slope = np.polyfit(np.log(gamma_dots), np.log(shift_factors), 1)[0]
-   x_from_srfs = 2 - slope
-   print(f"x from SRFS: {x_from_srfs:.3f}")
+Strain-rate frequency superposition shifts oscillatory frequency sweeps taken
+at different strain-rate amplitudes. The :doc:`SRFS handbook <../../transforms/srfs>`
+shows the input metadata and how to pass an independently supplied
+:math:`x,\tau_0` to calculate the shift factors.
 
 Shear Banding Detection
 -----------------------
 
-SGR can predict shear banding when the flow curve is non-monotonic:
-
-.. code-block:: python
-
-   from rheojax.transforms import SRFS
-   from rheojax.models import SGRConventional
-
-   model = SGRConventional(x=0.8, G0=100.0, tau0=0.01)
-   srfs = SRFS()
-
-   # Check for shear banding (non-monotonic flow curve)
-   is_banding, critical_rates = srfs.detect_shear_banding(
-       model,
-       gamma_dot_range=(1e-3, 1e2)
-   )
-
-   if is_banding:
-       print("Shear banding predicted!")
-       low_rate, high_rate = critical_rates
-       print(f"Coexisting bands at γ̇ = {low_rate:.2e} and {high_rate:.2e} s⁻¹")
-
-       # Lever rule for band fractions
-       band_info = srfs.compute_shear_band_coexistence(model, applied_rate=1.0)
-       print(f"High-rate band fraction: {band_info['high_fraction']:.2f}")
+On a separate steady-flow dataset, ``detect_shear_banding(gamma_dot, sigma)``
+screens for a decreasing segment of the constitutive curve. Establishing
+coexisting bands requires a spatial model or measurements of the local flow.
 
 Aging Dynamics (:math:`x < 1`)
 ------------------------------
 
-For glassy materials (:math:`x < 1`), properties evolve with waiting time:
-
-.. code-block:: python
-
-   from rheojax.models import SGRConventional
-   import numpy as np
-
-   # Simulate aging: x approaches 1 from below
-   waiting_times = [100, 1000, 10000]  # seconds
-   x_values = [0.7, 0.85, 0.95]  # Effective temperature increases toward 1
-
-   for t_w, x in zip(waiting_times, x_values):
-       model = SGRConventional(x=x, G0=100.0, tau0=0.01)
-       G_star = model.predict(omega, test_mode='oscillation')
-
-       print(f"t_w = {t_w} s: x = {x:.2f}, G'(1 rad/s) = {G_star[25].real:.1f} Pa")
-
-   # Effective relaxation time grows as τ_eff ~ t_w^μ with μ = (1-x)/x
-   x = 0.8
-   mu = (1 - x) / x
-   print(f"Aging exponent μ = {mu:.2f}")
+Below :math:`x=1`, the waiting-time dependence of conventional SGR arises
+from the evolving trap population at fixed :math:`x`. An aging comparison
+requires a defined preparation and waiting-time protocol. Varying :math:`x`
+across predictions compares different model parameters.
 
 Visualization
 -------------
@@ -387,18 +334,19 @@ Visualization
    ax.legend()
    ax.set_title(f'SGR Fit: x = {model.parameters.get_value("x"):.2f}')
 
-   # 2. Loss tangent (should be constant for SGR)
+   # 2. Loss tangent and the low-frequency asymptote for 1 < x < 2
    ax = axes[0, 1]
    tan_delta = np.imag(G_star_data) / np.real(G_star_data)
    ax.semilogx(omega, tan_delta, 'o-')
    x = model.parameters.get_value('x')
-   theoretical_tan_delta = np.tan(np.pi * (x - 1) / 2)
-   ax.axhline(theoretical_tan_delta, color='r', linestyle='--',
-              label=f'SGR prediction: tan(δ) = {theoretical_tan_delta:.2f}')
+   if 1.0 < x < 2.0:
+       theoretical_tan_delta = np.tan(np.pi * (x - 1) / 2)
+       ax.axhline(theoretical_tan_delta, color='r', linestyle='--',
+                  label=f'Low-frequency limit: {theoretical_tan_delta:.2f}')
+       ax.legend()
    ax.set_xlabel('ω (rad/s)')
    ax.set_ylabel('tan(δ)')
-   ax.legend()
-   ax.set_title('Loss Tangent (Should Be Constant)')
+   ax.set_title('Loss Tangent')
 
    # 3. Stress relaxation prediction
    ax = axes[1, 0]
@@ -412,7 +360,8 @@ Visualization
    # 4. Flow curve prediction
    ax = axes[1, 1]
    gamma_dot = np.logspace(-3, 2, 50)
-   sigma = model.predict(gamma_dot, test_mode='steady_shear')
+   viscosity = model.predict(gamma_dot, test_mode='steady_shear')
+   sigma = gamma_dot * viscosity
    ax.loglog(gamma_dot, sigma)
    ax.set_xlabel('γ̇ (s⁻¹)')
    ax.set_ylabel('σ (Pa)')

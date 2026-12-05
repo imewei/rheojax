@@ -119,10 +119,10 @@ Constitutive equation:
 
 .. math::
 
-   \boldsymbol{\tau} + \lambda \left( \nabla \boldsymbol{\tau} + \frac{\alpha}{G} \boldsymbol{\tau} \cdot \boldsymbol{\tau} \right) = 2\eta_0 \mathbf{D}
+   \boldsymbol{\tau}_p + \lambda \overset{\nabla}{\boldsymbol{\tau}}_p + \frac{\alpha}{G} \boldsymbol{\tau}_p \cdot \boldsymbol{\tau}_p = 2\eta_p \mathbf{D}
 
 where :math:`\mathbf{D}` is the rate-of-deformation tensor, :math:`\lambda` is relaxation time,
-:math:`G = \eta_0/\lambda` is modulus, and :math:`\alpha \in [0, 0.5]` controls nonlinearity.
+:math:`G = \eta_p/\lambda` is the polymer modulus, and :math:`\alpha \in [0, 0.5]` controls nonlinearity. The Newtonian solvent adds :math:`2\eta_s\mathbf D` to the polymer stress.
 
 Special case :math:`\alpha = 0`: upper-convected Maxwell (UCM) model.
 
@@ -391,8 +391,8 @@ Fluidity-Saramito models combine:
 
 Two coupling modes:
 
-1. **Minimal coupling**: Only relaxation time :math:`\lambda = 1/f`
-2. **Full coupling**: Relaxation time + aging yield stress :math:`\tau_y(f) = \tau_{y,0} + k_{\text{age}} (1 - f)`
+1. **Minimal coupling**: Fluidity changes relaxation via :math:`\lambda = 1/(Gf)`
+2. **Full coupling**: Relaxation time + aging yield stress :math:`\tau_y(f) = \tau_{y,0} + a_y/f^m` with a fluidity floor
 
 Structure Evolution (Fluidity)
 -------------------------------
@@ -490,7 +490,7 @@ Normal Stress from UCM Tensor
    N1, N2 = model.predict_normal_stresses(gamma_dot_range)
 
    # UCM limit: N₁ = 2λG·γ̇², N₂ = 0
-   # (Saramito modifies λ → 1/f(γ̇))
+   # (Saramito uses λ = 1/(G f))
 
    print(f"First normal stress coefficient: {N1[25]/gamma_dot_range[25]**2:.1f} Pa·s²")
 

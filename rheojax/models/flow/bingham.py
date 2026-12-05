@@ -274,7 +274,8 @@ class Bingham(BaseModel):
         abs_gamma_dot = jnp.abs(gamma_dot)
 
         # Compute viscosity above yield
-        viscosity_above_yield = sigma_y / (abs_gamma_dot + threshold) + eta_p
+        safe_rate = jnp.where(abs_gamma_dot > threshold, abs_gamma_dot, 1.0)
+        viscosity_above_yield = sigma_y / safe_rate + eta_p
 
         # Apply yield condition.
         # R5-JAX-004: jnp.inf in the false branch corrupts gradients under NUTS

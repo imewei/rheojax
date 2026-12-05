@@ -203,7 +203,7 @@ Fit model to data:
 
    # Load data
    data = auto_load('oscillation_data.txt')
-   X = data.x  # Frequency (Hz or rad/s)
+   X = data.x  # Angular frequency; convert Hz inputs to rad/s before fitting
    y = data.y  # Complex modulus |G*|
 
    # Create and fit model
@@ -360,17 +360,17 @@ Apply transforms directly to RheoData:
    # Load time-series data
    data = auto_load('time_series.txt')
 
-   # Apply smoothing
-   smoother = SmoothDerivative(method='savgol', window=11, order=2)
-   data_smooth = smoother.transform(data)
+   # Estimate the first derivative with a Savitzky–Golay filter
+   derivative = SmoothDerivative(method='savgol', window_length=11, polyorder=2)
+   rate_data = derivative.transform(data)
 
    # Apply FFT
    fft = FFTAnalysis(window='hann', detrend=True)
-   freq_data = fft.transform(data_smooth)
+   freq_data = fft.transform(rate_data)
 
    # Access results
-   G_prime = freq_data.metadata['G_prime']
-   G_double_prime = freq_data.metadata['G_double_prime']
+   frequency_hz = freq_data.x
+   rate_amplitude = freq_data.y
 
 Transform Composition
 ~~~~~~~~~~~~~~~~~~~~~
@@ -384,7 +384,7 @@ Chain transforms manually:
 
    # Create pipeline
    pipeline = TransformPipeline([
-       SmoothDerivative(method='savgol', window=11, order=2),
+       SmoothDerivative(method='savgol', window_length=11, polyorder=2),
        FFTAnalysis(window='hann', detrend=True)
    ])
 
@@ -392,7 +392,7 @@ Chain transforms manually:
    result = pipeline.transform(data)
 
    # Alternative: operator overloading
-   pipeline = SmoothDerivative(method='savgol', window=11, order=2) + \
+   pipeline = SmoothDerivative(method='savgol', window_length=11, polyorder=2) + \
               FFTAnalysis(window='hann', detrend=True)
 
    result = pipeline.transform(data)
@@ -406,7 +406,7 @@ Some transforms are invertible:
 
    from rheojax.transforms import FFTAnalysis
 
-   fft = FFTAnalysis()
+   fft = FFTAnalysis(window='none', detrend=False)
 
    # Forward transform
    freq_data = fft.transform(time_data)

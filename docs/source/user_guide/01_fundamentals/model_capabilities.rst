@@ -30,7 +30,7 @@ The following table summarizes which rheological test protocols are supported by
      - ❌
    * -
      - Zener (SLS)
-     - ✅ (Newtonian)
+     - Maxwell branch only
      - ✅
      - ✅
      - ❌
@@ -102,12 +102,12 @@ The following table summarizes which rheological test protocols are supported by
      - ❌
    * - **Multi-mode**
      - Generalized Maxwell
-     - ✅ (Newtonian)
+     - Liquid limit only
      - ✅
      - ✅
-     - ✅ (Linear)
+     - ✅ (stress-growth coefficient)
      - ✅
-     - ✅ (Linear Only)
+     - ✅ (linear response)
    * - **SGR**
      - SGR Conventional
      - ✅
@@ -324,6 +324,6 @@ Protocol-Driven Architecture
 
 RheoJAX uses a ``TestMode`` enum (e.g., ``ROTATION``, ``OSCILLATION``) to dispatch valid predictions.
 
-*   **Universal Models**: Models like **SGR**, **STZ**, **Giesekus**, **DMT**, **TNT**, **VLB**, **HVM**, **HVNM**, and **ITT-MCT** are constitutive equations that can predict responses for any flow history (all 6 protocols).
+*   **Multi-protocol models** include SGR, STZ, Giesekus, DMT, TNT, VLB, HVM, HVNM and ITT-MCT. Check the variant's handbook for the supported excitation, output quantity and approximation in each protocol.
 *   **Empirical Models**: **Flow** models are empirical curve fits restricted to steady-state conditions.
 *   **Linear Models**: **Classical** and **Fractional** models describe linear viscoelastic response (SAOS, relaxation, creep) but not nonlinear behavior.

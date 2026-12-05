@@ -74,78 +74,41 @@ Notation Guide
 Physical Foundations
 --------------------
 
-The generalized Fractional Maxwell Model extends the canonical single-order formulation by incorporating two independent SpringPot elements in series, each characterized by its own fractional order. This enables the model to capture complex hierarchical relaxation processes that cannot be described by a single power-law exponent.
-
-**Mechanical Analogue:**
-
-.. code-block:: text
-
-   [SpringPot (α)] ---- series ---- [SpringPot (β)]
-
-The first SpringPot (:math:`\alpha`) dominates at high frequencies, while the second (:math:`\beta`) controls the transition to low-frequency behavior. The combined effect produces a low-frequency slope of (:math:`\alpha+\beta`).
-
-**Microstructural Interpretation:**
-
-- **First SpringPot (** :math:`\alpha` **)**: Fast relaxation modes from local chain dynamics, segmental motion, or small-scale network rearrangements
-- **Second SpringPot (** :math:`\beta` **)**: Slow relaxation modes from large-scale structural relaxation, cooperative motion, or hierarchical network dynamics
-- **Combined behavior**: Multi-scale relaxation spectrum with two distinct power-law regimes separated by characteristic time :math:`\tau`
-
-**Connection to Molecular Weight Distribution:**
-
-For polymer melts and solutions, the two fractional orders can capture:
-
-1. :math:`\alpha`: Reflects the breadth of high-frequency modes (entanglement dynamics, chain stretching)
-2. :math:`\beta`: Captures low-frequency modes (reptation, constraint release, branching relaxation)
-3. **Dual power-law**: Arises naturally from bimodal or hierarchical molecular weight distributions
-
-This model is particularly suited for:
-
-- Polymer blends with distinct component relaxation times
-- Branched polymers with arm retraction and backbone relaxation
-- Filled systems with matrix and filler-interface contributions
-- Associative polymers with multiple bonding timescales
+The generalized Fractional Maxwell Model puts two springpots in series.
+Their orders are :math:`\alpha` and :math:`\alpha-\beta`, and
+:math:`\tau` sets their crossover scale. The two slopes characterize
+an observed spectrum over the fitted window. Inferring separate molecular
+processes or a molecular-weight distribution requires independent evidence.
 
 Governing Equations
 -------------------
 
-The constitutive relationships for the Fractional Maxwell Model are:
-
-**Relaxation Modulus**:
-
-
-.. math::
-
-   G(t) = c_1 t^{-\alpha} E_{1-\alpha}\left(-\left(\frac{t}{\tau}\right)^\beta\right)
-
-where :math:`c_1` is the material constant, :math:`\tau` is the characteristic relaxation time, and :math:`E_\alpha(z)` is the one-parameter Mittag-Leffler function:
-
+The two series springpots have orders :math:`\alpha` and
+:math:`\alpha-\beta` and coefficients :math:`c_1` and
+:math:`c_1\tau^{-\beta}`, respectively. Use positive coefficients and
+:math:`0\le\alpha-\beta<\alpha\le1` for passive springpots. The second
+exponent is a difference of orders. The independent bounds of the
+current implementation permit inadmissible combinations, so check the
+joint inequality before interpreting a fitted curve.
 
 .. math::
 
-   E_\alpha(z) = \sum_{k=0}^{\infty} \frac{z^k}{\Gamma(\alpha k + 1)}
-
-**Complex Modulus**:
-
-
-.. math::
-
-   G^*(\omega) = c_1 \frac{(i\omega)^\alpha}{1 + (i\omega\tau)^\beta}
-
-**Creep Compliance** (approximate form):
-
+   G^*(\omega)=\frac{c_1(i\omega)^\alpha}{1+(i\omega\tau)^\beta},
+   \qquad
+   G(t)=c_1\tau^{-\beta}t^{\beta-\alpha}
+     E_{\beta,1+\beta-\alpha}[-(t/\tau)^\beta].
 
 .. math::
 
-   J(t) \approx \frac{1}{c_1} t^\alpha E_{\alpha,1+\alpha}\left(\left(\frac{t}{\tau}\right)^\beta\right)
+   J(t)=\frac{1}{c_1}\left[
+   \frac{t^\alpha}{\Gamma(1+\alpha)}+
+   \tau^\beta\frac{t^{\alpha-\beta}}{\Gamma(1+\alpha-\beta)}\right].
 
-where :math:`E_{\alpha,\beta}(z)` is the two-parameter Mittag-Leffler function:
-
-
-.. math::
-
-   E_{\alpha,\beta}(z) = \sum_{k=0}^{\infty} \frac{z^k}{\Gamma(\alpha k + \beta)}
-
-The presence of two independent fractional orders (alpha and beta) enables the model to capture asymmetric relaxation behavior and multiple power-law regimes.
+For the magnitude of :math:`G^*`, the low and high frequency slopes are
+:math:`\alpha` and :math:`\alpha-\beta`. With :math:`\alpha=\beta` the
+lower-order springpot is a spring and the model reduces to the
+Fractional Maxwell Liquid after reparameterization. When
+:math:`\alpha=\beta=1` it reduces to classical Maxwell.
 
 Parameters
 ----------
@@ -193,48 +156,18 @@ Validity and Assumptions
 Regimes and Behavior
 --------------------
 
-The Fractional Maxwell Model exhibits three distinct regimes:
-
-**Short-Time / High-Frequency Regime** (:math:`\omega\tau \gg 1`):
-   Dominated by the first SpringPot (alpha):
-
-
-   .. math::
-
-      G^*(\omega) \sim c_1 (i\omega)^\alpha
-
-   This gives a power-law with slope alpha in log-log plots of G' and G'' versus omega.
-
-**Long-Time / Low-Frequency Regime** (:math:`\omega\tau \ll 1`):
-   Controlled by the second SpringPot (beta) with modified scaling:
-
-
-   .. math::
-
-      G^*(\omega) \sim c_1 (i\omega)^\alpha \tau^{-\beta} (i\omega)^\beta = c_1 \tau^{-\beta} (i\omega)^{\alpha+\beta}
-
-   This produces a power-law with slope (alpha+beta).
-
-**Intermediate Regime** (:math:`\omega\tau \sim 1`):
-   The Mittag-Leffler function provides a smooth crossover between the two power-law regimes. The shape of this transition region depends on the difference :math:`|\alpha - \beta|`, with larger differences producing more gradual transitions.
-
-**Special Cases**:
-   - When alpha = beta, the model exhibits a single power-law regime at high frequencies and another at low frequencies with identical slope
-   - When alpha -> 1 and beta -> 0, the model approaches classical Maxwell behavior
-   - When alpha = beta = 0.5, symmetric fractional behavior emerges
+The magnitude slopes are :math:`\alpha` for :math:`\omega\tau\ll1`
+and :math:`\alpha-\beta` for :math:`\omega\tau\gg1`. When the lower
+order vanishes, the high-frequency storage plateaus while loss decays.
+The loss modulus and magnitude slopes need not coincide at this endpoint.
 
 Limiting Behavior
 -----------------
 
-The two-order form encompasses several simpler models as limiting cases:
-
-- **alpha = beta**: Simplifies but maintains two distinct regimes with matched power-law exponents
-- **alpha -> 1, beta -> 0**: Recovers classical Maxwell model with exponential relaxation
-- **alpha = 1, beta = 1**: Approaches Newtonian viscous behavior
-- **alpha -> 0**: Elastic-like behavior at short times
-- **beta -> 0**: Elastic-like behavior at long times
-- **tau -> 0**: Pure SpringPot with exponent alpha
-- **tau -> inf**: Pure SpringPot with exponent (alpha+beta) at low frequencies
+At fixed :math:`c_1,\tau`, taking :math:`\beta\to0` gives a
+springpot with coefficient :math:`c_1/2`. Taking :math:`\tau\to0`
+at fixed positive :math:`\beta` gives a springpot with coefficient
+:math:`c_1`. The classical Maxwell limit is :math:`\alpha=\beta=1`.
 
 What You Can Learn
 ------------------

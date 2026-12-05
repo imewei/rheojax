@@ -194,7 +194,19 @@ The shear stress is:
 
    \sigma = \eta(\dot{\gamma}) \cdot \dot{\gamma} = \left[ \eta_{\infty} + \frac{\eta_0 - \eta_{\infty}}{1 + (\lambda\dot{\gamma})^m} \right] \dot{\gamma}
 
-This is monotonically increasing for all :math:`m > 0`, ensuring flow stability.
+For :math:`\eta_0 \ge \eta_\infty\ge 0` and :math:`0<m\le1`, the stress
+is nondecreasing. For :math:`m>1`, differentiation with
+:math:`u=(\lambda|\dot\gamma|)^m` gives
+
+.. math::
+
+   \frac{d\sigma}{d\dot\gamma} =
+   \eta_\infty + (\eta_0-\eta_\infty)\frac{1+(1-m)u}{(1+u)^2}.
+
+The minimum derivative is nonnegative if
+:math:`\eta_\infty\ge (\eta_0-\eta_\infty)(m-1)^2/(4m)`. A decreasing
+branch is a constitutive diagnostic. Establishing flow stability also
+requires the flow geometry and dynamical model.
 
 Limiting Cases
 ~~~~~~~~~~~~~~
@@ -285,7 +297,7 @@ Parameter Interpretation
 
 **lambda (Time Constant)**:
    - **Physical meaning**: Characteristic structural relaxation time
-   - **Interpretation**: Faster relaxation (small :math:`\lambda`) → early transition to thinning
+   - **Interpretation**: A smaller :math:`\lambda` moves the transition to higher shear rates
    - **Relation**: :math:`\dot{\gamma}_{1/2} = 1/\lambda` where :math:`\eta = (\eta_0 + \eta_{\infty})/2`
 
 **m (Rate Constant)**:

@@ -266,12 +266,9 @@ The effective stress relaxation becomes **single-mode** with a geometric mean re
 
    \tau_d = \sqrt{\tau_\text{rep} \cdot \tau_\text{break}}
 
-**Physical picture:**
-
-- Reptation requires diffusion over length :math:`L`
-- Breaking cuts the micelle into pieces of size approximately :math:`L/2` every :math:`\tau_\text{break}`
-- The micelle escapes its tube when the diffusion length :math:`\sqrt{D t}` equals the breaking length :math:`\sim \sqrt{D \tau_\text{break}}`
-- Solving :math:`L \sim \sqrt{D \tau_\text{break}}` with :math:`\tau_\text{rep} \sim L^3/D` gives :math:`\tau_d \sim \sqrt{\tau_\text{rep} \tau_\text{break}}`
+Breakage and recombination renew the confining tube while curvilinear
+diffusion relaxes its orientation. In the fast-breaking limit their combined
+effect sets the geometric-mean time.
 
 **Scaling:**
 
@@ -295,25 +292,21 @@ The effective relaxation time is the geometric mean:
 
    \tau_d = \sqrt{\tau_{\text{rep}} \tau_b}
 
-The relaxation modulus follows a stretched exponential:
+The implemented upper-convected Maxwell reduction gives
 
 .. math::
 
-   G(t) = G_0 \exp\!\left(-\sqrt{2t/\tau_b}\right)
+   G(t) = G_0 \exp(-t/\tau_d).
 
-This regime produces **near-single-mode Maxwell behavior** — the defining signature of
-wormlike micelles in the fast-breaking limit.
+The two time parameters enter through their product. A fit of this
+reduction identifies :math:`\tau_d`. Identifying both times separately
+requires independent information.
 
 **Slow-breaking regime** (:math:`\tau_b \gg \tau_{\text{rep}}`):
 
-Standard reptation dominates:
-
-.. math::
-
-   G(t) = G_0 \exp(-t/\tau_{\text{rep}})
-
-Breakage has negligible effect; the system behaves like an entangled polymer melt with
-the standard reptation spectrum.
+Standard reptation dominates, with a spectrum of tube-survival modes.
+The reduced TNT Cates model uses the fast-breaking expression throughout
+its parameter range. The slow-breaking spectrum is outside its scope.
 
 Recombination and Equilibrium
 ------------------------------
@@ -537,7 +530,7 @@ High frequency (:math:`\omega \tau_d \gg 1`):
 
 .. math::
 
-   G' \to G_0, \quad G'' \sim \frac{G_0}{\omega \tau_d}
+   G' \to G_0, \quad G'' = \omega\eta_s + \frac{G_0}{\omega \tau_d} + O((\omega\tau_d)^{-3})
 
 **Crossover frequency:**
 
@@ -549,7 +542,7 @@ High frequency (:math:`\omega \tau_d \gg 1`):
 
 .. math::
 
-   \tan \delta = \frac{G''}{G'} = \frac{1}{\omega \tau_d} + \frac{\eta_s}{G_0} \frac{1}{(\omega \tau_d)^2}
+   \tan \delta = \frac{G''}{G'} = \frac{1}{\omega \tau_d} + \frac{\omega\eta_s}{G_0}\frac{1+(\omega\tau_d)^2}{(\omega\tau_d)^2}
 
 Cole-Cole Plot
 --------------
@@ -571,7 +564,8 @@ This is a **perfect semicircle** with:
 
 **Experimental test:**
 
-If wormlike micelles truly follow the Cates model (fast-breaking limit), the Cole-Cole plot should be a perfect semicircle. Deviations indicate:
+Compare the polymeric loss :math:`G''-\omega\eta_s` with :math:`G'` when
+the solvent viscosity is known. Deviations from a semicircle can reflect:
 
 - :math:`\zeta` not small enough (intermediate breaking)
 - Branching (Y-junctions)
@@ -581,14 +575,14 @@ If wormlike micelles truly follow the Cates model (fast-breaking limit), the Col
 Cole-Cole Diagnostic: Semicircular Plot
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-In the fast-breaking regime, the complex modulus takes the approximate form:
+The implemented single-mode law with a Newtonian solvent gives
 
 .. math::
 
-   G^*(\omega) = \frac{G_0}{1 + \sqrt{\tau_b / (2i\omega)}}
+   G^*(\omega) = G_0 \frac{i\omega\tau_d}{1+i\omega\tau_d} + i\omega\eta_s.
 
-Plotting :math:`G''` vs :math:`G'` (Cole-Cole plot) produces a **nearly perfect
-semicircle** — this is the diagnostic fingerprint of Cates-type living polymers.
+The polymeric response traces a semicircle in a plot of
+:math:`G''-\omega\eta_s` against :math:`G'`.
 
 Deviations from the semicircle indicate:
 

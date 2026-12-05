@@ -177,7 +177,7 @@ The MD simulations provided quantitative validation of STZ predictions:
      - STZ Prediction
      - MD Result
    * - Steady-state flow curve
-     - :math:`\sigma \sim \sigma_y + \eta(\chi_\infty) \dot{\gamma}^n`
+     - :math:`\sigma=\sigma_y\operatorname{asinh}[\dot\gamma\tau_0/(2\varepsilon_0e^{-e_Z/\chi_\infty})]` for minimal and standard variants
      - Confirmed; exponent :math:`n \approx 0.5-0.7`
    * - Stress overshoot
      - Present for :math:`\chi_0 < \chi_\infty`
@@ -622,7 +622,7 @@ Parameter Interpretation
 :math:`\sigma_y` **(Yield Stress Scale)**:
    The stress scale for STZ activation, not the macroscopic yield stress.
 
-   *For graduate students*: :math:`\sigma_y` appears in the activation factors :math:`\mathcal{C}(s) = \cosh(s/\sigma_y)` and :math:`\mathcal{T}(s) = \tanh(s/\sigma_y)`. It sets the stress scale at which STZs flip from one orientation to the other. The macroscopic yield stress :math:`\sigma_y^{\text{eff}} \sim \sigma_y \sqrt{\Lambda(\chi)}` depends on the STZ density. Near the glass transition, :math:`\sigma_y` is related to the shear modulus times the STZ size: :math:`\sigma_y \approx G_0\varepsilon_0`.
+   *For graduate students*: :math:`\sigma_y` appears in the activation factors :math:`\mathcal{C}(s) = \cosh(s/\sigma_y)` and :math:`\mathcal{T}(s) = \tanh(s/\sigma_y)`. It sets the stress scale at which STZs flip from one orientation to the other. In the public minimal and standard flow predictor this is a stress scale, with zero shear stress at zero rate and Newtonian scaling sufficiently near zero. The full orientational model requires a transient protocol. Near the glass transition, :math:`\sigma_y` is related to the shear modulus times the STZ size: :math:`\sigma_y \approx G_0\varepsilon_0`.
 
    *For practitioners*: :math:`\sigma_y` controls the curvature of the flow curve. Larger :math:`\sigma_y` means the material transitions more gradually from solid-like to fluid-like behavior. Fit :math:`\sigma_y` from the stress scale where the flow curve bends (not the low-rate plateau, which depends on :math:`\chi`).
 
@@ -758,7 +758,7 @@ Fitting Strategy
 
 From steady-state flow curves, extract:
 
-1. :math:`\sigma_y`: Plateau stress at low :math:`\dot{\gamma}`
+1. :math:`\sigma_y`: Scale of the arcsinh flow law
 2. **Shear thinning slope**: Related to :math:`\chi_{\infty}` and :math:`c_0`
 
 From startup transients, extract:
@@ -844,7 +844,7 @@ Parameter Initialization
 
 Fit :math:`\sigma(\dot{\gamma})` to extract:
 
-- :math:`\sigma_y`: Extrapolate to :math:`\dot{\gamma} \to 0`
+- :math:`\sigma_y`: Use the stress scale of the flow transition and verify identifiability against the other steady combinations
 - :math:`\chi_{\infty}`: From shear thinning slope (higher slope → higher :math:`\chi_{\infty}`)
 
 **Step 2: From startup overshoot**

@@ -1995,7 +1995,10 @@ class GeneralizedMaxwell(BaseModel):
                 jnp.asarray(X), E_inf, E_i, tau_i, sigma_0=1.0
             )
         elif test_mode in ("steady_shear", "rotation", "flow_curve"):
-            return self._predict_steady_shear_jit(E_inf, E_i, tau_i)
+            if not isinstance(E_inf, jax.core.Tracer):
+                self._warn_if_solid_flow(float(E_inf))
+            eta = self._predict_steady_shear_jit(E_inf, E_i, tau_i)
+            return jnp.broadcast_to(eta, jnp.shape(X))
         elif test_mode == "startup":
             gamma_dot = kwargs.get(
                 "gamma_dot", getattr(self, "_startup_gamma_dot", 1.0)
@@ -2144,21 +2147,21 @@ class GeneralizedMaxwell(BaseModel):
             [self.parameters.get_value(f"tau_{i + 1}") for i in range(self._n_modes)]
         )
 
-        if float(E_inf) > 0.0:
+        self._warn_if_solid_flow(float(E_inf))
+        eta_0 = self._predict_steady_shear_jit(E_inf, E_i, tau_i)
+        return jnp.broadcast_to(eta_0, np.shape(gamma_dot))
+
+    @staticmethod
+    def _warn_if_solid_flow(E_inf: float) -> None:
+        if E_inf > 0.0:
             warnings.warn(
                 "GeneralizedMaxwell: steady-shear/flow-curve prediction requested "
                 f"with G_inf={float(E_inf):.6g} > 0. A viscoelastic solid has no "
                 "finite steady-state viscosity under constant shear rate; the "
                 "returned η₀ = ΣGᵢτᵢ omits the divergent G_inf contribution.",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
-
-        eta_0 = self._predict_steady_shear_jit(E_inf, E_i, tau_i)
-
-        # Return constant viscosity for all shear rates
-        # Use jnp.full_like to avoid explicit float() conversion (JIT blocker)
-        return jnp.full_like(jnp.asarray(gamma_dot), eta_0)
 
     # =========================================================================
     # Startup Flow Protocol

@@ -186,7 +186,7 @@ Prony Series Mathematical Formulation
 
    E''(\omega) = \sum_{i=1}^{N} E_i \frac{\omega \tau_i}{1 + (\omega \tau_i)^2}
 
-**Creep mode** (step stress :math:`\sigma_0` at :math:`t=0`, backward-Euler numerical integration):
+**Creep mode** (step stress :math:`\sigma_0` at :math:`t=0`, numerical integration):
 
 .. math::
 
@@ -194,7 +194,7 @@ Prony Series Mathematical Formulation
 
    \text{where } \sigma_0 = E_\infty \epsilon(t) + \sum_{i=1}^{N} \sigma_i(t)
 
-   \sigma_i(t) + \tau_i \frac{d\sigma_i}{dt} = E_i \frac{d\epsilon}{dt}
+   \sigma_i(t) + \tau_i \frac{d\sigma_i}{dt} = E_i \tau_i \frac{d\epsilon}{dt}
 
 Tri-Mode Equality Proof
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -207,7 +207,8 @@ Tri-Mode Equality Proof
 
    .. math::
 
-      G^*(\omega) = i\omega \int_0^\infty G(t) e^{-i\omega t} dt
+      G^*(\omega) = G_\infty+i\omega
+      \int_0^\infty [G(t)-G_\infty]e^{-i\omega t}\,dt
 
    For exponential terms :math:`\exp(-t/\tau_i)`:
 
@@ -264,10 +265,12 @@ Thus:
 
 **Advantage**: Analytical expression (no FFT), fully parallelizable on GPU via JAX.
 
-Backward-Euler Numerical Integration (Creep)
+Exponential Arm Integration (Creep)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For creep simulation, the GMM ODEs are solved using unconditionally stable backward-Euler:
+For creep simulation, the GMM integrates each arm exactly over a
+piecewise-constant strain-rate step and enforces stress balance at the
+new time point.
 
 **ODEs**:
 
@@ -275,9 +278,9 @@ For creep simulation, the GMM ODEs are solved using unconditionally stable backw
 
    \sigma_0 = E_\infty \epsilon(t) + \sum_{i=1}^{N} \sigma_i(t)
 
-   \sigma_i(t) + \tau_i \frac{d\sigma_i}{dt} = E_i \frac{d\epsilon}{dt}
+   \sigma_i(t) + \tau_i \frac{d\sigma_i}{dt} = E_i \tau_i \frac{d\epsilon}{dt}
 
-**Backward-Euler discretization** (time step :math:`\Delta t`):
+**Exponential arm update** (time step :math:`\Delta t`):
 
 .. math::
 
@@ -291,7 +294,7 @@ For creep simulation, the GMM ODEs are solved using unconditionally stable backw
 
    \sigma_0 = E_\infty (\epsilon^n + \Delta \epsilon) + \sum_i (\alpha_i \sigma_i^n + \beta_i \Delta \epsilon)
 
-   \Delta \epsilon = \frac{\sigma_0 - \sum_i \alpha_i \sigma_i^n}{E_\infty + \sum_i \beta_i}
+   \Delta \epsilon = \frac{\sigma_0 - E_\infty\epsilon^n - \sum_i \alpha_i \sigma_i^n}{E_\infty + \sum_i \beta_i}
 
 **Stability**: :math:`\alpha_i \in [0,1]` ensures unconditional stability (no CFL restriction). JAX's `jax.lax.scan` enables GPU-accelerated time-stepping.
 
