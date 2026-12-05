@@ -151,3 +151,33 @@ class TestLiveRegistryDeclarations:
 
     def test_unregistered_class_declares_nothing(self):
         assert ModelRegistry.declared_protocols(self._variant()) is None
+
+
+@pytest.mark.smoke
+class TestHzTagIsConverted:
+    """A RheoData tagged Hz is read as 2*pi*f rad/s, not as rad/s."""
+
+    f = np.logspace(-1, 1, 6)
+
+    def _data(self, x, units):
+        from rheojax.core.data import RheoData
+
+        return RheoData(
+            x=x,
+            y=np.ones_like(x),
+            x_units=units,
+            domain="frequency",
+            metadata={"test_mode": "oscillation"},
+        )
+
+    def test_predict_matches_equivalent_rad_s(self):
+        model = ModelRegistry.create("maxwell")
+        hz = np.asarray(model.predict(self._data(self.f, "Hz")))
+        rad = np.asarray(model.predict(self._data(2 * np.pi * self.f, "rad/s")))
+        np.testing.assert_allclose(hz, rad)
+
+    def test_untagged_and_rad_s_are_not_rescaled(self):
+        model = ModelRegistry.create("maxwell")
+        raw = np.asarray(model.predict(self.f, test_mode="oscillation"))
+        tagged = np.asarray(model.predict(self._data(self.f, "rad/s")))
+        np.testing.assert_allclose(raw, tagged)

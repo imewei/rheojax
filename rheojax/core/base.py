@@ -34,6 +34,24 @@ jax, jnp = safe_import_jax()
 type ArrayLike = np.ndarray
 
 
+_HZ_TAGS = frozenset({"hz", "hertz"})
+
+
+def _angular_x(data: Any) -> np.ndarray:
+    """Return ``data.x`` in the units models use (rad/s for frequency axes).
+
+    Models evaluate ``omega`` in rad/s. A RheoData tagged ``Hz`` is converted
+    here (x 2*pi) so a tagged container cannot be silently read as rad/s,
+    which shifts every frequency by a factor of 2*pi.
+    """
+    x = np.asarray(data.x)
+    tag = (getattr(data, "x_units", None) or "").strip().lower()
+    if tag in _HZ_TAGS:
+        logger.debug("Converting RheoData x from Hz to rad/s", model_input="x")
+        return x * (2.0 * np.pi)
+    return x
+
+
 _MODE_TO_PROTOCOL = {
     "flow": "flow_curve",
     "rotation": "flow_curve",
@@ -176,7 +194,7 @@ class BaseModel(BayesianMixin, ABC):
         # --- 1. Unpack RheoData vs raw arrays ---
         if isinstance(X, RheoData):
             rheo_data = X
-            x_np = np.asarray(rheo_data.x, dtype=float)
+            x_np = np.asarray(_angular_x(rheo_data), dtype=float)
             y_raw = np.asarray(rheo_data.y)
             if np.iscomplexobj(y_raw):
                 y_np = y_raw.astype(np.complex128)
@@ -751,7 +769,7 @@ class BaseModel(BayesianMixin, ABC):
                 test_mode = X.test_mode
             if X.x is None:
                 raise ValueError("RheoData.x is None; cannot use as fit input")
-            X = jnp.array(X.x)
+            X = jnp.array(_angular_x(X))
 
         # Store data for model_function access
         self.X_data = X
@@ -897,7 +915,7 @@ class BaseModel(BayesianMixin, ABC):
                 kwargs["_rheo_metadata"] = dict(X.metadata)
                 if X.x is None:
                     raise ValueError("RheoData.x is None; cannot use as predict input")
-                X = np.asarray(X.x)
+                X = _angular_x(X)
 
             # I/O boundary validation (CLAUDE.md #3): catch NaN/non-monotonic
             # input here, eagerly on the host, before it reaches _predict()'s

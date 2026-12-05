@@ -263,6 +263,7 @@ class DataStep(QWidget):
             return
         rheo_data = self._library.load_payload(self._state.data_ref)
         rheo_data.x = np.asarray(rheo_data.x) * (2 * np.pi)
+        rheo_data.x_units = "rad/s"  # core also converts any remaining Hz tag
         # Persist the conversion in the library's authoritative units
         # metadata, not just this widget's transient _unit_converted flag --
         # _on_select() unconditionally resets that flag to False on every
