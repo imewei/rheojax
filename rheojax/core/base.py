@@ -45,34 +45,22 @@ _MODE_TO_PROTOCOL = {
     "oscillation": "oscillation",
     "laos": "laos",
 }
-_DECLARED_PROTOCOLS: dict[type, frozenset[str] | None] = {}
-
-
-def _declared_protocols(cls: type) -> frozenset[str] | None:
-    """Protocols the registry declares for ``cls``, or None when unknown."""
-    if cls not in _DECLARED_PROTOCOLS:
-        from rheojax.core.registry import ModelRegistry
-
-        # Read the singleton's already-registered models directly: list_models()
-        # would import every model module on the first predict() call. A class
-        # that is being used has already run its @register decorator.
-        declared: frozenset[str] | None = None
-        for info in ModelRegistry._get_registry()._models.values():
-            if info.plugin_class is cls and info.protocols:
-                declared = frozenset(str(p) for p in info.protocols)
-                break
-        _DECLARED_PROTOCOLS[cls] = declared
-    return _DECLARED_PROTOCOLS[cls]
 
 
 def _check_declared_protocol(cls: type, test_mode: object) -> None:
     """Raise ValueError if ``test_mode`` names a protocol ``cls`` does not declare."""
     if test_mode is None:
         return
-    protocol = _MODE_TO_PROTOCOL.get(str(test_mode).lower())
+    mode = str(test_mode).lower()
+    protocol = _MODE_TO_PROTOCOL.get(mode)
     if protocol is None:
         return
-    declared = _declared_protocols(cls)
+    # A model may name a legacy spelling of one of its declared protocols
+    # (SPP Yield Stress: 'oscillation' is the LAOS amplitude sweep).
+    protocol = getattr(cls, "_test_mode_aliases", {}).get(mode, protocol)
+    from rheojax.core.registry import ModelRegistry
+
+    declared = ModelRegistry.declared_protocols(cls)
     if declared is not None and protocol not in declared:
         label = "steady shear" if protocol == "flow_curve" else protocol
         raise ValueError(

@@ -127,6 +127,10 @@ class SPPYieldStress(BaseModel):
 
     flow_quantity = "stress"
 
+    # predict(test_mode="oscillation") is the legacy spelling of the LAOS
+    # amplitude sweep; the protocol guard maps it to the declared LAOS.
+    _test_mode_aliases = {"oscillation": "laos"}
+
     def __init__(self):
         """Initialize SPP yield stress model."""
         super().__init__()

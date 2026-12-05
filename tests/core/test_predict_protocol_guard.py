@@ -77,3 +77,77 @@ class TestFluiditySaramitoLocalLaosKwargs:
         model = ModelRegistry.create("fluidity_saramito_local")
         with pytest.raises(ValueError, match="requires gamma_0 and omega"):
             model.predict(self.t, test_mode="laos")
+
+
+@pytest.mark.smoke
+class TestSPPOscillationAlias:
+    """SPP Yield Stress keeps 'oscillation' as the LAOS amplitude-sweep spelling."""
+
+    gamma_0 = np.logspace(-2, 0, 4)
+
+    def test_explicit_oscillation_equals_laos(self):
+        model = ModelRegistry.create("spp_yield_stress")
+        osc = np.asarray(model.predict(self.gamma_0, test_mode="oscillation"))
+        laos = np.asarray(model.predict(self.gamma_0, test_mode="laos"))
+        assert np.all(np.isfinite(osc))
+        np.testing.assert_allclose(osc, laos)
+
+    def test_rheodata_declaring_oscillation_is_accepted(self):
+        from rheojax.core.data import RheoData
+
+        model = ModelRegistry.create("spp_yield_stress")
+        data = RheoData(
+            x=self.gamma_0,
+            y=np.ones_like(self.gamma_0),
+            metadata={"test_mode": "oscillation"},
+        )
+        osc = np.asarray(model.predict(data))
+        laos = np.asarray(model.predict(self.gamma_0, test_mode="laos"))
+        np.testing.assert_allclose(osc, laos)
+
+    def test_other_models_still_reject_oscillation(self):
+        with pytest.raises(ValueError, match="is not supported"):
+            ModelRegistry.create("carreau").predict(X, test_mode="oscillation")
+
+
+@pytest.mark.smoke
+class TestLiveRegistryDeclarations:
+    """The guard reads the registry at call time: no stale cache, all aliases."""
+
+    @staticmethod
+    def _variant():
+        class Variant(Carreau):
+            """Unregistered subclass; registered below under test."""
+
+        return Variant
+
+    def test_late_registration_and_unregistering_take_effect(self):
+        cls = self._variant()
+        assert np.asarray(cls().predict(X, test_mode="oscillation")).shape == X.shape
+        ModelRegistry.register("guard_test_late", protocols=["flow_curve"])(cls)
+        try:
+            with pytest.raises(ValueError, match="is not supported"):
+                cls().predict(X, test_mode="oscillation")
+        finally:
+            ModelRegistry.unregister("guard_test_late")
+        assert np.asarray(cls().predict(X, test_mode="oscillation")).shape == X.shape
+
+    def test_all_registered_names_contribute(self):
+        cls = self._variant()
+        ModelRegistry.register("guard_test_a", protocols=["flow_curve"])(cls)
+        ModelRegistry.register("guard_test_b", protocols=["oscillation"])(cls)
+        try:
+            assert ModelRegistry.declared_protocols(cls) == {
+                "flow_curve",
+                "oscillation",
+            }
+            y = np.asarray(cls().predict(X, test_mode="oscillation"))
+            assert y.shape == X.shape
+            with pytest.raises(ValueError, match="is not supported"):
+                cls().predict(X, test_mode="creep")
+        finally:
+            ModelRegistry.unregister("guard_test_a")
+            ModelRegistry.unregister("guard_test_b")
+
+    def test_unregistered_class_declares_nothing(self):
+        assert ModelRegistry.declared_protocols(self._variant()) is None

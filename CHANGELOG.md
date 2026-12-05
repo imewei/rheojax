@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Isotropic ITT-MCT computes signed steady shear using the analytical Gaussian memory integral. A glass has one-sided yield limits and the exactly zero-rate output is zero by convention.
 - Generalized Maxwell steady-flow predictions broadcast the branch viscosity over the supplied rates. A concrete positive equilibrium modulus triggers a warning.
 - Bingham apparent viscosity matches the stress magnitude divided by rate magnitude above the numerical cutoff.
-- `predict(X, test_mode=...)` raises `ValueError` when the explicit mode names a protocol the registered model does not declare. Previously several models (flow models, fractional models, Fluidity-Saramito Nonlocal) answered an unsupported mode with another protocol's response. A mode stored by `fit()`, unknown mode strings and unregistered subclasses are not checked.
+- `predict(X, test_mode=...)` raises `ValueError` when the explicit mode names a protocol the registered model does not declare. Previously several models (flow models, fractional models, Fluidity-Saramito Nonlocal) answered an unsupported mode with another protocol's response. A mode stored by `fit()`, unknown mode strings and unregistered subclasses are not checked. The declarations are read from the live registry (all names of a class), and SPP Yield Stress keeps `oscillation` as its LAOS amplitude-sweep spelling.
 - Fluidity-Saramito Local `predict(test_mode='laos')` uses the `gamma_0` and `omega` (or `omega_laos`) passed to the call. They were ignored in favor of the values stored by `fit()` or `simulate_laos()`.
 
 ## [0.7.1] - 2026-08-16

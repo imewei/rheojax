@@ -705,6 +705,21 @@ class ModelRegistry:
         )
 
     @classmethod
+    def declared_protocols(cls, model_class: type) -> frozenset[str] | None:
+        """Protocols declared by the current registrations of ``model_class``.
+
+        Returns the union over every name the class is registered under, read
+        from the live registry on each call (no caching, so late registration
+        and unregistering take effect). Returns None when the class is not
+        registered or declares no protocols. Does not import model modules.
+        """
+        declared: set[str] = set()
+        for info in cls._get_registry()._models.values():
+            if info.plugin_class is model_class:
+                declared.update(str(p) for p in info.protocols)
+        return frozenset(declared) if declared else None
+
+    @classmethod
     def get_info(cls, name: str) -> PluginInfo | None:
         """Get information about a registered model.
 
