@@ -34,6 +34,54 @@ jax, jnp = safe_import_jax()
 type ArrayLike = np.ndarray
 
 
+_MODE_TO_PROTOCOL = {
+    "flow": "flow_curve",
+    "rotation": "flow_curve",
+    "steady_shear": "flow_curve",
+    "flow_curve": "flow_curve",
+    "creep": "creep",
+    "relaxation": "relaxation",
+    "startup": "startup",
+    "oscillation": "oscillation",
+    "laos": "laos",
+}
+_DECLARED_PROTOCOLS: dict[type, frozenset[str] | None] = {}
+
+
+def _declared_protocols(cls: type) -> frozenset[str] | None:
+    """Protocols the registry declares for ``cls``, or None when unknown."""
+    if cls not in _DECLARED_PROTOCOLS:
+        from rheojax.core.registry import ModelRegistry
+
+        # Read the singleton's already-registered models directly: list_models()
+        # would import every model module on the first predict() call. A class
+        # that is being used has already run its @register decorator.
+        declared: frozenset[str] | None = None
+        for info in ModelRegistry._get_registry()._models.values():
+            if info.plugin_class is cls and info.protocols:
+                declared = frozenset(str(p) for p in info.protocols)
+                break
+        _DECLARED_PROTOCOLS[cls] = declared
+    return _DECLARED_PROTOCOLS[cls]
+
+
+def _check_declared_protocol(cls: type, test_mode: object) -> None:
+    """Raise ValueError if ``test_mode`` names a protocol ``cls`` does not declare."""
+    if test_mode is None:
+        return
+    protocol = _MODE_TO_PROTOCOL.get(str(test_mode).lower())
+    if protocol is None:
+        return
+    declared = _declared_protocols(cls)
+    if declared is not None and protocol not in declared:
+        label = "steady shear" if protocol == "flow_curve" else protocol
+        raise ValueError(
+            f"{cls.__name__} does not support {label} (test mode "
+            f"{str(test_mode)!r} is not supported); "
+            f"declared protocols: {sorted(declared)}"
+        )
+
+
 class BaseModel(BayesianMixin, ABC):
     """Abstract base class for all rheological models.
 
@@ -835,6 +883,12 @@ class BaseModel(BayesianMixin, ABC):
                 if _declared is not None:
                     test_mode = _declared
 
+        # Reject an explicit protocol the model does not declare. Several models
+        # previously answered an unsupported mode with another protocol's
+        # response (a flow model returned a viscosity for 'oscillation'). Only an
+        # explicit or RheoData-declared mode is checked, never the mode stored
+        # by fit(), and unknown mode strings and unregistered classes pass.
+        _check_declared_protocol(type(self), test_mode)
         # Set test_mode if provided (for data generation without fitting)
         _had_test_mode = hasattr(self, "_test_mode")
         _old_test_mode = getattr(self, "_test_mode", None)

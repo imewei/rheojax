@@ -1346,11 +1346,13 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             )
 
         elif test_mode == "laos":
-            if self._gamma_0 is None or self._omega_laos is None:
+            # Explicit predict(..., gamma_0=, omega=) wins over the values stored by
+            # fit()/simulate_laos(); they were previously ignored.
+            gamma_0 = kwargs.get("gamma_0", self._gamma_0)
+            omega = kwargs.get("omega", kwargs.get("omega_laos", self._omega_laos))
+            if gamma_0 is None or omega is None:
                 raise ValueError("LAOS prediction requires gamma_0 and omega")
-            _, stress = self._simulate_laos_internal(
-                X_jax, p, self._gamma_0, self._omega_laos
-            )
+            _, stress = self._simulate_laos_internal(X_jax, p, gamma_0, omega)
             return np.array(stress)
 
         return np.zeros_like(X)
