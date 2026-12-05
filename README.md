@@ -24,7 +24,7 @@ Rheological analysis toolkit with Bayesian inference and parameter optimization:
 
 ### Model Protocol Support Matrix
 
-The matrix lists one row per registered model class. The registry holds 59
+The matrix covers the registered model classes. The registry holds 59
 names for 53 classes, because six classes are registered under two names
 (`giesekus`/`giesekus_single`, `giesekus_multi`/`giesekus_multimode`,
 `vlb`/`vlb_local`, `hvm`/`hvm_local`, `hvnm`/`hvnm_local`,
@@ -32,12 +32,14 @@ names for 53 classes, because six classes are registered under two names
 
 **Legend.** ✅ means the registry declares the protocol and the public
 `predict` path returned finite output at default parameters, with the
-protocol arguments given below, in the 2026-12-04 check. A ✅ shows that the
-path runs; it is not a validation of the physics for your material. ⚠ means
-the protocol is implemented but the output was non-finite at default
-parameters, so set or fit the parameters first and check the result. ❌ means
-the model does not support the protocol (the call raises, or the registry does
-not declare it).
+protocol arguments given below, in the 2026-12-04 smoke check. It shows that
+the path runs. It does not establish numerical convergence, parameter
+identifiability, physical accuracy or that the model can be fitted to your
+data. ✅ ⁴ means the registry declares the protocol but `predict` is not
+implemented; use the dedicated simulation methods named in note 4. ⚠ means
+the output was non-finite in the same check; the cause was not determined.
+❌ means the registry does not declare the protocol, and `predict` raises
+`ValueError` when you pass that `test_mode` explicitly.
 
 | Model Type | Model Name | Flow Curve (Steady Shear) | Creep | Relaxation | Start-up | SAOS (Oscillation) | LAOS (Large Amplitude) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -89,52 +91,79 @@ not declare it).
 | **VLB** | **VLB Local** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 |  | **VLB Multi-Network** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 |  | **VLB Variant** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-|  | **VLB Nonlocal** | ✅ ⁴ | ❌ | ❌ | ❌ | ❌ | ❌ |
+|  | **VLB Nonlocal** | ✅ ⁴ | ✅ ⁴ | ❌ | ✅ ⁴ | ❌ | ❌ |
 | **HVM** | **HVM Local** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **HVNM** | **HVNM Local** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 **Quantity returned by each protocol.**
 
-- **Flow curve:** steady shear stress (Pa) against shear rate, except apparent
-  viscosity (Pa·s) for Power Law, Carreau, Carreau–Yasuda, Cross, SGR
+- **Flow curve** (values returned directly by `predict`): steady shear stress
+  (Pa) against shear rate, except apparent viscosity (Pa·s) for Power Law, Carreau, Carreau–Yasuda, Cross, SGR
   Conventional, Fractional Jeffreys and Generalized Maxwell. Zener and
   Generalized Maxwell return the Maxwell-branch result, which is a finite
   steady state only in the liquid limit (a solid with a non-zero equilibrium
   modulus has stress that grows without bound under constant rate). SGR
   steady flow uses a power-law approximation with viscosity proportional to
-  the rate to the power x − 2, so it has no Newtonian plateau for x > 2.
-- **Relaxation and creep:** linear viscoelastic models (Maxwell, Zener,
-  SpringPot, the fractional models, Generalized Maxwell, SGR) return the
-  relaxation modulus G(t) in Pa and the creep compliance J(t) in 1/Pa for a
-  unit applied stress. Nonlinear models return the stress decay and the strain
-  under the applied stress (pass `sigma_applied`, `sigma_0` or `stress_target`
-  as the model expects).
-- **Start-up:** stress growth at the imposed shear rate (`gamma_dot`).
-  Generalized Maxwell returns the stress-growth coefficient in Pa·s.
+  the rate to the power x − 2, so it has no Newtonian plateau for x > 2. The
+  DMT steady stress is not monotonic at the default parameters: it rises to
+  a maximum, falls over an intermediate range of rates and then rises again
+  (the S-shaped curve of a viscosity bifurcation). The decreasing branch is
+  mechanically unstable, so a stress-controlled test cannot follow it. The
+  `flow_quantity` attribute of Fractional Jeffreys and Generalized Maxwell
+  reads `stress`; do not use it to infer what their `predict` returns.
+- **Relaxation and creep:** relaxation is a stress response, returned either
+  as a modulus G(t) in Pa (a stress normalized by the strain step) or as a
+  stress; creep is a strain response, returned either as a compliance J(t) in
+  1/Pa (normalized by the applied stress) or as a strain. The Maxwell family,
+  SpringPot, the fractional models, Generalized Maxwell and SGR return G(t)
+  and J(t). Both EPM classes return a normalized relaxation modulus but an
+  unnormalized creep strain, so the returned quantity cannot be inferred from
+  a model being linear or nonlinear; check the model docstring. Creep takes
+  the applied stress as `sigma_applied`, `sigma_0` or `stress_target`,
+  whichever the model expects.
+- **Start-up:** stress growth at the imposed shear rate (`gamma_dot`), except
+  SGR Conventional, SGR Generic and Generalized Maxwell, whose default array
+  start-up path returns the stress-growth coefficient η⁺ in Pa·s (the SGR
+  variants can convert to stress when the fit records a stress layout).
 - **SAOS:** the complex modulus G* in Pa against angular frequency in rad/s,
-  or an (N, 2) array of G′ and G″, depending on the model; see the model
-  docstring.
+  or an (N, 2) array of G′ and G″, for most models, and a complex array on the
+  frequency grid for FIKH and FMLIKH. Both EPM classes, MIKH and ML-IKH
+  instead return the real time-domain shear stress on the time samples you
+  pass (note 2 and note 6 give their inputs).
 - **LAOS:** the time-domain stress response for the given `gamma_0` and
   `omega`. SPP Yield Stress fits yield markers against strain amplitude; it
   does not predict a raw waveform.
 
 **Notes.**
 
-1. Relaxation of the TNT models is stress relaxation after steady shear at
-   `gamma_dot`, which must be supplied.
+1. Relaxation of TNT Single-Mode, Loop-Bridge, Cates and Multi-Species is
+   stress relaxation after steady shear at `gamma_dot`, which must be
+   supplied. Sticky Rouse relaxation needs no pre-shear: it starts from an
+   initial stress `sigma_0` shared across its modes, which defaults to
+   1000 Pa when none is stored or passed.
 2. The IKH-family models take the strain history with the time axis
    (`X=time` and `strain=...`) for start-up and LAOS, and MIKH and ML-IKH take
-   it for SAOS as well; FIKH and FMLIKH accept an angular-frequency grid for
-   SAOS.
-3. F-S Local LAOS prediction uses the `gamma_0` and `omega` stored by `fit(...,
-   test_mode='laos')` or `simulate_laos`; passing them to `predict` alone
-   raises an error.
-4. VLB Nonlocal does not implement `predict`; use `simulate_steady_shear` for
-   the flow curve.
+   it for SAOS as well, returning the time-domain stress; FIKH and FMLIKH
+   accept an angular-frequency grid for SAOS.
+3. F-S Local LAOS prediction takes `gamma_0` and `omega` from the call, or
+   from the values stored by `fit(..., test_mode='laos')` or `simulate_laos`;
+   without either it raises an error.
+4. VLB Nonlocal does not implement `predict`. Its flow, creep and start-up
+   cells refer to the dedicated simulation methods `simulate_steady_shear`,
+   `simulate_creep` and `simulate_startup`, which return a dictionary with the
+   stress time trace and the spatial fields at one imposed rate or stress. A
+   flow curve needs a rate sweep and a steady-state criterion that you supply.
 5. STZ relaxation, LAOS and (standard and full variants) start-up returned
    non-finite values at default parameters, and fitting the standard variant
    to a start-up curve did not complete (a JAX forward-mode differentiation
    error followed by a stall).
+6. The EPM classes return a `RheoData`. Pass the time axis as a `RheoData`
+   with the protocol input in its metadata: `gamma0` and `omega` for
+   oscillation, `gamma_dot` for start-up, `gamma` for the relaxation step and
+   `stress` for creep. Tensorial EPM flow returns the shear stress in `.y` and
+   the first normal stress difference in `.metadata['N1']`. All five declared
+   protocols returned finite output with a 16×16 lattice at default
+   parameters.
 
 ### Data & I/O
 - **Data Support**: Automatic test mode detection (relaxation, creep, oscillation, rotation)
