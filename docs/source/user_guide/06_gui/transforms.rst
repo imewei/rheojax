@@ -115,8 +115,9 @@ Basic Workflow
 
 1. Navigate to the **Transform** page.
 2. Choose a transform from the sidebar list. Single-dataset transforms act on
-   the application's active dataset; for multi-dataset transforms (Mastercurve,
-   SRFS, Cox-Merz) check the datasets to include in the dataset checklist.
+   the application's active dataset. Mastercurve and SRFS take the datasets
+   you check in the dataset checklist. Cox-Merz has two typed slots, one for
+   the oscillation sweep and one for the flow curve.
 3. Configure the parameters in the auto-generated form.
 4. Review the live before/after preview, which updates (debounced) as you
    change parameters. The page warns, for example, about too few points,
@@ -138,8 +139,9 @@ Output
 ------
 
 A transform never changes the source dataset. The result is added to the
-dataset list with the source dataset, the transform and its parameters
-recorded as provenance. Transforms that also return numbers (Mastercurve and
+dataset list under the id ``<transform>_out`` (``_2``, ``_3`` and so on if
+that id is taken), with the source datasets recorded as its lineage and the
+transform name and parameters appended to the provenance in its metadata. Transforms that also return numbers (Mastercurve and
 SRFS shift factors, SPP yield stresses, the Cox-Merz comparison) report them
 with the result. To export a transformed dataset, select it and use the
 **Export** page.
