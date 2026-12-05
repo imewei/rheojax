@@ -166,22 +166,41 @@ class TestOrderDomainEdges:
 
 
 @pytest.mark.smoke
-class TestJeffreysCreepAtTheEdge:
-    @staticmethod
-    def _creep(eta2):
-        m = _set(FractionalJeffreysModel(), eta1=2.0, eta2=eta2, alpha=0.5, tau1=1.0)
-        return np.asarray(m.predict(np.array([0.1, 1.0, 10.0]), test_mode="creep"))
+class TestJeffreysCreep:
+    T = np.array([1e-6, 1e-3, 0.1, 1.0, 10.0, 1e3, 1e5])
 
-    @pytest.mark.parametrize("gap", [0.0, 1e-12, 1e-9, 1e-6, 1e-4])
+    @classmethod
+    def _creep(cls, eta1, eta2, alpha=0.5, tau1=1.0):
+        m = _set(FractionalJeffreysModel(), eta1=eta1, eta2=eta2, alpha=alpha, tau1=tau1)
+        return np.asarray(m.predict(cls.T, test_mode="creep"))
+
+    @pytest.mark.parametrize("gap", [0.0, 1e-12, 1e-9, 1e-6, 1e-4, -1e-4])
     def test_creep_is_the_dashpot_compliance_at_and_near_eta2_eq_eta1(self, gap):
-        J = self._creep(2.0 * (1.0 - gap))
-        np.testing.assert_allclose(J, np.array([0.1, 1.0, 10.0]) / 2.0, rtol=1e-3)
+        # J = t/eta1 at the Newtonian edge; the departure is O(gap).
+        J = self._creep(2.0, 2.0 * (1.0 - gap))
+        np.testing.assert_allclose(J, self.T / 2.0, rtol=max(1e-9, 10 * abs(gap)))
 
-    def test_creep_is_continuous_across_the_expansion_switch(self):
-        # delta = 1 - (eta2/eta1)^alpha switches at 1e-3: eta2/eta1 = 1 - 2e-3.
-        below = self._creep(2.0 * (1.0 - 1.9e-3))
-        above = self._creep(2.0 * (1.0 - 2.1e-3))
-        np.testing.assert_allclose(below, above, rtol=2e-3)
+    @pytest.mark.parametrize("ratio", [0.02, 0.25, 0.9, 1.5])
+    def test_matches_the_exact_alpha_half_closed_form(self, ratio):
+        # alpha = 1/2: t*E_{1/2,2}(-a*sqrt(t)) = 2 sqrt(t)/(a sqrt(pi)) - 1/a^2
+        #   + erfcx(a sqrt(t))/a^2 with a = 1/(r tau1^alpha), r = sqrt(eta2/eta1).
+        from scipy.special import erfcx
+
+        eta1, tau1 = 3.0, 2.0
+        r = np.sqrt(ratio)
+        a = 1.0 / (r * np.sqrt(tau1))
+        t = self.T
+        f = 2.0 * np.sqrt(t) / (a * np.sqrt(np.pi)) - 1.0 / a**2 + erfcx(a * np.sqrt(t)) / a**2
+        exact = t / eta1 + (1.0 - r) / (r * eta1) * f
+        # The closed form cancels for tiny a*sqrt(t), so compare where it is stable.
+        keep = a * np.sqrt(t) > 1e-2
+        J = self._creep(eta1, eta1 * ratio, 0.5, tau1)
+        np.testing.assert_allclose(J[keep], exact[keep], rtol=1e-7)
+
+    def test_compliance_exceeds_the_dashpot_for_a_passive_network(self):
+        # eta2 < eta1: the springpot branch adds compliance on top of t/eta1.
+        J = self._creep(1.0, 0.25)
+        assert np.all(J > self.T)
 
     def test_gradient_is_finite_at_the_edge(self):
         from rheojax.core.jax_config import safe_import_jax
@@ -217,6 +236,14 @@ class TestFitReportsTheDomainOnce:
             )
         )
         assert sum("passive domain" in str(f.message) for f in flags) == 1
+
+    def test_physics_warning_has_no_nan_placeholder(self):
+        data = self._data()
+        _, flags = _flags(
+            lambda: FractionalMaxwellModel().fit(data, check_physics=True)
+        )
+        msgs = [str(f.message) for f in flags if "passive_domain" in str(f.message)]
+        assert len(msgs) == 1 and "nan" not in msgs[0].lower()
 
     def test_get_params_keeps_the_deep_keyword(self):
         assert FractionalMaxwellModel().get_params(deep=True) == (

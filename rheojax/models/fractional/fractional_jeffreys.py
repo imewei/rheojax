@@ -63,11 +63,8 @@ from rheojax.core.inventory import Protocol
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger, log_fit
+from rheojax.utils.laplace_inversion import talbot_invert
 from rheojax.utils.mittag_leffler import mittag_leffler_e2
-from rheojax.utils.prony import (
-    fit_creep_retardation_series,
-    oscillation_grid_for_interconversion,
-)
 
 # Module logger
 logger = get_logger(__name__)
@@ -225,19 +222,14 @@ class FractionalJeffreysModel(BaseModel):
         alpha: float,
         tau1: float,
     ) -> jnp.ndarray:
-        """Predict creep compliance J(t), Volterra-consistent with G(t) to fit accuracy.
+        """Predict creep compliance J(t) by inverting the exact J~(s).
 
-        Jeffreys' relaxation modulus G(t) (and G*(w)) above are the exact
-        Laplace inverse of this model's own complex modulus, but the LVE
-        creep compliance J(t) has no elementary closed form. This recovers
-        J(t) by fitting a fixed-grid retardation series against the exact
-        complex compliance J*(w) = 1/G*(w) and evaluating it in time -- see
-        rheojax.utils.prony.fit_creep_retardation_series for the method
-        (Park & Schapery 1999) and rheojax project memory
-        project_fractional_creep_heuristic_blends.md for why this replaced
-        a heuristic short/long-time exponential-crossover blend that made
-        the creep/relaxation pair inconsistent (convolution identity
-        int_0^t G(tau)J(t-tau)dtau = t scored ~0.27x instead of 1).
+        With z = (s*tau1)^alpha and r = (eta2/eta1)^alpha the complex modulus
+        is G*(s) = eta1*s*(1 + r*z)/(1 + z), so the creep transform is
+        J~(s) = (1 + z)/(eta1*s^2*(1 + r*z)). It is inverted on a fixed Talbot
+        contour (rheojax.utils.laplace_inversion), which keeps J(t) exactly
+        consistent with G(t) and G*(w) (convolution identity
+        int_0^t G(tau)J(t-tau)dtau = t) and gives J = t/eta1 at eta2 == eta1.
 
         Parameters
         ----------
@@ -258,32 +250,26 @@ class FractionalJeffreysModel(BaseModel):
             Creep compliance J(t) (1/Pa)
         """
         epsilon = 1e-12
-        tau1_safe = tau1 + epsilon
-
-        # Near eta2 == eta1 the network is a pure dashpot (G* = eta1*s) and the
-        # retardation-series fit is ill-conditioned (it returned ~1e-12 instead
-        # of t/eta1 at the edge and 12% error at 1 - eta2/eta1 = 1e-6). With
-        # delta = 1 - (eta2/eta1)^alpha, expanding J* = 1/G* to first order gives
-        #   J(t) = (t/eta1) * [1 + delta*(1 - E_{alpha,2}(-(t/tau1)^alpha))],
-        # with O(delta^2) error. The fit input is replaced by a regular value on
-        # that branch so jnp.where cannot propagate NaNs or gradients.
         alpha_safe = jnp.clip(alpha, epsilon, 1.0 - epsilon)
-        delta = 1.0 - jnp.power((eta2 + epsilon) / (eta1 + epsilon), alpha_safe)
-        near_edge = jnp.abs(delta) < 1e-3
-        eta2_fit = jnp.where(near_edge, 0.5 * eta1, eta2)
+        tau1_safe = tau1 + epsilon
+        eta1_safe = eta1 + epsilon
+        # r = (eta2/eta1)^alpha, so G*(s) = eta1*s*(1 + r*z)/(1 + z) with
+        # z = (s*tau1)^alpha and the creep transform is exactly
+        #   J~(s) = 1/(s*G*(s)) = (1 + z) / (eta1 * s^2 * (1 + r*z)).
+        # Inverting it numerically needs no special function, reduces to t/eta1
+        # at eta2 == eta1 (r = 1) and stays regular for r > 1. The closed form
+        #   J(t) = (t/eta1)*[1 + ((1-r)/r)*E_{alpha,2}(-(t/tau1)^alpha / r)]
+        # is not used: mittag_leffler_e2 with beta = 2 is inaccurate for
+        # arguments of about 1 to 8, and the retardation-series fit it replaces
+        # was far off at t/tau1 <~ 1e-3 and ill-conditioned near eta2 == eta1.
+        r = jnp.power((eta2 + epsilon) / eta1_safe, alpha_safe)
 
-        omega = oscillation_grid_for_interconversion(tau1_safe)
-        G_star = FractionalJeffreysModel._predict_oscillation(
-            omega, eta1, eta2_fit, alpha, tau1
-        )
-        J_fit = fit_creep_retardation_series(
-            G_star[..., 0], G_star[..., 1], omega, t, anchor_time=tau1_safe
-        )
-        t_safe = jnp.maximum(t, 1e-30)
-        z = -jnp.power(t_safe / tau1_safe, alpha_safe)
-        e_a2 = mittag_leffler_e2(z, alpha=alpha_safe, beta=2.0)
-        J_edge = (t / (eta1 + epsilon)) * (1.0 + delta * (1.0 - e_a2))
-        return jnp.where(near_edge, J_edge, J_fit)
+        def j_laplace(s):
+            z = jnp.power(s * tau1_safe, alpha_safe)
+            return (1.0 + z) / (eta1_safe * s**2 * (1.0 + r * z))
+
+        t_safe = jnp.maximum(jnp.asarray(t, dtype=jnp.float64), 1e-30)
+        return talbot_invert(j_laplace, t_safe)
 
     @staticmethod
     @jax.jit
