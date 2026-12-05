@@ -105,10 +105,12 @@ the output was non-finite in the same check; the cause was not determined.
   modulus has stress that grows without bound under constant rate). SGR
   steady flow uses a power-law approximation with viscosity proportional to
   the rate to the power x − 2, so it has no Newtonian plateau for x > 2. The
-  DMT steady stress is not monotonic at the default parameters: it rises to
-  a maximum, falls over an intermediate range of rates and then rises again
-  (the S-shaped curve of a viscosity bifurcation). The decreasing branch is
-  mechanically unstable, so a stress-controlled test cannot follow it. The
+  DMT Local steady stress with its default exponential closure is not
+  monotonic at the default parameters: it rises to a maximum near
+  0.085 s⁻¹, falls until about 11.7 s⁻¹ and then rises again (the S-shaped
+  curve of a viscosity bifurcation). In the homogeneous scalar structure
+  kinetics the decreasing branch is unstable under imposed stress, so a
+  stress-controlled test cannot follow it. The
   `flow_quantity` attribute of Fractional Jeffreys and Generalized Maxwell
   reads `stress`; do not use it to infer what their `predict` returns.
 - **Relaxation and creep:** relaxation is a stress response, returned either
