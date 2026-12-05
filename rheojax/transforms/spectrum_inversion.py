@@ -17,6 +17,7 @@ The kernel relations are:
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,6 +30,9 @@ from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import TransformRegistry
 from rheojax.io.readers._utils import normalize_units
 from rheojax.logging import get_logger
+
+# Relative reconstruction misfit above which a MaxEnt result is flagged.
+_MAXENT_FIDELITY_WARN = 0.1
 
 jax, jnp = safe_import_jax()
 
@@ -157,6 +161,19 @@ class SpectrumInversion(BaseTransform):
             )
         else:
             raise ValueError(f"Unknown method: {self.method}")
+
+        if self.method == "max_entropy":
+            rel_res = res_norm / max(float(np.linalg.norm(np.abs(y))), 1e-30)
+            if rel_res > _MAXENT_FIDELITY_WARN:
+                warnings.warn(
+                    "MaxEnt reconstruction misfit is "
+                    f"{rel_res:.2f} of the data norm (threshold "
+                    f"{_MAXENT_FIDELITY_WARN:g}); the spectrum peaks are not "
+                    "reliable. Use method='tikhonov' to resolve distinct "
+                    "relaxation modes.",
+                    UserWarning,
+                    stacklevel=2,
+                )
 
         self.result = SpectrumResult(
             tau=tau,
