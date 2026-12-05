@@ -85,7 +85,8 @@ the generated form.
      - :doc:`../../transforms/lve_envelope`
    * - ``prony_conversion``
      - One input. ``time_to_freq``: a relaxation modulus against time.
-       ``freq_to_time``: a modulus against angular frequency
+       ``freq_to_time``: complex :math:`G^*` or paired :math:`[G', G'']`
+       against angular frequency (a real storage-only trace is rejected)
      - Number of Modes (0, automatic), Direction (``time_to_freq``; also
        ``freq_to_time``)
      - :doc:`../../transforms/prony_conversion`
