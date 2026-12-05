@@ -839,7 +839,8 @@ class CreepToRelaxationPipeline(Pipeline):
             x=self.data.x,
             y=G_t,
             x_units=self.data.x_units,
-            y_units="Pa" if not self.data.y_units else self.data.y_units,
+            # J(t) carries 1/Pa; the converted modulus G(t) ~ 1/J(t) is in Pa.
+            y_units="Pa",
             domain=self.data.domain,
             metadata={
                 **(self.data.metadata or {}),
@@ -969,45 +970,54 @@ class FrequencyToTimePipeline(Pipeline):
     def _approximate_inverse_transform(
         self, t: np.ndarray, omega: np.ndarray, G_star: np.ndarray
     ) -> np.ndarray:
-        """Inverse Fourier transform from G*(ω) to G(t).
+        """Inverse Fourier transform from G*(ω) to the relaxation modulus G(t).
 
-        Uses numerical integration of the inverse Fourier transform:
-        G(t) = (2/π) ∫ G'(ω) cos(ωt) dω
+        Uses the loss modulus only:
+
+            G(t) - G_e = (2/π) ∫₀^∞ [G''(ω)/ω] cos(ωt) dω
+                       = (2/π) ∫ G''(ω) cos(ωt) d ln ω
+
+        evaluated by the trapezoid rule in ln ω over the measured window. The
+        equilibrium modulus G_e of a solid cannot be recovered from G'' and is
+        not included; contributions outside the measured frequency window are
+        neglected.
 
         Args:
             t: Time points
-            omega: Angular frequency points
-            G_star: Complex modulus (G' + iG'' or just G')
+            omega: Angular frequency points (rad/s, positive)
+            G_star: Complex modulus G' + iG'' or an (N, 2) array [G', G'']
 
         Returns:
             Relaxation modulus at time points
+
+        Raises:
+            ValueError: If G'' is unavailable (real-valued input) or the
+                frequencies are not positive.
         """
         from scipy.integrate import trapezoid
 
-        # Extract real part (storage modulus G')
+        G_star = np.asarray(G_star)
         if np.iscomplexobj(G_star):
-            G_prime = np.real(G_star)
+            G_double_prime = np.imag(G_star)
         elif G_star.ndim == 2 and G_star.shape[1] == 2:
-            G_prime = G_star[:, 0]
+            G_double_prime = G_star[:, 1]
         else:
-            G_prime = G_star
+            raise ValueError(
+                "Frequency-to-time conversion requires the loss modulus G''; "
+                "pass complex G* or an (N, 2) array [G', G'']."
+            )
+        if np.any(omega <= 0):
+            raise ValueError("Frequency data must be positive for time conversion")
 
-        # Sort by frequency for proper integration
         sort_idx = np.argsort(omega)
+        log_omega = np.log(omega[sort_idx])
         omega_sorted = omega[sort_idx]
-        G_prime_sorted = G_prime[sort_idx]
+        G_pp_sorted = G_double_prime[sort_idx]
 
-        # Compute G(t) via numerical integration of inverse transform
-        G_t = np.zeros_like(t)
-
+        G_t = np.zeros_like(t, dtype=float)
         for i, t_i in enumerate(t):
-            # G(t) = (2/π) ∫ G'(ω) cos(ωt) dω
-            integrand = G_prime_sorted * np.cos(omega_sorted * t_i)
-            G_t[i] = (2.0 / np.pi) * trapezoid(integrand, omega_sorted)
-
-        # Ensure non-negative (physical constraint)
-        G_t = np.maximum(G_t, 0.0)
-
+            integrand = G_pp_sorted * np.cos(omega_sorted * t_i)
+            G_t[i] = (2.0 / np.pi) * trapezoid(integrand, log_omega)
         return G_t
 
 
