@@ -163,14 +163,25 @@ class DMTLocal(DMTBase):
         """
         saved_state = dict(self.__dict__)
         saved_values = {n: self.parameters.get_value(n) for n in self.parameters.keys()}
-        try:
-            return super().fit(*args, **kwargs)
-        except BaseException:
+
+        def restore() -> None:
             self.__dict__.clear()
             self.__dict__.update(saved_state)
             for n, v in saved_values.items():
                 self.parameters.set_value(n, v)
+
+        try:
+            result = super().fit(*args, **kwargs)
+        except BaseException:
+            restore()
             raise
+        # With return_result=True the orchestrator converts a caught exception into
+        # FitResult(success=False) whose metadata carries "error_type" (a
+        # non-converged optimizer instead returns its best iterate without it).
+        meta = getattr(result, "metadata", None)
+        if isinstance(meta, dict) and "error_type" in meta:
+            restore()
+        return result
 
     def _fit(self, X: np.ndarray, y: np.ndarray, **kwargs) -> DMTLocal:
         """Fit model to data.
