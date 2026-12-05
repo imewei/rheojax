@@ -1,31 +1,71 @@
 Quickstart Guide
 ================
 
-This guide will get you started with rheojax in minutes.
+This guide gets you from a data file to a fitted model in a few steps. Every
+code block runs as written.
+
+Example Data
+------------
+
+The blocks below read small synthetic files. This block writes them into the
+current working directory (it overwrites files with the same names); use your
+own files in practice. The oscillation files carry the headers
+``Angular Frequency``, ``Storage Modulus`` and ``Loss Modulus``, which the
+reader recognizes automatically. Frequency is angular frequency in rad/s;
+convert Hz first.
+
+.. code-block:: python
+
+   import numpy as np
+
+   def write_oscillation(path, omega, G_star):
+       rows = "\n".join(f"{w:.8g},{g.real:.8g},{g.imag:.8g}"
+                        for w, g in zip(omega, G_star))
+       with open(path, "w") as f:
+           f.write("Angular Frequency,Storage Modulus,Loss Modulus\n" + rows)
+
+   def maxwell(omega, G0=1e5, tau=1.0):
+       return G0 * 1j * omega * tau / (1 + 1j * omega * tau)
+
+   omega = np.logspace(-2, 2, 40)                          # rad/s
+   rng = np.random.default_rng(0)
+   G_star = maxwell(omega)
+   noisy = (G_star.real * (1 + 0.02 * rng.standard_normal(omega.size))
+            + 1j * G_star.imag * (1 + 0.02 * rng.standard_normal(omega.size)))
+   write_oscillation("experiment.txt", omega, noisy)       # G0 = 1e5 Pa, tau = 1 s
+
+   # A time series (relaxation modulus) for the FFT example
+   t = np.arange(1000) / 100                               # s
+   with open("chirp_experiment.txt", "w") as f:
+       f.write("Time,Relaxation Modulus\n" + "\n".join(
+           f"{x:.8g},{1e5 * np.exp(-x):.8g}" for x in t))
+
+   # Frequency sweeps at three temperatures, shifted by WLF a_T
+   # (C1 = 17.44, C2 = 51.6 K, reference 323.15 K)
+   for T_K, name in [(313.15, "temp_40C.txt"), (323.15, "temp_50C.txt"),
+                     (333.15, "temp_60C.txt")]:
+       a_T = 10 ** (-17.44 * (T_K - 323.15) / (51.6 + (T_K - 323.15)))
+       write_oscillation(name, omega, maxwell(omega * a_T))
 
 Basic Workflow
 --------------
 
-The Pipeline API provides the simplest way to analyze rheological data:
+The Pipeline API is the shortest route. Every step returns the pipeline, and
+results are read through accessors:
 
 .. code-block:: python
 
    from rheojax.pipeline import Pipeline
 
-   # Create pipeline
-   pipeline = Pipeline()
+   pipeline = (Pipeline()
+       .load("experiment.txt")      # auto-detects the format and columns
+       .fit("maxwell")              # NLSQ fit
+       .plot(show=False)            # use show=True for an interactive window
+       .save("results.hdf5"))
 
-   # Load data (auto-detects format)
-   pipeline.load('experiment.txt')
+   print(pipeline.get_fitted_parameters())    # {'G0': ..., 'eta': ...}
 
-   # Fit model
-   pipeline.fit('maxwell')
-
-   # Plot results
-   pipeline.plot()
-
-   # Save results
-   pipeline.save('results.hdf5')
+See :doc:`user_guide/04_practical_guides/pipeline_api` for the full Pipeline API.
 
 Working with Models
 -------------------
@@ -33,78 +73,103 @@ Working with Models
 Direct Model Access
 ~~~~~~~~~~~~~~~~~~~
 
-For more control, use the Modular API:
+For more control, use the Modular API. Maxwell has the parameters ``G0`` (Pa)
+and ``eta`` (Pa·s):
 
 .. code-block:: python
 
+   from rheojax.io import auto_load
    from rheojax.models import Maxwell
-   from rheojax.io import load_trios
 
    # Load data
-   data = load_trios('experiment.txt')
+   data = auto_load("experiment.txt")           # RheoData: x = rad/s, y = complex G*
 
-   # Create and fit model
+   # Create and fit the model; the oscillation protocol is stated explicitly
    model = Maxwell()
-   model.fit(data.x, data.y)
+   model.fit(data.x, data.y, test_mode="oscillation")
 
    # Get parameters
    params = model.parameters
-   print(f"G_s = {params.get_value('G_s'):.2e} Pa")
-   print(f"eta_s = {params.get_value('eta_s'):.2e} Pa·s")
+   print(f"G0 = {params.get_value('G0'):.2e} Pa")
+   print(f"eta = {params.get_value('eta'):.2e} Pa·s")
 
-   # Make predictions
+   # Make predictions (the fitted protocol is reused)
    predictions = model.predict(data.x)
+
+Without ``test_mode`` the protocol is inferred from the data; state it for raw
+arrays. See :doc:`user_guide/04_practical_guides/modular_api` for parameters,
+bounds and custom fitting.
 
 Available Models
 ~~~~~~~~~~~~~~~~
 
 Classical models:
 
-* ``Maxwell``: Two-parameter viscoelastic model
-* ``Zener``: Three-parameter standard linear solid
-* ``SpringPot``: Two-parameter fractional element
+* ``Maxwell``: two parameters (``G0``, ``eta``)
+* ``Zener``: three parameters (``Ge``, ``Gm``, ``eta``), standard linear solid
+* ``SpringPot``: two parameters (``c_alpha``, ``alpha``), fractional element
 
 Fractional models (11 variants available)
 
 Non-Newtonian flow models:
 
 * ``HerschelBulkley``, ``Bingham``, ``PowerLaw``
-* ``CarreauYasuda``, ``Cross``, ``Casson``
+* ``Carreau``, ``CarreauYasuda``, ``Cross``
 
+List what is registered with ``ModelRegistry.list_models()``:
 
+.. code-block:: python
+
+   from rheojax.models import _ensure_all_registered
+   from rheojax.core.registry import ModelRegistry
+
+   _ensure_all_registered()            # models register on first access
+   names = ModelRegistry.list_models()
+   print(len(names), names[:5])
 
 Working with Transforms
 -----------------------
 
-Apply transforms to process raw data:
+Apply transforms to process raw data. ``FFTAnalysis`` returns the spectrum of
+a time series (frequency axis and peak-normalized magnitude by default); it
+does not return ``G'`` and ``G''``:
 
 .. code-block:: python
 
+   from rheojax.io import auto_load
    from rheojax.transforms import FFTAnalysis
-   from rheojax.io import load_trios
 
-   # Load raw time-series data
-   data = load_trios('chirp_experiment.txt')
+   # Load time-series data
+   series = auto_load("chirp_experiment.txt")
 
    # Apply FFT analysis
    analysis = FFTAnalysis()
-   processed = analysis.transform(data)
+   spectrum = analysis.transform(series)
 
-   # Now data is in frequency domain with G', G''
+   print(spectrum.domain, spectrum.y_units)     # frequency magnitude
 
 Mastercurve Generation
 ~~~~~~~~~~~~~~~~~~~~~~
+
+The ``Mastercurve`` transform takes the sweeps as a list of ``RheoData`` with a
+``temperature`` (K) entry in their metadata, and returns the merged curve and a
+dictionary with the shift information:
 
 .. code-block:: python
 
    from rheojax.transforms import Mastercurve
 
-   # Load multi-temperature data
-   data_list = [load_trios(f'temp_{t}C.txt') for t in [25, 35, 45, 55]]
+   # Load multi-temperature data (temperatures in kelvin)
+   data_list = []
+   for celsius, name in [(40, "temp_40C.txt"), (50, "temp_50C.txt"), (60, "temp_60C.txt")]:
+       sweep = auto_load(name)
+       sweep.metadata["temperature"] = celsius + 273.15
+       data_list.append(sweep)
 
-   # Generate mastercurve
-   mastercurve = Mastercurve(reference_temp=25)
-   result = mastercurve.transform(data_list)
+   # Shift to the 50 degC reference with the WLF law
+   mastercurve = Mastercurve(reference_temp=323.15)
+   master, shift_info = mastercurve.transform(data_list)
+   print(sorted(shift_info))
 
 File I/O
 --------
@@ -114,28 +179,42 @@ Supported Formats
 
 .. code-block:: python
 
-   from rheojax.io import auto_load, load_trios, load_csv, load_excel
+   import pandas as pd
+   from rheojax.io import auto_load, load_csv, load_excel
 
    # Auto-detect format
-   data = auto_load('experiment.txt')
+   data = auto_load("experiment.txt")
 
-   # Explicit format
-   data = load_trios('trios_file.txt')
-   data = load_csv('data.csv', x_col='frequency', y_col='modulus')
-   data = load_excel('results.xlsx', sheet='Sheet1')
+   # Explicit format: name the columns when the headers are not recognized
+   pd.DataFrame({"frequency": omega, "modulus": np.abs(noisy)}).to_excel(
+       "results.xlsx", sheet_name="Sheet1", index=False)
+   with open("data.csv", "w") as f:
+       f.write("frequency,modulus\n" + "\n".join(
+           f"{w:.8g},{m:.8g}" for w, m in zip(omega, np.abs(noisy))))
+
+   data = load_csv("data.csv", x_col="frequency", y_col="modulus")
+   data = load_excel("results.xlsx", x_col="frequency", y_col="modulus", sheet="Sheet1")
+
+TRIOS exports are read with ``load_trios('file.txt')`` (or ``auto_load``) and
+Anton Paar files with ``load_anton_paar``.
 
 Saving Results
 ~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-   from rheojax.io import save_hdf5, save_excel
+   from rheojax.io import save_hdf5, load_hdf5, save_excel
 
-   # Save data
-   save_hdf5(data, 'output.h5')
+   # Save data (RheoData) to HDF5 and read it back
+   data = auto_load("experiment.txt")
+   save_hdf5(data, "output.h5")
+   restored = load_hdf5("output.h5")
 
-   # Save results to Excel
-   save_excel(results, 'report.xlsx', include_plots=True)
+   # Save fit results to an Excel report
+   save_excel({"parameters": pipeline.get_fitted_parameters()}, "report.xlsx")
+
+   # Or let the pipeline export everything
+   pipeline.export("analysis.xlsx")
 
 Next Steps
 ----------
