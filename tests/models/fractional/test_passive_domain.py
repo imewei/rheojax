@@ -147,3 +147,78 @@ def test_posterior_draws_report_the_inadmissible_fraction():
     draws = {"eta1": np.ones(10), "eta2": np.r_[np.full(3, 2.0), np.full(7, 0.5)]}
     _, flags = _flags(lambda: m._warn_if_inadmissible(draws))
     assert len(flags) == 1 and "30% of the draws" in str(flags[0].message)
+
+
+@pytest.mark.smoke
+@pytest.mark.parametrize("cls", [FractionalMaxwellModel, FractionalZenerLiquidLiquid])
+class TestOrderDomainEdges:
+    def test_mask_enforces_the_whole_declared_domain(self, cls):
+        m = cls()
+
+        def ok(a, b):
+            return bool(m._admissible_mask({"alpha": a, "beta": b}))
+
+        assert ok(0.5, 0.5) and ok(1.0, 1.0) and ok(1.0, 0.2)
+        assert not ok(0.5, 0.0)  # beta must be positive
+        assert not ok(0.5, -0.1)
+        assert not ok(1.5, 0.5)  # alpha must not exceed 1
+        assert not ok(0.2, 0.8)
+
+
+@pytest.mark.smoke
+class TestJeffreysCreepAtTheEdge:
+    @staticmethod
+    def _creep(eta2):
+        m = _set(FractionalJeffreysModel(), eta1=2.0, eta2=eta2, alpha=0.5, tau1=1.0)
+        return np.asarray(m.predict(np.array([0.1, 1.0, 10.0]), test_mode="creep"))
+
+    @pytest.mark.parametrize("gap", [0.0, 1e-12, 1e-9, 1e-6, 1e-4])
+    def test_creep_is_the_dashpot_compliance_at_and_near_eta2_eq_eta1(self, gap):
+        J = self._creep(2.0 * (1.0 - gap))
+        np.testing.assert_allclose(J, np.array([0.1, 1.0, 10.0]) / 2.0, rtol=1e-3)
+
+    def test_creep_is_continuous_across_the_expansion_switch(self):
+        # delta = 1 - (eta2/eta1)^alpha switches at 1e-3: eta2/eta1 = 1 - 2e-3.
+        below = self._creep(2.0 * (1.0 - 1.9e-3))
+        above = self._creep(2.0 * (1.0 - 2.1e-3))
+        np.testing.assert_allclose(below, above, rtol=2e-3)
+
+    def test_gradient_is_finite_at_the_edge(self):
+        from rheojax.core.jax_config import safe_import_jax
+
+        jax, jnp = safe_import_jax()
+        g = jax.grad(
+            lambda e2: FractionalJeffreysModel._predict_creep(
+                jnp.array([1.0]), 1.0, e2, 0.5, 1.0
+            )[0]
+        )(1.0)
+        assert np.isfinite(float(g))
+
+
+@pytest.mark.smoke
+class TestFitReportsTheDomainOnce:
+    @staticmethod
+    def _data():
+        w = np.logspace(-2, 2, 30)
+        truth = _set(FractionalMaxwellModel(), c1=1e3, tau=1.0, alpha=0.2, beta=0.8)
+        G = np.asarray(truth.predict(w, test_mode="oscillation"))
+        y = G if G.ndim == 1 else G[:, 0] + 1j * G[:, 1]
+        return RheoData(
+            x=w, y=y, domain="frequency", metadata={"test_mode": "oscillation"}
+        )
+
+    @pytest.mark.parametrize("return_result", [False, True])
+    @pytest.mark.parametrize("check_physics", [False, True])
+    def test_one_domain_message_per_fit(self, return_result, check_physics):
+        data = self._data()  # built outside the capture: truth.predict also flags
+        _, flags = _flags(
+            lambda: FractionalMaxwellModel().fit(
+                data, return_result=return_result, check_physics=check_physics
+            )
+        )
+        assert sum("passive domain" in str(f.message) for f in flags) == 1
+
+    def test_get_params_keeps_the_deep_keyword(self):
+        assert FractionalMaxwellModel().get_params(deep=True) == (
+            FractionalMaxwellModel().get_params()
+        )

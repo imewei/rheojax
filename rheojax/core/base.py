@@ -495,6 +495,7 @@ class BaseModel(BayesianMixin, ABC):
     # order coupling beta <= alpha) overrides both members. The domain is
     # flagged, not enforced: a stored fit outside it stays loadable.
     _passive_domain: str | None = None
+    _passive_quiet: bool = False
 
     def _admissible_mask(self, p: dict[str, Any]) -> Any:
         """True where the parameters ``p`` (scalars or draws) are passive."""
@@ -507,7 +508,7 @@ class BaseModel(BayesianMixin, ABC):
         draws outside the domain; otherwise the current parameter values are
         checked. Call only from public entry points, never from jitted kernels.
         """
-        if self._passive_domain is None:
+        if self._passive_domain is None or self._passive_quiet:
             return
         import warnings
 
@@ -605,22 +606,28 @@ class BaseModel(BayesianMixin, ABC):
             ...                    return_result=True)  # Full pipeline
         """
         reject_removed_options(kwargs)
-        fitted = FitOrchestrator().execute(
-            self,
-            X,
-            y,
-            method=method,
-            check_compatibility=check_compatibility,
-            use_log_residuals=use_log_residuals,
-            use_multi_start=use_multi_start,
-            n_starts=n_starts,
-            perturb_factor=perturb_factor,
-            auto_init=auto_init,
-            return_result=return_result,
-            check_physics=check_physics,
-            uncertainty=uncertainty,
-            **kwargs,
-        )
+        # The orchestrator calls predict() to build a FitResult; silence the
+        # advisory there so a fit reports the domain once.
+        was_quiet, self._passive_quiet = self._passive_quiet, True
+        try:
+            fitted = FitOrchestrator().execute(
+                self,
+                X,
+                y,
+                method=method,
+                check_compatibility=check_compatibility,
+                use_log_residuals=use_log_residuals,
+                use_multi_start=use_multi_start,
+                n_starts=n_starts,
+                perturb_factor=perturb_factor,
+                auto_init=auto_init,
+                return_result=return_result,
+                check_physics=check_physics,
+                uncertainty=uncertainty,
+                **kwargs,
+            )
+        finally:
+            self._passive_quiet = was_quiet
         if not check_physics:  # check_fit_physics reports the same domain
             self._warn_if_inadmissible()
         return fitted
@@ -1109,11 +1116,11 @@ class BaseModel(BayesianMixin, ABC):
         """
         return self._bayesian_result
 
-    def get_params(self, _deep: bool = True) -> dict[str, Any]:
+    def get_params(self, deep: bool = True) -> dict[str, Any]:
         """Get model parameters.
 
         Args:
-            _deep: Accepted for sklearn-style compatibility; unused
+            deep: If True, return parameters of sub-objects
 
         Returns:
             Dictionary of parameter names and values

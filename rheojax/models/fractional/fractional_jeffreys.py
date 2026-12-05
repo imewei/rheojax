@@ -260,14 +260,30 @@ class FractionalJeffreysModel(BaseModel):
         epsilon = 1e-12
         tau1_safe = tau1 + epsilon
 
+        # Near eta2 == eta1 the network is a pure dashpot (G* = eta1*s) and the
+        # retardation-series fit is ill-conditioned (it returned ~1e-12 instead
+        # of t/eta1 at the edge and 12% error at 1 - eta2/eta1 = 1e-6). With
+        # delta = 1 - (eta2/eta1)^alpha, expanding J* = 1/G* to first order gives
+        #   J(t) = (t/eta1) * [1 + delta*(1 - E_{alpha,2}(-(t/tau1)^alpha))],
+        # with O(delta^2) error. The fit input is replaced by a regular value on
+        # that branch so jnp.where cannot propagate NaNs or gradients.
+        alpha_safe = jnp.clip(alpha, epsilon, 1.0 - epsilon)
+        delta = 1.0 - jnp.power((eta2 + epsilon) / (eta1 + epsilon), alpha_safe)
+        near_edge = jnp.abs(delta) < 1e-3
+        eta2_fit = jnp.where(near_edge, 0.5 * eta1, eta2)
+
         omega = oscillation_grid_for_interconversion(tau1_safe)
         G_star = FractionalJeffreysModel._predict_oscillation(
-            omega, eta1, eta2, alpha, tau1
+            omega, eta1, eta2_fit, alpha, tau1
         )
-        J_t = fit_creep_retardation_series(
+        J_fit = fit_creep_retardation_series(
             G_star[..., 0], G_star[..., 1], omega, t, anchor_time=tau1_safe
         )
-        return J_t
+        t_safe = jnp.maximum(t, 1e-30)
+        z = -jnp.power(t_safe / tau1_safe, alpha_safe)
+        e_a2 = mittag_leffler_e2(z, alpha=alpha_safe, beta=2.0)
+        J_edge = (t / (eta1 + epsilon)) * (1.0 + delta * (1.0 - e_a2))
+        return jnp.where(near_edge, J_edge, J_fit)
 
     @staticmethod
     @jax.jit
