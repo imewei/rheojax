@@ -847,14 +847,22 @@ class STZConventional(STZBase):
         stress_cycle = stress[-n_points_per_cycle:]
         stress_cycle = np.asarray(stress_cycle)
         bad = int((~np.isfinite(stress_cycle)).sum())
-        if bad:
+        if bad or stress_cycle.size == 0:
             warnings.warn(
                 f"extract_harmonics: the supplied stress trace has {bad} non-finite "
-                f"value(s) in its last {stress_cycle.size} points; the amplitudes "
-                "and ratios are returned as NaN. Check the trace passed in.",
+                f"value(s) in its last {stress_cycle.size} points (or is empty); the "
+                "amplitudes and ratios are returned as NaN. Check the trace passed in.",
                 RuntimeWarning,
                 stacklevel=2,
             )
+            nan = float("nan")
+            return {
+                "I_1": nan,
+                "I_3": nan,
+                "I_5": nan,
+                "I_3_I_1": nan,
+                "I_5_I_1": nan,
+            }
 
         # FFT
         stress_fft = np.fft.fft(stress_cycle)
@@ -863,32 +871,25 @@ class STZConventional(STZBase):
         harmonics = {}
 
         # Fundamental (n=1)
-        I_1 = 2.0 * np.abs(stress_fft[1]) / n
+        I_1 = 2.0 * np.abs(stress_fft[1]) / n if n > 1 else 0.0
         harmonics["I_1"] = I_1
 
         # Third harmonic
-        if bad:
-            I_3 = float("nan")
-        elif 3 < n // 2:
+        if 3 < n // 2:
             I_3 = 2.0 * np.abs(stress_fft[3]) / n
         else:
             I_3 = 0.0
         harmonics["I_3"] = I_3
 
         # Fifth harmonic
-        if bad:
-            I_5 = float("nan")
-        elif 5 < n // 2:
+        if 5 < n // 2:
             I_5 = 2.0 * np.abs(stress_fft[5]) / n
         else:
             I_5 = 0.0
         harmonics["I_5"] = I_5
 
-        # Ratios (invalid input stays invalid; a finite zero fundamental gives 0.0)
-        if bad:
-            harmonics["I_3_I_1"] = float("nan")
-            harmonics["I_5_I_1"] = float("nan")
-        elif I_1 > 0:
+        # Ratios (a finite zero fundamental gives 0.0)
+        if I_1 > 0:
             harmonics["I_3_I_1"] = I_3 / I_1
             harmonics["I_5_I_1"] = I_5 / I_1
         else:

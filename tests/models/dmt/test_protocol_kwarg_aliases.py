@@ -50,3 +50,11 @@ def test_fit_caches_the_amplitude_given_by_either_name():
         m = DMTLocal()
         m.fit(t, stress, test_mode="relaxation", max_iter=1, **kw)
         assert m._relax_sigma_init == 50.0
+
+
+@pytest.mark.parametrize("mode", ["creep", "relaxation", "startup"])
+def test_non_uniform_time_axis_is_rejected(mode):
+    m = DMTLocal()
+    kw = {"creep": {"sigma_applied": 50.0}, "relaxation": {"sigma_0": 50.0}, "startup": {"gamma_dot": 1.0}}[mode]
+    with pytest.raises(ValueError, match="uniformly sampled"):
+        m.predict(np.array([0.0, 0.01, 0.1, 1.0]), test_mode=mode, **kw)

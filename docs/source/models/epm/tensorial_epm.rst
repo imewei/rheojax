@@ -51,7 +51,7 @@ Notation Guide
      - Plastic strain rate tensor (deviatoric)
    * - :math:`\mathcal{G}_{ij,kl}`
      - —
-     - Tensorial Eshelby propagator (4th-order)
+     - Tensorial elastic-coupling propagator (simplified closed form)
    * - :math:`\nu`
      - —
      - Poisson's ratio (plane strain constraint)
@@ -73,7 +73,7 @@ The scalar EPM models only the shear component :math:`\sigma_xy`. While this cap
 
 The Tensorial EPM tracks [:math:`\sigma_{xx}, \sigma_{yy}, \sigma_{xy}`] at each lattice site, with :math:`\sigma_{zz} = \nu(\sigma_{xx} + \sigma_{yy})` from the plane strain constraint.
 
-Tensorial Eshelby Propagator
+Tensorial Elastic Propagator
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 When a site yields plastically, the stress redistribution couples all components:
@@ -116,10 +116,12 @@ component order :math:`(xx, yy, xy)` it uses
    \tilde G_{xxxy} = -2\mu\,c\,\hat q_x^2\hat q_y,\quad
    \tilde G_{yyxy} = -2\mu\,c\,\hat q_y^2\hat q_x,
 
-symmetric, with :math:`\tilde G(\mathbf{q}=0)=0`. Measured properties (see the tests in
-``tests/utils/test_epm_kernels_tensorial.py``): the shear-shear entry equals the scalar
-EPM quadrupolar propagator, so a pure-shear reduction matches the scalar model; the
-operator has zero mean. It does **not** annihilate a compatible plastic strain
+per wave vector, symmetric, with :math:`\tilde G(\mathbf{q}=0)=0`. The code stores these on the
+``rfft2`` half-spectrum (array shape ``(3, 3, L, L//2+1)``). Measured properties (see the tests in
+``tests/utils/test_epm_kernels_tensorial.py``): the shear-shear entry (xy\ :math:`\to`\ xy only) equals the scalar
+EPM quadrupolar propagator. A pure :math:`xy` plastic forcing also produces :math:`xx` and :math:`yy`
+stress through :math:`\tilde G_{xxxy}` and :math:`\tilde G_{yyxy}`, so the tensorial model does **not**
+reduce to the scalar model in simple shear. The operator has zero mean. It does **not** annihilate a compatible plastic strain
 :math:`\mathrm{sym}(\hat q\otimes\mathbf{a})` (a true Eshelby operator must, because a
 compatible eigenstrain is stress-free), and its normal-stress entries differ from the
 exact plane-strain operator by factors of order one (for example
@@ -184,10 +186,10 @@ The scalar EPM (:math:`\sigma_{xy}` only) misses these phenomena because:
 2. Yielding in one direction affects stress redistribution in all directions
 3. Anisotropic yield criteria (Hill) require full tensor
 
-Tensorial Eshelby Solution
+Tensorial Elastic Solution
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-When a site yields plastically with strain rate :math:`\dot{\gamma}^{pl}_{kl}`, the stress redistribution to site :math:`\mathbf{r}` is given by the 4th-order Eshelby tensor:
+When a site yields plastically with strain rate :math:`\dot{\gamma}^{pl}_{kl}`, the stress redistribution to site :math:`\mathbf{r}` is given by the propagator:
 
 .. math::
 

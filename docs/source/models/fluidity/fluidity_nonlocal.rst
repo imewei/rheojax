@@ -7,7 +7,7 @@ Fluidity Nonlocal (Coussot-Ovarlez Cooperative Model) — Handbook
 Quick Reference
 ---------------
 
-- **Use when:** Shear banding, wall slip, non-homogeneous flows in yield-stress fluids
+- **Use when:** Modelling confinement and non-homogeneous flow in yield-stress fluids (the shipped protocols start from a uniform fluidity, see the scope note below)
 - **Parameters:** 10 (:math:`G`, :math:`\tau_y`, :math:`K`, :math:`n_{\text{flow}}`, :math:`f_{\text{eq}}`, :math:`f_\infty`, :math:`\theta`, :math:`a`, :math:`n_{\text{rejuv}}`, :math:`\xi`); gap_width is a constructor arg
 - **Key equation:** :math:`\partial_t f = (f_{\rm loc}(\sigma) - f)/\theta + (\xi^2/\theta) \nabla^2 f`
 - **Test modes:** Rotation, startup, creep, oscillation (with spatial profiles)
@@ -52,6 +52,18 @@ The model resolves fundamental paradoxes in local rheology:
 2. **Wall slip**: Enhanced fluidity near boundaries
 3. **Confinement effects**: Gap-width dependence of flow curves
 4. **Finite shear rate in "unyielded" zones**: Due to fluidity diffusion
+
+.. note::
+
+   **Scope of the shipped implementation.** Every public protocol starts from a spatially
+   uniform fluidity with zero-flux (Neumann) walls and has no wall-fluidity, noise or
+   heterogeneity input. The field therefore stays uniform to round-off (a spread of about
+   :math:`2.5\times10^{-17}` in start-up with the default parameters), the diffusion term vanishes
+   identically, and :math:`\xi` has no effect on ``predict`` or ``fit`` beyond the ODE-solver tolerance (the model's identifiability map
+   lists ``xi`` as inactive in all six protocols). The banding, wall-nucleation and confinement behaviour
+   described below belongs to the nonlocal PDE class and appears only if a non-uniform initial fluidity is
+   supplied to the internal kernels; it is not an output of the public prediction paths.
+   ``detect_shear_banding`` is not implemented.
 
 Historical Context
 ~~~~~~~~~~~~~~~~~~
@@ -261,27 +273,14 @@ with boundary conditions (e.g., Neumann or Dirichlet).
 Shear Banding
 ~~~~~~~~~~~~~
 
-**When does banding occur?**
+**When can banding occur?** In the nonlocal PDE class, if the local constitutive curve
+:math:`\sigma_{\rm loc}(\dot{\gamma})` is **non-monotonic** and the fluidity field is non-uniform,
+coexisting bands with different local shear rates can form, with an interface of width
+:math:`\sim \xi` and no velocity discontinuity.
 
-If the underlying local constitutive curve :math:`\sigma_{\rm loc}(\dot{\gamma})` is **non-monotonic** (e.g., negative slope region), the system can exhibit coexisting bands with different local shear rates.
-
-The nonlocal term regularizes the interface:
-   - Interface width :math:`\sim \xi`
-   - Unique stress plateau selected by diffusion
-   - No discontinuity in velocity (smooth bands)
-
-**Detection:**
-
-.. code-block:: python
-
-   from rheojax.models import FluidityNonlocal
-
-   model = FluidityNonlocal(N_y=64, gap_width=1e-3)
-   is_banding, band_profile = model.detect_shear_banding(gamma_dot=0.1)
-
-   if is_banding:
-       print("Shear banding detected!")
-       print(f"Low-shear band: y < {band_profile['interface_position']:.2f}")
+The shipped model does not realise this: the local closure is Herschel-Bulkley (monotonic) and the
+initial fluidity is uniform, so the public protocols return homogeneous flow and no band
+detector is provided.
 
 Start-Up Shear
 ~~~~~~~~~~~~~~
@@ -299,10 +298,10 @@ with :math:`\Sigma(t)` determined from the rate constraint at each time step.
 **Initial condition:** :math:`f(y, 0) = f_{\rm eq}` (uniform, solid-like)
 
 **Behavior:**
-   - Fluidity nucleates at walls (if :math:`f_w > f_{\rm eq}`) or in bulk (from thermal fluctuations)
-   - Diffuses inward from boundaries
+   - The shipped model keeps :math:`f(y,t)` uniform (uniform initial condition, no-flux walls), so this reduces
+     to the local fluidity ODE
    - **Stress overshoot** if :math:`\theta` is large
-   - Approach to steady heterogeneous profile
+   - A heterogeneous steady profile requires a non-uniform initial fluidity, which the public paths do not take
 
 Stress Relaxation
 ~~~~~~~~~~~~~~~~~
@@ -347,8 +346,9 @@ Creep
    - **Bifurcation**:
       - :math:`\Sigma_0 < \tau_y`: :math:`f \to 0` everywhere (arrest)
       - :math:`\Sigma_0 > \tau_y`: :math:`f \to f_{\rm loc}(\Sigma_0)` (flow)
-   - **Delayed fluidization** near :math:`\tau_y`: Long induction time as fluidity diffuses from walls
-   - **Spatial heterogeneity**: Walls may yield while center remains solid-like
+   - **Delayed fluidization** near :math:`\tau_y`: long induction time from the local fluidity dynamics
+   - Spatial heterogeneity (walls yielding before the centre) needs a non-uniform initial fluidity and does
+     not occur in the shipped protocols
 
 Oscillatory Shear (SAOS and LAOS)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -367,8 +367,8 @@ Oscillatory Shear (SAOS and LAOS)
    - Plateau :math:`G'`, loss :math:`G'' \sim \sqrt{\omega}` at low frequency (diffusion signature)
 
 **LAOS (Large Amplitude):**
-   - Strong intracycle :math:`f(y, t)` variations
-   - **Intracycle banding**: Center may remain solid while walls yield during part of cycle
+   - Intracycle fluidity variations in time (uniform in :math:`y` in the shipped model)
+   - Intracycle banding would need a non-uniform fluidity field and is not produced by the shipped protocols
    - At high amplitudes: Cooperativity homogenizes flow
    - Higher harmonics in stress response
 
@@ -433,7 +433,7 @@ the cooperativity length:
    * - **Coupled dynamics**
      - :math:`(H/\xi)^2 \sim 1`
      - Full PDE dynamics required. Complex spatiotemporal patterns during
-       transients. Shear bands form and evolve.
+       transients. (Banding requires a non-uniform initial fluidity; the shipped protocols keep it uniform.)
 
 **Practical Implications:**
 
@@ -450,13 +450,13 @@ For a typical experiment with :math:`\xi = 50~\mu\text{m}` and :math:`H = 1` mm:
 **Protocol-Specific Considerations:**
 
 - **Startup at** :math:`t \ll \theta`: Fluidity evolves locally; spatial gradients from
-  initial conditions persist. Wall nucleation of yielding visible.
+  initial conditions persist (none in the shipped protocols, which start uniform).
 
 - **Startup at** :math:`t \gg \theta\,(H/\xi)^2`: Fluidity has homogenized; flow approaches
   local model prediction with enhanced apparent fluidity.
 
 - **Oscillatory at** :math:`\omega \gg 1/\theta`: Fluidity cannot follow oscillations;
-  frozen heterogeneous profile from previous history.
+  the fluidity profile is frozen at its previous value (uniform in the shipped protocols).
 
 - **Oscillatory at** :math:`\omega \ll 1/\theta`: Fluidity tracks stress quasi-statically;
   approaches local equilibrium each cycle.
@@ -1038,19 +1038,8 @@ Transient Start-Up with Profiles
 Shear Banding Analysis
 ~~~~~~~~~~~~~~~~~~~~~~
 
-.. code-block:: python
-
-   from rheojax.models import FluidityNonlocal
-
-   model = FluidityNonlocal(N_y=64, gap_width=1e-3)
-
-   # Detect banding at multiple shear rates
-   for gdot in [0.01, 0.1, 1.0, 10.0]:
-       is_banding, profile = model.detect_shear_banding(gamma_dot=gdot)
-       if is_banding:
-           print(f"Shear banding at γ̇ = {gdot}: interface at y = {profile['interface']:.3f}")
-       else:
-           print(f"Homogeneous flow at γ̇ = {gdot}")
+There is no band detector in the shipped model. To check homogeneity, compare the predictions at several
+values of :math:`\xi`: because the fluidity stays uniform, the predictions do not depend on it.
 
 ----
 

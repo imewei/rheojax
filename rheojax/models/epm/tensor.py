@@ -48,7 +48,7 @@ class TensorialEPM(EPMBase):
         - Elastic loading (affine) for all stress components.
         - Von Mises or Hill yield criterion for anisotropic materials.
         - Component-wise plastic flow rule (Prandtl-Reuss).
-        - Tensorial Eshelby propagator for stress redistribution.
+        - Tensorial elastic-coupling propagator (simplified, not the exact Eshelby operator).
 
     Parameters:
         mu (float): Shear modulus. Default 1.0.

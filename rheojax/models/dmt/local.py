@@ -46,6 +46,25 @@ _MISSING = object()
 
 
 
+def _uniform_dt(t) -> float:
+    """Return the time step of a uniformly sampled axis, or raise.
+
+    The DMT integrators advance with a fixed step, so the ``i``-th output is the
+    state at ``(i + 1) * dt``. A non-uniform axis would silently be treated as if it
+    were uniform with ``dt = t[1] - t[0]``.
+    """
+    d = np.diff(np.asarray(t, dtype=float))
+    if d.size < 1 or not np.all(d > 0.0):
+        raise ValueError("DMT time axis must have at least two strictly increasing samples")
+    dt = float(d[0])
+    if not np.allclose(d, dt, rtol=1e-3, atol=0.0):
+        raise ValueError(
+            "DMT predict/fit require a uniformly sampled time axis (fixed-step "
+            "integration); resample the data onto a uniform grid first"
+        )
+    return dt
+
+
 def _t_end_for(t) -> float:
     """``t_end`` so that ``simulate_*`` returns exactly ``len(t)`` samples.
 
@@ -53,8 +72,8 @@ def _t_end_for(t) -> float:
     returned ``len(t) - 1`` of them. The half-step margin makes the count robust to
     float rounding. Sample ``i`` is the state after step ``i + 1`` (as for start-up).
     """
-    dt = float(t[1] - t[0])
-    return (len(t) + 0.5) * dt
+    return (len(t) + 0.5) * _uniform_dt(t)
+
 
 @ModelRegistry.register(
     "dmt_local",
@@ -508,7 +527,7 @@ class DMTLocal(DMTBase):
 
         t_jax = jnp.array(t)
         stress_jax = jnp.array(stress)
-        dt = float(t[1] - t[0])
+        dt = _uniform_dt(t)
 
         # Estimate stress scale for normalization
         stress_scale = jnp.maximum(jnp.std(stress_jax), 1.0)
@@ -558,7 +577,7 @@ class DMTLocal(DMTBase):
             _li if _li is not _MISSING else getattr(self, "_startup_lam_init", 1.0)
         )
         t_jax = jnp.array(t)
-        dt = float(t[1] - t[0]) if len(t) > 1 else 0.01
+        dt = _uniform_dt(t) if len(t) > 1 else 0.01
         params = self.get_parameter_dict()
 
         # Use internal method directly to ensure consistent output length
@@ -690,7 +709,7 @@ class DMTLocal(DMTBase):
         self._relax_lam_init = lam_init
 
         stress_jax = jnp.array(stress)
-        dt = float(t[1] - t[0])
+        dt = _uniform_dt(t)
         n_steps = len(t)
 
         stress_scale = jnp.maximum(jnp.std(stress_jax), 1.0)
@@ -762,7 +781,7 @@ class DMTLocal(DMTBase):
         _li = kwargs.get("lam_init", _MISSING)
         lam_init = _li if _li is not _MISSING else getattr(self, "_relax_lam_init", 0.5)
         _, stress, _ = self.simulate_relaxation(
-            _t_end_for(t), float(t[1] - t[0]), sigma_init, lam_init
+            _t_end_for(t), _uniform_dt(t), sigma_init, lam_init
         )
         return stress
 
@@ -993,7 +1012,7 @@ class DMTLocal(DMTBase):
         self._creep_lam_init = lam_init
 
         gamma_jax = jnp.array(gamma)
-        dt = float(t[1] - t[0])
+        dt = _uniform_dt(t)
         n_steps = len(t)
 
         gamma_scale = jnp.maximum(jnp.std(gamma_jax), 1e-6)
@@ -1120,7 +1139,7 @@ class DMTLocal(DMTBase):
         _li = kwargs.get("lam_init", _MISSING)
         lam_init = _li if _li is not _MISSING else getattr(self, "_creep_lam_init", 1.0)
         _, gamma, _, _ = self.simulate_creep(
-            sigma_0, _t_end_for(t), float(t[1] - t[0]), lam_init
+            sigma_0, _t_end_for(t), _uniform_dt(t), lam_init
         )
         return gamma
 
@@ -1531,7 +1550,7 @@ class DMTLocal(DMTBase):
 
         t_jax = jnp.array(t)
         stress_jax = jnp.array(stress)
-        dt = float(t[1] - t[0])
+        dt = _uniform_dt(t)
 
         # Compute driving strain rate
         strain_rate = gamma_0 * omega * jnp.cos(omega * t_jax)
