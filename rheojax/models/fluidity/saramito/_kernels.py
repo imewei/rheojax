@@ -39,13 +39,17 @@ jax, jnp = safe_import_jax()
 
 @jax.jit
 def von_mises_stress_2d(tau_xx: float, tau_yy: float, tau_xy: float) -> float:
-    """Compute Von Mises equivalent stress for traceless deviatoric tensor.
+    """Compute the shear-normalized stress invariant of a deviatoric tensor.
 
     For a traceless deviatoric tensor (tr(τ) = 0), the third diagonal
-    component is τ_zz = -(τ_xx + τ_yy). The Von Mises equivalent stress
-    is defined via the second invariant:
+    component is τ_zz = -(τ_xx + τ_yy). The invariant used by the Saramito
+    yield criterion is
 
     |τ| = √(0.5 * τ:τ) where τ:τ = τ_ij * τ_ij
+
+    which equals |τ_xy| in pure simple shear. It is NOT the engineering
+    von Mises equivalent stress √(1.5 * τ:τ), which is √3 times larger
+    (√3 |τ_xy| in pure shear); the name ``von_mises_stress_2d`` is historical.
 
     Args:
         tau_xx: Normal stress in flow direction (Pa)
@@ -60,10 +64,8 @@ def von_mises_stress_2d(tau_xx: float, tau_yy: float, tau_xy: float) -> float:
     tau_zz = -(tau_xx + tau_yy)  # Traceless condition
     tau_sq = tau_xx**2 + tau_yy**2 + tau_zz**2 + 2.0 * tau_xy**2
 
-    # Von Mises: |τ| = √(0.5 * τ:τ) for deviatoric tensor
-    # Note: Some formulations use √(3/2 * τ':τ') for deviatoric part
-    # We use the second invariant form: √(0.5 * τ_ij * τ_ij)
-    # For simple shear where τ_xy dominates: |τ| ≈ |τ_xy|
+    # Shear-normalized invariant |τ| = √(0.5 τ:τ); pure shear gives exactly |τ_xy|.
+    # (Engineering von Mises √(1.5 τ:τ) would give √3 |τ_xy|; it is not used here.)
     tau_mag = jnp.sqrt(0.5 * tau_sq + 1e-30)
 
     return tau_mag

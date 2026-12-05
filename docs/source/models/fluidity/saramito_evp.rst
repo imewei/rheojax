@@ -135,7 +135,7 @@ Von Mises Yield Criterion
 -------------------------
 
 The plasticity parameter :math:`\alpha` activates plastic flow only when
-the Von Mises equivalent stress exceeds the yield stress:
+the shear-normalized stress invariant exceeds the yield stress (it equals |τ_xy| in pure shear; the engineering von Mises stress is √3 times larger):
 
 .. math::
 
