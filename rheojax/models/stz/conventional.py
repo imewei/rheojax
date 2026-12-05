@@ -6,6 +6,7 @@ supporting multiple protocols (Flow, Transient, SAOS, LAOS) via JAX and Diffrax.
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, cast
 
 import numpy as np
@@ -438,8 +439,15 @@ class STZConventional(STZBase):
 
         return result
 
-    def _predict_transient(self, t: np.ndarray, mode: str | None = None) -> np.ndarray:
-        """Predict transient response."""
+    def _predict_transient(
+        self,
+        t: np.ndarray,
+        mode: str | None = None,
+        gamma_dot: float | None = None,
+        sigma_applied: float | None = None,
+        sigma_0: float | None = None,
+    ) -> np.ndarray:
+        """Predict transient response (None amplitudes fall back to fit-time state)."""
         t_jax = jnp.asarray(t, dtype=jnp.float64)
         p_values = {k: self.parameters.get_value(k) for k in self.parameters.keys()}
 
@@ -451,12 +459,26 @@ class STZConventional(STZBase):
             t_jax,
             p_values,
             mode,
-            self._gamma_dot_applied,
-            self._sigma_applied,
-            self._sigma_0,
+            gamma_dot if gamma_dot is not None else self._gamma_dot_applied,
+            sigma_applied if sigma_applied is not None else self._sigma_applied,
+            sigma_0 if sigma_0 is not None else self._sigma_0,
             self.variant,
         )
-        return np.array(result)
+        out = np.array(result)
+        if not np.all(np.isfinite(out)):
+            # _simulate_transient_jit maps a failed ODE solve (step limit, or
+            # exp overflow of cosh(sigma/sigma_y) after a large stress overshoot)
+            # to NaN; surface it instead of returning silent NaNs.
+            warnings.warn(
+                f"STZ {mode} prediction is non-finite ({int((~np.isfinite(out)).sum())}"
+                f" of {out.size} points): the ODE solve failed. The stress grew far"
+                " beyond sigma_y before STZ density could respond (stiff or"
+                " overshooting for these parameters, e.g. tau0 << time span or a"
+                " slow tau_beta); check the parameters or the protocol amplitude.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        return out
 
     # =========================================================================
     # SAOS / LAOS (ODE + FFT)
@@ -943,15 +965,6 @@ class STZConventional(STZBase):
         X_jax = jnp.asarray(X, dtype=jnp.float64)
         p_values = {k: self.parameters.get_value(k) for k in self.parameters.keys()}
 
-        # Extract transient parameters from kwargs if provided (for direct predict without fit)
-        if self._test_mode in ["startup", "relaxation", "creep"]:
-            if self._gamma_dot_applied is None:
-                self._gamma_dot_applied = kwargs.get("gamma_dot")
-            if self._sigma_applied is None:
-                self._sigma_applied = kwargs.get("sigma_applied")
-            if self._sigma_0 is None:
-                self._sigma_0 = kwargs.get("sigma_0")
-
         if self._test_mode in ["steady_shear", "rotation", "flow_curve"]:
             result = self._predict_steady_shear(
                 X_jax,
@@ -978,19 +991,23 @@ class STZConventional(STZBase):
             return result[:, 0] + 1j * result[:, 1]
 
         elif self._test_mode in ["startup", "relaxation", "creep"]:
-            return self._predict_transient(X)
+            # Protocol amplitudes passed to predict() override the values stored
+            # by fit(); an explicit kwarg must never be shadowed by stale state.
+            return self._predict_transient(
+                X,
+                gamma_dot=kwargs.get("gamma_dot", self._gamma_dot_applied),
+                sigma_applied=kwargs.get("sigma_applied", self._sigma_applied),
+                sigma_0=kwargs.get("sigma_0", self._sigma_0),
+            )
 
         elif self._test_mode == "laos":
-            # Extract LAOS parameters from kwargs if provided
-            if self._gamma_0 is None:
-                self._gamma_0 = kwargs.get("gamma_0")
-            if self._omega_laos is None:
-                self._omega_laos = kwargs.get("omega")
+            gamma_0 = kwargs.get("gamma_0", self._gamma_0)
+            omega_laos = kwargs.get("omega", self._omega_laos)
 
-            if self._gamma_0 is None or self._omega_laos is None:
+            if gamma_0 is None or omega_laos is None:
                 raise ValueError("LAOS prediction requires gamma_0 and omega")
             _, stress = self._simulate_laos_internal(
-                X_jax, p_values, self._gamma_0, self._omega_laos, self.variant
+                X_jax, p_values, gamma_0, omega_laos, self.variant
             )
             return np.array(stress)
 
