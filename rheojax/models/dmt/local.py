@@ -741,6 +741,8 @@ class DMTLocal(DMTBase):
     def _predict_relaxation(self, t: np.ndarray, **kwargs) -> np.ndarray:
         """Predict relaxation stress."""
         _si = kwargs.get("sigma_init", _MISSING)
+        if _si is _MISSING:
+            _si = kwargs.get("sigma_0", _MISSING)  # name used by the other models
         sigma_init = (
             _si if _si is not _MISSING else getattr(self, "_relax_sigma_init", 100.0)
         )
@@ -1093,6 +1095,9 @@ class DMTLocal(DMTBase):
     def _predict_creep(self, t: np.ndarray, **kwargs) -> np.ndarray:
         """Predict creep strain."""
         _s0 = kwargs.get("sigma_0", _MISSING)
+        if _s0 is _MISSING:
+            # accept the name used by the other models and model_function
+            _s0 = kwargs.get("sigma_applied", _MISSING)
         if _s0 is _MISSING:
             # _sigma_applied is pre-declared None in DMTBase.__init__ (only
             # set once _fit_creep runs), so getattr's default never fires --
@@ -1882,6 +1887,8 @@ class DMTLocal(DMTBase):
     def _model_function_relaxation(self, X_jax, p_values, **kwargs):
         """Stress relaxation prediction: σ(t) after cessation of shear."""
         _si = kwargs.get("sigma_init", _MISSING)
+        if _si is _MISSING:
+            _si = kwargs.get("sigma_0", _MISSING)  # name used by the other models
         sigma_init = (
             _si if _si is not _MISSING else getattr(self, "_relax_sigma_init", 100.0)
         )
