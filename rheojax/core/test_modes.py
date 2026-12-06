@@ -411,6 +411,24 @@ def check_test_mode_supported(
         )
 
 
+def declared_test_mode(data: object) -> str | None:
+    """Return the protocol a ``RheoData`` carries, or None.
+
+    An explicit ``metadata["test_mode"]`` wins over auto-detection; both are
+    read through ``RheoData.test_mode``. Anything that is not a RheoData, and
+    an unresolved ("unknown") mode, yields None so callers fall back to their
+    own default instead of forwarding a placeholder.
+    """
+    from rheojax.core.data import RheoData
+
+    if not isinstance(data, RheoData):
+        return None
+    mode = data.test_mode
+    if mode is None or str(getattr(mode, "value", mode)).lower() == "unknown":
+        return None
+    return getattr(mode, "value", mode)
+
+
 def get_compatible_test_modes(model_name: str) -> list[TestMode]:
     """Get compatible test modes for a given model.
 

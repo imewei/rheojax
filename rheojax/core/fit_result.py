@@ -41,6 +41,35 @@ logger = get_logger(__name__)
 _STAT_KEYS = ("r_squared", "adj_r_squared", "rmse", "mae", "aic", "bic", "aicc")
 
 
+def _align_covariance(
+    pcov: Any, cov_names: list[str] | None, param_names: list[str]
+) -> np.ndarray | None:
+    """Return a persisted covariance matrix in ``param_names`` order.
+
+    ``cov_names`` is the parameter order the matrix was saved with. When it is
+    a permutation of ``param_names`` the matrix is reordered to match; a matrix
+    whose size does not match the parameters is dropped rather than misapplied.
+    """
+    if pcov is None:
+        return None
+    arr = np.asarray(pcov, dtype=np.float64)
+    n = len(param_names)
+    if arr.shape != (n, n):
+        logger.warning(
+            "Persisted covariance shape does not match parameters; ignoring",
+            shape=arr.shape,
+            n_params=n,
+        )
+        return None
+    if cov_names is not None and list(cov_names) != list(param_names):
+        if sorted(cov_names) != sorted(param_names):
+            logger.warning("Persisted covariance names differ from params; ignoring")
+            return None
+        idx = [list(cov_names).index(name) for name in param_names]
+        arr = arr[np.ix_(idx, idx)]
+    return arr
+
+
 # ---------------------------------------------------------------------------
 # FitResult
 # ---------------------------------------------------------------------------
@@ -390,6 +419,11 @@ class FitResult:
             else:
                 result["fitted_curve"] = fc_arr.tolist()
         if self.optimization_result is not None:
+            pcov = getattr(self.optimization_result, "pcov", None)
+            if pcov is not None:
+                # Rows/columns follow the order of "params".
+                result["covariance"] = np.asarray(pcov).tolist()
+                result["covariance_param_names"] = list(self.params.keys())
             opt_residuals = getattr(self.optimization_result, "residuals", None)
             if opt_residuals is not None:
                 # Persist the exact residuals computed by OptimizationResult
@@ -466,6 +500,10 @@ class FitResult:
             if val is not None:
                 save_dict[stat_name] = np.array(val, dtype=np.float64)
         if self.optimization_result is not None:
+            pcov = getattr(self.optimization_result, "pcov", None)
+            if pcov is not None:
+                # Rows/columns follow the order of "param_names".
+                save_dict["covariance"] = np.asarray(pcov, dtype=np.float64)
             save_dict["_is_complex_split"] = np.array(
                 self.optimization_result._is_complex_split
             )
@@ -563,6 +601,11 @@ class FitResult:
             opt_result = OptimizationResult(
                 x=np.array(list(d["params"].values())),
                 fun=rss,
+                pcov=_align_covariance(
+                    d.get("covariance"),
+                    d.get("covariance_param_names"),
+                    list(d["params"].keys()),
+                ),
                 success=d.get("success", False),
                 y_data=y_arr,
                 residuals=residuals,
@@ -649,6 +692,11 @@ class FitResult:
             opt_result = OptimizationResult(
                 x=np.array(param_values),
                 fun=float(np.sum(residuals**2)),
+                pcov=_align_covariance(
+                    data["covariance"] if "covariance" in data else None,
+                    None,
+                    param_names,
+                ),
                 success=_success,
                 y_data=y_np,
                 residuals=residuals,
@@ -699,12 +747,14 @@ class FitResult:
         """Plot the fit result (2-panel: fit + residuals).
 
         Args:
-            ax: Optional matplotlib axes (creates figure if None).
+            ax: Optional matplotlib axes (creates figure if None). A single
+                ``Axes`` receives the fit only (no residual panel); pass a
+                ``(ax_fit, ax_residuals)`` pair to also draw residuals.
             show_residuals: Whether to show residual panel.
             **kwargs: Passed to matplotlib plot().
 
         Returns:
-            matplotlib Figure.
+            matplotlib Figure (the figure owning ``ax`` when supplied).
         """
         import matplotlib.pyplot as plt
 
@@ -714,7 +764,18 @@ class FitResult:
         X = np.asarray(self.X)
         y = np.asarray(self.y)
 
-        if show_residuals and self.fitted_curve is not None:
+        owns_figure = ax is None
+        if ax is not None:
+            # Caller-supplied axes: a single Axes holds the fit only; a pair
+            # (fit, residual) also receives the residual panel.
+            if isinstance(ax, (tuple, list, np.ndarray)):
+                ax_fit, ax_res = ax[0], ax[1]
+            else:
+                ax_fit, ax_res = ax, None
+            if not show_residuals or self.fitted_curve is None:
+                ax_res = None
+            fig = ax_fit.figure
+        elif show_residuals and self.fitted_curve is not None:
             fig, (ax_fit, ax_res) = plt.subplots(
                 2, 1, figsize=(8, 6), height_ratios=[3, 1], sharex=True
             )
@@ -784,7 +845,8 @@ class FitResult:
             ax_res.set_ylabel(res_label)
             ax_res.set_xlabel("X")
 
-        fig.tight_layout()
+        if owns_figure:
+            fig.tight_layout()
         return fig
 
 

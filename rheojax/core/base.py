@@ -18,7 +18,7 @@ from rheojax.core.bayesian import BayesianMixin, BayesianResult
 from rheojax.core.fit_orchestrator import FitOrchestrator
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.parameters import Parameter, ParameterSet
-from rheojax.core.test_modes import check_test_mode_supported
+from rheojax.core.test_modes import check_test_mode_supported, declared_test_mode
 from rheojax.logging import get_logger
 
 if TYPE_CHECKING:
@@ -616,8 +616,8 @@ class BaseModel(BayesianMixin, ABC):
         reject_removed_options(kwargs)
         _tm = kwargs.get("test_mode")
         _explicit = _tm is not None
-        if _tm is None and hasattr(X, "metadata"):
-            _tm = X.metadata.get("test_mode")
+        if _tm is None:
+            _tm = declared_test_mode(X)
         check_test_mode_supported(type(self), _tm, strict=_explicit)
         # The orchestrator calls predict() to build a FitResult; silence the
         # advisory there so a fit reports the domain once.
@@ -825,7 +825,7 @@ class BaseModel(BayesianMixin, ABC):
                     raise ValueError("RheoData.y is None; cannot use as fit target")
                 y = np.asarray(X.y)
             if test_mode is None:
-                test_mode = X.test_mode
+                test_mode = declared_test_mode(X)
             if X.x is None:
                 raise ValueError("RheoData.x is None; cannot use as fit input")
             X = jnp.array(_angular_x(X))
@@ -946,11 +946,7 @@ class BaseModel(BayesianMixin, ABC):
             from rheojax.core.data import RheoData as _RheoData
 
             if isinstance(X, _RheoData):
-                _declared = getattr(X, "test_mode", None)
-                if _declared is None:
-                    _declared = X.metadata.get("test_mode")
-                if _declared is not None:
-                    test_mode = _declared
+                test_mode = declared_test_mode(X)
 
         # Reject an explicit protocol the model does not declare (see
         # check_test_mode_supported); only an explicit or RheoData-declared mode
@@ -1070,7 +1066,42 @@ class BaseModel(BayesianMixin, ABC):
             data_shape=data_shape,
         )
         self.fit(X, y, **kwargs)
-        return self.predict(X)
+        return self._predict_in_fit_order(X, test_mode=kwargs.get("test_mode"))
+
+    def _predict_in_fit_order(self, X: ArrayLike, **kwargs) -> ArrayLike:
+        """Predict on ``X`` in the ascending order fit() uses, in caller order.
+
+        fit() sorts a non-ascending 1-D axis (e.g. a descending frequency
+        sweep) while predict() rejects it, so evaluate on the sorted axis and
+        invert the permutation on the returned values.
+        """
+        from rheojax.core.data import RheoData as _RheoData
+
+        is_rheo = isinstance(X, _RheoData)
+        x_np = np.asarray(X.x if is_rheo else X)
+        if (
+            x_np.ndim != 1
+            or len(x_np) < 2
+            or np.all(np.diff(x_np) > 0)
+            or (is_rheo and X.y is None)
+        ):
+            return self.predict(X, **kwargs)
+
+        order = np.argsort(x_np, kind="stable")
+        if is_rheo:
+            # Resolve the protocol on the caller's container: auto-detection
+            # on the sorted copy could differ from the one fit() used.
+            if kwargs.get("test_mode") is None:
+                kwargs["test_mode"] = declared_test_mode(X)
+            X_sorted = X.copy()
+            X_sorted.x = x_np[order]
+            X_sorted.y = np.asarray(X.y)[order]
+        else:
+            X_sorted = x_np[order]
+        result = self.predict(X_sorted, **kwargs)
+        if np.ndim(result) == 0 or np.shape(result)[0] != len(order):
+            return result
+        return result[np.argsort(order)]
 
     def get_nlsq_result(self):
         """Get stored NLSQ optimization result.
@@ -1176,7 +1207,7 @@ class BaseModel(BayesianMixin, ABC):
         Returns:
             Model score (R² coefficient)
         """
-        predictions = self.predict(X)
+        predictions = self._predict_in_fit_order(X)
 
         # Convert to numpy for scoring
         if isinstance(predictions, jnp.ndarray):
@@ -1548,7 +1579,15 @@ class TransformPipeline(BaseTransform):
                 total_steps=len(self.transforms),
                 current_transform=transform.__class__.__name__,
             )
-            result = transform.inverse_transform(result)
+            step_result = transform.inverse_transform(result)
+            # Mid-pipeline steps unwrap (data, extras) tuples; the final
+            # step's extras are propagated to the caller.
+            if i == len(self.transforms) - 1:
+                result = step_result
+            else:
+                result = (
+                    step_result[0] if isinstance(step_result, tuple) else step_result
+                )
         return result
 
     def fit(self, data: ArrayLike) -> TransformPipeline:
@@ -1577,7 +1616,12 @@ class TransformPipeline(BaseTransform):
                     total_steps=len(self.transforms),
                     current_transform=transform.__class__.__name__,
                 )
-                current_data = transform.fit_transform(current_data)
+                step_result = transform.fit_transform(current_data)
+                # Intermediate (data, extras) tuples must be unwrapped, as in
+                # _transform(); the last step's output is not used.
+                current_data = (
+                    step_result[0] if isinstance(step_result, tuple) else step_result
+                )
             self.fitted_ = True
             logger.info(
                 "Pipeline fit completed",

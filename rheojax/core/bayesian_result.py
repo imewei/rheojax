@@ -127,6 +127,35 @@ class BayesianResult:
             and self.model_comparison == other.model_comparison
         )
 
+    @staticmethod
+    def _finalize_log_likelihood_group(idata):
+        """Reduce the exported log_likelihood to one pointwise term per datum.
+
+        ``numpyro.factor("finite_check", ...)`` is a sampling-time penalty, not
+        an observation, so it is removed. Complex data is observed through
+        ``obs_real`` and ``obs_imag``; their pointwise log-densities are summed
+        into a single ``obs`` variable (the joint likelihood of each complex
+        datum), which is what ``az.loo`` expects by default.
+        """
+        import xarray as xr
+
+        ll = idata.log_likelihood.to_dataset()
+        if "finite_check" in ll:
+            ll = ll.drop_vars("finite_check")
+        if "obs" not in ll and "obs_real" in ll and "obs_imag" in ll:
+            re, im = ll["obs_real"], ll["obs_imag"]
+            if re.shape == im.shape:
+                total = xr.DataArray(
+                    np.asarray(re.values) + np.asarray(im.values),
+                    dims=[d.replace("obs_real", "obs") for d in re.dims],
+                    coords={
+                        k: v for k, v in re.coords.items() if "obs_real" not in str(k)
+                    },
+                )
+                ll = ll.drop_vars(["obs_real", "obs_imag"]).assign(obs=total)
+        idata["log_likelihood"] = xr.DataTree(ll)
+        return idata
+
     def to_inference_data(self, log_likelihood: bool = False) -> Any:
         """Convert to ArviZ InferenceData format for advanced visualization.
 
@@ -221,6 +250,8 @@ class BayesianResult:
                     "ArviZ is required for log-likelihood computation. "
                     "Install it with: pip install arviz"
                 ) from exc
+
+            idata = self._finalize_log_likelihood_group(idata)
 
             # ArviZ 1.x's PSIS-LOO backend (arviz_stats) mutates array
             # buffers in place; az.from_numpyro() leaves log_likelihood as

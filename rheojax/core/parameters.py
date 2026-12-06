@@ -1372,9 +1372,9 @@ class SharedParameterSet:
                 f"Value {value} violates constraints for parameter '{name}'"
             )
 
-        param.value = value
-
-        # Update linked models/parameter sets
+        # Resolve linked ParameterSets (directly or via a model) up front so
+        # every participant is validated before any value is assigned.
+        targets: list[ParameterSet] = []
         for linked in self._links.get(name, []):
             if (
                 hasattr(linked, "set_value")
@@ -1382,10 +1382,39 @@ class SharedParameterSet:
                 and name in linked
             ):
                 # This is a ParameterSet with the parameter
-                linked.set_value(name, value)
+                targets.append(linked)
             elif hasattr(linked, "parameters") and name in linked.parameters:
                 # This is a model with parameters
-                linked.parameters.set_value(name, value)
+                targets.append(linked.parameters)
+
+        for target in targets:
+            t_context = {
+                p.name: p.value
+                for p in target._parameters.values()
+                if p.value is not None
+            }
+            if not target._parameters[name].validate(value, t_context):
+                logger.error(
+                    "Value violates constraints for linked parameter",
+                    parameter=name,
+                    value=value,
+                )
+                raise ValueError(
+                    f"Value {value} violates constraints for linked parameter '{name}'"
+                )
+
+        # All-or-nothing: restore every touched value if an assignment fails.
+        old_shared = param.value
+        old_linked = [(t, t.get_value(name)) for t in targets]
+        try:
+            param.value = value
+            for target in targets:
+                target.set_value(name, value)
+        except Exception:
+            param.value = old_shared
+            for target, old in old_linked:
+                target._parameters[name].value = old
+            raise
 
     def get_value(self, name: str) -> float | None:
         """Get shared parameter value.

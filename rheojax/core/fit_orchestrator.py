@@ -239,10 +239,16 @@ class FitOrchestrator:
                 "(with y=None), not as y."
             )
         if isinstance(X, RheoData):
-            _metadata = X.metadata
-            # R10-BASE-001: propagate test_mode from RheoData
-            if "test_mode" in _metadata and "test_mode" not in kwargs:
-                kwargs["test_mode"] = _metadata["test_mode"]
+            # R10-BASE-001: propagate test_mode from RheoData. An explicit
+            # kwarg wins; otherwise use the declared (metadata) or
+            # auto-detected mode so fit(), predict() and fit_bayesian() all
+            # resolve the same protocol for the same container.
+            if kwargs.get("test_mode") is None:
+                from rheojax.core.test_modes import declared_test_mode
+
+                _declared = declared_test_mode(X)
+                if _declared is not None:
+                    kwargs["test_mode"] = _declared
             if y is None:
                 if X.y is None:
                     raise ValueError("RheoData.y is None; cannot use as fit target")
