@@ -21,6 +21,8 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING, NamedTuple
 
+import numpy as np
+
 from rheojax.core.jax_config import safe_import_jax
 
 # Safe import ensures float64
@@ -115,7 +117,8 @@ def _physics_step(
     # 1. Calculate Activity (Gamma)
     # Mass in yield regions (|sigma| > sigma_c)
     mask_yield = jnp.abs(sigma) > sigma_c
-    yield_pop = jnp.sum(P * mask_yield) * ds
+    yield_mass = jnp.sum(P * mask_yield)  # P >= 0, so |dP_yield| sums to yield_mass/tau
+    yield_pop = yield_mass * ds
 
     # Yield Rate: Gamma = (1/tau) * yield_pop
     Gamma = yield_pop / tau
@@ -152,9 +155,13 @@ def _physics_step(
     slope_right = jnp.concatenate([slope[1:], jnp.zeros(1)])
 
     nu = v * dt / ds
-    flux_pos = v * (P + 0.5 * ds * (1.0 - nu) * slope)
-    flux_neg = v * (P_right - 0.5 * ds * (1.0 + nu) * slope_right)
-    flux = jnp.where(v > 0, flux_pos, flux_neg)
+    # Upwind selection on the scalar sign of v (bitwise identical to computing
+    # both fluxes and jnp.where-ing: x - a*s == x + (-a)*s exactly).
+    upwind = v > 0
+    c_adv = jnp.where(upwind, 0.5 * ds * (1.0 - nu), -(0.5 * ds * (1.0 + nu)))
+    flux = v * (
+        jnp.where(upwind, P, P_right) + c_adv * jnp.where(upwind, slope, slope_right)
+    )
     flux_left = jnp.concatenate([jnp.zeros(1), flux[:-1]])
     dP_adv = -(flux - flux_left) / ds
 
@@ -168,12 +175,16 @@ def _physics_step(
 
     # D. Reinjection (Source at sigma=0)
     # Total mass lost in step C
-    mass_lost_rate = jnp.sum(jnp.abs(dP_yield)) * ds
+    mass_lost_rate = yield_mass / tau * ds
 
-    dP_source = jnp.zeros_like(P)
-    center_idx = n_bins // 2
-    # Add source to center bin (approx delta function)
-    dP_source = dP_source.at[center_idx].set(mass_lost_rate / ds)
+    # Static shape (grid.n_bins is traced when step_hl is jitted with the grid
+    # pytree). Masks instead of scatter .at[].set/.add keep the step fusible.
+    n_cells = sigma.shape[0]
+    idx = jnp.arange(n_cells)
+    center_idx = n_cells // 2
+    is_center = idx == center_idx
+    # Source at the center bin (approx delta function)
+    dP_source = jnp.where(is_center, mass_lost_rate / ds, 0.0)
 
     # Update P with Forward Euler
     P_new = P + dt * (dP_adv + dP_diff + dP_yield + dP_source)
@@ -187,11 +198,11 @@ def _physics_step(
     boundary_loss = jnp.maximum(P_new[0], 0.0) + jnp.maximum(P_new[-1], 0.0)
 
     # Boundary condition: Zero at edges
-    P_new = P_new.at[0].set(0.0).at[-1].set(0.0)
+    P_new = jnp.where((idx == 0) | (idx == n_cells - 1), 0.0, P_new)
 
     # Enforce positivity
     P_new = jnp.maximum(P_new, 0.0)
-    P_new = P_new.at[center_idx].add(boundary_loss)
+    P_new = jnp.where(is_center, P_new + boundary_loss, P_new)
 
     # Renormalize (safety net for residual explicit-Euler mass drift)
     norm = jnp.sum(P_new) * ds
@@ -510,6 +521,25 @@ def _compute_dt_and_steps_for_rate(
     return dt, steps
 
 
+@partial(jit, static_argnames=["steps", "n_bins"])
+def _flow_curve_batch(
+    gdots: Array,
+    dts: Array,
+    alpha: float,
+    tau: float,
+    sigma_c: float,
+    sigma_max: float,
+    n_bins: int,
+    steps: int,
+) -> Array:
+    """flow_curve_kernel over a batch of (gdot, dt) pairs with equal ``steps``."""
+    return jax.vmap(
+        lambda g, d: flow_curve_kernel(
+            g, alpha, tau, sigma_c, d, sigma_max, n_bins, steps
+        )
+    )(gdots, dts)
+
+
 def run_flow_curve(
     gdots: Array,
     alpha: float,
@@ -530,23 +560,34 @@ def run_flow_curve(
             Must be computed outside any JIT context (concrete values).
     """
     if per_rate_schedule is not None:
-        # Per-rate adaptive schedule: sequential with per-rate (dt, steps).
-        # Avoids OOM from vmapping all rates at max step count.
-        results = []
-        for i in range(len(gdots)):
-            dt_i, steps_i = per_rate_schedule[i]
-            stress_i = flow_curve_kernel(
-                gdots[i],
-                alpha,
-                tau,
-                sigma_c,
-                dt_i,
-                sigma_max,
-                n_bins,
-                steps_i,
+        # Per-rate adaptive schedule. Rates sharing a step count are solved in
+        # ONE vmapped scan (dt is a traced per-rate value): the small-array
+        # per-substep cost is dispatch-bound on CPU, so batching K rates costs
+        # ~1/3 of K sequential scans with identical results. Only the final
+        # stress is carried, so memory is O(K * n_bins).
+        n_rates = len(gdots)
+        groups: dict[int, list[int]] = {}
+        for i in range(n_rates):
+            groups.setdefault(int(per_rate_schedule[i][1]), []).append(i)
+        order: list[int] = []
+        parts = []
+        for steps_g, idx in groups.items():
+            dts_g = jnp.asarray([per_rate_schedule[i][0] for i in idx])
+            parts.append(
+                _flow_curve_batch(
+                    jnp.asarray(gdots)[jnp.asarray(idx)],
+                    dts_g,
+                    alpha,
+                    tau,
+                    sigma_c,
+                    sigma_max,
+                    n_bins,
+                    steps_g,
+                )
             )
-            results.append(stress_i)
-        return jnp.array(results)
+            order.extend(idx)
+        inverse = np.argsort(np.asarray(order))
+        return jnp.concatenate(parts)[jnp.asarray(inverse)]
     else:
         # Uniform step count: use vmap for efficiency
         vectorized_kernel = jax.vmap(
