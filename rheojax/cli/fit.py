@@ -90,6 +90,9 @@ Examples:
         default=1000,
         help="Maximum optimization iterations (default: 1000)",
     )
+    from rheojax.cli._common import add_magnitude_arg
+
+    add_magnitude_arg(parser)
     parser.add_argument(
         "--json",
         action="store_true",
@@ -199,7 +202,7 @@ def main(args: list[str] | None = None) -> int:
         print(f"Note: test mode inferred as '{test_mode}'", file=sys.stderr)
 
     # Oscillation observable: complex G* or real (N, 2) [G', G'']
-    shape_error = oscillation_shape_error(y_arr, test_mode)
+    shape_error = oscillation_shape_error(y_arr, test_mode, parsed.magnitude)
     if shape_error:
         print(f"Error: {shape_error}", file=sys.stderr)
         return 1

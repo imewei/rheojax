@@ -117,6 +117,9 @@ Examples:
         default=4,
         help="Number of parallel load workers when --parallel is set (default: 4)",
     )
+    from rheojax.cli._common import add_magnitude_arg
+
+    add_magnitude_arg(parser)
     parser.add_argument(
         "--json",
         action="store_true",
@@ -138,6 +141,7 @@ def _load_and_validate(
     file_path: Path,
     test_mode_override: str | None,
     load_kwargs: dict,
+    magnitude: bool = False,
 ):
     """Load a single file and resolve+validate its test mode.
 
@@ -179,7 +183,7 @@ def _load_and_validate(
 
     from rheojax.cli._common import oscillation_shape_error
 
-    shape_error = oscillation_shape_error(y_arr, test_mode)
+    shape_error = oscillation_shape_error(y_arr, test_mode, magnitude)
     if shape_error:
         raise ValueError(shape_error)
 
@@ -319,7 +323,9 @@ def main(args: list[str] | None = None) -> int:
     # phase below always runs sequentially — JAX JIT is not thread-safe.
     def _try_load(fp: Path):
         try:
-            return _load_and_validate(fp, parsed.test_mode, load_kwargs)
+            return _load_and_validate(
+                fp, parsed.test_mode, load_kwargs, parsed.magnitude
+            )
         except Exception as e:
             return e
 

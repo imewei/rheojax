@@ -117,6 +117,9 @@ Examples:
         help="Run NLSQ first and use results to warm-start NUTS (default: on; "
         "use --no-warm-start for a cold start)",
     )
+    from rheojax.cli._common import add_magnitude_arg
+
+    add_magnitude_arg(parser)
     parser.add_argument(
         "--json",
         action="store_true",
@@ -237,7 +240,7 @@ def main(args: list[str] | None = None) -> int:
     if inferred:
         print(f"Note: test mode inferred as '{test_mode}'", file=sys.stderr)
 
-    shape_error = oscillation_shape_error(y_arr, test_mode)
+    shape_error = oscillation_shape_error(y_arr, test_mode, parsed.magnitude)
     if shape_error:
         print(f"Error: {shape_error}", file=sys.stderr)
         return 1

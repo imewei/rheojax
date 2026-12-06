@@ -40,6 +40,10 @@ def test_oscillation_contract():
     assert oscillation_shape_error(np.ones((n, 2)), "oscillation") is None
     assert oscillation_shape_error(np.ones(n) + 1j, "oscillation") is None
     assert oscillation_shape_error(np.ones(n), "relaxation") is None
+    # explicit magnitude opt-in: only a real (N,) column is valid
+    assert oscillation_shape_error(np.ones(n), "oscillation", magnitude=True) is None
+    assert oscillation_shape_error(np.ones((n, 2)), "oscillation", magnitude=True)
+    assert oscillation_shape_error(np.ones(n) + 1j, "oscillation", magnitude=True)
 
 
 @pytest.fixture
@@ -64,6 +68,34 @@ def test_fit_and_batch_agree_on_single_column_oscillation(csv_mag, capsys):
     out = json.loads(capsys.readouterr().out)
     assert rc != 0
     assert out[0]["status"] != "success"
+
+
+@pytest.mark.unit
+def test_explicit_magnitude_fits_exact_maxwell(csv_mag, capsys):
+    argv = ["--model", "maxwell", "--test-mode", "oscillation", "--x-col", "freq"]
+    argv += ["--y-col", "Gmag", "--magnitude", "--json"]
+    assert fit_main([str(csv_mag), *argv]) == 0
+    params = json.loads(capsys.readouterr().out)["parameters"]
+    assert params["G0"] == pytest.approx(1000.0, rel=1e-3)
+    assert params["eta"] == pytest.approx(1000.0, rel=1e-3)
+
+    assert batch_main([str(csv_mag), *argv]) == 0
+    res = json.loads(capsys.readouterr().out)[0]
+    assert res["status"] == "success"
+    assert res["parameters"]["G0"] == pytest.approx(1000.0, rel=1e-3)
+    assert res["parameters"]["eta"] == pytest.approx(1000.0, rel=1e-3)
+
+
+@pytest.mark.unit
+def test_magnitude_flag_rejects_two_column_data(tmp_path, capsys):
+    p = tmp_path / "gpgpp.csv"
+    p.write_text("freq,Gp,Gpp\n" + "\n".join(f"{w},1,1" for w in (1, 2, 3, 4)) + "\n")
+    rc = fit_main(
+        [str(p), "-m", "maxwell", "-t", "oscillation", "--x-col", "freq"]
+        + ["--y-cols", "Gp,Gpp", "--magnitude"]
+    )
+    assert rc == 1
+    assert "--magnitude" in capsys.readouterr().err
 
 
 @pytest.fixture

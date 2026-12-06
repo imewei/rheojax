@@ -87,7 +87,8 @@ NO_TEST_MODE_MSG = (
 OSCILLATION_SHAPE_MSG = (
     "Oscillation test mode requires complex y data (G' + iG'') or two-column "
     "real data [G', G'']. Use --y-cols to specify storage and loss modulus "
-    "columns; a single real column is ambiguous (|G*| vs G') and is rejected."
+    "columns; a single real column is ambiguous (|G*| vs G') and is rejected unless "
+    "--magnitude declares it to be |G*|."
 )
 
 
@@ -108,16 +109,37 @@ def resolve_test_mode(explicit: str | None, data) -> tuple[str | None, bool]:
     return str(mode), True
 
 
-def oscillation_shape_error(y, test_mode: str | None) -> str | None:
+def add_magnitude_arg(parser) -> None:
+    """Add the shared ``--magnitude`` opt-in (fit, batch, bayesian)."""
+    parser.add_argument(
+        "--magnitude",
+        action="store_true",
+        help="Oscillation only: treat the single real y column (--y-col) as the "
+        "modulus magnitude |G*| instead of rejecting it as ambiguous",
+    )
+
+
+def oscillation_shape_error(
+    y, test_mode: str | None, magnitude: bool = False
+) -> str | None:
     """Return an error message when ``y`` is not a valid oscillation observable.
 
     Accepted: complex G* or real (N, 2) [G', G'']. A real (N,) column is
-    rejected because it cannot be told apart from G' alone, and fitting G' as
-    |G*| gives a silently wrong result.
+    rejected by default because it cannot be told apart from G' alone, and
+    fitting G' as |G*| gives a silently wrong result. With ``magnitude=True``
+    the caller declares that column to be |G*| and only a real (N,) column is
+    accepted.
     """
     if test_mode != "oscillation":
         return None
     y_arr = np.asarray(y)
+    if magnitude:
+        if y_arr.ndim == 1 and not np.iscomplexobj(y_arr):
+            return None
+        return (
+            "--magnitude expects a single real column holding |G*| "
+            "(use --y-col); got complex or multi-column data."
+        )
     if np.iscomplexobj(y_arr) or (y_arr.ndim == 2 and y_arr.shape[1] == 2):
         return None
     return OSCILLATION_SHAPE_MSG
