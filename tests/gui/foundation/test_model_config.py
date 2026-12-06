@@ -18,7 +18,9 @@ def test_model_config_changes_param_set() -> None:
     """n_modes=2 via model_config must expose tau_1, tau_2 but not tau_3."""
     svc = ModelService()
     t = np.logspace(-2, 2, 20)
-    y = 1000.0 * np.exp(-t)
+    # Two well-separated modes: single-exponential data lets element
+    # minimization legitimately reduce the fit to one mode.
+    y = 600.0 * np.exp(-t / 0.1) + 400.0 * np.exp(-t / 10.0)
 
     res = svc.fit(
         "generalized_maxwell",
