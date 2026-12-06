@@ -400,3 +400,29 @@ class TestHdf5ReservedKeys:
         md = load_hdf5(tmp_path / "m.h5").metadata
         assert md["__rheojax_none_keys__"] == "ordinary text"
         assert md["old"] is None
+
+    def test_legacy_group_with_escape_prefix_attribute_read_verbatim(self, tmp_path):
+        import h5py
+
+        from rheojax.io.writers import load_hdf5
+
+        TestHdf5Metadata._roundtrip(tmp_path, {"keep": 1.0})
+        with h5py.File(tmp_path / "m.h5", "r+") as f:
+            g = next(g for g in f.values() if "keep" in g.attrs)
+            del g.attrs["__rheojax_v1_none_keys__"]  # unversioned legacy group
+            g.attrs["sample"] = "good"
+            g.attrs["__rheojax_esc__sample"] = "legacy collision"
+        md = load_hdf5(tmp_path / "m.h5").metadata
+        assert md["sample"] == "good"
+        assert md["__rheojax_esc__sample"] == "legacy collision"
+
+    def test_new_file_round_trips_reserved_and_escape_prefixed_names(self, tmp_path):
+        meta = {
+            "sample": "good",
+            "__rheojax_esc__sample": "escaped-looking",
+            "__rheojax_v1_none_keys__": "reserved",
+            "sub": {"__rheojax_esc__sample": 2.0, "sample": 1.0},
+        }
+        out = TestHdf5Metadata._roundtrip(tmp_path, meta)
+        for k, v in meta.items():
+            assert out[k] == v

@@ -40,6 +40,12 @@ _LEGACY_NONE_KEYS_ATTR = "__rheojax_none_keys__"
 
 # User metadata keys starting with the reserved "__rheojax_" prefix are stored
 # with this escape prefix so they cannot collide with bookkeeping attributes.
+# Escape decoding applies only to groups carrying the v1 marker
+# (_NONE_KEYS_ATTR, written for every group by this version); groups without it
+# are read verbatim, so a legacy attribute that happens to start with the
+# escape prefix keeps its name and cannot overwrite another key. Legacy rule for
+# the round-1 marker (_LEGACY_NONE_KEYS_ATTR): a JSON list of strings is a
+# None-key list, any other value is user data; neither enables escape decoding.
 _RESERVED_PREFIX = "__rheojax_"
 _ESCAPE_PREFIX = "__rheojax_esc__"
 
@@ -840,12 +846,16 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
         if none_keys is not None:
             markers.add(attr)
             break
+    versioned = _NONE_KEYS_ATTR in markers
+
+    def decode(stored: str) -> str:
+        return _unescape_key(stored) if versioned else stored
 
     # Read attributes
     for key, value in group.attrs.items():
         if key in markers:
             continue
-        name = _unescape_key(key)
+        name = decode(key)
         # h5py may return bytes instead of str on some platforms
         if isinstance(value, bytes):
             value = _safe_decode_hdf5_string(value)
@@ -895,7 +905,7 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
     # metadata that was intentionally stored as a scalar attribute (e.g.
     # test_mode stored as belt-and-suspenders duplicates).
     for key in group.keys():
-        name = _unescape_key(key)
+        name = decode(key)
         if name in metadata:
             # Attribute with the same name already loaded — skip the
             # dataset/subgroup to preserve the attribute's value.
