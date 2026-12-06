@@ -54,7 +54,7 @@ Telechelic polymers with two distinct chain populations:
      - s
      - Bridge lifetime
    * - :math:`\tau_a`
-     - 0.1
+     - 5.0
      - s
      - Loop-to-bridge association time
    * - :math:`\nu`
@@ -64,7 +64,7 @@ Telechelic polymers with two distinct chain populations:
    * - :math:`f_{B,eq}`
      - 0.5
      - dimensionless
-     - Equilibrium bridge fraction
+     - Equilibrium (rest) bridge fraction; sets :math:`k_{off,0}`
    * - :math:`\eta_s`
      - 0.0
      - Pa·s
@@ -85,9 +85,14 @@ All six protocols supported:
 
 .. math::
 
-   \frac{df_B}{dt} = \frac{1 - f_B}{\tau_a} - f_B \cdot k_{off}(\mathbf{S})
+   \frac{df_B}{dt} = \frac{1 - f_B}{\tau_a} - f_B \, k_{off,0} \, b(\mathbf{S}),
+   \qquad k_{off,0} = \frac{1 - f_{B,eq}}{f_{B,eq}\,\tau_a}
 
-where :math:`k_{off}(\mathbf{S}) = \frac{1}{\tau_b} \exp\left[\nu \left(\text{tr}(\mathbf{S}) - 3\right)\right]`.
+where :math:`b(\mathbf{S}) = \exp\left[\nu\left(\lambda - 1\right)\right]`, :math:`\lambda = \sqrt{\text{tr}(\mathbf{S})/3}` is the Bell factor (:math:`b = 1` at rest).
+:math:`f_{B,eq}` is therefore the rest-state fixed point of the population
+kinetics, and the same value sets SAOS, the zero-shear viscosity and the
+initial state of every transient protocol. Bridge conformation relaxes
+separately on :math:`\tau_b` (Section 5).
 
 Only bridges contribute to stress:
 
@@ -122,13 +127,13 @@ Only bridges contribute to stress:
    * - :math:`G`
      - Network modulus (Pa), sets stress magnitude
    * - :math:`\tau_b`
-     - Bridge lifetime (s), reciprocal detachment rate
+     - Bridge conformation relaxation time (s)
    * - :math:`\tau_a`
      - Loop-to-bridge association time (s)
    * - :math:`\nu`
      - Force sensitivity (dimensionless), Bell activation exponent
    * - :math:`f_{B,eq}`
-     - Equilibrium bridge fraction, :math:`\tau_b/(\tau_a + \tau_b)`
+     - Equilibrium (rest) bridge fraction, fixed point of the population kinetics
    * - :math:`\eta_s`
      - Solvent viscosity (Pa·s)
 
@@ -142,7 +147,9 @@ Only bridges contribute to stress:
    * - :math:`k_{off}(\mathbf{S})`
      - Force-dependent bridge dissociation rate
    * - :math:`k_{off,0}`
-     - Equilibrium detachment rate, :math:`1/\tau_b`
+     - Rest-state bridge-to-loop rate, :math:`(1 - f_{B,eq})/(f_{B,eq}\tau_a)`
+   * - :math:`\tau_{pop}`
+     - Population exchange time at rest, :math:`1/(k_{on} + k_{off,0}) = f_{B,eq}\tau_a`
 
 **Tensors:**
 
@@ -182,7 +189,11 @@ The TNT Loop-Bridge model describes telechelic polymers — linear chains with a
 At equilibrium, the bridge fraction :math:`f_{B,eq}` is determined by the balance between:
 
 - Loop-to-bridge conversion (rate :math:`k_{on} = 1/\tau_a`)
-- Bridge-to-loop relaxation (rate :math:`k_{off,0} = 1/\tau_b`)
+- Bridge-to-loop conversion (rate :math:`k_{off,0} = (1 - f_{B,eq})/(f_{B,eq}\tau_a)`)
+
+so :math:`f_{B,eq} = k_{on}/(k_{on} + k_{off,0})`. This population exchange is
+distinct from bridge conformation relaxation (time :math:`\tau_b`), which sets
+the stress relaxation of the bridges.
 
 Under flow, this balance is perturbed:
 
@@ -221,9 +232,13 @@ Bridge detachment follows Bell's theory:
 
 .. math::
 
-   k_{off}(\mathbf{S}) = k_{off,0} \exp\left[\nu \left(\text{tr}(\mathbf{S}) - 3\right)\right]
+   k_{off}(\mathbf{S}) = k_{off,0}\, b(\mathbf{S}), \qquad
+   b(\mathbf{S}) = \exp\left[\nu \left(\lambda - 1\right)\right], \quad
+   \lambda = \sqrt{\text{tr}(\mathbf{S})/3}
 
-where :math:`\text{tr}(\mathbf{S}) - 3` measures chain extension (since :math:`\text{tr}(\mathbf{I}) = 3`). High extension accelerates breakage.
+where :math:`\lambda - 1` measures chain extension (:math:`\lambda = 1` at
+:math:`\mathbf{S} = \mathbf{I}`). The same factor accelerates conformation
+relaxation, :math:`b(\mathbf{S})/\tau_b`. High extension accelerates breakage.
 
 **Stress-Population Coupling:**
 
@@ -265,18 +280,27 @@ At rest, the bridge fraction is determined by entropic and enthalpic balance:
 - **Loop formation**: High entropy (chain is relaxed), but only one micelle occupied
 - **Bridge formation**: Low entropy (chain is stretched), but connects network
 
-The equilibrium condition :math:`\mu_B = \mu_L` (equal chemical potentials) gives:
+The equilibrium condition :math:`\mu_B = \mu_L` (equal chemical potentials) fixes
+the rest fraction :math:`f_{B,eq}`, a model parameter. Detailed balance at rest
+then sets the bridge-to-loop rate:
 
 .. math::
 
-   f_{B,eq} = \frac{\tau_b}{\tau_a + \tau_b} = \frac{k_{off,0}}{k_{on} + k_{off,0}}
+   f_{B,eq} = \frac{k_{on}}{k_{on} + k_{off,0}}, \qquad
+   k_{off,0} = \frac{1 - f_{B,eq}}{f_{B,eq}\,\tau_a}
 
 This is independent of :math:`G` (which only sets stress magnitude) and :math:`\nu` (which requires extension for activation).
 
+The special case :math:`k_{off,0} = 1/\tau_b` (bridge detachment at the
+conformation relaxation rate) gives :math:`f_{B,eq} = \tau_b/(\tau_a + \tau_b)`.
+The model does not impose it: with the defaults (:math:`\tau_a = 5`, :math:`\tau_b = 1`,
+:math:`f_{B,eq} = 0.5`) :math:`k_{off,0} = 0.2\ \text{s}^{-1}` while
+:math:`1/\tau_b = 1\ \text{s}^{-1}`.
+
 Typical values:
 
-- :math:`\tau_a < \tau_b` → :math:`f_{B,eq} > 0.5` (most chains are bridges)
-- :math:`\tau_a > \tau_b` → :math:`f_{B,eq} < 0.5` (most chains are loops)
+- :math:`f_{B,eq} > 0.5`: most chains are bridges at rest
+- :math:`f_{B,eq} < 0.5`: most chains are loops at rest
 
 Three-State Chain Population
 -----------------------------------------------------------
@@ -345,13 +369,13 @@ where :math:`\delta` is the activation distance. For Gaussian chains, force is p
 
 .. math::
 
-   F \sim k_B T \cdot \left(\sqrt{\text{tr}(\mathbf{S})} - \sqrt{3}\right)
+   F \sim k_B T \cdot \left(\sqrt{\text{tr}(\mathbf{S})/3} - 1\right)
 
 giving:
 
 .. math::
 
-   k_{off}(\mathbf{S}) = k_{off,0} \exp\left[\nu \left(\text{tr}(\mathbf{S}) - 3\right)\right]
+   k_{off}(\mathbf{S}) = k_{off,0} \exp\left[\nu \left(\sqrt{\text{tr}(\mathbf{S})/3} - 1\right)\right]
 
 where :math:`\nu \sim \delta / a` (activation distance over monomer size).
 
@@ -391,15 +415,11 @@ The bridge fraction evolves according to:
 where:
 
 - :math:`k_{on} = 1/\tau_a`: Loop-to-bridge association rate (constant)
-- :math:`k_{off}(\mathbf{S}) = \frac{1}{\tau_b} \exp\left[\nu \left(\text{tr}(\mathbf{S}) - 3\right)\right]`: Force-dependent bridge dissociation
+- :math:`k_{off}(\mathbf{S}) = k_{off,0}\, b(\mathbf{S})`, :math:`k_{off,0} = (1 - f_{B,eq})/(f_{B,eq}\tau_a)`: Force-dependent bridge dissociation
 
-At equilibrium (:math:`df_B/dt = 0`, :math:`\mathbf{S} = \mathbf{I}`):
-
-.. math::
-
-   f_{B,eq} = \frac{k_{on}}{k_{on} + k_{off,0}} = \frac{\tau_b}{\tau_a + \tau_b}
-
-This provides a consistency check: :math:`f_{B,eq}` should match the ratio of timescales.
+At rest (:math:`\mathbf{S} = \mathbf{I}`, :math:`b = 1`), :math:`df_B/dt = 0` exactly at
+:math:`f_B = f_{B,eq}`, and :math:`f_B` relaxes to it on
+:math:`\tau_{pop} = 1/(k_{on} + k_{off,0}) = f_{B,eq}\tau_a`.
 
 Analytical Bridge Fraction Solution
 -----------------------------------------------------------
@@ -439,12 +459,13 @@ The bridge conformation tensor evolves via upper-convected derivative with disso
 .. math::
 
    \frac{d\mathbf{S}}{dt} = \boldsymbol{\kappa} \cdot \mathbf{S} + \mathbf{S} \cdot \boldsymbol{\kappa}^T
-   - k_{off}(\mathbf{S}) (\mathbf{S} - \mathbf{I})
+   + \frac{1}{\tau_b}\left(\mathbf{I} - b(\mathbf{S})\,\mathbf{S}\right)
 
 **Physical interpretation:**
 
 - :math:`\boldsymbol{\kappa} \cdot \mathbf{S} + \mathbf{S} \cdot \boldsymbol{\kappa}^T`: Convective stretching (upper-convected)
-- :math:`-k_{off}(\mathbf{S}) (\mathbf{S} - \mathbf{I})`: Dissociation returns :math:`\mathbf{S} \to \mathbf{I}` (newly attached bridges are unstretched)
+- :math:`\mathbf{I}/\tau_b`: Creation of unstretched bridge conformations
+- :math:`-b(\mathbf{S})\,\mathbf{S}/\tau_b`: Force-accelerated conformation relaxation (time :math:`\tau_b` at rest)
 
 **Key assumption:** When a bridge detaches and reattaches, it reforms with equilibrium conformation :math:`\mathbf{I}` (instantaneous equilibration of loops).
 
@@ -472,13 +493,14 @@ For steady or transient shear at imposed :math:`\dot{\gamma}`, the system is:
 
 .. math::
 
-   \frac{df_B}{dt} &= \frac{1 - f_B}{\tau_a} - \frac{f_B}{\tau_b} \exp\left[\nu \left(S_{xx} + S_{yy} + S_{zz} - 3\right)\right] \\
-   \frac{dS_{xx}}{dt} &= 2\dot{\gamma} S_{xy} - k_{off} (S_{xx} - 1) \\
-   \frac{dS_{yy}}{dt} &= -k_{off} (S_{yy} - 1) \\
-   \frac{dS_{zz}}{dt} &= -k_{off} (S_{zz} - 1) \\
-   \frac{dS_{xy}}{dt} &= \dot{\gamma} S_{yy} - k_{off} S_{xy}
+   \frac{df_B}{dt} &= \frac{1 - f_B}{\tau_a} - f_B\, k_{off,0}\, b \\
+   \frac{dS_{xx}}{dt} &= 2\dot{\gamma} S_{xy} + \frac{1 - b\, S_{xx}}{\tau_b} \\
+   \frac{dS_{yy}}{dt} &= \frac{1 - b\, S_{yy}}{\tau_b} \\
+   \frac{dS_{zz}}{dt} &= \frac{1 - b\, S_{zz}}{\tau_b} \\
+   \frac{dS_{xy}}{dt} &= \dot{\gamma} S_{yy} - \frac{b\, S_{xy}}{\tau_b}
 
-where :math:`k_{off} = \frac{1}{\tau_b} \exp\left[\nu \left(S_{xx} + S_{yy} + S_{zz} - 3\right)\right]`.
+where :math:`b = \exp\left[\nu \left(\sqrt{(S_{xx} + S_{yy} + S_{zz})/3} - 1\right)\right]`
+and :math:`k_{off,0} = (1 - f_{B,eq})/(f_{B,eq}\tau_a)`.
 
 **Initial conditions:** :math:`f_B(0) = f_{B,eq}`, :math:`\mathbf{S}(0) = \mathbf{I}`.
 
@@ -491,12 +513,16 @@ For imposed stress :math:`\sigma_0`, add strain as a state variable:
 
 .. math::
 
-   \frac{d\gamma}{dt} &= \frac{\sigma_0 - G f_B S_{xy}}{\eta_s} \\
-   \dot{\gamma} &= \frac{d\gamma}{dt}
+   \sigma_0 = G f_B S_{xy} + \eta_s \dot{\gamma}, \qquad \frac{d\gamma}{dt} = \dot{\gamma}
 
 with the same five equations above, now coupled through :math:`\dot{\gamma}(t)`.
 
-This requires implicit solution at each timestep (creep compliance).
+- :math:`\eta_s > 0`: :math:`\dot{\gamma} = (\sigma_0 - G f_B S_{xy})/\eta_s`, starting from
+  :math:`\gamma(0) = 0`.
+- :math:`\eta_s = 0`: the stress balance is an algebraic constraint. The
+  strain jumps elastically to :math:`\gamma(0^+) = \sigma_0/(G f_{B,eq})` (affine
+  step of :math:`\mathbf{S} = \mathbf{I}`), and :math:`\dot{\gamma}` follows from
+  :math:`d(G f_B S_{xy})/dt = 0`. No regularising viscosity is added.
 
 Linearized Equations (SAOS)
 -----------------------------------------------------------
@@ -508,27 +534,22 @@ For small-amplitude oscillatory shear :math:`\gamma(t) = \gamma_0 e^{i\omega t}`
    f_B(t) &= f_{B,eq} + \delta f_B e^{i\omega t} \\
    \mathbf{S}(t) &= \mathbf{I} + \delta \mathbf{S} e^{i\omega t}
 
-Substituting and keeping first-order terms:
+Substituting and keeping first-order terms: in simple shear
+:math:`\text{tr}(\mathbf{S}) - 3 = S_{xx} - 1 = O(\gamma_0^2)` is second order in strain,
+so :math:`b = 1 + O(\gamma_0^2)` and :math:`\delta f_B = 0` at first order:
 
 .. math::
 
-   i\omega \delta f_B &= -\frac{\delta f_B}{\tau_a} - \frac{\delta f_B}{\tau_b}
-   - \frac{\nu f_{B,eq}}{\tau_b} \text{tr}(\delta \mathbf{S}) \\
    i\omega \delta S_{xy} &= \dot{\gamma}_0 - \frac{\delta S_{xy}}{\tau_b}
 
-Solving gives complex modulus:
+Solving gives the complex modulus of a Maxwell element with modulus :math:`G f_{B,eq}`:
 
 .. math::
 
-   G^*(\omega) = G f_{B,eq} \frac{i\omega \tau_b}{1 + i\omega \tau_b}
-   \left(1 + \frac{\nu f_{B,eq}}{1 + i\omega \tau_{\text{pop}}}\right)
+   G^*(\omega) = G f_{B,eq} \frac{i\omega \tau_b}{1 + i\omega \tau_b} + i\omega\eta_s
 
-where :math:`\tau_{\text{pop}} = \frac{\tau_a \tau_b}{\tau_a + \tau_b}` is the population relaxation time.
-
-**Prediction:** Two relaxation processes:
-
-1. Bridge conformation relaxation (time :math:`\tau_b`)
-2. Population redistribution (time :math:`\tau_{\text{pop}}`)
+Population exchange (time :math:`\tau_{pop} = f_{B,eq}\tau_a`) does not enter SAOS;
+it appears only in nonlinear protocols, where :math:`b > 1` moves :math:`f_B`.
 
 At high frequencies (:math:`\omega \tau_b \gg 1`), :math:`G' \to G f_{B,eq}` (plateau modulus).
 
@@ -539,9 +560,13 @@ Steady-state bridge fraction and conformation satisfy:
 
 .. math::
 
-   0 &= \frac{1 - f_B^{ss}}{\tau_a} - \frac{f_B^{ss}}{\tau_b} \exp\left[\nu \left(\text{tr}(\mathbf{S}^{ss}) - 3\right)\right] \\
+   0 &= \frac{1 - f_B^{ss}}{\tau_a} - f_B^{ss}\, k_{off,0}\, b(\mathbf{S}^{ss}) \\
    0 &= \boldsymbol{\kappa} \cdot \mathbf{S}^{ss} + \mathbf{S}^{ss} \cdot \boldsymbol{\kappa}^T
-   - k_{off}^{ss} (\mathbf{S}^{ss} - \mathbf{I})
+   + \frac{1}{\tau_b}\left(\mathbf{I} - b(\mathbf{S}^{ss})\,\mathbf{S}^{ss}\right)
+
+At vanishing rate :math:`f_B^{ss} \to f_{B,eq}`, so
+:math:`\eta_0 = G f_{B,eq} \tau_b + \eta_s`, identical to the SAOS limit
+:math:`G''/\omega`.
 
 For simple shear, these are five coupled nonlinear equations in :math:`(f_B^{ss}, S_{xx}^{ss}, S_{yy}^{ss}, S_{zz}^{ss}, S_{xy}^{ss})`.
 
@@ -636,18 +661,14 @@ decay to zero.
      - Pa·s
      - Background viscosity
 
-**Consistency Constraint:**
+**Equilibrium and identifiability:**
 
-The parameter :math:`f_{B,eq}` is not independent: it should satisfy
-
-.. math::
-
-   f_{B,eq} = \frac{\tau_b}{\tau_a + \tau_b}
-
-within experimental uncertainty. Fitting can either:
-
-1. Fix :math:`f_{B,eq}` to this relation (5-parameter fit)
-2. Allow independent variation to test the model (6-parameter fit with consistency check)
+:math:`f_{B,eq}` is the rest-state fixed point of the population kinetics
+(:math:`k_{off,0} = (1 - f_{B,eq})/(f_{B,eq}\tau_a)`), so all six parameters enter
+the equations independently. Linear data (SAOS, low-rate flow) constrain only
+:math:`G f_{B,eq}` and :math:`\tau_b`; :math:`\tau_a` and :math:`\nu` need nonlinear
+data, where stretch moves :math:`f_B`. Fixing :math:`f_{B,eq} = \tau_b/(\tau_a + \tau_b)`
+recovers the special case :math:`k_{off,0} = 1/\tau_b`.
 
 **Parameter Scaling:**
 
@@ -780,11 +801,8 @@ Equilibrium Bridge Fraction (:math:`f_{B,eq}`)
 
 **Physical meaning:** Fraction of chains in bridge state at rest.
 
-Determined by free energy balance:
-
-.. math::
-
-   f_{B,eq} = \frac{\tau_b}{\tau_a + \tau_b}
+Determined by free energy balance; it is the rest-state fixed point of
+:math:`df_B/dt` and sets :math:`k_{off,0} = (1 - f_{B,eq})/(f_{B,eq}\tau_a)`.
 
 **Independent measurement:** Estimate from plateau modulus if :math:`G` is known:
 
@@ -794,8 +812,8 @@ Determined by free energy balance:
 
 **Fitting strategy:**
 
-1. Fit :math:`\tau_a`, :math:`\tau_b` from rheology
-2. Compute :math:`f_{B,eq}` from ratio
+1. Fit :math:`G f_{B,eq}` and :math:`\tau_b` from linear rheology
+2. Separate :math:`G` and :math:`f_{B,eq}` with nonlinear data or an independent :math:`G`
 3. Check consistency with :math:`G_0' / G`
 
 Discrepancies indicate:
@@ -978,7 +996,7 @@ Critical Shear Rate (:math:`\dot{\gamma}^*`)
 **Physical picture:** Balance between:
 
 - Thickening (loop-to-bridge conversion, rate :math:`\sim 1/\tau_a`)
-- Thinning (force-dependent detachment, rate :math:`\sim (1/\tau_b) e^{\nu (\text{tr}(\mathbf{S}) - 3)}`)
+- Thinning (force-dependent detachment, rate :math:`\sim k_{off,0}\, b(\mathbf{S})`)
 
 At :math:`\dot{\gamma}^*`, extensions are :math:`\text{tr}(\mathbf{S}) \sim 5` to :math:`10`.
 
@@ -1064,7 +1082,7 @@ Oscillatory Shear (SAOS and LAOS)
 **SAOS (small amplitude):** Two relaxation processes:
 
 1. Bridge conformation (time :math:`\tau_b`)
-2. Population redistribution (time :math:`\tau_{\text{pop}} = \tau_a \tau_b / (\tau_a + \tau_b)`)
+2. Population redistribution (time :math:`\tau_{pop} = f_{B,eq}\tau_a` at rest)
 
 **Cole-Cole plot:** :math:`G''` vs :math:`G'` shows deviation from single Maxwell (two arcs).
 
@@ -1186,7 +1204,7 @@ Stress Overshoot and Transient Thickening
 Network Connectivity
 -----------------------------------------------------------
 
-**From:** Comparison of :math:`f_{B,eq}` (from :math:`G_0'`) with :math:`\tau_a / (\tau_a + \tau_b)` (from timescales).
+**From:** Comparison of :math:`f_{B,eq}` (from :math:`G_0'`) with :math:`\tau_b / (\tau_a + \tau_b)` (the value for :math:`k_{off,0} = 1/\tau_b`).
 
 **Consistency check:** Should match within 10-20%.
 
@@ -1210,7 +1228,9 @@ Small-Amplitude Oscillatory Shear (SAOS)
 
 - Plateau modulus :math:`G_0'` → :math:`f_{B,eq}` (if :math:`G` known)
 - Terminal relaxation time :math:`\tau_b`
-- Population relaxation time :math:`\tau_{\text{pop}}`
+
+(SAOS is a single Maxwell mode :math:`G f_{B,eq}`, :math:`\tau_b`; population
+exchange does not appear at linear order.)
 
 **Protocol:**
 
@@ -1292,8 +1312,8 @@ Creep Compliance
 **Objective:** Measure :math:`\gamma(t)` after step stress :math:`\sigma_0` to extract:
 
 - Initial compliance :math:`J_0 = 1/(G f_{B,eq})`
-- Retardation times :math:`\tau_b`, :math:`\tau_{\text{pop}}`
-- Long-time viscous flow :math:`\gamma \sim t/\eta_s`
+- Terminal relaxation time :math:`\tau_b` (linear creep is Maxwell-like)
+- Long-time viscous flow :math:`\gamma \sim \sigma_0 t/\eta_0`, :math:`\eta_0 = G f_{B,eq}\tau_b + \eta_s`
 
 **Protocol:**
 
@@ -1411,17 +1431,18 @@ Implemented in ``rheojax.models.tnt._kernels.tnt_loop_bridge_ode_rhs``:
        # Trace of conformation tensor
        tr_S = S_xx + S_yy + S_zz
 
-       # Force-dependent detachment rate
-       k_off = (1.0 / tau_b) * jnp.exp(nu * (tr_S - 3.0))
+       # Bell factor (1 at rest) and rest bridge-to-loop rate
+       bell = jnp.exp(nu * (jnp.sqrt(tr_S / 3.0) - 1.0))
+       k_off_0 = (1.0 - f_B_eq) / (f_B_eq * tau_a)
 
-       # Population kinetics
-       df_B_dt = (1.0 - f_B) / tau_a - f_B * k_off
+       # Population kinetics: f_B_eq is the rest fixed point
+       df_B_dt = (1.0 - f_B) / tau_a - f_B * k_off_0 * bell
 
-       # Conformation evolution (upper-convected)
-       dS_xx_dt = 2.0 * gamma_dot * S_xy - k_off * (S_xx - 1.0)
-       dS_yy_dt = -k_off * (S_yy - 1.0)
-       dS_zz_dt = -k_off * (S_zz - 1.0)
-       dS_xy_dt = gamma_dot * S_yy - k_off * S_xy
+       # Conformation evolution (upper-convected, relaxation time tau_b)
+       dS_xx_dt = 2.0 * gamma_dot * S_xy + (1.0 - bell * S_xx) / tau_b
+       dS_yy_dt = (1.0 - bell * S_yy) / tau_b
+       dS_zz_dt = (1.0 - bell * S_zz) / tau_b
+       dS_xy_dt = gamma_dot * S_yy - bell * S_xy / tau_b
 
        return jnp.array([df_B_dt, dS_xx_dt, dS_yy_dt, dS_zz_dt, dS_xy_dt])
 
@@ -1434,7 +1455,10 @@ Implemented in ``rheojax.models.tnt._kernels.tnt_loop_bridge_ode_rhs``:
 ODE Right-Hand Side (Creep)
 -----------------------------------------------------------
 
-For imposed stress :math:`\sigma_0`, add implicit equation for :math:`\dot{\gamma}(t)`:
+For imposed stress :math:`\sigma_0`, the rate follows from the stress balance
+:math:`\sigma_0 = G f_B S_{xy} + \eta_s \dot{\gamma}` (shown for :math:`\eta_s > 0`;
+for :math:`\eta_s = 0` the rate comes from :math:`d(G f_B S_{xy})/dt = 0`, see
+Section 5):
 
 .. code-block:: python
 
@@ -1442,27 +1466,15 @@ For imposed stress :math:`\sigma_0`, add implicit equation for :math:`\dot{\gamm
        """
        y = [f_B, S_xx, S_yy, S_zz, S_xy, gamma]
        """
-       f_B, S_xx, S_yy, S_zz, S_xy, gamma = y
        G, tau_b, tau_a, nu, f_B_eq, eta_s = params
+       f_B, S_xy = y[0], y[4]
 
-       # Current stress (implicit equation)
-       sigma_xy = G * f_B * S_xy + eta_s * gamma_dot
-
-       # Solve for gamma_dot: sigma_xy = sigma_0
+       # Solvent balance: sigma_0 = G*f_B*S_xy + eta_s*gamma_dot
        gamma_dot = (sigma_0 - G * f_B * S_xy) / eta_s
 
        # Rest is same as rate-controlled
-       tr_S = S_xx + S_yy + S_zz
-       k_off = (1.0 / tau_b) * jnp.exp(nu * (tr_S - 3.0))
-
-       df_B_dt = (1.0 - f_B) / tau_a - f_B * k_off
-       dS_xx_dt = 2.0 * gamma_dot * S_xy - k_off * (S_xx - 1.0)
-       dS_yy_dt = -k_off * (S_yy - 1.0)
-       dS_zz_dt = -k_off * (S_zz - 1.0)
-       dS_xy_dt = gamma_dot * S_yy - k_off * S_xy
-       d_gamma_dt = gamma_dot
-
-       return jnp.array([df_B_dt, dS_xx_dt, dS_yy_dt, dS_zz_dt, dS_xy_dt, d_gamma_dt])
+       d_conf = tnt_loop_bridge_ode_rhs(y[:5], t, gamma_dot, params)
+       return jnp.append(d_conf, gamma_dot)
 
 Initial Conditions
 -----------------------------------------------------------
@@ -1473,11 +1485,15 @@ For all transient protocols, start from equilibrium:
 
    y0 = jnp.array([f_B_eq, 1.0, 1.0, 1.0, 0.0])  # [f_B, S_xx, S_yy, S_zz, S_xy]
 
-For creep, add :math:`\gamma(0) = 0`:
+For creep with :math:`\eta_s > 0`, add :math:`\gamma(0) = 0`; with
+:math:`\eta_s = 0`, start from the elastic jump
+:math:`\gamma_0 = \sigma_0/(G f_{B,eq})`:
 
 .. code-block:: python
 
-   y0_creep = jnp.array([f_B_eq, 1.0, 1.0, 1.0, 0.0, 0.0])
+   y0_creep = jnp.array([f_B_eq, 1.0, 1.0, 1.0, 0.0, 0.0])  # eta_s > 0
+   g0 = sigma_0 / (G * f_B_eq)
+   y0_creep_dry = jnp.array([f_B_eq, 1.0 + g0**2, 1.0, 1.0, g0, g0])  # eta_s = 0
 
 Steady-State Root-Finding (Flow Curve)
 -----------------------------------------------------------
@@ -1503,14 +1519,13 @@ For flow curve, solve :math:`dy/dt = 0` using Newton-Raphson:
 SAOS Linearization
 -----------------------------------------------------------
 
-For small-amplitude oscillatory shear, linearize around equilibrium:
+For small-amplitude oscillatory shear, linearize around equilibrium
+(:math:`f_B = f_{B,eq}`, :math:`\mathbf{S} = \mathbf{I}`; the Bell factor and
+:math:`f_B` change only at second order in strain):
 
 .. math::
 
-   G^*(\omega) = G f_{B,eq} \frac{i\omega \tau_b}{1 + i\omega \tau_b}
-   \left(1 + \frac{\nu f_{B,eq}}{1 + i\omega \tau_{\text{pop}}}\right)
-
-where :math:`\tau_{\text{pop}} = \tau_a \tau_b / (\tau_a + \tau_b)`.
+   G^*(\omega) = G f_{B,eq} \frac{i\omega \tau_b}{1 + i\omega \tau_b} + i\omega\eta_s
 
 Implemented analytically (no ODE solve needed):
 
@@ -1518,15 +1533,8 @@ Implemented analytically (no ODE solve needed):
 
    def saos_modulus(omega, params):
        G, tau_b, tau_a, nu, f_B_eq, eta_s = params
-       tau_pop = (tau_a * tau_b) / (tau_a + tau_b)
-
-       # Bridge relaxation
-       G_bridge = G * f_B_eq * (1j * omega * tau_b) / (1 + 1j * omega * tau_b)
-
-       # Population correction
-       G_pop_corr = (nu * f_B_eq) / (1 + 1j * omega * tau_pop)
-
-       G_star = G_bridge * (1 + G_pop_corr)
+       G_star = G * f_B_eq * (1j * omega * tau_b) / (1 + 1j * omega * tau_b)
+       G_star = G_star + 1j * omega * eta_s
        return G_star.real, G_star.imag  # (G', G'')
 
 LAOS Simulation
@@ -1596,9 +1604,12 @@ Crossover frequency :math:`\omega_c` where :math:`G' = G''`:
 
    \tau_b \approx \frac{1}{\omega_c}
 
-**Step 3: Estimate** :math:`\tau_a` **from consistency:**
+**Step 3: Estimate** :math:`\tau_a` **from the population transient:**
 
-If :math:`f_{B,eq}` is known:
+:math:`\tau_a` sets the population exchange time at rest,
+:math:`\tau_{pop} = f_{B,eq}\tau_a`, visible as the slow transient of :math:`f_B`
+(stress overshoot recovery in startup or creep). Starting value if
+:math:`k_{off,0} \approx 1/\tau_b` is assumed:
 
 .. math::
 
@@ -1701,7 +1712,10 @@ Consistency Checks
 
 **1. Equilibrium bridge fraction:**
 
-Compare :math:`f_{B,eq}` from fit with :math:`\tau_b / (\tau_a + \tau_b)`. Should agree within 10%.
+Check :math:`\eta_0` from the low-rate flow curve against :math:`G f_{B,eq}\tau_b + \eta_s`
+(the model uses one :math:`f_{B,eq}` for flow, SAOS and transients). A fitted
+:math:`f_{B,eq}` far from :math:`\tau_b/(\tau_a + \tau_b)` means bridge detachment at
+rest is not at the conformation relaxation rate (:math:`k_{off,0} \neq 1/\tau_b`).
 
 **2. Plateau modulus:**
 
@@ -1709,7 +1723,7 @@ Check :math:`G f_{B,eq} \approx G_0'` from SAOS.
 
 **3. Timescale separation:**
 
-Verify :math:`\tau_{\text{pop}} = \tau_a \tau_b / (\tau_a + \tau_b) < \tau_b`.
+Compare :math:`\tau_{pop} = f_{B,eq}\tau_a` (population exchange) with :math:`\tau_b` (conformation relaxation).
 
 **4. Critical shear rate:**
 

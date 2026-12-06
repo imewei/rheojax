@@ -57,6 +57,29 @@ def test_single_mode_positive_solvent_matches_jeffreys():
     np.testing.assert_allclose(gamma[1:], expected[1:], rtol=1e-4)
 
 
+def test_single_mode_small_solvent_transient_matches_jeffreys():
+    """eta_s = 1e-3: retardation time 1e-6 s resolved, no jump at t = 0."""
+    G, tau, eta_s, sigma = 1000.0, 1.0, 1e-3, 500.0
+    model = TNTSingleMode()
+    model.parameters.set_value("eta_s", eta_s)
+    t = np.array([0.0, 1e-8, 1e-7, 1e-6, 1e-5, 1e-4])
+    gamma, gamma_dot = model.simulate_creep(t, sigma_applied=sigma, return_rate=True)
+    eta_p = G * tau
+    eta_0 = eta_p + eta_s
+    lam_r = tau * eta_s / eta_0
+    rate = sigma / eta_0 + sigma * (eta_p / eta_0) ** 2 / (G * lam_r) * np.exp(
+        -t / lam_r
+    )
+    assert gamma_dot[0] == pytest.approx(sigma / eta_s, rel=1e-9)
+    assert gamma[3] == pytest.approx(0.316060, abs=1e-5)
+    np.testing.assert_allclose(
+        gamma, _jeffreys_creep(t, sigma, G, tau, eta_s), rtol=1e-4, atol=1e-12
+    )
+    # gamma_dot = (sigma - G*S_xy)/eta_s amplifies the solver's relative error
+    # (rtol 1e-6) in S_xy by G/eta_s, i.e. an absolute floor ~ rtol*sigma/eta_s
+    np.testing.assert_allclose(gamma_dot, rate, rtol=1e-4, atol=2e-6 * sigma / eta_s)
+
+
 def test_single_mode_simulate_creep_rate_matches_oracle():
     model = TNTSingleMode()
     gamma, gamma_dot = model.simulate_creep(
@@ -95,7 +118,7 @@ def _low_rate_viscosity(model):
 
 
 @pytest.mark.parametrize("cls", [TNTMultiSpecies, TNTStickyRouse])
-@pytest.mark.parametrize("sigma", [10.0, 1e5])
+@pytest.mark.parametrize("sigma", [10.0, 1e4, 1e5])
 def test_multimode_steady_creep_rate_is_sigma_over_eta0(cls, sigma):
     model = cls()
     eta_0 = _low_rate_viscosity(model)

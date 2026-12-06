@@ -63,9 +63,11 @@ def stiff_creep_solver():
     )
 
 
-# Constraint relaxation time of the creep stress balance, relative to the
-# model's shortest relaxation time.
-CREEP_TAU_C_REL = 1e-6
+# Drift-correction time of the zero-solvent creep constraint, relative to the
+# model's shortest relaxation time. Order one keeps the correction non-stiff:
+# a 1e-6 value put a 1/tau_c eigenvalue on the nonlinear convective coupling
+# (2*gamma_dot*S_xy) and the implicit Newton solve thrashed at sigma/G >~ 10.
+CREEP_TAU_C_REL = 1.0
 
 
 def creep_constrained_rate(rate_fn, stress_fn, conf, sigma_applied, eta_s, tau_c):
@@ -73,14 +75,16 @@ def creep_constrained_rate(rate_fn, stress_fn, conf, sigma_applied, eta_s, tau_c
 
     ``rate_fn(conf, gamma_dot)`` must be affine in gamma_dot (true for all
     convected network kinetics here): dconf/dt = a + gamma_dot*b. With
-    c = d(sigma_elastic)/d(conf), the rate solves
+    c = d(sigma_elastic)/d(conf):
 
-        eta_s*gamma_dot + tau_c*(c.a + gamma_dot*c.b) = sigma_applied - sigma_elastic
+    - eta_s > 0: gamma_dot = (sigma_applied - sigma_elastic)/eta_s (exact).
+    - eta_s = 0: index-reduced constraint d(sigma_elastic)/dt = 0 with
+      Baumgarte drift correction, gamma_dot = (residual/tau_c - c.a)/c.b, so
+      the residual decays as exp(-t/tau_c). Start on the constraint (elastic
+      jump); the residual then stays at round-off for linear stress, which
+      explicit and implicit Runge-Kutta both preserve.
 
-    For eta_s = 0 this is the index-reduced constraint d(sigma_elastic)/dt = 0
-    with Baumgarte drift correction (the residual decays as exp(-t/tau_c)); for
-    eta_s > 0 it is the solvent balance with sigma_elastic lagged by tau_c.
-    Steady states are exact for any eta_s; no viscosity is added.
+    No viscosity is added; steady states are exact.
 
     Returns
     -------
@@ -91,8 +95,12 @@ def creep_constrained_rate(rate_fn, stress_fn, conf, sigma_applied, eta_s, tau_c
     b = rate_fn(conf, 1.0) - a
     sigma_elastic, c_a = jax.jvp(stress_fn, (conf,), (a,))
     _, c_b = jax.jvp(stress_fn, (conf,), (b,))
-    denom = jnp.maximum(eta_s + tau_c * c_b, 1e-300)
-    gamma_dot = (sigma_applied - sigma_elastic - tau_c * c_a) / denom
+    residual = sigma_applied - sigma_elastic
+    has_solvent = eta_s > 0.0
+    # Safe denominators: the untaken jnp.where branch must stay finite for grads
+    gd_solvent = residual / jnp.where(has_solvent, eta_s, 1.0)
+    gd_constraint = (residual / tau_c - c_a) / jnp.maximum(c_b, 1e-300)
+    gamma_dot = jnp.where(has_solvent, gd_solvent, gd_constraint)
     return gamma_dot, a + gamma_dot * b
 
 
