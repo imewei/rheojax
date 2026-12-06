@@ -2,10 +2,13 @@
 
 This module provides post-fit uncertainty estimation using two methods:
 
-1. **Hessian-based CI** (fast, approximate): Uses the Cramér-Rao bound.
-   At the MLE, the inverse Hessian of the negative log-likelihood approximates
-   the parameter covariance matrix. When NLSQ already computed a Jacobian,
-   the Jacobian-based pcov from scipy is reused directly (no extra computation).
+1. **Hessian-based CI** (fast, approximate): Gauss-Newton covariance of a
+   least-squares estimator.  ``model.fit`` minimises *relative* residuals
+   (y_pred - y) / max(|y|, floor), i.e. it is the maximum-likelihood fit for
+   noise with sigma proportional to |y|; the default interval reuses that fit's
+   pcov and is calibrated under that noise model.  For constant-sigma
+   (additive) noise use ``noise_model="additive"``, which refits with absolute
+   residuals and returns that estimator's interval.
 
 2. **Bootstrap CI** (robust, computationally intensive): Residual bootstrap —
    resamples residuals from the converged fit, generates synthetic datasets,
@@ -138,20 +141,34 @@ def hessian_ci(
     y: np.ndarray,
     alpha: float = 0.05,
     test_mode: str | None = None,
+    noise_model: str = "relative",
 ) -> dict[str, tuple[float, float]]:
-    """Compute confidence intervals via Hessian inversion (Cramér-Rao bound).
+    """Compute confidence intervals from the Gauss-Newton covariance.
 
-    Strategy (in order of preference):
+    The interval is only calibrated when ``noise_model`` matches the data:
+
+    - ``"relative"`` (default): sigma_i proportional to |y_i|, the noise model
+      of the relative-error loss used by ``model.fit``.  The interval belongs
+      to the fitted parameters.  Under constant-sigma noise it undercovers
+      (Maxwell relaxation, sigma = 500 Pa, 150 replicates: 95 % nominal gave
+      0.83-0.88 coverage for eta).
+    - ``"additive"``: constant sigma.  The model is refitted with absolute
+      residuals (unweighted least squares) from the fitted parameters, and the
+      interval of that estimator is returned, centred on its own estimate
+      (which differs from the model's parameters; the model is not changed).
+      Requires ``model.model_function``.
+
+    Strategy for ``"relative"`` (in order of preference):
 
     1. **Reuse NLSQ pcov** — When `model._nlsq_result.pcov` is available
        (computed by scipy's TRF Jacobian), it is used directly. This is the
        cheapest path and is consistent with the optimizer's own uncertainty
        estimate.
 
-    2. **JAX Hessian** — When pcov is not available, constructs a loss
-       ``L(θ) = 0.5 ‖f(X; θ) - y‖²`` and evaluates `jax.hessian(L)` at the
-       optimal parameters. The inverse Hessian approximates the covariance
-       under the Cramér-Rao bound.
+    2. **JAX Hessian** — When pcov is not available, constructs the loss
+       ``L(θ) = 0.5 ‖(f(X; θ) - y) / w‖²`` with the fit's normalization
+       weights w (w = 1 if the fit result carries none) and evaluates
+       `jax.hessian(L)` at the optimal parameters, scaled by RSS/dof.
 
     Standard errors are ``se_i = sqrt(pcov[i, i])`` and the CI half-width is
     ``t_{α/2, n-k} · se_i`` where *n* is the number of observations and *k*
@@ -171,6 +188,8 @@ def hessian_ci(
         Passed to the model's prediction when recomputing residuals (required
         for Hessian path). If None, the stored `_test_mode` attribute on the
         model is used when available.
+    noise_model:
+        ``"relative"`` (default) or ``"additive"``; see above.
 
     Returns
     -------
@@ -192,6 +211,10 @@ def hessian_ci(
     ...     print(f"{name}: [{lo:.4g}, {hi:.4g}]")
     """
     _assert_fitted(model)
+    if noise_model not in ("relative", "additive"):
+        raise ValueError(
+            f"noise_model must be 'relative' or 'additive', got {noise_model!r}"
+        )
 
     param_names = _param_names(model)
     param_vals = _param_values(model)
@@ -207,12 +230,15 @@ def hessian_ci(
     )
 
     pcov: np.ndarray | None = None
+    nlsq_result = getattr(model, "_nlsq_result", None)
+
+    if noise_model == "additive":
+        param_vals, pcov = _additive_refit(model, X, y, test_mode)
 
     # ------------------------------------------------------------------
     # Path 1: reuse existing pcov from NLSQ result (preferred)
     # ------------------------------------------------------------------
-    nlsq_result = getattr(model, "_nlsq_result", None)
-    if nlsq_result is not None and getattr(nlsq_result, "pcov", None) is not None:
+    elif nlsq_result is not None and getattr(nlsq_result, "pcov", None) is not None:
         candidate = np.asarray(nlsq_result.pcov, dtype=np.float64)
         if candidate.shape == (k, k) and np.all(np.isfinite(candidate)):
             pcov = candidate
@@ -221,7 +247,7 @@ def hessian_ci(
     # ------------------------------------------------------------------
     # Path 2: JAX Hessian at optimal parameters
     # ------------------------------------------------------------------
-    if pcov is None:
+    if pcov is None and noise_model == "relative":
         logger.debug("NLSQ pcov not available — computing JAX Hessian")
         resolved_test_mode = (
             test_mode if test_mode is not None else getattr(model, "_test_mode", None)
@@ -229,6 +255,14 @@ def hessian_ci(
 
         y_arr = np.asarray(y)
         is_complex = np.iscomplexobj(y_arr)
+        # Weights of the fitted (relative-error) loss, per residual component.
+        nw = getattr(nlsq_result, "_normalization_weights", None)
+        if nw is not None and getattr(nlsq_result, "_use_log_residuals", False):
+            nw = None
+        if nw is not None:
+            nw = np.asarray(nw, dtype=np.float64)
+            if nw.size != (2 * y_arr.shape[0] if is_complex else y_arr.size):
+                nw = None
 
         # Only models with model_function(X, params, test_mode) expose a
         # JAX-differentiable loss.  For models without model_function, the
@@ -239,18 +273,29 @@ def hessian_ci(
                 "Model has no model_function — skipping Hessian, "
                 "using Jacobian fallback directly"
             )
-            pcov = _jacobian_fallback_pcov(model, X, y, param_vals, n)
+            pcov = _jacobian_fallback_pcov(model, X, y, param_vals, n, weights=nw)
         else:
             _resolved_tm = resolved_test_mode
+            w_jnp = None if nw is None else jnp.asarray(nw)
 
             def loss_fn(params_arr: Any) -> Any:
                 y_pred_jnp = model_fn(X, params_arr, _resolved_tm)
                 y_true_jnp = jnp.asarray(y_arr)
                 if is_complex:
-                    r_real = jnp.real(y_pred_jnp) - jnp.real(y_true_jnp)
-                    r_imag = jnp.imag(y_pred_jnp) - jnp.imag(y_true_jnp)
-                    return 0.5 * (jnp.sum(r_real**2) + jnp.sum(r_imag**2))
-                return 0.5 * jnp.sum((jnp.asarray(y_pred_jnp) - y_true_jnp) ** 2)
+                    y_pred_jnp = jnp.asarray(y_pred_jnp)
+                    if y_pred_jnp.ndim == 2 and y_pred_jnp.shape[-1] == 2:
+                        y_pred_jnp = y_pred_jnp[:, 0] + 1j * y_pred_jnp[:, 1]
+                    r = jnp.concatenate(
+                        [
+                            jnp.real(y_pred_jnp) - jnp.real(y_true_jnp),
+                            jnp.imag(y_pred_jnp) - jnp.imag(y_true_jnp),
+                        ]
+                    )
+                else:
+                    r = jnp.ravel(jnp.asarray(y_pred_jnp) - y_true_jnp)
+                if w_jnp is not None:
+                    r = r / w_jnp
+                return 0.5 * jnp.sum(r**2)
 
             try:
                 params_jax = jnp.asarray(param_vals)
@@ -300,7 +345,7 @@ def hessian_ci(
                     "JAX Hessian computation failed — attempting Jacobian fallback",
                     error=str(exc),
                 )
-                pcov = _jacobian_fallback_pcov(model, X, y, param_vals, n)
+                pcov = _jacobian_fallback_pcov(model, X, y, param_vals, n, weights=nw)
 
     if pcov is None:
         raise ValueError(
@@ -330,12 +375,48 @@ def hessian_ci(
     return ci
 
 
+def _additive_refit(
+    model: BaseModel, X: np.ndarray, y: np.ndarray, test_mode: str | None
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Unweighted least-squares refit from the fitted parameters.
+
+    Returns the refitted parameter vector and its covariance (constant-sigma
+    noise model).  The model itself is not modified.
+    """
+    from rheojax.utils.optimization import (
+        compute_covariance_from_jacobian,
+        create_least_squares_objective,
+        nlsq_optimize,
+    )
+
+    model_fn = getattr(model, "model_function", None)
+    if model_fn is None:
+        raise ValueError(
+            f"noise_model='additive' needs {model.__class__.__name__}.model_function"
+        )
+    tm = test_mode if test_mode is not None else getattr(model, "_test_mode", None)
+    params = copy.deepcopy(model.parameters)
+    objective = create_least_squares_objective(
+        lambda x, p: model_fn(x, p, tm), np.asarray(X), np.asarray(y), normalize=False
+    )
+    result = nlsq_optimize(
+        objective, params, ftol=1e-12, xtol=1e-12, gtol=1e-12, compute_covariance=False
+    )
+    x = np.asarray(result.x, dtype=np.float64)
+    # Exact (autodiff) Jacobian at the refitted optimum.
+    jac = np.asarray(jax.jacfwd(lambda p: jnp.asarray(objective(p)))(jnp.asarray(x)))
+    res = np.asarray(objective(x), dtype=np.float64)
+    pcov = compute_covariance_from_jacobian(jac, res, n_data=_n_obs(np.asarray(y)))
+    return x, pcov
+
+
 def _jacobian_fallback_pcov(
     model: BaseModel,
     X: np.ndarray,
     y: np.ndarray,
     param_vals: np.ndarray,
     n: int,
+    weights: np.ndarray | None = None,
 ) -> np.ndarray | None:
     """Compute pcov via finite-difference Jacobian using scipy.
 
@@ -356,6 +437,8 @@ def _jacobian_fallback_pcov(
         Current optimal parameter values.
     n:
         Number of observations (complex counts as N, not 2N).
+    weights:
+        Per-component residual weights of the fitted loss (None = unweighted).
 
     Returns
     -------
@@ -377,8 +460,8 @@ def _jacobian_fallback_pcov(
             for i, name in enumerate(_param_names(model_copy)):
                 model_copy.parameters.set_value(name, float(params[i]))
             y_pred = _predict_safe(model_copy, X)
-            residuals = y_pred - y_arr
-            return _residuals_to_real(residuals)
+            residuals = _residuals_to_real(y_pred - y_arr)
+            return residuals if weights is None else residuals / weights
 
         eps = np.sqrt(np.finfo(np.float64).eps)
         k = len(param_vals)

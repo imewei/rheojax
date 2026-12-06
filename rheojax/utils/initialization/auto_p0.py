@@ -906,6 +906,14 @@ def _bounds_midpoint(name: str, model: BaseModel) -> float:
         if bounds is None:
             raise ValueError(f"No bounds defined for parameter {name!r}")
         lo, hi = float(bounds[0]), float(bounds[1])
+        # Half-open bounds are stored as +-inf: stay a decade inside the
+        # finite side (or use the default modulus when both sides are open).
+        if not np.isfinite(lo) and not np.isfinite(hi):
+            return _DEFAULT_MODULUS
+        if not np.isfinite(hi):
+            return lo * 10.0 if lo > 0 else lo + 1.0
+        if not np.isfinite(lo):
+            return hi / 10.0 if hi > 0 else hi - 1.0
         if lo <= 0 or hi <= 0:
             # Arithmetic midpoint for non-positive bounds
             return (lo + hi) / 2.0

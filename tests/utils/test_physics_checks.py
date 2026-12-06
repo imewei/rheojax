@@ -76,3 +76,48 @@ def test_negative_eta_s_still_flagged_and_fractional_out_of_range_flagged():
     assert _check_positive_viscosity({"eta_0": (0.0, None)})
     assert _check_fractional_orders({"alpha": (1.5, None)})
     assert not _check_fractional_orders({"beta_I": (3.0, None)})
+
+
+class TestAtBoundProximity:
+    """at_bound uses log distance on log-wide positive bounds, linear otherwise."""
+
+    @staticmethod
+    def _at_bound(value, bounds):
+        from rheojax.utils.physics_checks import _check_plausibility
+
+        return [v.check for v in _check_plausibility({"p": (value, bounds)})]
+
+    @pytest.mark.parametrize(
+        "value,bounds",
+        [
+            (1e5, (1e-3, 1e9)),  # Maxwell G0 default bounds, exact fit
+            (1e4, (1e-6, 1e12)),  # Maxwell eta
+            (0.1, (1e-6, 1e6)),
+        ],
+    )
+    def test_interior_values_on_log_wide_bounds_do_not_warn(self, value, bounds):
+        assert self._at_bound(value, bounds) == []
+
+    @pytest.mark.parametrize(
+        "value,bounds",
+        [
+            (1e-3, (1e-3, 1e9)),
+            (1.0001e-3, (1e-3, 1e9)),
+            (1e9, (1e-3, 1e9)),
+            (0.9999e9, (1e-3, 1e9)),
+            (-1.0, (-1.0, 1.0)),  # signed interval: linear check
+            (0.9995, (-1.0, 1.0)),
+            (0.0005, (0.0, 1.0)),  # zero lower bound: linear check
+            (1.0005, (1.0, 2.0)),  # narrow positive interval: linear check
+        ],
+    )
+    def test_true_endpoints_still_warn(self, value, bounds):
+        assert self._at_bound(value, bounds) == ["at_bound"]
+
+    def test_exact_maxwell_fit_reports_no_at_bound(self):
+        from rheojax.models import Maxwell
+
+        t = np.logspace(-3, 1, 50)
+        m = Maxwell()
+        m.fit(t, 1e5 * np.exp(-t / 0.1), test_mode="relaxation")
+        assert [v for v in check_fit_physics(m) if v.check == "at_bound"] == []

@@ -569,17 +569,11 @@ class TestZenerOptimization:
         Gm_fit = model.parameters.get_value("Gm")
         eta_fit = model.parameters.get_value("eta")
 
-        # Relax tolerance for 3-parameter model (can be challenging to fit due to parameter correlation)
-        # Note: This is proof-of-concept, showing the optimizer works but may need better initial guesses
-        assert_allclose(
-            Ge_fit, Ge_true, rtol=0.7
-        )  # Very relaxed tolerance for proof of concept
-        assert_allclose(
-            Gm_fit, Gm_true, rtol=0.7
-        )  # Very relaxed tolerance for proof of concept
-        assert_allclose(
-            eta_fit, eta_true, rtol=0.7
-        )  # Very relaxed tolerance for proof of concept
+        # Seeded 1% noise: measured recovery errors 2.7e-3 (Ge), 3.6e-3 (Gm),
+        # 6.3e-3 (eta); 5% leaves margin without hiding bias.
+        assert_allclose(Ge_fit, Ge_true, rtol=0.05)
+        assert_allclose(Gm_fit, Gm_true, rtol=0.05)
+        assert_allclose(eta_fit, eta_true, rtol=0.05)
 
     def test_model_score(self):
         """Test model scoring (R²) for fitted data."""

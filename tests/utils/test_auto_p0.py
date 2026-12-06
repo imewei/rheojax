@@ -362,3 +362,24 @@ class TestInferTestModeRelaxation:
         gd = np.logspace(-3, 3, 50)
         eta = 10.0 * gd**-0.7
         assert _infer_test_mode(gd, eta, None) == "flow"
+
+
+@pytest.mark.parametrize(
+    "bounds,lo,hi",
+    [
+        ((1.0, None), 1.0, np.inf),
+        ((None, 1e3), -np.inf, 1e3),
+        ((0.0, None), 0.0, np.inf),
+        ((None, -2.0), -np.inf, -2.0),
+        ((None, None), -np.inf, np.inf),
+    ],
+)
+def test_bounds_midpoint_half_open_is_finite_and_inside(bounds, lo, hi):
+    from rheojax.models import Maxwell
+    from rheojax.utils.initialization.auto_p0 import _bounds_midpoint
+
+    m = Maxwell()
+    m.parameters.set_bounds("G0", bounds)
+    mid = _bounds_midpoint("G0", m)
+    assert np.isfinite(mid)
+    assert lo <= mid <= hi

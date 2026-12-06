@@ -373,6 +373,8 @@ _COVERED_BY_DEDICATED_TESTS: set[tuple[str, str]] = {
     # test_stz_conventional_{startup,relaxation}_predict_without_fit
     ("stz_conventional", "startup"),
     ("stz_conventional", "relaxation"),
+    # test_tnt_loop_bridge_creep_carryable_stress
+    ("tnt_loop_bridge", "creep"),
 }
 
 
@@ -402,16 +404,15 @@ def _transient_model_cases() -> list[tuple[str, str]]:
 def test_transient_predict_without_fit_canary(model_name: str, protocol: str):
     """Build + predict each transient-protocol model without fitting.
 
-    Skips gracefully on construction errors, missing protocol kwargs,
-    or models that legitimately require a prior fit (documented below).
-    Any *hard* failure here indicates the same architectural bug the
-    fluidity family had: protocol kwargs are being dropped between
-    ``predict()`` and the inner simulator.
+    Every case must default-construct, predict a finite numeric array of the
+    input length and respond to its protocol kwarg. Pairs whose generic
+    forcing is physically unsuitable are excluded above and tested by a
+    dedicated test with model-scaled inputs, so nothing here is skipped.
+    A constant trajectory indicates the architectural bug the fluidity
+    family had: protocol kwargs dropped between ``predict()`` and the inner
+    simulator.
     """
-    try:
-        model = ModelRegistry.create(model_name)
-    except Exception as exc:
-        pytest.skip(f"cannot default-construct {model_name}: {exc}")
+    model = ModelRegistry.create(model_name)
 
     proto = Protocol(protocol)
     kwargs = dict(_TRANSIENT_KWARGS[proto])
@@ -420,36 +421,9 @@ def test_transient_predict_without_fit_canary(model_name: str, protocol: str):
     # destabilise stiff kernels without a warm-started parameter set.
     t = np.linspace(0.01, 10.0, 51)
 
-    try:
-        out = model.predict(t, test_mode=protocol, **kwargs)
-    except NotImplementedError as exc:
-        pytest.skip(f"{model_name}.{protocol}: not implemented ({exc})")
-    except Exception as exc:
-        # Construction succeeded but predict path needs extra setup
-        # (e.g. metadata, spatial grid, required protocol kwargs).
-        # That's a different bug class — not the kwarg-forwarding one
-        # we're guarding against — so we skip rather than fail.
-        pytest.skip(f"{model_name}.{protocol}: predict needs more setup ({exc})")
-
-    try:
-        arr = np.asarray(out)
-        finite_mask = np.isfinite(arr)
-    except TypeError as exc:
-        # Some models return structured / object outputs (e.g. EPM returns
-        # a namedtuple of (stress, strain, metadata)). That's a different
-        # contract from "predict returns a numeric array" and not what
-        # this canary is testing.
-        pytest.skip(
-            f"{model_name}.{protocol}: predict returned non-array output "
-            f"({type(out).__name__}); canary asserts invariants on numeric "
-            f"arrays only ({exc})"
-        )
-
-    if not np.all(finite_mask):
-        pytest.skip(
-            f"{model_name}.{protocol}: non-finite output at default params "
-            "(parameter warm-start would likely fix this — out of scope)."
-        )
+    arr = np.asarray(model.predict(t, test_mode=protocol, **kwargs))
+    assert arr.shape == t.shape, f"{model_name}.{protocol}: shape {arr.shape}"
+    assert np.all(np.isfinite(arr)), f"{model_name}.{protocol}: non-finite {arr}"
 
     # The core invariant: some non-trivial variation must reach the
     # output. Zero variance means the protocol input silently evaporated.
@@ -609,3 +583,43 @@ def test_stz_conventional_relaxation_predict_without_fit():
     assert np.all(np.isfinite(sigma)), "STZ relaxation: non-finite stress."
     assert sigma[0] > 1e3, "STZ relaxation: did not start from the imposed sigma_0."
     assert sigma[-1] < sigma[0], "STZ relaxation: stress did not relax."
+
+
+def test_tnt_loop_bridge_creep_carryable_stress():
+    """TNTLoopBridge creep at default parameters (G=1000, f_B_eq=0.5, nu=1,
+    eta_s=0).
+
+    Below the stress the force-weakened bridges can carry, the trajectory is
+    finite and grows. At the canary's sigma_applied=1000 Pa the bridge network
+    cannot carry the load and, with eta_s=0, nothing else can: the strain rate
+    has no finite bound. The contract there is an explicit failure signal
+    (non-finite output or an exception), never a finite trajectory. Adding
+    solvent viscosity makes the same load carryable again.
+    """
+    t = np.linspace(0.01, 10.0, 51)
+
+    carried = np.asarray(
+        ModelRegistry.create("tnt_loop_bridge").predict(
+            t, test_mode="creep", sigma_applied=400.0
+        )
+    )
+    assert carried.shape == t.shape
+    assert np.all(np.isfinite(carried))
+    assert np.all(np.diff(carried) > 0.0)
+
+    over = ModelRegistry.create("tnt_loop_bridge")
+    try:
+        out = np.asarray(over.predict(t, test_mode="creep", sigma_applied=1000.0))
+    except (RuntimeError, ValueError):
+        pass
+    else:
+        assert not np.all(np.isfinite(out)), (
+            "creep above the carryable bridge stress with eta_s=0 returned a "
+            "finite trajectory"
+        )
+
+    viscous = ModelRegistry.create("tnt_loop_bridge")
+    viscous.parameters.set_value("eta_s", 10.0)
+    out = np.asarray(viscous.predict(t, test_mode="creep", sigma_applied=1000.0))
+    assert np.all(np.isfinite(out))
+    assert np.all(np.diff(out) > 0.0)

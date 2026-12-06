@@ -443,3 +443,65 @@ def test_fb_initializer_compliance_relationship():
     Jk = param_set.get_value("Jk")
     assert Jg > 0
     assert Jk > 0
+
+
+# === Liquid models: smart start must recover the generating parameters ===
+
+_LIQUID_TRUTHS = {
+    FractionalBurgersModel: [
+        {"Jg": 1e-5, "eta1": 1e4, "Jk": 1e-4, "alpha": 0.3, "tau_k": 10.0},
+        {"Jg": 1e-7, "eta1": 100.0, "Jk": 1e-6, "alpha": 0.7, "tau_k": 0.1},
+        {"Jg": 1e-6, "eta1": 1000.0, "Jk": 1e-5, "alpha": 0.5, "tau_k": 1.0},
+    ],
+    FractionalJeffreysModel: [
+        {"eta1": 1e4, "eta2": 5e3, "alpha": 0.3, "tau1": 10.0},
+        {"eta1": 100.0, "eta2": 50.0, "alpha": 0.7, "tau1": 0.1},
+        {"eta1": 1000.0, "eta2": 1e4, "alpha": 0.5, "tau1": 1.0},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "model_cls,truth",
+    [(cls, t) for cls, ts in _LIQUID_TRUTHS.items() for t in ts],
+)
+@pytest.mark.parametrize("two_column", [False, True])
+def test_liquid_initializers_start_near_truth(model_cls, truth, two_column):
+    gen = model_cls()
+    for k, v in truth.items():
+        gen.parameters.set_value(k, v)
+    omega = np.logspace(-3, 4, 60)
+    pred = np.asarray(gen.predict(omega, test_mode="oscillation"))
+    G = pred if two_column else pred[:, 0] + 1j * pred[:, 1]
+    init = (
+        FractionalBurgersInitializer()
+        if model_cls is FractionalBurgersModel
+        else FractionalJeffreysInitializer()
+    )
+    ps = model_cls().parameters
+    assert init.initialize(omega, G, ps) is True
+    for k, v in truth.items():
+        got = ps.get_value(k)
+        if k == "alpha":
+            assert got == pytest.approx(v, abs=0.1), k
+        else:
+            assert 0.5 < got / v < 2.0, (k, got, v)
+
+
+@pytest.mark.parametrize(
+    "model_cls,truth",
+    [(cls, ts[0]) for cls, ts in _LIQUID_TRUTHS.items()]
+    + [(cls, ts[1]) for cls, ts in _LIQUID_TRUTHS.items()],
+)
+def test_liquid_models_fit_from_smart_start(model_cls, truth):
+    gen = model_cls()
+    for k, v in truth.items():
+        gen.parameters.set_value(k, v)
+    omega = np.logspace(-3, 4, 60)
+    pred = np.asarray(gen.predict(omega, test_mode="oscillation"))
+    G = pred[:, 0] + 1j * pred[:, 1]
+    m = model_cls()
+    m.fit(omega, G, test_mode="oscillation")
+    fit = np.asarray(m.predict(omega, test_mode="oscillation"))
+    rel = np.abs(fit[:, 0] + 1j * fit[:, 1] - G) / np.abs(G)
+    assert rel.max() < 1e-6

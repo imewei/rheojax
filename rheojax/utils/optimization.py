@@ -397,15 +397,20 @@ def attach_y_data_to_result(result: OptimizationResult, y_data: Any) -> None:
 def _attach_y_data_from_objective(
     result: OptimizationResult, objective: Callable[..., Any]
 ) -> None:
-    """Attach y_data, n_data, and _use_log_residuals to an OptimizationResult.
+    """Attach y_data, n_data, normalization weights and _use_log_residuals.
 
     ResidualFunction (from create_least_squares_objective) carries the raw
-    y_data as ``_y_data`` and the log-residuals flag as ``_use_log_residuals``.
-    Several inner paths (scipy fallback, DE fallback) build OptimizationResult
-    without them, which silently makes r_squared return None or a wrong value.
-    This helper closes the gap once and is idempotent.
+    y_data as ``_y_data``, the relative-error weights as
+    ``_normalization_weights`` and the log-residuals flag as
+    ``_use_log_residuals``.  Several inner paths (method='scipy', scipy
+    fallback, DE fallback) build OptimizationResult without them, which makes
+    r_squared/rmse/mae/AIC/BIC use normalized residuals.  This helper closes
+    the gap once and is idempotent.
     """
     attach_y_data_to_result(result, getattr(objective, "_y_data", None))
+    nw = getattr(objective, "_normalization_weights", None)
+    if nw is not None and getattr(result, "_normalization_weights", None) is None:
+        result._normalization_weights = nw
     if not getattr(result, "_use_log_residuals", False):
         result._use_log_residuals = bool(
             getattr(objective, "_use_log_residuals", False)
@@ -1190,7 +1195,9 @@ class OptimizationResult:
         When a native NLSQ CurveFitResult is available (from nlsq_curve_fit),
         this method delegates to NLSQ's prediction_interval for accuracy.
         Otherwise, it falls back to a manual computation using covariance
-        propagation.
+        propagation: the variance is the data-space residual variance
+        (homoscedastic) plus g^T pcov g, with g the model's parameter
+        gradient at each ``x_new`` and pcov the fit's own covariance.
 
         Examples
         --------
@@ -1230,47 +1237,37 @@ class OptimizationResult:
         # t-value for prediction interval
         t_val = stats.t.ppf((1 + alpha) / 2, dof)
 
-        # Compute predictions and standard errors via numerical differentiation
+        # Var[y_new] = s^2 + g^T pcov g: s^2 is the data-space residual
+        # variance (the residuals are un-normalized, so a relative-error fit
+        # does not report its dimensionless variance), g = d f(x_new)/d theta
+        # by central differences at x_new, and pcov is the fitted estimator's
+        # own covariance.
         try:
-            y_pred = np.asarray(self._model_fn(x_eval, self.x))
+            theta = np.asarray(self.x, dtype=np.float64)
+            y_pred = np.asarray(self._model_fn(x_eval, theta))
+            if np.iscomplexobj(y_pred):
+                logger.debug("Fallback prediction interval needs real predictions")
+                return None
+            y_pred = y_pred.astype(np.float64)
 
-            # Estimate prediction variance using residual variance + parameter uncertainty
-            if self.residuals is not None:
-                residuals = np.asarray(self.residuals)
-                if np.iscomplexobj(residuals):
-                    residuals = np.abs(residuals)
-                mse = np.sum(residuals**2) / dof
+            raw = self._raw_residuals()
+            if raw is not None and raw.size > p:
+                mse = float(np.sum(raw**2) / (raw.size - p))
             else:
                 mse = (self.fun / n) if n > 0 else 0.0
 
-            # P2-Fit-3: Use leverage-weighted prediction intervals when the
-            # Jacobian is available: h_i = diag(J @ inv(J^T J) @ J^T), then
-            # pred_std_i = sqrt(mse * (1 + h_i)).  Falls back to constant MSE
-            # when Jacobian is unavailable (approximate but conservative).
-            if self.jac is not None:
-                try:
-                    J = np.asarray(self.jac, dtype=np.float64)
-                    # Compute J at x_new if different from training data
-                    # For now, only use training-point leverages when x_new matches
-                    JtJ = J.T @ J
-                    JtJ_inv = np.linalg.inv(JtJ + 1e-12 * np.eye(JtJ.shape[0]))
-                    hat_matrix_diag = np.sum((J @ JtJ_inv) * J, axis=1)
-                    # hat_matrix_diag has shape (n_residuals,); map to x_eval length
-                    if len(hat_matrix_diag) == len(x_eval):
-                        pred_std = np.sqrt(mse * (1.0 + hat_matrix_diag))
-                    else:
-                        # Residual length != x_eval length (e.g. complex-split)
-                        pred_std = np.sqrt(mse) * np.ones_like(y_pred)
-                except Exception as leverage_err:
-                    logger.warning(
-                        "Leverage-weighted prediction interval failed; "
-                        "falling back to constant-MSE approximation "
-                        "(less accurate, ignores parameter uncertainty)",
-                        error=str(leverage_err),
-                    )
-                    pred_std = np.sqrt(mse) * np.ones_like(y_pred)
-            else:
-                pred_std = np.sqrt(mse) * np.ones_like(y_pred)
+            grad = np.empty((y_pred.size, p))
+            for j in range(p):
+                h = 1e-6 * abs(theta[j]) if theta[j] != 0.0 else 1e-6
+                tp, tm = theta.copy(), theta.copy()
+                tp[j] += h
+                tm[j] -= h
+                fp = np.asarray(self._model_fn(x_eval, tp), dtype=np.float64)
+                fm = np.asarray(self._model_fn(x_eval, tm), dtype=np.float64)
+                grad[:, j] = ((fp - fm) / (2.0 * h)).ravel()
+            pcov = np.asarray(self.pcov, dtype=np.float64)
+            param_var = np.maximum(np.einsum("ij,jk,ik->i", grad, pcov, grad), 0.0)
+            pred_std = np.sqrt(mse + param_var).reshape(y_pred.shape)
 
             intervals = np.zeros((len(x_eval), 2))
             intervals[:, 0] = y_pred - t_val * pred_std
@@ -1535,10 +1532,8 @@ def _finalize_fallback_result(
     else:
         residuals_fb = residuals_fb_raw.astype(np.float64)
     result.fun = float(np.sum(residuals_fb**2))
-    # P1-6: Propagate normalization weights for correct R²/AIC/BIC
-    nw = getattr(objective, "_normalization_weights", None)
-    if nw is not None:
-        result._normalization_weights = nw
+    # P1-6: normalization weights and log flag for data-unit R²/RMSE/AIC/BIC
+    _attach_y_data_from_objective(result, objective)
     _validate_optimization_result(result, residuals_fb)
     parameters.set_values(result.x)
     _warn_stuck_parameters(parameters, original_values, result.x, nlsq_bounds)
@@ -1686,6 +1681,7 @@ def nlsq_optimize(
             max_iter,
             compute_covariance=compute_covariance,
         )
+        _attach_y_data_from_objective(result, objective)
         parameters.set_values(result.x)
         _warn_stuck_parameters(parameters, original_values, result.x, nlsq_bounds)
         return result
@@ -1892,8 +1888,6 @@ def nlsq_optimize(
         _finalize_fallback_result(
             fallback_result, objective, parameters, original_values, nlsq_bounds
         )
-        # OPT-YDATA-001: ensure y_data/n_data are attached on the fallback path
-        _attach_y_data_from_objective(fallback_result, objective)
         return fallback_result
 
     # Ensure x is float64
@@ -2041,12 +2035,23 @@ def nlsq_multistart_optimize(
     if n_starts <= 1:
         return best_result
 
+    def _finite_bound(b: Any) -> float | None:
+        # ParameterSet normalises an absent bound to +-inf; treat both as absent.
+        return float(b) if b is not None and np.isfinite(b) else None
+
+    finite_bounds = [
+        (None, None)
+        if bounds is None
+        else (_finite_bound(bounds[0]), _finite_bound(bounds[1]))
+        for bounds in bounds_list
+    ]
+
     # Generate all perturbed starting points
     def generate_perturbed_values(rng: np.random.Generator) -> list[float]:
         """Generate perturbed initial values using the provided RNG."""
         perturbed = []
-        for orig_val, bounds in zip(original_values, bounds_list, strict=True):
-            if bounds is None or (bounds[0] is None and bounds[1] is None):
+        for orig_val, (lo, hi) in zip(original_values, finite_bounds, strict=True):
+            if lo is None and hi is None:
                 perturbation = rng.uniform(-perturb_factor, perturb_factor)
                 if abs(orig_val) < 1e-30:
                     # Additive perturbation for zero-valued parameters
@@ -2054,8 +2059,13 @@ def nlsq_multistart_optimize(
                 else:
                     new_val = orig_val * (1.0 + perturbation)
             else:
-                lower = bounds[0] if bounds[0] is not None else orig_val - abs(orig_val)
-                upper = bounds[1] if bounds[1] is not None else orig_val + abs(orig_val)
+                # Open side: extend by |orig_val| (or by the finite side's
+                # magnitude, or 1, for a zero start) so the range stays finite.
+                scale = abs(orig_val)
+                if scale < 1e-30:
+                    scale = max(abs(lo if lo is not None else hi), 1.0)
+                lower = lo if lo is not None else orig_val - scale
+                upper = hi if hi is not None else orig_val + scale
                 range_size = upper - lower
                 perturbation = rng.uniform(
                     -perturb_factor * range_size, perturb_factor * range_size
@@ -2075,14 +2085,11 @@ def nlsq_multistart_optimize(
         # The perturbed values are always within bounds (generated by np.clip) so
         # no clamping occurs and the separate set_values() call is unnecessary.
         params_copy = ParameterSet()
-        for name, bounds, init_val in zip(
-            param_names, bounds_list, initial_values, strict=True
+        for name, (lo, hi), init_val in zip(
+            param_names, finite_bounds, initial_values, strict=True
         ):
-            # Handle None values in bounds
-            bounds_tuple: tuple[float, float] | None = None
-            if bounds is not None:
-                if bounds[0] is not None and bounds[1] is not None:
-                    bounds_tuple = (float(bounds[0]), float(bounds[1]))
+            # Keep the finite side of half-open bounds (None = unbounded).
+            bounds_tuple = None if lo is None and hi is None else (lo, hi)
             params_copy.add(name=name, value=float(init_val), bounds=bounds_tuple)
 
         try:
@@ -2544,11 +2551,8 @@ def optimize_with_bounds(
 
     params = ParameterSet()
     for i, (val, bound) in enumerate(zip(x0, bounds, strict=True)):
-        # Handle None values in bounds
-        bounds_tuple: tuple[float, float] | None = None
-        if bound is not None:
-            if bound[0] is not None and bound[1] is not None:
-                bounds_tuple = (float(bound[0]), float(bound[1]))
+        # A None side is unbounded; the finite side of a half-open pair is kept.
+        bounds_tuple = None if bound is None else (bound[0], bound[1])
         params.add(name=f"p{i}", value=val, bounds=bounds_tuple)
 
     # Use main optimization function

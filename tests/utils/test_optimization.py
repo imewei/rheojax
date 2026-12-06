@@ -385,18 +385,9 @@ class TestComplexDataHandling:
         # but should still recover reasonable parameters
         G0_fit, eta_fit = result.x
 
-        # Check parameters are recovered (within 20% due to noise and complex optimization)
-        # The important thing is that the fix allows both G' and G" to be fitted
-        try:
-            np.testing.assert_allclose(G0_fit, G0_true, rtol=0.2)
-            np.testing.assert_allclose(eta_fit, eta_true, rtol=0.2)
-        except AssertionError:
-            # If optimization didn't converge perfectly, at least check
-            # that we're in the right ballpark (within 70%)
-            # This test is mainly to verify complex data handling works
-            # not to test optimization quality
-            np.testing.assert_allclose(G0_fit, G0_true, rtol=0.7)
-            np.testing.assert_allclose(eta_fit, eta_true, rtol=0.7)
+        # Both G' and G'' enter the objective; measure the recovery.
+        np.testing.assert_allclose(G0_fit, G0_true, rtol=0.2)
+        np.testing.assert_allclose(eta_fit, eta_true, rtol=0.2)
 
     def test_complex_vs_split_equivalence(self):
         """Test that complex fitting gives same result as manually split real/imag."""
@@ -2015,3 +2006,234 @@ class TestRmseMaeDataUnits:
         fr = build_fit_result(m, x, y, test_mode=mode)
         assert fr.rmse == pytest.approx(res.rmse, rel=1e-9)
         assert fr.mae == pytest.approx(res.mae, rel=1e-9)
+
+
+class TestScipyPathDataUnitStatistics:
+    """method='scipy' and the SciPy fallbacks report statistics in data units."""
+
+    @staticmethod
+    def _problem(complex_data=False):
+        from rheojax.utils.optimization import create_least_squares_objective
+
+        rng = np.random.default_rng(1)
+        if complex_data:
+            x = np.logspace(-1, 1, 40)
+
+            def model(xx, p):
+                return p[0] * (1j * xx * p[1]) / (1.0 + 1j * xx * p[1])
+
+            clean = np.asarray(model(x, np.array([1e3, 1.0])))
+            y = clean + rng.normal(0, 10, x.size) + 1j * rng.normal(0, 10, x.size)
+        else:
+            x = np.linspace(0.01, 5, 60)
+
+            def model(xx, p):
+                return p[0] * jnp.exp(-xx / p[1])
+
+            y = 1e3 * np.exp(-x) + rng.normal(0, 10, x.size)
+        obj = create_least_squares_objective(model, x, y, normalize=True)
+        ps = ParameterSet()
+        ps.add("G", value=500.0, bounds=(1.0, 1e5))
+        ps.add("tau", value=0.5, bounds=(1e-3, 1e3))
+        return obj, ps, model, x, y
+
+    @staticmethod
+    def _raw(model, x, y, p, complex_data):
+        r = np.asarray(model(x, p)) - y
+        return np.concatenate([r.real, r.imag]) if complex_data else r
+
+    @pytest.mark.parametrize("complex_data", [False, True])
+    def test_method_scipy(self, complex_data):
+        from rheojax.utils.optimization import nlsq_optimize
+
+        obj, ps, model, x, y = self._problem(complex_data)
+        res = nlsq_optimize(obj, ps, method="scipy")
+        raw = self._raw(model, x, y, res.x, complex_data)
+        assert res.rmse == pytest.approx(np.sqrt(np.mean(raw**2)), rel=1e-6)
+        assert res.mae == pytest.approx(np.mean(np.abs(raw)), rel=1e-6)
+        yc = np.concatenate([y.real, y.imag]) if complex_data else y
+        r2 = 1.0 - np.sum(raw**2) / np.sum((yc - yc.mean()) ** 2)
+        if not complex_data:
+            assert res.r_squared == pytest.approx(r2, rel=1e-9)
+        assert res._is_complex_split == complex_data
+
+    def test_exception_fallback(self, monkeypatch):
+        import nlsq
+
+        from rheojax.utils.optimization import nlsq_optimize
+
+        class _Broken:
+            def least_squares(self, **kwargs):
+                raise RuntimeError("forced")
+
+        monkeypatch.setattr(nlsq, "LeastSquares", _Broken)
+        obj, ps, model, x, y = self._problem()
+        res = nlsq_optimize(obj, ps)
+        raw = self._raw(model, x, y, res.x, False)
+        assert res.rmse == pytest.approx(np.sqrt(np.mean(raw**2)), rel=1e-6)
+
+    @pytest.mark.parametrize("path", ["scipy", "fallback"])
+    def test_log_residual_flag_on_scipy_path(self, path, monkeypatch):
+        import nlsq
+
+        from rheojax.utils.optimization import (
+            create_least_squares_objective,
+            nlsq_optimize,
+        )
+
+        if path == "fallback":
+
+            class _Broken:
+                def least_squares(self, **kwargs):
+                    raise RuntimeError("forced")
+
+            monkeypatch.setattr(nlsq, "LeastSquares", _Broken)
+
+        x = np.linspace(0.01, 5, 30)
+        y = 1e3 * np.exp(-x)
+        obj = create_least_squares_objective(
+            lambda xx, p: p[0] * jnp.exp(-xx / p[1]), x, y, use_log_residuals=True
+        )
+        ps = ParameterSet()
+        ps.add("G", value=500.0, bounds=(1.0, 1e5))
+        ps.add("tau", value=0.5, bounds=(1e-3, 1e3))
+        res = nlsq_optimize(obj, ps, method="scipy" if path == "scipy" else "auto")
+        assert res._use_log_residuals is True
+
+
+class TestMultistartHalfOpenBounds:
+    """Half-open bounds are normalised to +-inf; multi-start must handle them."""
+
+    @staticmethod
+    def _fit(bounds_a, a0=1.0):
+        from rheojax.utils.optimization import (
+            create_least_squares_objective,
+            nlsq_multistart_optimize,
+        )
+
+        x = np.linspace(0.1, 5, 30)
+        y = 3.0 * np.exp(-x / 2.0)
+        obj = create_least_squares_objective(
+            lambda xx, p: p[0] * jnp.exp(-xx / p[1]), x, y
+        )
+        ps = ParameterSet()
+        ps.add("a", value=a0, bounds=bounds_a)
+        ps.add("tau", value=1.0, bounds=(1e-3, 100.0))
+        return nlsq_multistart_optimize(obj, ps, n_starts=4, parallel=False)
+
+    @pytest.mark.parametrize(
+        "bounds,a0",
+        [
+            ((0.0, None), 1.0),
+            ((0.0, np.inf), 1.0),
+            ((None, 10.0), 1.0),
+            ((-np.inf, 10.0), 1.0),
+            ((0.0, None), 0.0),  # zero start, lower side finite
+        ],
+    )
+    def test_converges(self, bounds, a0):
+        res = self._fit(bounds, a0)
+        np.testing.assert_allclose(res.x, [3.0, 2.0], rtol=1e-5)
+
+    def test_finite_side_preserved_in_perturbed_starts(self):
+        from rheojax.utils.optimization import (
+            create_least_squares_objective,
+            nlsq_multistart_optimize,
+        )
+
+        seen = []
+        x = np.linspace(0.1, 5, 30)
+        y = 3.0 * np.exp(-x / 2.0)
+        base = create_least_squares_objective(
+            lambda xx, p: p[0] * jnp.exp(-xx / p[1]), x, y
+        )
+
+        def obj(p):
+            seen.append(float(p[0]))
+            return base(p)
+
+        ps = ParameterSet()
+        ps.add("a", value=0.05, bounds=(0.01, None))
+        ps.add("tau", value=1.0, bounds=(1e-3, 100.0))
+        nlsq_multistart_optimize(obj, ps, n_starts=6, parallel=False, method="scipy")
+        assert min(seen) >= 0.01
+
+    def test_automatic_wide_axis_multistart(self):
+        from rheojax.models import Maxwell
+
+        t = np.logspace(-6, 5, 60)
+        y = 1e5 * np.exp(-t / 0.1) + 1.0
+        m = Maxwell()
+        m.parameters.set_bounds("G0", (1.0, None))
+        m.fit(t, y, test_mode="relaxation")
+        assert np.isfinite(m.parameters.get_value("G0"))
+
+
+def test_optimize_with_bounds_keeps_half_open_bound():
+    from rheojax.utils.optimization import optimize_with_bounds
+
+    def residuals(p):
+        return jnp.array([p[0] - 0.2, p[1] - 3.0])
+
+    res = optimize_with_bounds(residuals, x0=[2.0, 1.0], bounds=[(1.0, None), None])
+    np.testing.assert_allclose(res.x, [1.0, 3.0], atol=1e-6)
+
+
+class TestPredictionIntervalFallback:
+    """Manual prediction interval (no native CurveFitResult) in data units."""
+
+    @staticmethod
+    def _result():
+        from rheojax.utils.optimization import (
+            create_least_squares_objective,
+            nlsq_optimize,
+        )
+
+        rng = np.random.default_rng(0)
+        x = np.linspace(0.1, 5, 50)
+
+        def fn(xx, p):
+            return p[0] * jnp.exp(-xx / p[1])
+
+        y = 1e5 * np.exp(-x / 2.0) + rng.normal(0, 500, x.size)
+        ps = ParameterSet()
+        ps.add("a", value=5e4, bounds=(1, 1e7))
+        ps.add("tau", value=1.0, bounds=(1e-3, 100.0))
+        r = nlsq_optimize(create_least_squares_objective(fn, x, y), ps)
+        # What nlsq_curve_fit's fallback branch attaches.
+        r.y_data = y
+        r._model_fn = fn
+        r._x_data = x
+        return r, fn, x, y
+
+    def test_width_in_data_units(self):
+        from scipy import stats
+
+        r, fn, x, y = self._result()
+        pi = r.prediction_interval(None, 0.95)
+        raw = np.asarray(fn(x, r.x)) - y
+        s2 = np.sum(raw**2) / (x.size - 2)
+        t = stats.t.ppf(0.975, x.size - 2)
+        half = (pi[:, 1] - pi[:, 0]) / 2
+        # Noise floor alone: the half-width is at least t * s everywhere.
+        assert np.all(half >= t * np.sqrt(s2) * (1 - 1e-12))
+        assert half[0] == pytest.approx(t * np.sqrt(s2), rel=0.5)
+
+    def test_parameter_term_uses_jacobian_at_x_new(self):
+        from scipy import stats
+
+        r, fn, x, y = self._result()
+        x_new = np.array([0.0, 50.0, 100.0])
+        pi = r.prediction_interval(x_new, 0.95)
+        assert pi.shape == (3, 2)
+        a, tau = r.x
+        g = np.stack(
+            [np.exp(-x_new / tau), a * x_new / tau**2 * np.exp(-x_new / tau)], axis=1
+        )
+        raw = np.asarray(fn(x, r.x)) - y
+        s2 = np.sum(raw**2) / (x.size - 2)
+        var = s2 + np.einsum("ij,jk,ik->i", g, r.pcov, g)
+        t = stats.t.ppf(0.975, x.size - 2)
+        np.testing.assert_allclose(
+            (pi[:, 1] - pi[:, 0]) / 2, t * np.sqrt(var), rtol=1e-5
+        )

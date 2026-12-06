@@ -446,3 +446,80 @@ def test_bootstrap_ci_honors_fit_use_log_residuals_false():
     w = lambda ci: ci["G0"][1] - ci["G0"][0]  # noqa: E731
     # the two residual spaces give different intervals; the flag must select one
     assert not np.isclose(w(ci_add), w(ci_rel), rtol=1e-3)
+
+
+# ---------------------------------------------------------------------------
+# Noise model of the interval (relative-error fit vs additive noise)
+# ---------------------------------------------------------------------------
+
+
+def _additive_relaxation(seed: int):
+    from rheojax.models import Maxwell
+
+    t = np.logspace(-2, -0.5, 40)
+    y = 1e5 * np.exp(-t * 10.0) + np.random.default_rng(seed).normal(0, 500, t.size)
+    m = Maxwell()
+    m.fit(t, y, test_mode="relaxation")
+    return m, t, y
+
+
+def test_additive_interval_matches_unweighted_least_squares():
+    from scipy.optimize import least_squares
+    from scipy.stats import t as t_dist
+
+    m, t, y = _additive_relaxation(0)
+    assert m._relaxation_offset == 0.0
+    r = least_squares(
+        lambda p: p[0] * np.exp(-t * p[0] / p[1]) - y,
+        [1e5, 1e4],
+        x_scale=[1e5, 1e4],
+        xtol=1e-15,
+        ftol=1e-15,
+        gtol=1e-15,
+    )
+    dof = t.size - 2
+    cov = 2.0 * r.cost / dof * np.linalg.inv(r.jac.T @ r.jac)
+    half = t_dist.ppf(0.975, dof) * np.sqrt(np.diag(cov))
+    ci = hessian_ci(m, t, y, noise_model="additive")
+    for i, name in enumerate(["G0", "eta"]):
+        lo, hi = ci[name]
+        assert (lo + hi) / 2 == pytest.approx(r.x[i], rel=1e-7)
+        assert (hi - lo) / 2 == pytest.approx(half[i], rel=1e-4)
+    # The model itself keeps its relative-error fit.
+    assert m.parameters.get_value("eta") != pytest.approx(r.x[1], rel=1e-7)
+
+
+def test_additive_interval_coverage():
+    hits = np.zeros(2)
+    n_rep = 60
+    for seed in range(n_rep):
+        m, t, y = _additive_relaxation(1000 + seed)
+        ci = hessian_ci(m, t, y, noise_model="additive")
+        hits += [ci["G0"][0] <= 1e5 <= ci["G0"][1], ci["eta"][0] <= 1e4 <= ci["eta"][1]]
+    # 95 % nominal; binomial sd at n=60 is ~0.028.
+    assert np.all(hits / n_rep >= 0.88), hits / n_rep
+
+
+def test_hessian_path_uses_the_fit_weights():
+    """Without a cached pcov the Hessian path reproduces the fit's covariance.
+
+    The full Hessian differs from the Gauss-Newton J^T J by the residual
+    curvature term (0.2 % here); an unweighted loss differs by ~50 %.
+    """
+    import copy
+
+    m, t, y = _additive_relaxation(3)
+    m2 = copy.deepcopy(m)
+    m2._nlsq_result.pcov = None
+    ci = hessian_ci(m2, t, y)
+    ref = hessian_ci(m, t, y)
+    for name in ["G0", "eta"]:
+        assert ci[name][1] - ci[name][0] == pytest.approx(
+            ref[name][1] - ref[name][0], rel=1e-2
+        ), name
+
+
+def test_noise_model_rejects_unknown(fitted_maxwell):
+    m, t, y = fitted_maxwell
+    with pytest.raises(ValueError, match="noise_model"):
+        hessian_ci(m, t, y, noise_model="poisson")

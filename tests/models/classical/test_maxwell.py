@@ -498,9 +498,10 @@ class TestMaxwellOptimization:
         G0_fit = model.parameters.get_value("G0")
         eta_fit = model.parameters.get_value("eta")
 
-        # Relaxed tolerance acknowledging parameter correlation in rheological models
-        assert_allclose(G0_fit, G0_true, rtol=0.5)
-        assert_allclose(eta_fit, eta_true, rtol=0.5)
+        # Seeded 1% noise: the fit recovers both parameters to < 1%
+        # (measured 6.6e-3 / 6.3e-3); 5% leaves margin without hiding bias.
+        assert_allclose(G0_fit, G0_true, rtol=0.05)
+        assert_allclose(eta_fit, eta_true, rtol=0.05)
 
     def test_fit_creep_data(self):
         """Test fitting Maxwell model to synthetic creep data."""
@@ -529,11 +530,10 @@ class TestMaxwellOptimization:
         G0_fit = model.parameters.get_value("G0")
         eta_fit = model.parameters.get_value("eta")
 
-        # Relaxed tolerance acknowledging parameter correlation in creep compliance fitting
-        # Note: Creep compliance fitting is particularly challenging due to linear time dependence
-        assert_allclose(G0_fit, G0_true, rtol=0.65)
-        # Very relaxed tolerance for eta due to strong parameter correlation in creep
-        assert eta_fit > 0, "eta must be positive"
+        # J(t) = 1/G0 + t/eta is linear in (1/G0, 1/eta), so both are
+        # identifiable; measured recovery errors 9.9e-3 (G0) and 3.2e-3 (eta).
+        assert_allclose(G0_fit, G0_true, rtol=0.05)
+        assert_allclose(eta_fit, eta_true, rtol=0.05)
 
     def test_model_score(self):
         """Test model scoring (R²) for fitted data."""

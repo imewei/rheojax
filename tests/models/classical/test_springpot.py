@@ -491,12 +491,10 @@ class TestSpringPotOptimization:
         c_alpha_fit = model.parameters.get_value("c_alpha")
         alpha_fit = model.parameters.get_value("alpha")
 
-        # Relax tolerance for fractional model optimization
-        # Note: SpringPot fitting is challenging due to power-law behavior and correlation between parameters
-        assert_allclose(
-            c_alpha_fit, c_alpha_true, rtol=0.55
-        )  # Very relaxed for proof of concept
-        assert_allclose(alpha_fit, alpha_true, rtol=0.15)
+        # Seeded 1% noise: measured recovery errors 4.7e-3 (c_alpha) and
+        # 3.1e-3 (alpha); 5% leaves margin without hiding bias.
+        assert_allclose(c_alpha_fit, c_alpha_true, rtol=0.05)
+        assert_allclose(alpha_fit, alpha_true, rtol=0.05)
 
     def test_model_score(self):
         """Test model scoring (R²) for fitted data."""

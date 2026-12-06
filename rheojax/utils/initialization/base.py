@@ -144,12 +144,23 @@ def extract_frequency_features(omega: np.ndarray, G_star: np.ndarray) -> dict:
         and plateau_ratio > FEATURE_CONFIG.min_plateau_ratio
     )
 
+    if np.iscomplexobj(G_star):
+        G_complex = np.asarray(G_star, dtype=np.complex128)
+    elif G_star.ndim == 2 and G_star.shape[1] == 2:
+        G_complex = G_star[:, 0] + 1j * G_star[:, 1]
+    else:
+        G_complex = None
+
     features = {
         "low_plateau": float(low_plateau),
         "high_plateau": float(high_plateau),
         "omega_mid": float(omega_mid),
         "alpha_estimate": float(alpha_estimate),
         "valid": bool(valid),
+        # Raw sweep for initializers that read identifiable regimes directly
+        # (None when only |G*| is available).
+        "omega": np.asarray(omega, dtype=np.float64),
+        "G_complex": G_complex,
     }
 
     logger.debug(
@@ -164,6 +175,23 @@ def extract_frequency_features(omega: np.ndarray, G_star: np.ndarray) -> dict:
     )
 
     return features
+
+
+def log_crossing(omega: np.ndarray, values: np.ndarray, target: float) -> float | None:
+    """First omega where ``values`` crosses ``target``, interpolated in log omega.
+
+    Returns None when the sweep never crosses ``target``.
+    """
+    order = np.argsort(omega)
+    w, v = np.asarray(omega)[order], np.asarray(values)[order] - target
+    idx = np.nonzero(np.sign(v[:-1]) * np.sign(v[1:]) <= 0)[0]
+    if idx.size == 0:
+        return None
+    i = int(idx[0])
+    if v[i] == v[i + 1]:
+        return float(w[i])
+    frac = v[i] / (v[i] - v[i + 1])
+    return float(10.0 ** (np.log10(w[i]) + frac * np.log10(w[i + 1] / w[i])))
 
 
 class BaseInitializer(ABC):

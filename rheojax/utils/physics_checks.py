@@ -423,6 +423,9 @@ def _check_plausibility(
 ) -> list[PhysicsViolation]:
     """Warn when a parameter has converged to within 0.1 % of one of its bounds.
 
+    The 0.1 % is of log10(hi/lo) for positive bounds spanning more than two
+    decades, and of hi - lo otherwise (signed, zero-anchored or narrow ranges).
+
     Optimisers that saturate a bound typically indicate a model mis-specification
     or an inadequate parameter range rather than a genuine physical optimum.
     Only parameters with finite, non-degenerate bounds are checked.
@@ -438,9 +441,19 @@ def _check_plausibility(
         if span <= 0.0:
             # Degenerate (fixed) bound — nothing meaningful to check.
             continue
-        tol = _BOUND_PROXIMITY_FRACTION * span
-        at_lower = value <= lo + tol
-        at_upper = value >= hi - tol
+        if lo > 0.0 and hi / lo > 100.0 and value > 0.0:
+            # Log-wide positive range: measure the distance in decades, or a
+            # 1e-3 Pa modulus would count as "at" a bound 12 decades away.
+            log_span = math.log10(hi / lo)
+            tol = _BOUND_PROXIMITY_FRACTION * log_span
+            at_lower = math.log10(value / lo) <= tol
+            at_upper = math.log10(hi / value) <= tol
+            scale = "the log-scale"
+        else:
+            tol = _BOUND_PROXIMITY_FRACTION * span
+            at_lower = value <= lo + tol
+            at_upper = value >= hi - tol
+            scale = "the"
         if at_lower or at_upper:
             which = "lower" if at_lower else "upper"
             bound_value = lo if at_lower else hi
@@ -450,8 +463,8 @@ def _check_plausibility(
                     value=value,
                     check="at_bound",
                     message=(
-                        f"Parameter '{name}' = {value:.4g} is within 0.1 % of its "
-                        f"{which} bound ({bound_value:.4g}). "
+                        f"Parameter '{name}' = {value:.4g} is within 0.1 % of "
+                        f"{scale} range of its {which} bound ({bound_value:.4g}). "
                         "The optimiser may have saturated the bound; consider widening "
                         "the parameter range or checking model specification."
                     ),
