@@ -416,17 +416,14 @@ class TestJAXOperations:
 
                 t = jnp.array([0.1, 1.0, 10.0])
 
-                # Should compile without error
-                try:
-                    predict_jit = jax.jit(
-                        lambda t: model._predict_relaxation(t, **params)
+                predict_jit = jax.jit(
+                    lambda t, model=model, params=params: model._predict_relaxation(
+                        t, **params
                     )
-                    result = predict_jit(t)
-                    assert jnp.all(jnp.isfinite(result))
-                except Exception as e:
-                    pytest.skip(
-                        f"JIT compilation failed for {model.__class__.__name__}: {e}"
-                    )
+                )
+                result = predict_jit(t)
+                assert result.shape == t.shape, model.__class__.__name__
+                assert jnp.all(jnp.isfinite(result)), model.__class__.__name__
 
     def test_numerical_stability(self, models):
         """Test numerical stability for all models."""
@@ -444,14 +441,9 @@ class TestJAXOperations:
 
                 omega = jnp.logspace(-3, 3, 20)
 
-                try:
-                    G_star = model._predict_oscillation(omega, **params)
-                    assert jnp.all(jnp.isfinite(G_star))
-                    assert G_star.shape == (20, 2)
-                except Exception as e:
-                    pytest.skip(
-                        f"Oscillation test failed for {model.__class__.__name__}: {e}"
-                    )
+                G_star = model._predict_oscillation(omega, **params)
+                assert G_star.shape == (20, 2), model.__class__.__name__
+                assert jnp.all(jnp.isfinite(G_star)), model.__class__.__name__
 
 
 class TestAliases:

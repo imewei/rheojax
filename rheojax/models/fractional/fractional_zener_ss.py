@@ -20,13 +20,13 @@ where E_α is the one-parameter Mittag-Leffler function.
 Parameters
 ----------
 Ge : float
-    Equilibrium modulus (Pa), bounds [1e-3, 1e9]
+    Equilibrium modulus (Pa), bounds [1e-3, 1e11]
 Gm : float
-    Maxwell arm modulus (Pa), bounds [1e-3, 1e9]
+    Maxwell arm modulus (Pa), bounds [1e-3, 1e11]
 alpha : float
     Fractional order, bounds [0.0, 1.0]
 tau_alpha : float
-    Relaxation time (s), bounds [1e-6, 1e6]
+    Relaxation time (s), bounds [1e-10, 1e10]
 
 Limit Cases
 -----------

@@ -55,11 +55,8 @@ from rheojax.core.base import BaseModel
 from rheojax.core.inventory import Protocol
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
+from rheojax.utils.laplace_inversion import talbot_invert
 from rheojax.utils.mittag_leffler import mittag_leffler_e2
-from rheojax.utils.prony import (
-    fit_creep_retardation_series,
-    oscillation_grid_for_interconversion,
-)
 
 logger = get_logger(__name__)
 
@@ -265,32 +262,38 @@ class FractionalZenerLiquidLiquid(BaseModel):
         gamma: float,
         tau: float,
     ) -> jnp.ndarray:
-        """Predict creep compliance J(t), Volterra-consistent with G(t) to fit accuracy.
+        """Predict creep compliance J(t) by inverting the exact J~(s).
 
-        FZLL's relaxation modulus G(t) (and G*(w)) above are the exact term-
-        by-term inverse Laplace transform of this model's own complex
-        modulus, but the LVE creep compliance J(t) has no elementary closed
-        form for a parallel (dashpot || fractional-Maxwell) combination.
-        This recovers J(t) by fitting a fixed-grid retardation series
-        against the exact complex compliance J*(w) = 1/G*(w) and evaluating
-        it in time -- see rheojax.utils.prony.fit_creep_retardation_series
-        for the method (Park & Schapery 1999) and rheojax project memory
-        project_fractional_creep_heuristic_blends.md for why this replaced
-        a heuristic tanh blend (invented avg_order=(alpha+gamma)/2) that
-        violated the LVE convolution identity
-        int_0^t G(tau)J(t-tau)dtau = t by ~2.14x.
+        With Q(s) = c1 s^α/(1 + (sτ)^β) + c2 s^γ (G*(ω) at iω -> s), the
+        creep transform is exactly J~(s) = 1/(s Q(s)). It has no elementary
+        inverse, so it is inverted on a fixed Talbot contour
+        (rheojax.utils.laplace_inversion). The contour scales with each t, so
+        accuracy (~1e-11 relative) does not depend on t/τ: J(t) stays exactly
+        consistent with G(t) and G*(ω) and recovers both power-law tails:
+        J ~ t^m/(c Γ(1+m)) with m = max(α-β, γ) as t -> 0 (Q ~ c1 τ^-β s^(α-β)
+        + c2 s^γ) and m = min(α, γ) as t -> ∞ (Q ~ c1 s^α + c2 s^γ), where c
+        is the matching prefactor. Exactness needs Q(s) != 0 off the negative
+        real axis, which holds in the passive domain β <= α (Im Q > 0 for
+        Im s > 0); outside it Q can vanish at complex s (e.g. α=0.05, β=0.9,
+        γ=0.95, c1/c2=1e6) and the Talbot sum then misses that residue.
+        This replaced a τ-anchored retardation-series
+        fit that was wrong outside ~8 decades of t/τ (+130% at t/τ = 1e7).
         """
         epsilon = 1e-12
+        alpha_safe = jnp.clip(alpha, epsilon, 1.0 - epsilon)
+        beta_safe = jnp.clip(beta, epsilon, 1.0 - epsilon)
+        gamma_safe = jnp.clip(gamma, epsilon, 1.0 - epsilon)
         tau_safe = tau + epsilon
 
-        omega = oscillation_grid_for_interconversion(tau_safe)
-        G_star = FractionalZenerLiquidLiquid._predict_oscillation(
-            omega, c1, c2, alpha, beta, gamma, tau
-        )
-        J_t = fit_creep_retardation_series(
-            G_star[..., 0], G_star[..., 1], omega, t, anchor_time=tau_safe
-        )
-        return J_t
+        def j_laplace(s):
+            Q = c1 * jnp.power(s, alpha_safe) / (
+                1.0 + jnp.power(s * tau_safe, beta_safe)
+            ) + c2 * jnp.power(s, gamma_safe)
+            return 1.0 / (s * Q)
+
+        t_arr = jnp.asarray(t, dtype=jnp.float64)
+        t_safe = jnp.maximum(t_arr, 1e-30)
+        return talbot_invert(j_laplace, t_safe.ravel()).reshape(t_arr.shape)
 
     def _initialize_relaxation_parameters(self, X, y) -> bool:
         """Derive heuristic starting values from relaxation data.

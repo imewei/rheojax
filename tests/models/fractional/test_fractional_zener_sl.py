@@ -364,3 +364,35 @@ class TestFractionalZenerSolidLiquid:
 
         # Should be approximately equal (within factor of 2)
         assert jnp.allclose(G_prime_low, G_t[0], rtol=1.0)
+
+    @pytest.mark.parametrize("omega", [0.01, 0.1])
+    def test_oscillation_matches_fourier_transform_of_relaxation(
+        self, model, standard_params, omega
+    ):
+        """Oracle: G*(w) = Ge + i w * int_0^inf (G(t) - Ge) exp(-i w t) dt.
+
+        The one-sided Fourier integrals of the relaxation modulus are computed
+        with QUADPACK's QAWF (weight sin/cos on [0, inf)); at these
+        frequencies its error estimate is below 2e-8 absolute.
+        """
+        import warnings
+
+        from scipy.integrate import quad
+
+        Ge = standard_params["Ge"]
+
+        def dG(t):
+            g = model._predict_relaxation(jnp.array([t]), **standard_params)[0]
+            return float(g) - Ge
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            s, err_s = quad(dG, 0, np.inf, weight="sin", wvar=omega, limlst=200)
+            c, err_c = quad(dG, 0, np.inf, weight="cos", wvar=omega, limlst=200)
+        assert err_s < 1e-6 and err_c < 1e-6
+
+        G_star = np.asarray(
+            model._predict_oscillation(jnp.array([omega]), **standard_params)
+        )[0]
+        np.testing.assert_allclose(G_star[0], Ge + omega * s, rtol=1e-10)
+        np.testing.assert_allclose(G_star[1], omega * c, rtol=1e-9)

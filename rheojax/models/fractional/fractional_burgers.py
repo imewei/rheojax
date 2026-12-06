@@ -1,21 +1,20 @@
 """Fractional Burgers Model (FBM).
 
-This model combines Maxwell and Kelvin-Voigt elements in series with
-fractional derivatives, providing four relaxation mechanisms for
-complex viscoelastic behavior.
+This model combines a Maxwell element (spring + Newtonian dashpot) in series
+with a fractional Kelvin-Voigt element (spring + SpringPot).
 
 Theory
 ------
 The FBM model consists of:
-- Maxwell element (spring + dashpot) in series with
+- Maxwell element (spring + Newtonian dashpot) in series with
 - Fractional Kelvin-Voigt element (spring + SpringPot)
 
 Creep compliance:
-    J(t) = J_g + (t^α)/(η_1 * Γ(1+α)) + J_k * (1 - E_α(-(t/τ_k)^α))
+    J(t) = J_g + t/η_1 + J_k * (1 - E_α(-(t/τ_k)^α))
 
 where:
 - J_g: Glassy compliance (instantaneous)
-- η_1: Viscosity (Maxwell arm)
+- η_1: Newtonian viscosity of the Maxwell dashpot (linear flow term t/η_1)
 - J_k: Kelvin compliance
 - τ_k: Retardation time
 
@@ -34,8 +33,11 @@ tau_k : float
 
 Limit Cases
 -----------
-- alpha → 0: Classical Burgers model with Newtonian flow
-- alpha → 1: Burgers model with power-law flow
+The fractional order α acts only on the Kelvin-Voigt arm; the flow term is
+always Newtonian (t/η_1).
+
+- alpha → 1: Classical Burgers model (Kelvin arm J_k (1 - exp(-t/τ_k)))
+- alpha → 0: Kelvin arm tends to the constant J_k/2 (no retardation)
 
 References
 ----------
@@ -156,7 +158,7 @@ class FractionalBurgersModel(BaseModel):
     ) -> jnp.ndarray:
         """Predict creep compliance J(t).
 
-        J(t) = J_g + t^α/(η_1 * Γ(1+α)) + J_k * (1 - E_α(-(t/τ_k)^α))
+        J(t) = J_g + t/η_1 + J_k * (1 - E_α(-(t/τ_k)^α))
 
         Parameters
         ----------
@@ -287,7 +289,7 @@ class FractionalBurgersModel(BaseModel):
         """Predict complex modulus G*(ω).
 
         Computed from complex compliance:
-        J*(ω) = J_g + (iω)^(-α)/(η_1*Γ(1-α)) + J_k/(1 + (iωτ_k)^α)
+        J*(ω) = J_g + 1/(iω η_1) + J_k/(1 + (iωτ_k)^α)
         G*(ω) = 1/J*(ω)
 
         Parameters

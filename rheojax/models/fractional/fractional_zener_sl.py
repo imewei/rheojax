@@ -52,11 +52,8 @@ from rheojax.core.base import BaseModel
 from rheojax.core.inventory import Protocol
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
+from rheojax.utils.laplace_inversion import talbot_invert
 from rheojax.utils.mittag_leffler import mittag_leffler_e2
-from rheojax.utils.prony import (
-    fit_creep_retardation_series,
-    oscillation_grid_for_interconversion,
-)
 
 # Module logger
 logger = get_logger(__name__)
@@ -204,19 +201,17 @@ class FractionalZenerSolidLiquid(BaseModel):
         alpha: float,
         tau: float,
     ) -> jnp.ndarray:
-        """Predict creep compliance J(t), Volterra-consistent with G(t) to fit accuracy.
+        """Predict creep compliance J(t) by inverting the exact J~(s).
 
-        FZSL's relaxation modulus G(t) (and G*(w)) above are exact closed
-        forms, but the LVE creep compliance J(t) has no elementary Laplace
-        inverse (it involves a Prabhakar three-parameter Mittag-Leffler
-        function). This recovers J(t) by fitting a fixed-grid retardation
-        series against the exact complex compliance J*(w) = 1/G*(w) and
-        evaluating it in time -- see
-        rheojax.utils.prony.fit_creep_retardation_series for the method
-        (Park & Schapery 1999) and rheojax project memory
-        project_fractional_creep_heuristic_blends.md for why this replaced
-        a heuristic sigmoid blend that violated the LVE convolution
-        identity int_0^t G(tau)J(t-tau)dtau = t by up to ~17%.
+        With Q(s) = G_e + c_α s^α (sτ)^(1-α)/(1 + (sτ)^(1-α)) (G*(ω) at
+        iω -> s), the creep transform is exactly J~(s) = 1/(s Q(s)), whose
+        inverse is a Prabhakar-function expression with no elementary form.
+        It is inverted on a fixed Talbot contour
+        (rheojax.utils.laplace_inversion). The contour scales with each t, so
+        accuracy (~1e-11 relative) does not depend on t/τ: J(t) stays exactly
+        consistent with G(t) and G*(ω), J ~ t^α/(c_α Γ(1+α)) as t -> 0 and
+        J -> 1/G_e as t -> ∞. This replaced a τ-anchored retardation-series
+        fit that was wrong outside ~8 decades of t/τ (+70% at t/τ = 1e-7).
 
         Parameters
         ----------
@@ -237,16 +232,18 @@ class FractionalZenerSolidLiquid(BaseModel):
             Creep compliance J(t) (1/Pa)
         """
         epsilon = 1e-12
+        alpha_safe = jnp.clip(alpha, epsilon, 1.0 - epsilon)
+        beta_safe = 1.0 - alpha_safe
         tau_safe = tau + epsilon
 
-        omega = oscillation_grid_for_interconversion(tau_safe)
-        G_star = FractionalZenerSolidLiquid._predict_oscillation(
-            omega, Ge, c_alpha, alpha, tau
-        )
-        J_t = fit_creep_retardation_series(
-            G_star[..., 0], G_star[..., 1], omega, t, anchor_time=tau_safe
-        )
-        return J_t
+        def j_laplace(s):
+            z = jnp.power(s * tau_safe, beta_safe)
+            Q = Ge + c_alpha * jnp.power(s, alpha_safe) * z / (1.0 + z)
+            return 1.0 / (s * Q)
+
+        t_arr = jnp.asarray(t, dtype=jnp.float64)
+        t_safe = jnp.maximum(t_arr, 1e-30)
+        return talbot_invert(j_laplace, t_safe.ravel()).reshape(t_arr.shape)
 
     @staticmethod
     @jax.jit
