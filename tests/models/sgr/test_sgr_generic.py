@@ -845,12 +845,12 @@ class TestSGRLAOSMCFitMoves:
             points_per_cycle=100,
             x=1.5,
             n_particles=500,
-            k=100.0,
             Gamma0=10.0,
             xg=1.0,
         )
-        tt = np.asarray(tt) + P / 100
-        t, y = tt[225:525], np.asarray(s)[225:525]  # t0 = 2.25P, span < 3P
+        # samples are at the end of each step; G0 = 100 scales the stress
+        tt = np.asarray(tt)
+        t, y = tt[225:525], 100.0 * np.asarray(s)[225:525]  # span < 3P
         m = cls()
         m.parameters.set_value("x", 1.2)
         m.parameters.set_value("tau0", 0.3)

@@ -44,7 +44,7 @@ _TRUTH = dict(x=1.5, G0=100.0, tau0=0.1)
 
 
 def _truth_series(n_particles=1000, n_cycles=8, seed=7):
-    """MC stress generated at the truth; sample i belongs to time (i+1)*dt."""
+    """MC stress generated at the truth (samples at the end of each step)."""
     from rheojax.utils.sgr_monte_carlo import simulate_oscillatory
 
     ppc = 100
@@ -56,11 +56,10 @@ def _truth_series(n_particles=1000, n_cycles=8, seed=7):
         points_per_cycle=ppc,
         x=_TRUTH["x"],
         n_particles=n_particles,
-        k=_TRUTH["G0"],
         Gamma0=1 / _TRUTH["tau0"],
         xg=1.0,
     )
-    return np.asarray(tt) + _P / ppc, np.asarray(s)
+    return np.asarray(tt), _TRUTH["G0"] * np.asarray(s)
 
 
 class TestLAOSMCFit:
@@ -116,3 +115,78 @@ class TestLAOSMCFit:
         )
         # Constant target is unreachable: either it improved or success is False
         assert res.success == bool(res.fun < res.fun0 - 1e-12 or res.fun0 < 1e-3)
+
+
+class TestMCUnitsAndEquilibrium:
+    """Element stiffness is dimensionless; G0 only scales the stress."""
+
+    def test_predict_stress_scales_with_G0(self):
+        from rheojax.utils.sgr_monte_carlo import laos_mc_stress
+
+        t = np.linspace(0.3, 3 * _P, 200)
+        f = laos_mc_stress(t, 0.2, 1.0, 2000, seed=3, points_per_cycle=64)
+        ref = f(1.5, 1.0, 0.1)
+        for c in (1e3, 1e6):
+            np.testing.assert_allclose(f(1.5, c, 0.1), c * ref, rtol=1e-12)
+
+    def test_fit_is_equivariant_in_stress_units(self):
+        from rheojax.utils.sgr_monte_carlo import fit_laos_mc, laos_mc_stress
+
+        t = np.linspace(0.2, 2.5 * _P, 120)
+        y = laos_mc_stress(t, 0.5, 1.0, 300, seed=11, points_per_cycle=48)(
+            1.6, 1.0, 0.2
+        )
+        fits = [
+            fit_laos_mc(
+                t, c * y, 0.5, 1.0, 300, x0=1.3, tau0_0=0.5, seed=11,
+                max_iter=5, points_per_cycle=48,
+            )
+            for c in (1.0, 1e3)
+        ]  # fmt: skip
+        (x1, g1, t1), (x2, g2, t2) = (f.x for f in fits)
+        np.testing.assert_allclose([x2, t2], [x1, t1], rtol=1e-6)
+        np.testing.assert_allclose(g2, 1e3 * g1, rtol=1e-6)
+
+    @pytest.mark.parametrize("x,mean", [(1.5, 3.0), (2.5, 2.5 / 1.5), (0.8, 1.0)])
+    def test_initial_trap_law(self, x, mean):
+        """x > 1: equilibrium P_eq ~ exp(-E(1 - 1/x)); x <= 1: quench (prior)."""
+        st = initialize_equilibrium(jax.random.PRNGKey(0), 400_000, x)
+        np.testing.assert_allclose(float(jnp.mean(st.E)), mean, rtol=0.01)
+
+    def test_small_amplitude_first_harmonic_matches_analytic(self):
+        """Seed-matched timestep convergence toward G*(omega) of the same model."""
+        from rheojax.utils.sgr_kernels import Gp
+        from rheojax.utils.sgr_monte_carlo import simulate_oscillatory
+
+        x, tau0, g0 = 1.5, 0.1, 0.02
+        ref = np.array([float(v) for v in Gp(x, tau0)])
+        out = {}
+        for ppc in (32, 64, 128):
+            tt, gam, s = simulate_oscillatory(
+                jax.random.PRNGKey(5), g0, 1.0, 4, ppc, x,
+                n_particles=40_000, Gamma0=1.0 / tau0,
+            )  # fmt: skip
+            tt, s = np.asarray(tt)[ppc:], np.asarray(s)[ppc:]
+            A = np.column_stack([g0 * np.sin(tt), g0 * np.cos(tt), np.ones_like(tt)])
+            out[ppc] = np.linalg.lstsq(A, s, rcond=None)[0][:2]
+        err = {p: np.abs(v / ref - 1).max() for p, v in out.items()}
+        # 40k particles: MC scatter ~0.5%; the old first-order scheme with the
+        # prior start was 31%/23%/~15% off at 64/128/256 points per cycle.
+        assert max(err.values()) < 0.015, err
+
+    def test_oscillatory_samples_are_aligned(self):
+        """Returned (t, strain, stress) refer to the same instant (end of step)."""
+        from rheojax.utils.sgr_monte_carlo import laos_mc_stress, simulate_oscillatory
+
+        ppc = 32
+        tt, gam, s = simulate_oscillatory(
+            jax.random.PRNGKey(9), 0.3, 2.0, 2, ppc, 1.4, n_particles=500,
+            Gamma0=1.0 / 0.2,
+        )  # fmt: skip
+        tt, gam = np.asarray(tt), np.asarray(gam)
+        dt = np.pi / ppc
+        np.testing.assert_allclose(tt, dt * (np.arange(tt.size) + 1), rtol=1e-12)
+        np.testing.assert_allclose(gam, 0.3 * np.sin(2.0 * tt), atol=1e-15)
+        # laos_mc_stress keeps the same time base (no doubled shift)
+        f = laos_mc_stress(tt, 0.3, 2.0, 500, seed=9, points_per_cycle=ppc)
+        np.testing.assert_allclose(f(1.4, 1.0, 0.2), np.asarray(s), rtol=1e-12)

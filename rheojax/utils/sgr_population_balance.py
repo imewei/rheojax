@@ -86,11 +86,20 @@ def create_grid(
     E_max : float
         Maximum trap energy
     ell_max : float
-        Maximum absolute strain (grid is symmetric: [-ell_max, ell_max])
+        Maximum absolute strain (grid is symmetric: [-ell_max, ell_max]).
+        Elements strained past it are renewed as if they had yielded (mass is
+        conserved), which biases the stress unless that outflow is
+        negligible. Elements with E <= E_max lose their barrier at
+        sqrt(2 E_max / k) and then survive a further strain of order
+        gamma_dot / Gamma0, so steady flow needs ell_max above
+        sqrt(2 E_max / k) + several gamma_dot / Gamma0. The simulate_*
+        functions log a warning when the final density reaches the boundary.
     N_E : int
         Number of energy bins
     N_ell : int
-        Number of strain bins
+        Number of strain bins. Odd N_ell has a cell centred on ell = 0; for
+        even N_ell, injection at ell = 0 is split equally between the two
+        central cells.
 
     Returns
     -------
@@ -102,6 +111,8 @@ def create_grid(
 
     E_centers = 0.5 * (E_edges[:-1] + E_edges[1:])
     ell_centers = 0.5 * (ell_edges[:-1] + ell_edges[1:])
+    # exactly antisymmetric, so a symmetric density carries zero stress
+    ell_centers = 0.5 * (ell_centers - ell_centers[::-1])
 
     dE = E_edges[1] - E_edges[0]
     dell = ell_edges[1] - ell_edges[0]
@@ -119,6 +130,13 @@ def create_grid(
 # ============================================================================
 # Initialization
 # ============================================================================
+
+
+def _ell_zero_weights(grid: SGRPBGrid) -> Array:
+    """Weights over strain cells representing ell = 0 (sum to 1, symmetric)."""
+    a = jnp.abs(grid.ell_centers)
+    w = (a <= jnp.min(a) + 1e-9 * grid.dell).astype(jnp.float64)
+    return w / jnp.sum(w)
 
 
 def initialize_equilibrium(grid: SGRPBGrid, xg: float = 1.0) -> SGRPBState:
@@ -139,19 +157,12 @@ def initialize_equilibrium(grid: SGRPBGrid, xg: float = 1.0) -> SGRPBState:
     SGRPBState
         Initial state with P concentrated at ell=0
     """
-    N_E = len(grid.E_centers)
-    N_ell = len(grid.ell_centers)
-
     # Trap distribution rho(E) = (1/xg) * exp(-E/xg)
     rho_E = (1.0 / xg) * jnp.exp(-grid.E_centers / xg)
     rho_E = rho_E / jnp.sum(rho_E * grid.dE)  # Normalize
 
-    # Find index closest to ell=0
-    ell_zero_idx = jnp.argmin(jnp.abs(grid.ell_centers))
-
-    # Initialize P: all mass at ell=0
-    P = jnp.zeros((N_E, N_ell), dtype=jnp.float64)
-    P = P.at[:, ell_zero_idx].set(rho_E / grid.dell)
+    # Initialize P: all mass at ell = 0 (split symmetrically on even grids)
+    P = rho_E[:, None] * _ell_zero_weights(grid)[None, :] / grid.dell
 
     return SGRPBState(P=P, time=0.0)
 
@@ -170,7 +181,12 @@ def advection_operator(
 ) -> Array:
     """Advection step: ell -> ell + gamma_dot * dt.
 
-    Uses adaptive sub-stepping to satisfy CFL condition for stability.
+    Exact conservative remap of the cell averages for a uniform shift
+    Delta = gamma_dot * dt: with Delta/dell = m + f (m integer, 0 <= f < 1),
+    each cell moves m cells and a fraction f spills into the next one. This
+    is the donor-cell (upwind) flux generalised to any Courant number, so it
+    is positive and stable for every step size. Mass shifted past
+    +-ell_max leaves the grid here; :func:`step_pb` reinjects it.
 
     Parameters
     ----------
@@ -188,42 +204,22 @@ def advection_operator(
     Array
         Updated P after advection
     """
-    # Calculate Courant number for full step
-    c_total = gamma_dot * dt / dell
+    c = gamma_dot * dt / dell
+    c_abs = jnp.abs(c)
+    m = jnp.floor(c_abs)
+    f = c_abs - m
+    n_ell = P.shape[1]
+    # Work in the direction of motion: flip for negative shifts.
+    Q = jnp.where(c >= 0, P, P[:, ::-1])
+    src = jnp.arange(n_ell) - m.astype(jnp.int32)
 
-    # Fixed sub-step count for JIT-static loop bound
-    # 25 sub-steps ensures CFL stability for typical gamma_dot * dt / dell values
-    n_sub_fixed = 25
-    c_sub = c_total / n_sub_fixed
+    def shifted(offset):
+        j = src - offset
+        valid = (j >= 0) & (j < n_ell)
+        return jnp.where(valid[None, :], Q[:, jnp.clip(j, 0, n_ell - 1)], 0.0)
 
-    def body_fn(_, P_curr):
-        # Upwind scheme with zero-padded ghost cells (no periodic wrap)
-        # Ref: LeVeque, "Finite Volume Methods for Hyperbolic Problems", Ch. 4
-
-        # Forward (gamma_dot > 0): upstream = left neighbor, zero ghost at left boundary
-        P_left = jnp.concatenate(
-            [jnp.zeros((P_curr.shape[0], 1)), P_curr[:, :-1]], axis=1
-        )
-        fwd = P_curr - c_sub * (P_curr - P_left)
-
-        # Backward (gamma_dot < 0): upstream = right neighbor, zero ghost at right boundary
-        P_right = jnp.concatenate(
-            [P_curr[:, 1:], jnp.zeros((P_curr.shape[0], 1))], axis=1
-        )
-        bwd = P_curr - c_sub * (P_right - P_curr)
-
-        P_next = jnp.where(gamma_dot >= 0, fwd, bwd)
-
-        # Zero boundary conditions
-        P_next = P_next.at[:, 0].set(0.0)
-        P_next = P_next.at[:, -1].set(0.0)
-
-        return P_next
-
-    # Run sub-steps with fixed bound for JIT compatibility
-    P_final = jax.lax.fori_loop(0, n_sub_fixed, body_fn, P)
-
-    return P_final
+    Q_new = (1.0 - f) * shifted(0) + f * shifted(1)
+    return jnp.where(c >= 0, Q_new, Q_new[:, ::-1])
 
 
 @jax.jit
@@ -311,11 +307,9 @@ def renewal_operator(
     rho_E = (1.0 / xg) * jnp.exp(-grid.E_centers / xg)
     rho_E = rho_E / jnp.sum(rho_E * grid.dE)  # Normalize
 
-    # Find ell=0 bin
-    ell_zero_idx = jnp.argmin(jnp.abs(grid.ell_centers))
-
-    # Add mass at ell=0 according to rho(E)
-    P_new = P.at[:, ell_zero_idx].add(M_yield * rho_E / grid.dell)
+    # Add mass at ell = 0 according to rho(E) (split symmetrically on even grids)
+    w_ell = _ell_zero_weights(grid)
+    P_new = P + M_yield * rho_E[:, None] * w_ell[None, :] / grid.dell
 
     return P_new
 
@@ -360,14 +354,18 @@ def step_pb(
     """
     P, time = state.P, state.time
 
-    # Step 1: Advection
+    # Step 1: Advection (exactly conservative apart from boundary outflow)
     P1 = advection_operator(P, gamma_dot, dt, grid.dell)
+    M_out = (jnp.sum(P) - jnp.sum(P1)) * grid.dE * grid.dell
 
     # Step 2: Yielding
     P2, M_yield = yield_operator(P1, grid, dt, x, k, Gamma0)
 
-    # Step 3: Renewal
-    P3 = renewal_operator(P2, grid, M_yield, xg)
+    # Step 3: Renewal. Elements strained past +-ell_max are counted as yielded
+    # and renewed, so probability mass is conserved exactly; this truncation
+    # biases the stress unless ell_max is large enough that the outflow is
+    # negligible (see create_grid).
+    P3 = renewal_operator(P2, grid, M_yield + M_out, xg)
 
     # Compute stress: sigma = k * integral(ell * P(E, ell) dE dell)
     ell_2d = jnp.meshgrid(grid.E_centers, grid.ell_centers, indexing="ij")[1]
@@ -380,6 +378,22 @@ def step_pb(
 # ============================================================================
 # High-Level Simulation Functions
 # ============================================================================
+
+
+def _warn_if_truncated(P: Array, grid: SGRPBGrid) -> None:
+    """Log a warning when the density reaches the strain boundary."""
+    if isinstance(P, jax.core.Tracer):
+        return
+    edge = float((jnp.sum(P[:, 0]) + jnp.sum(P[:, -1])) * grid.dE * grid.dell)
+    if edge > 1e-6:
+        logger.warning(
+            "SGR population balance: probability reaches the strain boundary "
+            "+-ell_max; elements leaving it are renewed as yielded, which "
+            "biases the stress. Increase ell_max (keeping dell) until the "
+            "stress no longer changes.",
+            boundary_mass=edge,
+            ell_max=float(grid.ell_edges[-1]),
+        )
 
 
 def simulate_constant_rate(
@@ -424,7 +438,8 @@ def simulate_constant_rate(
         new_state, sigma = step_pb(state, grid, gamma_dot, dt, x, k, Gamma0, xg)
         return new_state, (new_state.time, sigma)
 
-    _, (times, stresses) = jax.lax.scan(scan_fn, state, None, length=n_steps)
+    final, (times, stresses) = jax.lax.scan(scan_fn, state, None, length=n_steps)
+    _warn_if_truncated(final.P, grid)
 
     return times, stresses
 
@@ -462,7 +477,8 @@ def simulate_oscillatory(
     Returns
     -------
     tuple[Array, Array, Array]
-        (time_array, strain_array, stress_array)
+        (time_array, strain_array, stress_array), all at the end of each step:
+        sample i is at t_i = (i + 1) * dt with strain gamma_0 sin(omega t_i).
     """
     if grid is None:
         grid = create_grid()
@@ -475,13 +491,18 @@ def simulate_oscillatory(
 
     def scan_fn(state, step_idx):
         t = state.time
-        gamma_dot = gamma_0 * omega * jnp.cos(omega * t)
-        gamma_t = gamma_0 * jnp.sin(omega * t)
+        # rate at the step midpoint: the strain increment then matches
+        # gamma_0 sin(omega t) to O(dt^3) per step
+        gamma_dot = gamma_0 * omega * jnp.cos(omega * (t + 0.5 * dt))
 
         new_state, sigma = step_pb(state, grid, gamma_dot, dt, x, k, Gamma0, xg)
-        return new_state, (t, gamma_t, sigma)
+        t_end = new_state.time
+        return new_state, (t_end, gamma_0 * jnp.sin(omega * t_end), sigma)
 
-    _, (times, strains, stresses) = jax.lax.scan(scan_fn, state, jnp.arange(n_steps))
+    final, (times, strains, stresses) = jax.lax.scan(
+        scan_fn, state, jnp.arange(n_steps)
+    )
+    _warn_if_truncated(final.P, grid)
 
     return times, strains, stresses
 

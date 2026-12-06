@@ -685,3 +685,56 @@ class TestPhysicalBehavior:
         # For Newtonian fluid, G' ~ omega^2, G'' ~ omega
         # So at omega=1, G'' should be larger than G'
         # (This is approximate - full Newtonian behavior requires x >> 2)
+
+
+def _gp_reference(x, z):
+    """Independent adaptive quadrature of the Gp integral in l = ln(tau/tau0)."""
+    from scipy import integrate
+
+    a = x - 1.0
+    f1 = lambda l: (
+        a * np.exp(-a * l) * (z * np.exp(l)) ** 2 / (1 + (z * np.exp(l)) ** 2)
+    )  # noqa: E731
+    f2 = lambda l: a * np.exp(-a * l) * (z * np.exp(l)) / (1 + (z * np.exp(l)) ** 2)  # noqa: E731
+    lc = max(-np.log(z), 0.0)
+    pts = sorted({0.0, max(lc - 10.0, 0.0), lc, lc + 10.0, lc + 60.0})
+    g1 = sum(
+        integrate.quad(f1, pts[i], pts[i + 1], limit=200, epsrel=1e-13)[0]
+        for i in range(len(pts) - 1)
+    ) + np.exp(-a * (lc + 60.0))
+    g2 = sum(
+        integrate.quad(f2, pts[i], pts[i + 1], limit=200, epsrel=1e-13)[0]
+        for i in range(len(pts) - 1)
+    )
+    return g1, g2
+
+
+class TestGpLowFrequency:
+    """Gp has no floor on omega*tau0 inside the physical range."""
+
+    @pytest.mark.parametrize("x", [1.01, 1.05, 1.5, 2.0, 2.5, 3.5, 5.0])
+    @pytest.mark.parametrize("z", [1e-14, 1e-12, 1e-8, 1e-3, 1.0, 1e3, 1e6])
+    def test_matches_independent_quadrature(self, x, z):
+        g1, g2 = (float(v) for v in Gp(x, z))
+        r1, r2 = _gp_reference(x, z)
+        np.testing.assert_allclose([g1, g2], [r1, r2], rtol=1e-8)
+
+    @pytest.mark.parametrize("x", [2.5, 3.5])
+    def test_extreme_low_frequency_viscous_limit(self, x):
+        """z -> 0 for x > 2: G'' -> z a/(a-1) (finite zero-shear viscosity)."""
+        a = x - 1.0
+        z = 1e-200
+        g1, g2 = (float(v) for v in Gp(x, z))
+        np.testing.assert_allclose(g2, z * a / (a - 1.0), rtol=1e-10)
+        assert np.isfinite(g1) and g1 >= 0.0
+
+    def test_gradients_follow_frequency_below_old_floor(self):
+        z = 1e-12
+        for x in (1.05, 1.5, 2.5):
+            d_z = jax.grad(lambda zz, xx=x: Gp(xx, zz)[1])(z)
+            fd = (float(Gp(x, z * 1.001)[1]) - float(Gp(x, z / 1.001)[1])) / (
+                z * 1.001 - z / 1.001
+            )
+            np.testing.assert_allclose(float(d_z), fd, rtol=1e-5)
+            d_x = jax.grad(lambda xx: Gp(xx, z)[0])(x)
+            assert np.isfinite(float(d_x))

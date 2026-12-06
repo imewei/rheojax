@@ -64,6 +64,7 @@ from rheojax.core.test_modes import TestMode
 from rheojax.logging import get_logger, log_fit
 from rheojax.models.sgr._laos_state import (
     TransactionalFitMixin,
+    first_harmonic_moduli,
     restore_laos_state,
     scoped_laos_state,
     snapshot_laos_state,
@@ -743,21 +744,7 @@ class SGRConventional(TransactionalFitMixin, BaseModel):
             logger.info(
                 f"Small strain amplitude gamma_0={gamma_0}. Using SAOS approximation."
             )
-            # Use JAX-native FFT for JAX-First compliance
-            sigma = y
-            t = X
-            sigma_fft = jnp.fft.fft(jnp.asarray(sigma))
-            n = len(sigma)
-            fundamental_idx = int(omega * (t[-1] - t[0]) / (2 * np.pi))
-            fundamental_idx = max(1, min(fundamental_idx, n // 2 - 1))
-
-            G_star_amplitude = (
-                2.0 * float(jnp.abs(sigma_fft[fundamental_idx])) / (n * gamma_0)
-            )
-            phase = float(jnp.angle(sigma_fft[fundamental_idx]))
-
-            G_prime = G_star_amplitude * np.cos(phase)
-            G_double_prime = G_star_amplitude * np.sin(phase)
+            G_prime, G_double_prime = first_harmonic_moduli(X, y, gamma_0, omega)
 
             omega_single = np.array([omega])
             G_star_single = np.array([[G_prime, G_double_prime]])
@@ -2268,8 +2255,11 @@ class SGRConventional(TransactionalFitMixin, BaseModel):
     ) -> np.ndarray:
         """Predict stress response with thixotropic modulus.
 
-        The effective modulus is coupled to the structural parameter:
-            G_eff(t) = G0 * lambda(t)^n_struct
+        The stress is the model's steady-shear (flow-curve) stress scaled by
+        the structural parameter:
+            sigma(t) = lambda(t)^n_struct * sigma_ss(|gamma_dot(t)|) * sign(gamma_dot(t))
+        so lambda = 1 reproduces the flow curve (including the yield-stress
+        plateau for x < 1).
 
         Args:
             t: Time array (s)
@@ -2304,16 +2294,17 @@ class SGRConventional(TransactionalFitMixin, BaseModel):
         assert x is not None
         assert n_struct is not None
 
-        # Effective modulus from structure
-        G_eff = G0_val * np.power(lambda_t, n_struct)
-
-        # Viscosity from power-law (SGR-like)
-        gamma_dot_safe = np.maximum(np.abs(gamma_dot), 1e-12)
-        # exponent capped at 0: Newtonian plateau for x >= 2 (clipped surrogate)
-        eta_factor = np.power(gamma_dot_safe * tau0, np.minimum(x - 2.0, 0.0))
-
-        # Stress = G_eff * gamma_dot * tau0 * eta_factor
-        sigma = G_eff * gamma_dot * tau0 * eta_factor
+        # Steady-shear stress of the fully built structure, from the same kernel
+        # as the flow curve (viscosity * rate), scaled by lambda^n_struct and
+        # odd in the rate. The kernel floors gamma_dot*tau0 at 1e-12; the same
+        # floor makes eta * rate its stress.
+        gamma_dot = np.asarray(gamma_dot, dtype=np.float64)
+        rate = np.abs(gamma_dot)
+        eta = np.asarray(
+            self._predict_steady_shear_jit(jnp.asarray(rate), x, G0_val, tau0)
+        )
+        sigma_ss = eta * np.maximum(rate, 1e-12 / tau0)
+        sigma = np.power(lambda_t, n_struct) * np.sign(gamma_dot) * sigma_ss
 
         return sigma
 

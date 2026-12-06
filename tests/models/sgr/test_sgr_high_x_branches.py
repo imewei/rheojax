@@ -107,3 +107,27 @@ def test_thixotropic_stress_viscosity_exponent_is_capped(cls, x, slope):
     t = np.linspace(0.0, 1.0, GD.size)
     sigma = m.predict_thixotropic_stress(t, GD, lambda_t=np.ones_like(GD))
     assert _slope(GD, sigma / GD) == pytest.approx(slope, abs=1e-6)
+
+
+def _flow_stress(m, gd):
+    out = np.asarray(m.predict(gd, test_mode="flow_curve"))
+    # SGRConventional's flow curve is viscosity, SGRGeneric's is stress
+    return out * gd if isinstance(m, SGRConventional) else out
+
+
+@pytest.mark.parametrize("cls", [SGRConventional, SGRGeneric])
+@pytest.mark.parametrize("x", [0.8, 1.3, 1.7])
+def test_thixotropic_stress_is_structure_scaled_flow_curve(cls, x):
+    """lambda = 1 reproduces the flow curve; lambda scales it by lambda^n."""
+    m = cls()
+    m.parameters.set_value("x", x)
+    m.enable_thixotropy(n_struct=2.0)
+    gd = np.array([1e-3, 1.0, 1e3])
+    t = np.linspace(0.0, 1.0, gd.size)
+    full = m.predict_thixotropic_stress(t, gd, lambda_t=np.ones_like(gd))
+    np.testing.assert_allclose(full, _flow_stress(m, gd), rtol=1e-12)
+    half = m.predict_thixotropic_stress(t, gd, lambda_t=np.full_like(gd, 0.5))
+    np.testing.assert_allclose(half, 0.25 * full, rtol=1e-12)
+    # odd in the rate
+    neg = m.predict_thixotropic_stress(t, -gd, lambda_t=np.ones_like(gd))
+    np.testing.assert_allclose(neg, -full, rtol=1e-12)

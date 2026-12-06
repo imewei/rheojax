@@ -14,9 +14,36 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+import numpy as np
+
 from rheojax.core.base import BaseModel
 
 LAOS_STATE_ATTRS = ("_laos_mc_cfg", "_gamma_0", "_omega_laos", "_test_mode")
+
+
+def first_harmonic_moduli(
+    t: np.ndarray, sigma: np.ndarray, gamma_0: float, omega: float
+) -> tuple[float, float]:
+    """(G', G'') of the first harmonic for strain gamma_0 sin(omega t).
+
+    Least-squares projection of sigma onto
+    [gamma_0 sin(omega t), gamma_0 cos(omega t), 1], so G' multiplies the
+    in-phase and G'' the quadrature component. Valid for any time origin,
+    non-integer numbers of periods and non-uniform sampling; the constant
+    column absorbs a stress offset.
+    """
+    t = np.asarray(t, dtype=float)
+    sigma = np.asarray(sigma, dtype=float)
+    A = np.column_stack(
+        [gamma_0 * np.sin(omega * t), gamma_0 * np.cos(omega * t), np.ones_like(t)]
+    )
+    coef, _, rank, _ = np.linalg.lstsq(A, sigma, rcond=None)
+    if rank < 3:
+        raise ValueError(
+            "LAOS record does not resolve the first harmonic (needs at least "
+            "three distinct phases of omega*t)."
+        )
+    return float(coef[0]), float(coef[1])
 
 
 def snapshot_laos_state(model: Any) -> dict[str, Any]:

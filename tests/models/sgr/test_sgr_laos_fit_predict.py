@@ -253,3 +253,34 @@ def test_completed_fit_with_success_false_keeps_iterate(cls, monkeypatch):
     monkeypatch.setattr(BaseModel, "fit", fake_fit)
     m.fit(T, _data())
     assert m.parameters.get_value(name) == new
+
+
+def _saos_series(cls, t, gamma_0, omega, offset=0.0):
+    """Stress from the model's own G*(omega) at x=1.8, G0=500, tau0=0.01."""
+    truth = cls()
+    for k, v in (("x", 1.8), ("G0", 500.0), ("tau0", 0.01)):
+        truth.parameters.set_value(k, v)
+    Gs = complex(truth.predict(np.array([omega]), test_mode="oscillation")[0])
+    sigma = gamma_0 * (Gs.real * np.sin(omega * t) + Gs.imag * np.cos(omega * t))
+    return Gs, sigma + offset
+
+
+@pytest.mark.parametrize("cls", BOTH)
+@pytest.mark.parametrize(
+    "t",
+    [
+        np.linspace(0.0, 10 * 2 * np.pi, 2000, endpoint=False),  # whole periods
+        np.linspace(0.37, 0.37 + 2.6 * 2 * np.pi, 333),  # shifted, partial
+    ],
+    ids=["whole", "shifted_partial"],
+)
+def test_small_amplitude_laos_recovers_moduli(cls, t):
+    """gamma_0 < 0.1 projects the first harmonic onto sin/cos (G', G'')."""
+    omega, gamma_0 = 1.0, 0.05
+    Gs, sigma = _saos_series(cls, t, gamma_0, omega, offset=3.0)
+    m = cls()
+    m.fit(t, sigma, test_mode="laos", gamma_0=gamma_0, omega=omega)
+    fitted = complex(m.predict(np.array([omega]), test_mode="oscillation")[0])
+    np.testing.assert_allclose(
+        [fitted.real, fitted.imag], [Gs.real, Gs.imag], rtol=1e-4
+    )

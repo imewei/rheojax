@@ -62,7 +62,15 @@ def initialize_equilibrium(
     x: float,
     xg: float = 1.0,
 ) -> SGRMCState:
-    """Initialize ensemble at equilibrium (ell=0, E sampled from prior).
+    """Initialize the ensemble at rest (ell = 0) with the equilibrium trap law.
+
+    For x > xg the SGR equilibrium distribution of trap depths is
+    P_eq(E) ~ rho(E) tau(E) ~ exp(-E (1/xg - 1/x)), so E is drawn from an
+    exponential law with scale 1 / (1/xg - 1/x). For x <= xg (glass phase)
+    no normalisable equilibrium exists; E is then drawn from the prior
+    rho(E) = exp(-E/xg)/xg, i.e. the simulation starts from a freshly
+    quenched (yield-renewed) state and ages from t = 0. To study a given
+    waiting time, evolve the returned state at zero rate first.
 
     Parameters
     ----------
@@ -78,7 +86,7 @@ def initialize_equilibrium(
     Returns
     -------
     SGRMCState
-        Initial state with E sampled from exp(-E/xg) and ell=0
+        Initial state with ell = 0 and E from the law above
     """
     logger.info(
         "Initializing SGR MC equilibrium state",
@@ -86,10 +94,12 @@ def initialize_equilibrium(
         x=x,
         xg=xg,
     )
-    # Sample trap depths from exponential distribution: E = -xg * ln(u)
+    # Exponential trap law, E = -scale * ln(u); x may be traced (jit).
     key, subkey = jax.random.split(key)
     u = jax.random.uniform(subkey, shape=(n_particles,), minval=1e-12, maxval=1.0)
-    E = -xg * jnp.log(u)
+    x_gt = x > xg
+    rate = jnp.where(x_gt, 1.0 / xg - 1.0 / jnp.where(x_gt, x, 2.0 * xg), 1.0 / xg)
+    E = -jnp.log(u) / rate
 
     # Initial strain is zero (equilibrium)
     ell = jnp.zeros(n_particles, dtype=jnp.float64)
@@ -108,6 +118,11 @@ def initialize_equilibrium(
 # ============================================================================
 
 
+# Yield/renewal events resolved per element and step; the Poisson tail beyond
+# this is negligible while Gamma0 * dt <~ 1.
+_MAX_YIELDS_PER_STEP = 6
+
+
 @jax.jit
 def step_mc(
     key: Array,
@@ -121,7 +136,12 @@ def step_mc(
 ) -> tuple[SGRMCState, float]:
     """Advance Monte Carlo simulation by one time step.
 
-    Implements robust Poisson-based yielding with exponential survival probability.
+    Yield events are sampled as a Poisson process within the step: each
+    element draws an exponential waiting time with its Kramers rate taken at
+    the strain in the middle of the remaining interval. If it yields before
+    the step ends, it is renewed (new E, ell = 0 at the yield instant) and
+    strained for the rest of the step, and may yield again; up to
+    ``_MAX_YIELDS_PER_STEP`` events per element and step are resolved.
 
     Parameters
     ----------
@@ -130,13 +150,15 @@ def step_mc(
     state : SGRMCState
         Current state {E, ell, time}
     gamma_dot : float
-        Applied shear rate (1/s)
+        Applied shear rate (1/s), constant over the step
     dt : float
         Time step (s)
     x : float
         Effective noise temperature
     k : float, optional
-        Elastic spring constant, default 1.0
+        Dimensionless element stiffness (same energy scale as E; 1 in
+        Sollich's units), default 1.0. A macroscopic modulus multiplies the
+        returned stress outside the simulator.
     Gamma0 : float, optional
         Attempt rate (1/s), default 1.0
     xg : float, optional
@@ -145,57 +167,39 @@ def step_mc(
     Returns
     -------
     tuple[SGRMCState, float]
-        (new_state, stress) where stress is k * mean(ell)
-
-    Notes
-    -----
-    Algorithm:
-    1. Affine deformation: ell += gamma_dot * dt
-    2. Yield probability: P_yield = 1 - exp(-Gamma * dt)
-    3. Monte Carlo: if u < P_yield, yield and renew
-    4. Stress: sigma = k * mean(ell)
+        (new_state, stress) where stress is k * mean(ell) at the end of the step
     """
     E, ell, time = state.E, state.ell, state.time
     n = E.shape[0]
 
-    # --- 1. Affine Loading ---
-    ell_new = ell + gamma_dot * dt
+    def sub_event(_, carry):
+        E_c, ell_c, rem, key_c = carry
+        key_c, k_wait, k_trap = jax.random.split(key_c, 3)
+        # Kramers rate at the instantaneous strain (Sollich 1998, Section 3),
+        # evaluated mid-way through the remaining interval.
+        ell_mid = ell_c + 0.5 * gamma_dot * rem
+        barrier = jnp.maximum(E_c - 0.5 * k * ell_mid**2, 0.0)
+        Gamma = Gamma0 * jnp.exp(-barrier / x)
+        u = jax.random.uniform(k_wait, shape=(n,), minval=1e-12, maxval=1.0)
+        t_wait = -jnp.log(u) / Gamma
+        yields = t_wait < rem
+        u_E = jax.random.uniform(k_trap, shape=(n,), minval=1e-12, maxval=1.0)
+        E_c = jnp.where(yields, -xg * jnp.log(u_E), E_c)
+        # yielded: restart at 0 with rem - t_wait left; otherwise strain to the end
+        ell_c = jnp.where(yields, 0.0, ell_c + gamma_dot * rem)
+        rem = jnp.where(yields, rem - t_wait, 0.0)
+        return E_c, ell_c, rem, key_c
 
-    # --- 2. Yield Rates & Survival Probability ---
-    # Energy barrier at START of step (Kramers rate theory)
-    # Ref: Sollich 1998, Section 3 — yield rate uses instantaneous strain, not future
-    barrier = E - 0.5 * k * ell**2  # Use ell (start-of-step), not ell_new
-    barrier_safe = jnp.maximum(barrier, 0.0)  # Barrier cannot be negative
+    rem0 = jnp.full((n,), dt, dtype=jnp.float64)
+    E_updated, ell_c, rem, _ = jax.lax.fori_loop(
+        0, _MAX_YIELDS_PER_STEP, sub_event, (E, ell, rem0, key)
+    )
+    # Time left after the last resolved event is spent straining without yielding
+    ell_updated = ell_c + gamma_dot * rem
 
-    # Yielding rate
-    Gamma = Gamma0 * jnp.exp(-barrier_safe / x)
-
-    # Survival probability (exponential form for numerical stability)
-    P_surv = jnp.exp(-Gamma * dt)
-
-    # --- 3. Monte Carlo Yielding ---
-    key, subkey1, subkey2 = jax.random.split(key, 3)
-    r_draw = jax.random.uniform(subkey1, shape=(n,))
-
-    # Yield mask: True if particle yields
-    yield_mask = r_draw > P_surv
-
-    # --- 4. Update Yielded Particles ---
-    # Reset strain to 0 for yielded particles
-    ell_updated = jnp.where(yield_mask, 0.0, ell_new)
-
-    # Sample new trap depths for yielded particles
-    u_rand = jax.random.uniform(subkey2, shape=(n,), minval=1e-12, maxval=1.0)
-    E_new = -xg * jnp.log(u_rand)
-    E_updated = jnp.where(yield_mask, E_new, E)
-
-    # --- 5. Compute Stress ---
     sigma = k * jnp.mean(ell_updated)
 
-    # Update time
-    new_time = time + dt
-
-    new_state = SGRMCState(E=E_updated, ell=ell_updated, time=new_time)
+    new_state = SGRMCState(E=E_updated, ell=ell_updated, time=time + dt)
     return new_state, sigma
 
 
@@ -389,7 +393,8 @@ def simulate_oscillatory(
     Returns
     -------
     tuple[Array, Array, Array]
-        (time_array, strain_array, stress_array)
+        (time_array, strain_array, stress_array), all at the end of each step:
+        sample i is at t_i = (i + 1) * dt with strain gamma_0 sin(omega t_i).
     """
     period = 2.0 * jnp.pi / omega
     dt = period / points_per_cycle
@@ -413,14 +418,14 @@ def simulate_oscillatory(
     def scan_fn(carry, _step_idx):
         key, state = carry
         t = state.time
-        # gamma(t) = gamma_0 * sin(omega * t)
-        # gamma_dot = gamma_0 * omega * cos(omega * t)
-        gamma_dot = gamma_0 * omega * jnp.cos(omega * t)
-        gamma_t = gamma_0 * jnp.sin(omega * t)
+        # gamma(t) = gamma_0 * sin(omega * t); rate at the step midpoint so the
+        # affine strain increment matches the prescribed strain to O(dt^3)
+        gamma_dot = gamma_0 * omega * jnp.cos(omega * (t + 0.5 * dt))
 
         key, step_key = jax.random.split(key)
         new_state, sigma = step_mc(step_key, state, gamma_dot, dt, x, k, Gamma0, xg)
-        return (key, new_state), (t, gamma_t, sigma)
+        t_end = new_state.time
+        return (key, new_state), (t_end, gamma_0 * jnp.sin(omega * t_end), sigma)
 
     logger.debug("Running oscillatory lax.scan")
     _, (times, strains, stresses) = jax.lax.scan(
@@ -448,6 +453,10 @@ _LAOS_FIT_BOUNDS = (
 )
 
 
+# Local Nelder-Mead searches started from the best coarse-scan points.
+_N_LOCAL_STARTS = 3
+
+
 def laos_mc_stress(
     t: np.ndarray,
     gamma_0: float,
@@ -460,8 +469,13 @@ def laos_mc_stress(
 
     The MC simulator is run from absolute time 0 (strain ``gamma_0 sin(omega t)``)
     to ``t[-1]`` with ``ceil(t[-1]/P)`` whole periods, and its own time grid is
-    used for interpolation (a step ends at ``t_i + dt``, so stress sample ``i``
-    belongs to ``t_i + dt``). ``t`` need not start at 0 or span whole periods.
+    used for interpolation (stress sample ``i`` belongs to the end of step
+    ``i``, ``(i + 1) dt``, as returned by :func:`simulate_oscillatory`). ``t``
+    need not start at 0 or span whole periods.
+
+    Elements have the dimensionless stiffness k = 1 (the trap energy scale);
+    ``G0`` multiplies the macroscopic stress only, so the yield strain and
+    the whole nonlinear response do not depend on the stress units.
     """
     t = np.asarray(t, dtype=float)
     period = 2.0 * np.pi / omega
@@ -486,8 +500,8 @@ def laos_mc_stress(
         return s
 
     def stress(x: float, G0: float, tau0: float) -> np.ndarray:
-        s = np.concatenate([[0.0], np.asarray(_sim(x, G0, 1.0 / tau0))])
-        return np.interp(t, t_mc, s)
+        s = np.concatenate([[0.0], np.asarray(_sim(x, 1.0, 1.0 / tau0))])
+        return G0 * np.interp(t, t_mc, s)
 
     return stress
 
@@ -551,7 +565,7 @@ def fit_laos_mc(
 
     # Coarse global scan (x, tau0 grid; G0 rescaled to the best amplitude match)
     # because x, G0, tau0 trade off and a local search alone stalls in them.
-    best_p, best_f = p0, f0
+    candidates = [(f0, p0)]
     for xg_ in np.linspace(0.8, 2.4, 5):
         for lt in p0[2] + np.log(10.0) * np.linspace(-1.5, 1.5, 7):
             p = np.clip([xg_, p0[1], lt], lo, hi)
@@ -559,23 +573,33 @@ def fit_laos_mc(
             a = float(s @ sigma) / (float(s @ s) + 1e-300)
             if a > 0:
                 p[1] = np.clip(p[1] + np.log(a), lo[1], hi[1])
-                fp = objective(p)
-                if fp < best_f:
-                    best_p, best_f = p, fp
-    simplex = best_p + np.vstack([np.zeros(3), np.diag([0.2, 0.3, 0.3])])
-    res = minimize(
-        objective,
-        best_p,
-        method="Nelder-Mead",
-        bounds=_LAOS_FIT_BOUNDS,
-        options={
-            "maxiter": max_iter * 10,
-            "xatol": 1e-3,
-            "fatol": 1e-7,
-            "adaptive": True,
-            "initial_simplex": np.clip(simplex, lo, hi),
-        },
-    )
+                candidates.append((objective(p), p))
+    candidates.sort(key=lambda c: c[0])
+
+    # The (x, tau0) landscape has separate basins at finite amplitude, so the
+    # local search starts from the best few scan points and keeps the best.
+    res = None
+    for _, start in candidates[:_N_LOCAL_STARTS]:
+        simplex = start + np.vstack([np.zeros(3), np.diag([0.2, 0.3, 0.3])])
+        r = minimize(
+            objective,
+            start,
+            method="Nelder-Mead",
+            bounds=_LAOS_FIT_BOUNDS,
+            options={
+                "maxiter": max_iter * 10,
+                "xatol": 1e-3,
+                "fatol": 1e-7,
+                "adaptive": True,
+                "initial_simplex": np.clip(simplex, lo, hi),
+            },
+        )
+        if res is None or r.fun < res.fun:
+            nit = r.nit + (res.nit if res is not None else 0)
+            res = r
+            res.nit = nit
+        else:
+            res.nit += r.nit
     res.fun0 = f0
     res.points_per_cycle = ppc  # predict() must reuse the fitted time grid
     res.success = bool(res.fun < f0 - 1e-12 or f0 < 1e-3)

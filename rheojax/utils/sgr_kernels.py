@@ -212,11 +212,16 @@ def _Gp_quadrature(x: float, omega_tau0: float) -> tuple[float, float]:
 
     The l-range follows the crossover l_c = max(-ln z, 0) (traced), so
     omega*tau >> 1 is always reached; the remaining tail beyond l_c + 32 is
-    added analytically (G': exp(-a L); G'': O(e^-32), dropped).
+    added analytically (G': exp(-a L); G'': O(e^-32), dropped). Below the
+    quadrature, on [0, L] with L = max(l_c - 32, 0), z e^l <= e^-32 so
+    1/(1 + z^2 e^2l) = 1 to O(e^-64) and the panel is integrated in closed
+    form. That panel dominates G'' for x > 2 and G' for x > 3 as z -> 0.
     """
     a = jnp.maximum(x - 1.0, _A_MIN)
     z0 = omega_tau0
-    l_c = jnp.maximum(-jnp.log(z0), 0.0)
+    log_z0 = jnp.log(z0)
+    l_c = jnp.maximum(-log_z0, 0.0)
+    L_low = jnp.maximum(l_c - _UP_EDGES[-1], 0.0)
     lower = jnp.maximum(l_c - _UP_EDGES[::-1], 0.0)  # 0 ... l_c  (5 panels)
     upper = l_c + _UP_EDGES  # l_c ... l_c + 32
     lg, w = _gauss_panels(jnp.concatenate([lower, upper[1:]]))
@@ -225,7 +230,22 @@ def _Gp_quadrature(x: float, omega_tau0: float) -> tuple[float, float]:
     denom = 1.0 + z * z
     G_prime = jnp.sum(weight * z * z / denom) + jnp.exp(-a * (l_c + _UP_EDGES[-1]))
     G_double_prime = jnp.sum(weight * z / denom)
+    # Closed-form low-l panel: a * int_0^L z^p e^{(p - a) l} dl, p = 1 (G''), 2 (G')
+    G_prime = G_prime + a * _exp_integral(2.0 * log_z0, 2.0 - a, L_low)
+    G_double_prime = G_double_prime + a * _exp_integral(log_z0, 1.0 - a, L_low)
     return G_prime, G_double_prime
+
+
+def _exp_integral(log_c: "Array", b: "Array", L: "Array") -> "Array":
+    """int_0^L exp(log_c + b l) dl = c (e^{bL} - 1)/b without overflow.
+
+    With m = max(bL, 0): e^{bL} - 1 = e^m (expm1(bL - m) - expm1(-m)), so the
+    only exponential of a large argument is exp(log_c + m), which callers keep
+    bounded. b = 0 is replaced by a tiny value (the ratio tends to L).
+    """
+    b_safe = jnp.where(b == 0.0, 1e-30, b)
+    m = jnp.maximum(b_safe * L, 0.0)
+    return jnp.exp(log_c + m) * (jnp.expm1(b_safe * L - m) - jnp.expm1(-m)) / b_safe
 
 
 def Gp(x: "float | Array", omega_tau0: "float | Array") -> "tuple[Array, Array]":
@@ -243,7 +263,8 @@ def Gp(x: "float | Array", omega_tau0: "float | Array") -> "tuple[Array, Array]"
     trap distribution (Sollich 1998; rho(E)*tau_E normalised, no extra factor E).
     Evaluated in l = E/x = ln(tau/tau0) by composite Gauss-Legendre quadrature
     whose range follows the crossover l = -ln(z) (accurate to ~1e-14 against
-    adaptive quadrature for x in [1.05, 2.5], z in [1e-8, 1e6]).
+    adaptive quadrature for x in [1.05, 2.5], z in [1e-8, 1e6]; to ~1e-8 for
+    z down to 1e-14 and x up to 5, with no floor on z).
 
     Parameters
     ----------
@@ -312,7 +333,8 @@ def Gp(x: "float | Array", omega_tau0: "float | Array") -> "tuple[Array, Array]"
 
     # Validate inputs
     x_safe = jnp.maximum(x_arr, 1e-10)
-    omega_safe = jnp.maximum(omega_arr, 1e-10)
+    # Floor only guards log(0); every positive double is evaluated as given.
+    omega_safe = jnp.maximum(omega_arr, jnp.finfo(jnp.float64).tiny)
 
     # R5-JAX-001: Replace Python if/elif on jnp.ndim() with a single unified
     # vmap path.  Python-if on ndim() freezes the branch at trace time, so
