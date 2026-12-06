@@ -16,7 +16,6 @@ The Prony series representation is:
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 from typing import Any
 
@@ -86,18 +85,26 @@ class PronyConversion(BaseTransform):
         Returns:
             Tuple of (converted RheoData, metadata dict with PronyResult).
         """
+        modulus = np.asarray(data.y)
+        if data.y_units:
+            scale, units = normalize_units(np.ones(1), data.y_units.strip())
+            if units.lower() != "pa":
+                raise ValueError(
+                    f"PronyConversion expects a modulus in Pa, got {data.y_units!r}"
+                )
+            modulus = modulus * scale[0]
+
         if self.direction == "time_to_freq":
-            return self._time_to_freq(data)
+            return self._time_to_freq(data, modulus)
         elif self.direction == "freq_to_time":
-            return self._freq_to_time(data)
+            return self._freq_to_time(data, modulus)
         else:
             raise ValueError(f"Invalid direction: {self.direction}")
 
-    def _time_to_freq(self, data: RheoData) -> tuple[RheoData, dict]:
+    def _time_to_freq(self, data: RheoData, G_t: np.ndarray) -> tuple[RheoData, dict]:
         """G(t) → G'(ω), G''(ω) via Prony fit."""
 
         t = np.asarray(data.x)
-        G_t = np.asarray(data.y)
 
         # Normalize to seconds before fitting/generating omega — the Prony
         # kernel exp(-t/tau) and the ω ∈ [1/t_max, 1/t_min] range below are
@@ -154,10 +161,9 @@ class PronyConversion(BaseTransform):
         )
         return result_data, {"prony_result": self._prony_result}
 
-    def _freq_to_time(self, data: RheoData) -> tuple[RheoData, dict]:
+    def _freq_to_time(self, data: RheoData, y: np.ndarray) -> tuple[RheoData, dict]:
         """G'(ω), G''(ω) → G(t) via Prony fit to dynamic moduli."""
         omega = np.asarray(data.x)
-        y = np.asarray(data.y)
 
         # Normalize to rad/s before fitting/deriving t_out — the Prony
         # kernel omega*tau below assumes rad/s, so Hz input would bias the
@@ -303,25 +309,12 @@ def _fit_prony_relaxation(
     tau_all = np.logspace(np.log10(t_min), np.log10(t_max), n_modes + 2)
     tau_i = tau_all[1:-1]
 
-    # Equilibrium modulus estimate: G(t→∞) ≈ G at maximum time.
-    # Use the G value at argmax(t) to handle unsorted time arrays correctly.
-    G_e = max(float(G_t[np.argmax(t)]), 0.0)
-
-    # Build kernel matrix: A_ij = exp(-t_j / tau_i)
-    A = np.exp(-t[:, None] / tau_i[None, :])
-
-    # Solve non-negative least squares: G(t) - G_e ≈ A @ G_i
-    b = G_t - G_e
-    neg_mask = b < 0
-    if np.any(neg_mask):
-        n_neg = int(np.sum(neg_mask))
-        warnings.warn(
-            f"Prony fit: {n_neg} negative target values clipped to zero "
-            "(noisy data or overestimated G_e).",
-            stacklevel=2,
-        )
-    b = np.maximum(b, 0.0)
-    G_i, _ = nnls(A, b)
+    # Fit G_e jointly as an extra non-negative unknown (column of ones) rather
+    # than pinning it to the data edge, which fakes a plateau for liquids.
+    # Kernel: A_ij = exp(-t_j / tau_i), plus a ones column for G_e.
+    A = np.hstack([np.exp(-t[:, None] / tau_i[None, :]), np.ones((len(t), 1))])
+    sol, _ = nnls(A, G_t)
+    G_i, G_e = sol[:-1], float(sol[-1])
 
     return G_i, tau_i, G_e
 
@@ -371,25 +364,16 @@ def _fit_prony_oscillation(
     )
     tau_i = tau_all[1:-1]
 
-    G_e = max(float(np.min(G_prime)), 0.0)
-
-    # Build kernel matrices
+    # Kernel matrix; the last column (ones for G', zeros for G'') fits G_e as a
+    # non-negative unknown instead of pinning it to min(G').
     n = len(omega)
-    A = np.zeros((2 * n, n_modes))
+    A = np.zeros((2 * n, n_modes + 1))
     wt2 = (omega[:, None] * tau_i[None, :]) ** 2
-    A[:n, :] = wt2 / (1.0 + wt2)  # G' kernel
-    A[n:, :] = omega[:, None] * tau_i[None, :] / (1.0 + wt2)  # G'' kernel
+    A[:n, :n_modes] = wt2 / (1.0 + wt2)  # G' kernel
+    A[n:, :n_modes] = omega[:, None] * tau_i[None, :] / (1.0 + wt2)  # G'' kernel
+    A[:n, n_modes] = 1.0
 
-    b = np.concatenate([G_prime - G_e, G_double_prime])
-    neg_mask = b < 0
-    if np.any(neg_mask):
-        n_neg = int(np.sum(neg_mask))
-        warnings.warn(
-            f"Prony fit: {n_neg} negative target values clipped to zero "
-            "(noisy data or overestimated G_e).",
-            stacklevel=2,
-        )
-    b = np.maximum(b, 0.0)
-    G_i, _ = nnls(A, b)
+    sol, _ = nnls(A, np.concatenate([G_prime, G_double_prime]))
+    G_i, G_e = sol[:-1], float(sol[-1])
 
     return G_i, tau_i, G_e

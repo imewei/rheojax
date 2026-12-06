@@ -75,6 +75,16 @@ class BayesianPipeline(Pipeline):
         self._diagnostics = None
         logger.debug("BayesianPipeline initialized", has_data=data is not None)
 
+    # Single source of truth: plot_bayesian()/batch replay read
+    # Pipeline._last_bayesian_result, so alias it rather than keep two copies.
+    @property
+    def _bayesian_result(self):
+        return self._last_bayesian_result
+
+    @_bayesian_result.setter
+    def _bayesian_result(self, value) -> None:
+        self._last_bayesian_result = value
+
     def fit_nlsq(self, model: str | BaseModel, **nlsq_kwargs) -> BayesianPipeline:
         """Fit model using NLSQ optimization for point estimation.
 
@@ -180,6 +190,10 @@ class BayesianPipeline(Pipeline):
                     if hasattr(_resolved_tm, "value")
                     else str(_resolved_tm)
                 )
+
+        # A new fit invalidates any posterior from a previous model.
+        self._bayesian_result = None
+        self._diagnostics = None
 
         # Store fitted model
         self._last_model = model_obj
@@ -339,6 +353,18 @@ class BayesianPipeline(Pipeline):
         # Store results
         self._bayesian_result = result
         self._diagnostics = result.diagnostics
+        # Record the step and sampling kwargs so batch replay re-runs NUTS.
+        self._last_model._last_bayesian_kwargs = {
+            "num_warmup": num_warmup,
+            "num_samples": num_samples,
+            "num_chains": num_chains,
+            **{
+                k: v
+                for k, v in nuts_kwargs.items()
+                if k in ("seed", "target_accept_prob")
+            },
+        }
+        self.steps.append(("fit_bayesian", self._last_model))
 
         # Add to history
         _div_hist = result.diagnostics.get("divergences")

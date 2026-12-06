@@ -243,8 +243,14 @@ class TestMittagLefflerEdgeCases:
         alpha = 0.5
         result = mittag_leffler_e(z, alpha=alpha)
 
-        # Should be very close to 1 (tighter tolerance with hybrid implementation)
-        np.testing.assert_allclose(result, 1.0, atol=1e-6)
+        # E_alpha(z) = 1 + z/Gamma(alpha+1) + O(z^2): compare to the exact
+        # first-order expansion (the deviation from 1 is 1.13e-6 at z=1e-6).
+        from math import gamma
+
+        expected = 1.0 + np.asarray(z) / gamma(alpha + 1.0)
+        np.testing.assert_allclose(
+            result, expected, rtol=1e-10, atol=0
+        )  # O(z^2) ~ 1e-12
 
     def test_ml_e_array_mixed_magnitudes(self):
         """Test array with both small and moderate |z| values."""
@@ -353,3 +359,10 @@ class TestMittagLefflerPerformance:
 # Run performance test separately if needed
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_array_alpha_one_uses_exact_exp_for_large_negative_z():
+    """E_{1,1}(z)=exp(z): the array-alpha path must not use the cancelling Taylor."""
+    z = jnp.array([-5.0, -10.0, -20.0, -50.0])
+    out = np.asarray(mittag_leffler_e(z, np.ones(4)))
+    np.testing.assert_allclose(out, np.exp(np.asarray(z)), rtol=1e-8)

@@ -405,6 +405,14 @@ def _infer_test_mode(
             and len(y_positive_filtered) > 1
             and np.all(np.diff(y_positive_filtered) <= 0)
         ):
+            # A viscosity eta(gdot) cannot fall faster than ~1/gdot (stress is
+            # non-decreasing in rate), so an overall log-log slope steeper than
+            # that (exponential decay) is a relaxation modulus G(t).
+            # shortcut: slow power-law G(t) (slope < 1.2) is still read as flow;
+            # pass test_mode explicitly to disambiguate.
+            y_pos = y_positive_filtered[y_positive_filtered > 0]
+            if len(y_pos) > 1 and np.log10(y_pos.max() / y_pos.min()) / decades > 1.2:
+                return "relaxation"
             return "flow"
         if decades > 2.0 and x_pos.min() < 1.0:
             return "oscillation"

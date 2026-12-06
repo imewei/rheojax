@@ -30,6 +30,7 @@ References
   1997, 78(10), 2020-2023
 """
 
+import math
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -45,8 +46,9 @@ jax, jnp = safe_import_jax()
 logger = get_logger(__name__)
 
 if TYPE_CHECKING:
-    from jax import Array
+    from jax import Array  # noqa: vulture
 
+from jax.scipy.special import gammainc, gammaln  # noqa: E402
 
 # ============================================================================
 # Trap Distribution
@@ -232,110 +234,50 @@ def G0(x: "float | Array") -> "float | Array":
 # ============================================================================
 
 
-def _Gp_integrand_real(E: float, x: float, omega_tau0: float) -> float:
+# Sollich (1998) weight: with l = ln(tau/tau0) = E/x the equilibrium trap
+# distribution P_eq(E) dE = (1 - 1/x) exp(-(1 - 1/x) E) dE becomes
+# a*exp(-a*l) dl with a = x - 1 (normalised, NO extra factor E).  For x <= 1
+# P_eq is not normalisable (glass; no equilibrium) -- a is floored at _A_MIN,
+# which gives the continuous x -> 1+ limit G' -> 1, G'' -> 0 (pure elastic).
+_A_MIN = 1e-6
+
+_GL_NODES, _GL_WEIGHTS = np.polynomial.legendre.leggauss(16)
+# Panel edges (in units of ln tau) above/below the crossover l_c = -ln(omega*tau0),
+# geometrically graded so the poles of 1/(1+z^2) at l_c +- i*pi/2 are resolved.
+_UP_EDGES = np.array([0.0, 2.0, 4.0, 8.0, 16.0, 32.0])
+
+
+def _gauss_panels(edges: "Array") -> "tuple[Array, Array]":
+    """Composite 16-point Gauss-Legendre nodes/weights for (traced) panel edges."""
+    lo, hi = edges[:-1, None], edges[1:, None]
+    nodes = 0.5 * (hi - lo) * _GL_NODES[None, :] + 0.5 * (hi + lo)
+    weights = 0.5 * (hi - lo) * _GL_WEIGHTS[None, :]
+    return nodes.ravel(), weights.ravel()
+
+
+@jax.jit
+def _Gp_quadrature(x: float, omega_tau0: float) -> tuple[float, float]:
     """
-    Real part of Gp integrand for storage modulus G'(omega).
+    G'(omega), G''(omega) in units of the modulus scale, by quadrature in ln tau.
 
-    Parameters
-    ----------
-    E : float
-        Trap energy
-    x : float
-        Effective noise temperature
-    omega_tau0 : float
-        Dimensionless frequency omega * tau0 (= z = omega * tau0)
+    G*(omega) = integral_0^inf a exp(-a l) [i z e^l / (1 + i z e^l)] dl,
+    a = x - 1, z = omega*tau0, tau = tau0 e^l (= tau0 exp(E/x)).
 
-    Returns
-    -------
-    float
-        Real part of integrand
-
-    Notes
-    -----
-    Correct SGR physics (Sollich 1998): tau_E = tau0 * exp(E/x), so
-    omega*tau_E = omega_tau0 * exp(E/x).
-
-    G'(omega) = integral rho(E) * E * (omega*tau_E)^2 / (1 + (omega*tau_E)^2) dE
+    The l-range follows the crossover l_c = max(-ln z, 0) (traced), so
+    omega*tau >> 1 is always reached; the remaining tail beyond l_c + 32 is
+    added analytically (G': exp(-a L); G'': O(e^-32), dropped).
     """
-    # KRN-008 / R10-SGR-KRN-001: tau_E = tau0 * exp(E/x), so omega*tau_E = z*exp(E/x)
-    # Cap E/x to avoid overflow; omega_tau0 * exp(E/x) is the dimensionless product.
-    exp_arg = jnp.minimum(E / x, 709.0)
-    tau_E_z = omega_tau0 * jnp.exp(exp_arg)
-    numerator = E * tau_E_z**2
-    denominator = 1.0 + tau_E_z**2
-    return rho_trap(E) * numerator / denominator
-
-
-def _Gp_integrand_imag(E: float, x: float, omega_tau0: float) -> float:
-    """
-    Imaginary part of Gp integrand for loss modulus G''(omega).
-
-    Parameters
-    ----------
-    E : float
-        Trap energy
-    x : float
-        Effective noise temperature
-    omega_tau0 : float
-        Dimensionless frequency omega * tau0 (= z = omega * tau0)
-
-    Returns
-    -------
-    float
-        Imaginary part of integrand
-
-    Notes
-    -----
-    Correct SGR physics (Sollich 1998): tau_E = tau0 * exp(E/x), so
-    omega*tau_E = omega_tau0 * exp(E/x).
-
-    G''(omega) = integral rho(E) * E * (omega*tau_E) / (1 + (omega*tau_E)^2) dE
-    """
-    # KRN-008 / R10-SGR-KRN-001: tau_E = tau0 * exp(E/x), so omega*tau_E = z*exp(E/x)
-    exp_arg = jnp.minimum(E / x, 709.0)
-    tau_E_z = omega_tau0 * jnp.exp(exp_arg)
-    numerator = E * tau_E_z
-    denominator = 1.0 + tau_E_z**2
-    return rho_trap(E) * numerator / denominator
-
-
-@partial(jax.jit, static_argnums=(2, 3))
-def _Gp_quadrature(
-    x: float, omega_tau0: float, n_points: int = 128, E_max: float = 20.0
-) -> tuple[float, float]:
-    """
-    Compute Gp(x, z) using numerical quadrature.
-
-    Parameters
-    ----------
-    x : float
-        Effective noise temperature
-    omega_tau0 : float
-        Dimensionless frequency omega * tau0
-    n_points : int, optional
-        Number of quadrature points
-    E_max : float, optional
-        Upper integration limit
-
-    Returns
-    -------
-    tuple[float, float]
-        (G_prime, G_double_prime) - real and imaginary parts
-    """
-    # Pre-compute energy grid outside of JAX tracing using NumPy (static args
-    # guarantee n_points and E_max are concrete at trace time).
-    E_lin = np.linspace(0, E_max, n_points // 2)
-    E_log = np.logspace(-3, np.log10(E_max), n_points // 2)
-    E_grid = jnp.asarray(np.sort(np.concatenate([E_lin, E_log])))
-
-    # Compute integrands
-    integrand_real = jax.vmap(lambda E: _Gp_integrand_real(E, x, omega_tau0))(E_grid)
-    integrand_imag = jax.vmap(lambda E: _Gp_integrand_imag(E, x, omega_tau0))(E_grid)
-
-    # Trapezoidal integration
-    G_prime = jnp.trapezoid(integrand_real, E_grid)
-    G_double_prime = jnp.trapezoid(integrand_imag, E_grid)
-
+    a = jnp.maximum(x - 1.0, _A_MIN)
+    z0 = omega_tau0
+    l_c = jnp.maximum(-jnp.log(z0), 0.0)
+    lower = jnp.maximum(l_c - _UP_EDGES[::-1], 0.0)  # 0 ... l_c  (5 panels)
+    upper = l_c + _UP_EDGES  # l_c ... l_c + 32
+    lg, w = _gauss_panels(jnp.concatenate([lower, upper[1:]]))
+    z = z0 * jnp.exp(lg)
+    weight = w * a * jnp.exp(-a * lg)
+    denom = 1.0 + z * z
+    G_prime = jnp.sum(weight * z * z / denom) + jnp.exp(-a * (l_c + _UP_EDGES[-1]))
+    G_double_prime = jnp.sum(weight * z / denom)
     return G_prime, G_double_prime
 
 
@@ -345,11 +287,16 @@ def Gp(x: "float | Array", omega_tau0: "float | Array") -> "tuple[Array, Array]"
 
     Computes the dimensionless complex modulus G*(omega) = G'(omega) + i*G''(omega):
 
-        G'(omega)  = integral_0^inf rho(E) * E * (z*exp(E/x))^2 / (1 + (z*exp(E/x))^2) dE
-        G''(omega) = integral_0^inf rho(E) * E * (z*exp(E/x))   / (1 + (z*exp(E/x))^2) dE
+        G'(omega)  = integral_0^inf P_eq(E) * (z*exp(E/x))^2 / (1 + (z*exp(E/x))^2) dE
+        G''(omega) = integral_0^inf P_eq(E) * (z*exp(E/x))   / (1 + (z*exp(E/x))^2) dE
 
-    where z = omega * tau0 is the dimensionless frequency and tau_E = tau0 * exp(E/x)
-    is the trap-energy-dependent relaxation time (Sollich 1998, Eq. 19).
+    where z = omega * tau0 is the dimensionless frequency, tau_E = tau0 * exp(E/x)
+    is the trap-energy-dependent relaxation time, and
+    P_eq(E) = (1 - 1/x) * exp(-(1 - 1/x) * E) is the normalised equilibrium
+    trap distribution (Sollich 1998; rho(E)*tau_E normalised, no extra factor E).
+    Evaluated in l = E/x = ln(tau/tau0) by composite Gauss-Legendre quadrature
+    whose range follows the crossover l = -ln(z) (accurate to ~1e-14 against
+    adaptive quadrature for x in [1.05, 2.5], z in [1e-8, 1e6]).
 
     Parameters
     ----------
@@ -386,21 +333,16 @@ def Gp(x: "float | Array", omega_tau0: "float | Array") -> "tuple[Array, Array]"
 
     Notes
     -----
-    - Power-law scaling for 1 < x < 2: G' ~ G'' ~ omega^(x-1)
-    - At low frequencies (omega → 0): G'' dominates (viscous)
-    - At high frequencies (omega → ∞): G' → 1 (dimensionless instantaneous/
-      glassy plateau), independent of x. This is a different quantity from
-      G0(x) (the equilibrium modulus returned by utils.sgr_kernels.G0):
-      G' here weights trap energies by rho(E)=exp(-E) alone, so every trap
-      is frozen once omega*tau_E >> 1 regardless of x, giving an
-      x-independent asymptote. G0(x) is used elsewhere in this codebase as
-      an x-dependent elastic-modulus scale factor (e.g. the short-time
-      limit of relaxation/creep/startup) -- do not assume Gp's high-freq
-      limit equals G0(x); they are not the same quantity as currently
-      implemented.
-    - For x < 1: Solid-like with yield stress
+    - Power-law scaling for 1 < x < 2: G' ~ G'' ~ omega^(x-1) with
+      G''/G' = tan(pi*(x-1)/2) as omega -> 0 (Sollich 1998)
+    - At low frequencies (omega -> 0): G' ~ omega^min(x-1, 2), G'' ~ omega^min(x-1, 1)
+    - At high frequencies (omega -> inf): G' -> 1 (unit modulus scale), G'' -> 0
+    - x <= 1 (glass, no equilibrium distribution): the exponent a = x - 1 is
+      floored at 1e-6, giving the continuous limit G' = 1, G'' = 0 (purely
+      elastic). This is a modelling choice, not Sollich's aging solution.
     - For x >= 2: Newtonian with G' ~ omega^2, G'' ~ omega
-    - Numerical integration uses adaptive quadrature
+    - G0(x) (equilibrium modulus integral above) is a different quantity and
+      is NOT the high-frequency limit of G'.
 
     Physical Interpretation
     -----------------------
@@ -453,6 +395,188 @@ def Gp(x: "float | Array", omega_tau0: "float | Array") -> "tuple[Array, Array]"
     if is_x_scalar and is_omega_scalar:
         return results[0][0], results[1][0]
     return results[0], results[1]
+
+
+# ============================================================================
+# Time-domain kernels: relaxation modulus G(t), its integral, creep J(t)
+# ============================================================================
+
+_S_FLOOR = 1e-12
+
+
+def _a_exponent(x: "float | Array") -> "Array":
+    """a = x - 1 floored at _A_MIN (x <= 1: non-relaxing glass limit)."""
+    return jnp.maximum(jnp.asarray(x, dtype=jnp.float64) - 1.0, _A_MIN)
+
+
+def G_relax(x: "float | Array", s: "float | Array") -> "Array":
+    """
+    Dimensionless SGR relaxation modulus G(t)/G_scale, s = t/tau0.
+
+    G(s) = integral_0^inf a exp(-a l) exp(-s e^-l) dl  (a = x - 1, tau = tau0 e^l)
+         = Gamma(a+1) s^-a P(a, s),
+
+    with P the regularised lower incomplete gamma function. This is the same
+    spectrum as :func:`Gp` (G* = i*omega * FT[G]); G(0) = 1 = G'(omega -> inf)
+    and G ~ Gamma(a+1) s^-a for s >> 1. For x <= 1 (no equilibrium) a is
+    floored at 1e-6, i.e. G = 1 (non-relaxing glass).
+    """
+    a = _a_exponent(x)
+    s = jnp.maximum(jnp.asarray(s, dtype=jnp.float64), _S_FLOOR)
+    return jnp.exp(gammaln(a + 1.0) - a * jnp.log(s)) * gammainc(a, s)
+
+
+# Phi(a, T) = a/(a-1) * inner has a removable singularity at a = 1 where
+# Phi(1, T) = Ein(T) = int_0^T (1 - e^-t)/t dt.  Within |a - 1| < _A_SING the
+# direct form loses ~1e-16/|a-1| to cancellation, so Phi is replaced by the
+# quadratic through a = 1 (exact, Ein) and a = 1 +- _A_SING (direct form).
+_A_SING = 1e-3
+_EULER_GAMMA = 0.5772156649015329
+# Ein(T) = sum_k (-1)^(k+1) T^k / (k k!), Horner coefficients (constant term first)
+_EIN_COEF = np.array(
+    [0.0] + [(-1.0) ** (k + 1) / (k * math.factorial(k)) for k in range(1, 46)]
+)
+_EIN_SWITCH = 8.0
+_E1_CF_DEPTH = 30
+
+
+def _Ein(T: "Array") -> "Array":
+    """
+    Ein(T) = int_0^T (1 - e^-t)/t dt for T > 0.
+
+    Power series (Horner) for T <= 8; ln T + gamma + E1(T) above, with E1 from
+    its continued fraction. (jax.scipy.special.exp1 is ~10x the cost of the
+    gammainc this correction sits next to.)
+    """
+    small = T <= _EIN_SWITCH
+    Ts = jnp.where(small, T, 0.0)
+    series = jnp.zeros_like(T)
+    for c in _EIN_COEF[::-1]:
+        series = series * Ts + c
+    Tl = jnp.where(small, _EIN_SWITCH, T)
+    f = Tl + 2.0 * _E1_CF_DEPTH + 1.0
+    for n in range(_E1_CF_DEPTH - 1, -1, -1):
+        f = Tl + 2.0 * n + 1.0 - (n + 1.0) ** 2 / f
+    e1 = jnp.exp(-Tl) / f
+    return jnp.where(small, series, jnp.log(Tl) + _EULER_GAMMA + e1)
+
+
+def _Phi_direct(a: "Array", T: "Array") -> "Array":
+    """Closed form of int_0^T G_relax ds for a away from 1 (T > 0 assumed)."""
+    inner = -jnp.expm1(-T) - jnp.exp(gammaln(a) + (1.0 - a) * jnp.log(T)) * gammainc(
+        a, T
+    )
+    return a / (a - 1.0) * inner
+
+
+def _Phi_near(a: "Array", T: "Array") -> "Array":
+    """Smooth continuation of Phi through a = 1 (|a - 1| <= _A_SING)."""
+    d = _A_SING
+    p_lo = _Phi_direct(1.0 - d, T)
+    p_hi = _Phi_direct(1.0 + d, T)
+    e = a - 1.0
+    return (
+        _Ein(T)
+        + (p_hi - p_lo) / (2 * d) * e
+        + (p_hi + p_lo - 2 * _Ein(T)) / (2 * d * d) * e * e
+    )
+
+
+def _Phi_relax(a: "Array", T: "Array") -> "Array":
+    """Phi(T) = integral_0^T G_relax ds (closed form), zero for T <= 0."""
+    a = jnp.asarray(a, dtype=jnp.float64)
+    T = jnp.asarray(T, dtype=jnp.float64)
+    Tp = jnp.maximum(T, _S_FLOOR)
+    near = jnp.abs(a - 1.0) < _A_SING
+    # each branch always receives a valid argument (no 0/0 in the unselected one)
+    a_far = jnp.where(near, 2.0, a)
+    a_near = jnp.where(near, a, 1.0)
+    if a.ndim == 0:  # cond runs only the needed branch (select under vmap)
+        val = jax.lax.cond(
+            near,
+            lambda: _Phi_near(a_near, Tp),
+            lambda: _Phi_direct(a_far, Tp),
+        )
+    else:
+        val = jnp.where(near, _Phi_near(a_near, Tp), _Phi_direct(a_far, Tp))
+    return jnp.where(T > 0.0, val, 0.0)
+
+
+def G_relax_integral(x: "float | Array", s: "float | Array") -> "Array":
+    """
+    Cumulative integral of :func:`G_relax`: int_0^s G(u) du, s = t/tau0.
+
+    This is the linear-regime startup stress-growth coefficient
+    eta+(t)/(G_scale*tau0). For x > 2 it saturates at (x-1)/(x-2)
+    (= int_0^inf G); for x <= 2 it grows without bound (~ s^(2-x), ln s at
+    x = 2, ~ s for the x <= 1 glass), so there is no zero-shear plateau.
+    """
+    a = _a_exponent(x)
+    return _Phi_relax(a, jnp.asarray(s, dtype=jnp.float64))
+
+
+# Fixed internal log grid (units of tau0) for the Volterra inversion. J is
+# piecewise linear in s on [0, 10^_J_LOG10_MAX]; below the first node J is the
+# linear first-cell segment from J(0) = 1, above the last node J follows the
+# last log-log slope (error < 2% to s = 1e12 even at the x = 2 log crossover).
+_J_LOG10_MIN, _J_LOG10_MAX, _J_PER_DECADE = -3.0, 10.0, 16
+# collocation point inside each cell (fraction of the cell width, >= 0.5 for stability)
+_J_COLLOC = 0.6
+_J_S = np.concatenate(
+    [
+        [0.0],
+        10.0
+        ** np.linspace(
+            _J_LOG10_MIN,
+            _J_LOG10_MAX,
+            int(round((_J_LOG10_MAX - _J_LOG10_MIN) * _J_PER_DECADE)) + 1,
+        ),
+    ]
+)
+_J_TRIL = np.tril_indices(_J_S.size - 1)
+
+
+@jax.jit
+def J_creep(x: "float | Array", s: "float | Array") -> "Array":
+    """
+    Dimensionless creep compliance G_scale * J(t), s = t/tau0, from G_relax.
+
+    Solves the Volterra identity  G(t) J(0) + integral_0^t G(t-u) dJ(u) = 1
+    (equivalently  integral_0^t G(t-u) J(u) du = t) with J piecewise linear on
+    a fixed log-spaced grid, using the closed-form integral of G for the cell
+    weights and a forward (triangular) solve. The identity is collocated at the
+    interior cell points (60% of the cell; collocation at the right end points is only first-order
+    accurate for the weakly singular kernel G ~ s^-a); relative error vs a
+    96/192 pts/decade reference is <= ~1e-3 for x in [1.05, 2.5]. JIT/grad-safe in x.
+    """
+    a = _a_exponent(x)
+    grid = jnp.asarray(_J_S)
+    ds = grid[1:] - grid[:-1]
+    mids = grid[:-1] + _J_COLLOC * ds
+    # Phi(m_i - s_j) on the lower triangle only (gammainc is the cost driver)
+    ii, jj = _J_TRIL
+    Phi = (
+        jnp.zeros((mids.size, grid.size))
+        .at[ii, jj]
+        .set(_Phi_relax(a, mids[ii] - grid[jj]))
+    )
+    # A[i, j] = integral of G(m_i - u) over the part of cell j below m_i
+    # (Phi[i, i+1] stays 0: the argument m_i - s_{i+1} < 0)
+    A = Phi[:, :-1] - Phi[:, 1:]
+    rhs = 1.0 - G_relax(x, mids)  # J(0) = 1/G(0) = 1
+    q = jax.scipy.linalg.solve_triangular(A, rhs, lower=True)  # dJ/ds per cell
+    J_grid = jnp.concatenate([jnp.ones(1), 1.0 + jnp.cumsum(q * ds)])
+
+    s = jnp.maximum(jnp.asarray(s, dtype=jnp.float64), _S_FLOOR)
+    ls, lg = jnp.log(s), jnp.log(grid[1:])
+    logJ = jnp.log(J_grid[1:])
+    slope = (logJ[-1] - logJ[-2]) / (lg[-1] - lg[-2])
+    inside = jnp.interp(ls, lg, logJ)
+    late = logJ[-1] + slope * (ls - lg[-1])
+    early = 1.0 + q[0] * s  # first cell: J linear from J(0) = 1
+    return jnp.where(
+        ls > lg[-1], jnp.exp(late), jnp.where(s < grid[1], early, jnp.exp(inside))
+    )
 
 
 # ============================================================================
@@ -592,6 +716,8 @@ __all__ = [
     "rho_trap",
     "G0",
     "Gp",
+    "G_relax",
+    "J_creep",
     "Z",
     "power_law_exponent",
 ]

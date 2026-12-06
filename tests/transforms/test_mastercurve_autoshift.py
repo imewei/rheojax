@@ -244,3 +244,90 @@ class TestAutoShiftIntegration:
 
         # Check reference temperature has shift factor = 1.0
         assert np.abs(shifts_wlf[298.15] - 1.0) < 1e-10
+
+
+_C1, _C2, _TR = 8.86, 101.6, 373.15
+_TEMPS = [363.15, 368.15, 373.15, 378.15, 383.15]
+
+
+def _true_log_aT(T):
+    return -_C1 * (T - _TR) / (_C2 + T - _TR)
+
+
+def _oscillation_sets(fn, w):
+    return [
+        RheoData(
+            x=w,
+            y=fn(w * 10 ** _true_log_aT(T)),
+            domain="frequency",
+            initial_test_mode="oscillation",
+            metadata={"temperature": T},
+        )
+        for T in _TEMPS
+    ]
+
+
+class TestAutoShiftSmallMagnitudeAndCurved:
+    """Auto-shift must not return absurd factors for small-magnitude data."""
+
+    @pytest.mark.parametrize(
+        "name,fn,w",
+        [
+            ("pure_power_law", lambda w: 1e3 * w**0.5, np.logspace(-1, 2, 30)),
+            (
+                "terminal_slope",
+                lambda w: 1e5 * w**2 / (1 + w**2),
+                np.logspace(-4, -2, 20),
+            ),
+            (
+                "maxwell_full",
+                lambda w: 1e5 * w**2 / (1 + w**2),
+                np.logspace(-2, 2, 40),
+            ),
+        ],
+    )
+    def test_recovers_known_wlf_shifts(self, name, fn, w):
+        mc = Mastercurve(reference_temp=_TR, auto_shift=True)
+        mc.transform(_oscillation_sets(fn, w))
+        temps, log_aT = mc.get_auto_shift_factors()
+        true = np.array([_true_log_aT(T) for T in temps])
+        np.testing.assert_allclose(log_aT, true, atol=0.02, err_msg=name)
+
+    def test_get_shift_factor_returns_applied_auto_shift(self):
+        w = np.logspace(-1, 2, 30)
+        mc = Mastercurve(reference_temp=_TR, auto_shift=True)
+        _, shifts = mc.transform(_oscillation_sets(lambda w: 1e3 * w**0.5, w))
+        for T, aT in shifts.items():
+            assert mc.get_shift_factor(T) == pytest.approx(aT)
+
+    def test_get_shift_factor_before_auto_shift_raises(self):
+        mc = Mastercurve(reference_temp=_TR, auto_shift=True)
+        with pytest.raises(ValueError):
+            mc.get_shift_factor(343.15)
+
+
+class TestShiftDirectionFromTestMode:
+    """Oscillation data is frequency-like even if domain defaults to 'time'."""
+
+    @pytest.mark.parametrize("domain", ["time", "frequency"])
+    def test_oscillation_collapses_regardless_of_domain(self, domain):
+        w = np.logspace(-1, 2, 30)
+
+        def fn(wv):
+            return 1e3 * wv**0.5
+
+        sets = [
+            RheoData(
+                x=w,
+                y=fn(w * 10 ** _true_log_aT(T)),
+                domain=domain,
+                initial_test_mode="oscillation",
+                metadata={"temperature": T},
+            )
+            for T in _TEMPS
+        ]
+        mc = Mastercurve(reference_temp=_TR, method="wlf", C1=_C1, C2=_C2)
+        shifted = mc.create_mastercurve(sets, merge=False)
+        for s in shifted:
+            # collapsed curves must coincide with the reference law at s.x
+            np.testing.assert_allclose(1e3 * np.asarray(s.x) ** 0.5, s.y, rtol=1e-6)

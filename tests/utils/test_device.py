@@ -418,6 +418,18 @@ class TestGetGpuMemoryInfo:
             "utilization_percent": 25,
         }
 
+    def test_multi_gpu_aggregates_and_lists_per_gpu(self):
+        out = "16384, 2048, 14336, 25\n8192, 4096, 4096, 75\n"
+        with mock.patch.object(
+            device.subprocess, "run", return_value=_FakeProc(0, out)
+        ):
+            info = get_gpu_memory_info()
+        assert info["total_mb"] == 24576
+        assert info["used_mb"] == 6144
+        assert info["free_mb"] == 18432
+        assert info["utilization_percent"] == 50
+        assert [g["total_mb"] for g in info["gpus"]] == [16384, 8192]
+
     def test_nonzero_returncode_returns_empty(self):
         with mock.patch.object(device.subprocess, "run", return_value=_FakeProc(1, "")):
             assert get_gpu_memory_info() == {}

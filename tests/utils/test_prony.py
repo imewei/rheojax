@@ -235,3 +235,63 @@ class TestSoftmaxPenalty:
         assert jnp.all(jnp.isfinite(gradient))
         # Gradient should be negative (penalty decreases as E increases)
         assert jnp.all(gradient < 0)
+
+
+class TestPronyInterconversionScaleInvariance:
+    """PR-1/PR-2: fit must be unit-invariant and not over-clamp NNLS."""
+
+    @staticmethod
+    def _fit(c):
+        from rheojax.utils.prony import fit_relaxation_prony_series
+
+        _, jnp = safe_import_jax()
+        w = np.logspace(-4, 4, 60)
+        t = np.logspace(-3, 0, 6)
+        Gp = c * w**2 / (1 + w**2)
+        Gpp = c * w / (1 + w**2)
+        g = fit_relaxation_prony_series(
+            jnp.asarray(Gp),
+            jnp.asarray(Gpp),
+            jnp.asarray(w),
+            jnp.asarray(t),
+            1.0,
+            liquid=True,
+        )
+        return np.asarray(g) / c, np.exp(-t)
+
+    def test_scale_invariant(self):
+        base, _ = self._fit(1.0)
+        for c in (1e-3, 1e3):
+            np.testing.assert_allclose(self._fit(c)[0], base, rtol=1e-6)
+
+    def test_exact_maxwell_accuracy(self):
+        g, exact = self._fit(1.0)
+        np.testing.assert_allclose(g, exact, rtol=0.03)
+
+
+class TestInterconversionGradients:
+    """jax.grad through the clamp-and-refit Prony solve must stay finite."""
+
+    @pytest.mark.parametrize("alpha", [0.3, 0.5, 0.7, 0.95])
+    @pytest.mark.parametrize(
+        "cls_name,mode",
+        [
+            ("FractionalBurgersModel", "relaxation"),
+            ("FractionalJeffreysModel", "creep"),
+            ("FractionalZenerSolidLiquid", "creep"),
+        ],
+    )
+    def test_model_function_grad_finite(self, cls_name, mode, alpha):
+        import rheojax.models as models
+
+        m = getattr(models, cls_name)()
+        names = list(m.parameters.keys())
+        p = np.array(m.parameters.get_values(), dtype=float)
+        for i, n in enumerate(names):
+            if n.startswith("alpha"):
+                p[i] = alpha
+        t = jnp.logspace(-2, 2, 30)
+        g = jax.grad(lambda q: jnp.sum(m.model_function(t, q, test_mode=mode)))(
+            jnp.asarray(p)
+        )
+        assert np.all(np.isfinite(np.asarray(g)))

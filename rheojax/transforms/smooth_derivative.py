@@ -181,6 +181,10 @@ class SmoothDerivative(BaseTransform):
         """
         if window % 2 == 0:
             window += 1
+        # mode="same" returns max(N, window) points; clamp to largest odd <= N.
+        n = y.shape[0]
+        if window > n:
+            window = n if n % 2 == 1 else n - 1
 
         # R7-DERIV-005: plain mode="same" convolution implicitly zero-pads
         # past the edges, biasing the first/last window//2 points toward
@@ -566,8 +570,10 @@ class SmoothDerivative(BaseTransform):
     def estimate_noise_level(self, data: RheoData) -> float:
         """Estimate noise level in data.
 
-        This uses the median absolute deviation (MAD) of the second derivative
-        as a robust noise estimator.
+        This uses the median absolute deviation (MAD) of the second finite
+        difference of y (variance 6*sigma^2 for white noise) as a robust
+        estimator, in the units of y and independent of the x spacing.
+        Assumes locally smooth signal and white Gaussian noise.
 
         Parameters
         ----------
@@ -597,15 +603,11 @@ class SmoothDerivative(BaseTransform):
             )
             return 0.0
 
-        # Compute second derivative (amplifies noise)
-        d2y = jnp.gradient(jnp.gradient(y, x), x)
-
-        # MAD estimator
-        median = jnp.median(d2y)
-        mad = jnp.median(jnp.abs(d2y - median))
-
-        # Convert MAD to standard deviation (assumes Gaussian noise)
-        sigma = 1.4826 * mad
+        # Second difference of white noise has variance 6*sigma^2 (weights
+        # 1,-2,1) and is independent of the x spacing (unlike a derivative).
+        d2 = jnp.diff(y, n=2)
+        mad = jnp.median(jnp.abs(d2 - jnp.median(d2)))
+        sigma = 1.4826 * mad / jnp.sqrt(6.0)
 
         return float(sigma)
 

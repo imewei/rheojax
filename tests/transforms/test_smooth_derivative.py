@@ -392,6 +392,29 @@ class TestSmoothDerivative:
         assert "transform" in dy_dx.metadata
         assert dy_dx.metadata["transform"] == "derivative"
 
+    def test_noise_estimate_is_std_independent_of_dx(self):
+        """estimate_noise_level returns sigma of y, regardless of x spacing."""
+        rng = np.random.default_rng(0)
+        sigma = 0.01
+        n = 5000
+        noise = sigma * rng.standard_normal(n)
+        for dx in (0.01, 0.1):
+            x = np.arange(n) * dx
+            data = RheoData(x=x, y=2.0 * x + noise, domain="time")
+            est = SmoothDerivative().estimate_noise_level(data)
+            assert est == pytest.approx(sigma, rel=0.1)
+
+    def test_smooth_window_larger_than_data_clamped(self):
+        """smooth window > N must not misalign/lengthen the output."""
+        x = np.array([0.0, 1.0, 2.0])
+        y = x**2
+        out = SmoothDerivative()._smooth_data(jnp.array(y), 5)
+        assert out.shape == (3,)
+        # window clamped to 3: edge-normalised moving average
+        np.testing.assert_allclose(
+            np.asarray(out), [(0 + 1) / 2, (0 + 1 + 4) / 3, (1 + 4) / 2]
+        )
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

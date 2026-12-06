@@ -25,7 +25,7 @@ class BatchTestModel(BaseModel):
         super().__init__()
         self.parameters.add(name="a", value=1.0, bounds=(0, 100))
 
-    def _fit(self, X, y, **kwargs):
+    def _fit(self, X, y, **_kwargs):
         self.parameters.set_value("a", float(np.mean(y)))
         return self
 
@@ -261,7 +261,7 @@ class TestBatchStatistics:
         scenario the hash-suffix naming fix targets, not just its shape."""
         export_calls = []
 
-        def _record_export(self, output_path, format="auto", **kwargs):
+        def _record_export(self, output_path, _format="auto", **_kwargs):
             export_calls.append(Path(output_path))
             return self
 
@@ -305,7 +305,7 @@ class TestBatchFiltering:
         initial_count = len(batch.results)
 
         # Filter to keep only results with certain criteria
-        batch.apply_filter(lambda p, d, m: True)  # Keep all
+        batch.apply_filter(lambda _p, _d, _m: True)  # Keep all
 
         assert len(batch.results) == initial_count  # nosec B101
 
@@ -317,7 +317,7 @@ class TestBatchFiltering:
         batch.process_files(temp_csv_files, format="csv", x_col="x", y_col="y")
 
         # Filter to remove all
-        batch.apply_filter(lambda p, d, m: False)
+        batch.apply_filter(lambda _p, _d, _m: False)
 
         assert len(batch.results) == 0  # nosec B101
 
@@ -476,14 +476,102 @@ class TestBatchTransformReplayFailureSkipsDownstream:
         ]
 
         batch = BatchPipeline(template)
-        _result, metrics = batch._process_file(
-            tmp_path / "input.csv", preloaded_data=data
-        )
+        # BA-2: the file must fail outright (not be counted as a success).
+        with pytest.raises(RuntimeError, match="Transform replay failed"):
+            batch._process_file(tmp_path / "input.csv", preloaded_data=data)
 
-        assert metrics["transform_replay_failed"] is True  # nosec B101
-        assert "r_squared" not in metrics  # nosec B101
-        assert "rmse" not in metrics  # nosec B101
-        assert "bayesian_completed" not in metrics  # nosec B101
-        assert "export_path" not in metrics  # nosec B101
         # Nothing should have been written to disk for the skipped export.
         assert not (tmp_path / "exports").exists()  # nosec B101
+
+        # And via the public API the file lands in errors, not results.
+        batch2 = BatchPipeline(template)
+        with pytest.warns(UserWarning, match="Failed to process"):
+            batch2.process_files([tmp_path / "input.csv"], parallel=False)
+        assert len(batch2.results) == 0  # nosec B101
+        assert len(batch2.errors) == 1  # nosec B101
+
+
+class TestBatchReplayUsesNewFileTestMode:
+    """BA-1: replayed fit must use each new file's own test_mode."""
+
+    def test_creep_file_fitted_as_creep(self, tmp_path):
+        t = np.linspace(0.01, 10, 60)
+        g0, eta = 1e4, 1e4
+
+        def mk(y, mode):
+            return RheoData(
+                x=t, y=y, domain="time", metadata={"test_mode": mode}, validate=False
+            )
+
+        template = Pipeline()
+        template.data = mk(g0 * np.exp(-t / (eta / g0)), "relaxation")
+        template.fit("maxwell", test_mode="relaxation")
+
+        batch = BatchPipeline(template)
+        _res, metrics = batch._process_file(
+            tmp_path / "c.csv", preloaded_data=mk(1 / g0 + t / eta, "creep")
+        )
+        assert metrics["r_squared"] > 0.99  # nosec B101
+        assert metrics["parameters"]["G0"] == pytest.approx(g0, rel=1e-2)  # nosec B101
+
+
+class TestBatchReplayEdgeCases:
+    """Oscillation (N,2) data, compare_models replay, multi-segment preload."""
+
+    def _osc(self, w, mode="oscillation"):
+        G0, eta = 1e4, 1e3
+        tau = eta / G0
+        Gp = G0 * (w * tau) ** 2 / (1 + (w * tau) ** 2)
+        Gpp = G0 * (w * tau) / (1 + (w * tau) ** 2)
+        return RheoData(
+            x=w,
+            y=np.stack([Gp, Gpp], axis=1),
+            domain="frequency",
+            metadata={"test_mode": mode},
+            validate=False,
+        )
+
+    def test_two_column_oscillation_metrics(self, tmp_path):
+        w = np.logspace(-1, 2, 30)
+        template = Pipeline()
+        template.data = self._osc(w)
+        template.fit("maxwell", test_mode="oscillation")
+        batch = BatchPipeline(template)
+        _res, metrics = batch._process_file(
+            tmp_path / "o.csv", preloaded_data=self._osc(w)
+        )
+        assert np.isfinite(metrics["r_squared"])  # nosec B101
+        assert np.isfinite(metrics["rmse"])  # nosec B101
+
+    def test_compare_models_step_is_replayed(self, tmp_path):
+        t = np.linspace(0.01, 10, 60)
+        g0, eta = 1e4, 1e4
+
+        def mk():
+            return RheoData(
+                x=t,
+                y=g0 * np.exp(-t / (eta / g0)),
+                domain="time",
+                metadata={"test_mode": "relaxation"},
+                validate=False,
+            )
+
+        template = Pipeline()
+        template.data = mk()
+        template.compare_models(["maxwell"], test_mode="relaxation")
+        assert template.steps[0][0] == "compare_models"  # nosec B101
+
+        batch = BatchPipeline(template)
+        _res, metrics = batch._process_file(tmp_path / "r.csv", preloaded_data=mk())
+        assert "unknown_steps_skipped" not in metrics  # nosec B101
+        assert metrics["r_squared"] > 0.99  # nosec B101
+
+    def test_preload_multi_segment_warns(self, tmp_path, monkeypatch):
+        seg = RheoData(x=np.arange(1.0, 6.0), y=np.arange(1.0, 6.0), validate=False)
+        monkeypatch.setattr(
+            "rheojax.io.auto_load", lambda fp, **kw: [seg, seg], raising=True
+        )
+        batch = BatchPipeline(Pipeline())
+        with pytest.warns(UserWarning, match="2 segments"):
+            loaded = batch._parallel_preload([tmp_path / "a.csv"])
+        assert len(loaded) == 1  # nosec B101

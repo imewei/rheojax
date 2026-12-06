@@ -175,6 +175,24 @@ def _filter_positive(
     return x[positive_mask], y[positive_mask]
 
 
+def _infer_y_label(test_mode: Any, y_units: str | None, meta: dict) -> str | None:
+    """Axis label for a RheoData y-axis from metadata / test mode / units.
+
+    Returns None when the plot function's own unit-based inference is adequate.
+    """
+    if meta.get("y_label"):
+        return str(meta["y_label"])
+    mode = str(getattr(test_mode, "value", test_mode) or "")
+    if mode == "relaxation":
+        return f"Relaxation modulus G(t) ({y_units or 'Pa'})"
+    if mode == "creep":
+        return f"Creep compliance J(t) ({y_units or '1/Pa'})"
+    if mode in ("rotation", "flow_curve") and not y_units:
+        # Stress vs viscosity cannot be told apart without units.
+        return "y"
+    return None
+
+
 def plot_rheo_data(
     data: RheoData, style: str = "default", **kwargs: Any
 ) -> tuple[Figure, Axes | np.ndarray]:
@@ -205,11 +223,32 @@ def plot_rheo_data(
 
         # Select plot type based on domain and test mode
         # VIS-P2-003: Detect frequency-domain data even when y is real (e.g., only G' stored)
-        is_freq_domain = getattr(data, "domain", None) == "frequency" or _meta.get(
-            "test_mode"
-        ) in (
-            "oscillation",
-            "frequency_sweep",
+        # shortcut: domain defaults to "time", so an unset domain is
+        # indistinguishable from an explicit one; for oscillation-mode data
+        # with domain=="time" fall back on time-like x units / signed real y
+        # (a raw LAOS waveform) to detect a time-domain waveform.
+        _y_np = _ensure_numpy(data.y)
+        _time_units = {"s", "ms", "us", "min", "h", "sec"}
+        _looks_like_waveform = getattr(data, "domain", None) == "time" and (
+            str(data.x_units or "").strip().lower() in _time_units
+            or (
+                not np.iscomplexobj(_y_np)
+                and _y_np.size > 0
+                # a waveform is signed throughout; one noisy negative G''
+                # point in a modulus sweep must not flip the plot to time
+                and np.mean(_y_np[np.isfinite(_y_np)] < 0) > 0.1
+            )
+        )
+        is_freq_domain = getattr(data, "domain", None) == "frequency" or (
+            _meta.get("test_mode") in ("oscillation", "frequency_sweep")
+            and not _looks_like_waveform
+        )
+
+        _y_label = _infer_y_label(test_mode, data.y_units, _meta)
+        _label_kwargs = (
+            {"y_label": _y_label}
+            if _y_label is not None and "y_label" not in kwargs
+            else {}
         )
 
         result: tuple[Figure, Axes | np.ndarray]
@@ -230,6 +269,7 @@ def plot_rheo_data(
                 x_units=data.x_units,
                 y_units=data.y_units,
                 style=style,
+                **_label_kwargs,
                 **kwargs,
             )
         elif test_mode in ("rotation", "flow_curve") or data.x_units in [
@@ -243,6 +283,7 @@ def plot_rheo_data(
                 x_units=data.x_units,
                 y_units=data.y_units,
                 style=style,
+                **_label_kwargs,
                 **kwargs,
             )
         else:
@@ -253,6 +294,7 @@ def plot_rheo_data(
                 x_units=data.x_units,
                 y_units=data.y_units,
                 style=style,
+                **_label_kwargs,
                 **kwargs,
             )
 
@@ -277,6 +319,8 @@ def plot_time_domain(
     log_x: bool = False,
     log_y: bool = False,
     style: str = "default",
+    x_label: str | None = None,
+    y_label: str | None = None,
     **kwargs: Any,
 ) -> tuple[Figure, Axes]:
     """Plot time-domain rheological data.
@@ -289,6 +333,8 @@ def plot_time_domain(
         log_x: Use logarithmic scale for x-axis
         log_y: Use logarithmic scale for y-axis
         style: Plotting style
+        x_label: Custom x-axis label (default inferred from x_units)
+        y_label: Custom y-axis label (default inferred from y_units)
         **kwargs: Additional keyword arguments for matplotlib plot
 
     Returns:
@@ -325,9 +371,12 @@ def plot_time_domain(
         ax.plot(x_plot, y_plot, **plot_kwargs)
 
         # Set labels
-        x_label = f"Time ({x_units})" if x_units else "Time"
+        if x_label is None:
+            x_label = f"Time ({x_units})" if x_units else "Time"
         # VIS-P2-008 / F-035: Explicit unit sets prevent misclassification of edge cases
-        if y_units:
+        if y_label is not None:
+            pass
+        elif y_units:
             y_units_stripped = y_units.strip()
             if y_units_stripped in ("Pa", "kPa", "MPa", "GPa"):
                 y_label = f"Stress ({y_units})"
@@ -401,6 +450,11 @@ def plot_frequency_domain(
         index the result uniformly (e.g. ``axes[0]``).
     """
     logger.debug("Generating plot", plot_type="frequency_domain", style=style)
+
+    # [G', G''] column pairs (N, 2) are treated like complex G* = G' + iG''
+    y = np.asarray(y)
+    if np.isrealobj(y) and y.ndim == 2 and y.shape[1] == 2:
+        y = y[:, 0] + 1j * y[:, 1]
 
     try:
         style_params = _apply_style(style)

@@ -373,3 +373,83 @@ class TestTransformPlotterStyles:
         fig, _ = plotter.plot("fft", freq_data, style=style)
         assert fig is not None
         plt.close(fig)
+
+
+class TestTransformPlotterRegressions:
+    def test_spp_panels_read_nested_core_results(self, plotter):
+        from rheojax.transforms import SPPDecomposer
+
+        om = 1.0
+        t = np.linspace(0, 4 * np.pi, 800)
+        g = np.sin(om * t)
+        d = RheoData(
+            x=t,
+            y=100 * g + 20 * np.sin(3 * om * t),
+            domain="time",
+            metadata={
+                "test_mode": "oscillation",
+                "omega": om,
+                "gamma_0": 1.0,
+                "strain": g,
+            },
+        )
+        r = SPPDecomposer(omega=om, gamma_0=1.0).transform(d)
+        fig, axes = plotter.plot("spp", r)
+        for ax in axes:
+            assert len(ax.get_lines()) > 0
+        plt.close(fig)
+
+    def test_prony_stems_on_frequency_axis_use_inverse_tau(self, plotter):
+        from rheojax.transforms import PronyConversion
+
+        tt = np.logspace(-3, 2, 60)
+        G = 1e3 * np.exp(-tt / 0.1) + 5e2 * np.exp(-tt / 5)
+        d = RheoData(
+            x=tt,
+            y=G,
+            x_units="s",
+            y_units="Pa",
+            domain="time",
+            metadata={"test_mode": "relaxation"},
+        )
+        res = PronyConversion(n_modes=2).transform(d)
+        fig, axes = plotter.plot("prony", res)
+        tau = np.asarray(res[1]["prony_result"].tau_i)
+        stem_x = np.asarray(axes[0].containers[0].markerline.get_xdata())
+        np.testing.assert_allclose(np.sort(stem_x), np.sort(1.0 / tau))
+        plt.close(fig)
+
+    def test_fft_axis_uses_result_units(self, plotter):
+        from rheojax.transforms import FFTAnalysis
+
+        tm = np.linspace(0, 10, 256)
+        fr = FFTAnalysis().transform(
+            RheoData(x=tm, y=np.sin(np.pi * tm), x_units="min", domain="time")
+        )
+        fig, axes = plotter.plot("fft", fr)
+        assert fr.x_units in axes[0].get_xlabel()
+        plt.close(fig)
+
+    def test_spectrum_inversion_relaxation_input_panel_not_empty(self, plotter):
+        from rheojax.transforms import SpectrumInversion
+
+        t = np.logspace(-3, 2, 60)
+        G = 1e3 * np.exp(-t / 0.1) + 5e2 * np.exp(-t / 5)
+        d = RheoData(
+            x=t,
+            y=G,
+            x_units="s",
+            y_units="Pa",
+            domain="time",
+            metadata={"test_mode": "relaxation"},
+        )
+        res = SpectrumInversion(source="relaxation", G_e=0.0).transform(d)
+        fig, axes = plotter.plot("spectrum_inversion", res, input_data=d)
+        assert len(axes[0].get_lines()) > 0
+        plt.close(fig)
+
+    def test_failed_plot_does_not_leak_figure(self, plotter):
+        before = set(plt.get_fignums())
+        with pytest.raises(Exception):
+            plotter.plot("spp", object())
+        assert set(plt.get_fignums()) == before

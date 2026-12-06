@@ -15,6 +15,7 @@ sk_derivatives
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 
 import numpy as np
@@ -23,6 +24,10 @@ from scipy.interpolate import CubicSpline
 from rheojax.logging import get_logger
 
 logger = get_logger(__name__)
+
+# Below this q*sigma the PY transform uses its power series (see percus_yevick_sk).
+_SK_TAYLOR_Q = 1.0
+_SK_TAYLOR_TERMS = 16
 
 
 # =============================================================================
@@ -97,9 +102,11 @@ def percus_yevick_sk(
     b_coeff = -6 * eta * (1 + eta / 2) ** 2 / denom
     c_coeff = eta * a_coeff / 2
 
-    # Fourier transform of c(r) - analytic result
-    # Avoid division by zero at k=0. Use 1.0 (not 1e-10) so q^6 stays finite.
-    q_safe = np.where(np.abs(q) < 1e-10, 1.0, q)
+    # Fourier transform of c(r). The closed form cancels catastrophically as
+    # q -> 0 (error ~ eps/q^6), so for |q| < _SK_TAYLOR_Q the exact power series
+    # of the transform is used instead (error < 1e-30 for |q| <= 1).
+    small = np.abs(q) < _SK_TAYLOR_Q
+    q_safe = np.where(small, 1.0, q)  # keeps the unselected branch finite
     q2 = q_safe * q_safe
     q3 = q2 * q_safe
     q4 = q2 * q2
@@ -116,15 +123,24 @@ def percus_yevick_sk(
         (-q4 * cos_q + 4 * ((3 * q2 - 6) * cos_q + (q3 - 6 * q_safe) * sin_q + 6)) / q6
     )
 
+    # Series: int_0^1 x^2 (a + b x + c x^3) sin(qx)/(qx) dx
+    #       = sum_n (-1)^n q^(2n)/(2n+1)! [a/(2n+3) + b/(2n+4) + c/(2n+6)]
+    q_t2 = np.where(small, q, 0.0) ** 2
+    series = np.zeros_like(q_t2)
+    for n in range(_SK_TAYLOR_TERMS - 1, -1, -1):
+        coef = (
+            (-1) ** n
+            / math.factorial(2 * n + 1)
+            * (a_coeff / (2 * n + 3) + b_coeff / (2 * n + 4) + c_coeff / (2 * n + 6))
+        )
+        series = coef + q_t2 * series  # Horner in q^2 (coef carries q^(2n) factor)
+    term_small = series
+
     # Direct correlation function in k-space
-    c_k = -24 * eta * (term1 + term2 + term3)
+    c_k = -24 * eta * np.where(small, term_small, term1 + term2 + term3)
 
     # Structure factor (guard against divergence when c_k → 1 near MCT transition)
     S_k = 1.0 / np.maximum(1.0 - c_k, 1e-10)
-
-    # Handle k=0 limit: S(0) = (1-η)⁴/(1+2η)² (PY compressibility route)
-    S_0 = (1 - eta) ** 4 / (1 + 2 * eta) ** 2
-    S_k = np.where(np.abs(q) < 1e-10, S_0, S_k)
 
     return S_k
 

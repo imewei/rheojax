@@ -623,3 +623,22 @@ def test_spp_numerical_analysis_accepts_vector_omega():
 
     assert result["Gp_t"].shape == strain.shape
     assert np.isfinite(np.array(result["Gp_t"]).mean())
+
+
+@pytest.mark.parametrize("third_harm", [0.0, -50.0])
+def test_yield_stress_and_G_L_unbiased_by_band_averaging(third_harm):
+    """D10: exact-crossing interpolation, not a 2% band average (which biased low)."""
+    g0, Gp, Gpp = 0.5, 1000.0, 500.0
+    t = jnp.linspace(0, 4 * jnp.pi, 1000)
+    gamma, rate = g0 * jnp.sin(t), g0 * jnp.cos(t)
+    sigma = g0 * (Gp * jnp.sin(t) + Gpp * jnp.cos(t)) + third_harm * jnp.sin(3 * t)
+    # At t = pi/2 + 2*pi*k: sin(3t) = -1 and cos(t) = 0
+    expected = g0 * Gp - third_harm
+
+    sy = ks.static_yield_stress(sigma, gamma, g0)
+    dy = ks.dynamic_yield_stress(sigma, rate, g0)
+    m = ks.lissajous_metrics(sigma, gamma, rate, g0, g0)
+
+    np.testing.assert_allclose(float(sy), expected, rtol=1e-4)
+    np.testing.assert_allclose(float(dy), expected, rtol=1e-3)
+    np.testing.assert_allclose(float(m["G_L"]), expected / g0, rtol=1e-4)

@@ -37,6 +37,9 @@ type ScalarOrArray = float | JaxArray
 
 ShiftMethod = Literal["wlf", "arrhenius", "manual"]
 
+# Max |log10(model/data)| of a power-law fit still trusted for auto_shift
+_POWER_LAW_MAX_MISFIT = 0.1
+
 
 @TransformRegistry.register("mastercurve", type=TransformType.SUPERPOSITION)
 class Mastercurve(BaseTransform):
@@ -258,11 +261,24 @@ class Mastercurve(BaseTransform):
             x_range=(float(x.min()), float(x.max())),
         )
 
-        # Create parameter set with reasonable bounds
+        x = np.asarray(x, dtype=np.float64)
+        y = np.asarray(y, dtype=np.float64)
+
+        # Initialise from a log-log polyfit (y ~ a*x^b, e=0) so the start is on
+        # the data scale; a fixed (a=1, b=-0.5) start can stall at b~0 for
+        # small-magnitude data.
+        a0, b0 = 1.0, -0.5
+        pos = (x > 0) & (y > 0)
+        if np.sum(pos) >= 2 and np.ptp(np.log10(x[pos])) > 0:
+            b0, log_a0 = np.polyfit(np.log10(x[pos]), np.log10(y[pos]), 1)
+            a0 = 10.0**log_a0
+            b0 = float(np.clip(b0, -4.9, 4.9))
+        y_scale = max(float(np.max(np.abs(y))), 1e-300)
+
         params = ParameterSet()
-        params.add("a", value=1.0, bounds=(1e-10, 1e10))
-        params.add("b", value=-0.5, bounds=(-5.0, 5.0))
-        params.add("e", value=0.0, bounds=(-1e10, 1e10))
+        params.add("a", value=a0, bounds=(a0 * 1e-6, a0 * 1e6))
+        params.add("b", value=b0, bounds=(-5.0, 5.0))
+        params.add("e", value=0.0, bounds=(-10.0 * y_scale, 10.0 * y_scale))
 
         # Define model function for power-law
         def power_law_model(x_data: np.ndarray, param_values: np.ndarray) -> np.ndarray:
@@ -289,14 +305,30 @@ class Mastercurve(BaseTransform):
             logger.debug("Covariance unavailable, using large uncertainties")
             perr = np.full(3, 1e6)
 
+        popt = np.asarray(result.x, dtype=np.float64)
+        # Never return a fit worse than the polyfit start point.
+        start = np.array([a0, b0, 0.0])
+        if self._power_law_misfit(x, y, popt) > self._power_law_misfit(x, y, start):
+            popt = start
+
         logger.debug(
             "Power-law fit completed",
-            a=float(result.x[0]),
-            b=float(result.x[1]),
-            e=float(result.x[2]),
+            a=float(popt[0]),
+            b=float(popt[1]),
+            e=float(popt[2]),
         )
 
-        return result.x, perr
+        return popt, perr
+
+    @staticmethod
+    def _power_law_misfit(x: np.ndarray, y: np.ndarray, popt: np.ndarray) -> float:
+        """Max |log10(model/y)| of y = a*x^b + e (inf if model is non-positive)."""
+        with np.errstate(all="ignore"):
+            model = popt[0] * np.power(x, popt[1]) + popt[2]
+            ok = (y > 0) & (model > 0)
+            if not np.all(ok):
+                return float("inf")
+            return float(np.max(np.abs(np.log10(model / y))))
 
     def _detect_outliers(
         self,
@@ -440,6 +472,57 @@ class Mastercurve(BaseTransform):
 
         return log_aT
 
+    @staticmethod
+    def _compute_overlap_shift(
+        curve_ref: np.ndarray, curve_new: np.ndarray
+    ) -> float | None:
+        """Log10 shift s minimising the log-log overlap error of two curves.
+
+        Finds s such that ``curve_new`` with x -> x * 10**s best overlays
+        ``curve_ref`` (same convention as ``_compute_pairwise_shift``). Returns
+        None when no sufficiently overlapping shift exists.
+        """
+        from scipy.optimize import minimize_scalar
+
+        def _logs(c: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+            ok = (c[:, 0] > 0) & (c[:, 1] > 0)
+            lx, ly = np.log10(c[ok, 0]), np.log10(c[ok, 1])
+            order = np.argsort(lx)
+            return lx[order], ly[order]
+
+        lx_r, ly_r = _logs(curve_ref)
+        lx_n, ly_n = _logs(curve_new)
+        if len(lx_r) < 2 or len(lx_n) < 2:
+            return None
+        min_pts = max(3, len(lx_n) // 4)
+
+        def cost(s: float) -> float:
+            lx = lx_n + s
+            inside = (lx >= lx_r[0]) & (lx <= lx_r[-1])
+            if np.sum(inside) < min_pts:
+                return np.inf
+            diff = np.interp(lx[inside], lx_r, ly_r) - ly_n[inside]
+            return float(np.mean(diff**2))
+
+        span = (max(lx_r[-1], lx_n[-1]) - min(lx_r[0], lx_n[0])) or 1.0
+        grid = np.linspace(-span, span, 801)
+        costs = np.array([cost(s) for s in grid])
+        k = int(np.argmin(costs))
+        if not np.isfinite(costs[k]):
+            return None
+        step = grid[1] - grid[0]
+        res = minimize_scalar(
+            cost,
+            bounds=(grid[k] - step, grid[k] + step),
+            method="bounded",
+            options={"xatol": 1e-10},
+        )
+        return (
+            float(res.x)
+            if np.isfinite(res.fun) and res.fun <= costs[k]
+            else float(grid[k])
+        )
+
     def _compute_auto_shift_factors(
         self, datasets: list[RheoData], ref_temp_idx: int
     ) -> np.ndarray:
@@ -475,6 +558,7 @@ class Mastercurve(BaseTransform):
         # Fit power-law to each curve with outlier detection
         power_law_params = []
         curves = []
+        misfits: list[float] = []
 
         for i, data in enumerate(datasets):
             x = np.asarray(data.x, dtype=np.float64)
@@ -496,13 +580,31 @@ class Mastercurve(BaseTransform):
 
             power_law_params.append(popt_clean)
             curves.append(np.column_stack([x_clean, y_clean]))
+            misfits.append(self._power_law_misfit(x_clean, y_clean, popt_clean))
+
+        def pair_shift(ref: int, new: int) -> float:
+            # A power law that does not describe the curve (e.g. a plateau or
+            # crossover region) gives meaningless intersections; use the
+            # overlap-minimisation shift for such pairs instead.
+            if max(misfits[ref], misfits[new]) > _POWER_LAW_MAX_MISFIT:
+                s = self._compute_overlap_shift(curves[ref], curves[new])
+                if s is not None:
+                    logger.warning(
+                        "Power-law fit poor for auto_shift pair; using "
+                        "overlap-minimisation shift",
+                        ref_index=ref,
+                        new_index=new,
+                        max_log10_misfit=float(max(misfits[ref], misfits[new])),
+                    )
+                    return s
+            return self._compute_pairwise_shift(
+                curves[ref], curves[new], power_law_params[ref], power_law_params[new]
+            )
 
         # Sequential cumulative shifting below reference temperature
         for i in range(ref_temp_idx - 1, -1, -1):
             # Shift from i+1 to i (going down in temperature)
-            log_shift = self._compute_pairwise_shift(
-                curves[i + 1], curves[i], power_law_params[i + 1], power_law_params[i]
-            )
+            log_shift = pair_shift(i + 1, i)
             log_aT_array[i] = log_aT_array[i + 1] + log_shift
             logger.debug(
                 "Pairwise shift computed",
@@ -514,9 +616,7 @@ class Mastercurve(BaseTransform):
         # Sequential cumulative shifting above reference temperature
         for i in range(ref_temp_idx + 1, n_temps):
             # Shift from i-1 to i (going up in temperature)
-            log_shift = self._compute_pairwise_shift(
-                curves[i - 1], curves[i], power_law_params[i - 1], power_law_params[i]
-            )
+            log_shift = pair_shift(i - 1, i)
             log_aT_array[i] = log_aT_array[i - 1] + log_shift
             logger.debug(
                 "Pairwise shift computed",
@@ -567,6 +667,13 @@ class Mastercurve(BaseTransform):
         float
             Horizontal shift factor a_T
         """
+        if self._auto_shift:
+            if not self.shift_factors_ or T not in self.shift_factors_:
+                raise ValueError(
+                    f"No auto-shift factor computed for temperature {T}; "
+                    "call transform()/create_mastercurve() with the datasets first."
+                )
+            return float(self.shift_factors_[T])
         if self.method == "wlf":
             return float(self._calculate_wlf_shift(T, self.T_ref, self.C1, self.C2))
         elif self.method == "arrhenius":
@@ -701,6 +808,18 @@ class Mastercurve(BaseTransform):
 
         return temps_array, shifts_array
 
+    @staticmethod
+    def _is_time_axis(data: RheoData) -> bool:
+        """True if x is a time axis (shifted by x/a_T), False for frequency.
+
+        An oscillation test has a frequency x-axis even when the RheoData
+        ``domain`` was left at its default of "time".
+        """
+        mode = (data.metadata or {}).get("test_mode")
+        if mode is not None and str(getattr(mode, "value", mode)) == "oscillation":
+            return False
+        return getattr(data, "domain", "frequency") == "time"
+
     def _transform_single(self, data: RheoData) -> RheoData:
         """Apply horizontal shift to single-temperature data.
 
@@ -748,7 +867,7 @@ class Mastercurve(BaseTransform):
         # reduced frequency is ω·a_T, but reduced time is t/a_T. Applying ×a_T
         # to a relaxation/creep time axis shifts it the wrong way (see
         # create_mastercurve, which already handles this correctly).
-        if getattr(data, "domain", "frequency") == "time":
+        if self._is_time_axis(data):
             x_shifted = data.x / a_T  # type: ignore[operator]
         else:
             x_shifted = data.x * a_T  # type: ignore[operator]
@@ -930,7 +1049,7 @@ class Mastercurve(BaseTransform):
             # x data (whatever domain it's in), so it must always multiply.
             if self._auto_shift:
                 x_shifted = data.x * a_T
-            elif getattr(data, "domain", "frequency") == "time":
+            elif self._is_time_axis(data):
                 x_shifted = data.x / a_T
             else:
                 x_shifted = data.x * a_T

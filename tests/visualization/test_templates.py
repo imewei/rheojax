@@ -271,3 +271,26 @@ class TestTemplateStyles:
         # Check that default style was applied (not nothing)
         assert ax.xaxis.label.get_fontsize() > 0
         plt.close(fig)
+
+
+class TestModelFitRegressions:
+    @staticmethod
+    def _gstar():
+        w = np.logspace(-1, 2, 10)
+        return w, 1e3 * (1j * w) / (1 + 1j * w)
+
+    def test_axis_labels_do_not_repeat_units(self):
+        w, G = self._gstar()
+        data = RheoData(x=w, y=G, x_units="rad/s", y_units="Pa", domain="frequency")
+        fig, axes = plot_model_fit(data, G * 1.01)
+        assert axes[0, 0].get_ylabel() == "G' (Pa)"
+        assert axes[0, 1].get_ylabel() == 'G" (Pa)'
+        plt.close(fig)
+
+    def test_two_column_modulus_input(self):
+        w, G = self._gstar()
+        y2 = np.column_stack([G.real, G.imag])
+        data = RheoData(x=w, y=y2, domain="frequency")
+        fig, axes = plot_model_fit(data, y2, show_residuals=False)
+        assert len(axes) == 2
+        plt.close(fig)

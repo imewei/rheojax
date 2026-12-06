@@ -390,7 +390,13 @@ class PipelineBuilder:
         for step_type, step_kwargs in self.steps:
             if step_type == "fit":
                 model_name = step_kwargs.get("model")
-                if model_name and model_name not in available_models:
+                # Model instances (e.g. pre-seeded from YAML ``params``) are
+                # not registry names; only validate string names.
+                if (
+                    isinstance(model_name, str)
+                    and model_name
+                    and model_name not in available_models
+                ):
                     raise ValueError(
                         f"Model '{model_name}' not found in registry. "
                         f"Available: {available_models}"

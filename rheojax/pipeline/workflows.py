@@ -22,6 +22,7 @@ from rheojax.core._validation import reject_removed_options
 from rheojax.core.data import RheoData
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
+from rheojax.io.readers._utils import normalize_units
 from rheojax.logging import get_logger
 from rheojax.pipeline.base import Pipeline
 
@@ -220,6 +221,7 @@ class MastercurvePipeline(Pipeline):
                 y=d.y,
                 x_units=d.x_units,
                 y_units=d.y_units,
+                domain=d.domain,
                 metadata={**(d.metadata or {}), "temperature": temp},
             )
             for d, temp in zip(datasets, temperatures, strict=True)
@@ -291,8 +293,11 @@ class MastercurvePipeline(Pipeline):
         for unique_temp in np.unique(temps):
             mask = temps == unique_temp
             shift = self.shift_factors[float(unique_temp)]
-            # R8-PIPE-001: multiply (not divide) by shift factor for TTS
-            shifted_x[mask] = shifted_x[mask] * shift
+            # Frequency reduces as w*a_T, time as t/a_T (matches Mastercurve transform)
+            if self.data.domain == "time":
+                shifted_x[mask] = shifted_x[mask] / shift
+            else:
+                shifted_x[mask] = shifted_x[mask] * shift
 
         self.data.x = shifted_x
 
@@ -872,7 +877,8 @@ class FrequencyToTimePipeline(Pipeline):
     """Convert frequency domain data to time domain.
 
     This pipeline converts dynamic modulus G*(ω) to relaxation modulus G(t)
-    using Fourier transform techniques.
+    by fitting a Prony series to G' and G'' (``PronyConversion``). The input
+    must contain both G' and G'' (complex ``y`` or an (N, 2) array).
 
     Example:
         >>> pipeline = FrequencyToTimePipeline()
@@ -898,6 +904,9 @@ class FrequencyToTimePipeline(Pipeline):
         """
         self.data = frequency_data
         omega = np.asarray(frequency_data.x)
+        if frequency_data.x_units:
+            # Prony kernel and the 1/omega time range require rad/s (e.g. Hz input).
+            omega, _ = normalize_units(omega, frequency_data.x_units)
 
         logger.info(
             "Starting frequency to time conversion",
@@ -926,12 +935,7 @@ class FrequencyToTimePipeline(Pipeline):
 
             t = np.logspace(np.log10(t_min), np.log10(t_max), n_points)
 
-            # Simplified conversion using inverse Fourier transform approximation
-            # In practice, this would use proper numerical FFT
             G_star = np.asarray(frequency_data.y)
-
-            # Placeholder: proper implementation would use FFT
-            # For now, use simple numerical integration
             G_t = self._approximate_inverse_transform(t, omega, G_star)
 
             self.data = RheoData(
@@ -969,46 +973,36 @@ class FrequencyToTimePipeline(Pipeline):
     def _approximate_inverse_transform(
         self, t: np.ndarray, omega: np.ndarray, G_star: np.ndarray
     ) -> np.ndarray:
-        """Inverse Fourier transform from G*(ω) to G(t).
+        """Convert G*(omega) to the relaxation modulus G(t).
 
-        Uses numerical integration of the inverse Fourier transform:
-        G(t) = (2/π) ∫ G'(ω) cos(ωt) dω
+        Delegates to ``PronyConversion(direction="freq_to_time")``, which fits a
+        non-negative Prony series (plus equilibrium modulus G_e) to G' and G''
+        and evaluates G(t) = G_e + sum_i G_i exp(-t/tau_i). The naive inversion
+        (2/pi) int G'(w) cos(wt) dw diverges (G' tends to a plateau or grows
+        as w^2), so a convergent kernel is required. Reliable range is roughly
+        1/omega_max <= t <= 1/omega_min; outside it the result is extrapolated.
 
         Args:
-            t: Time points
-            omega: Angular frequency points
-            G_star: Complex modulus (G' + iG'' or just G')
+            t: Time points (s)
+            omega: Angular frequency points (rad/s)
+            G_star: Complex modulus G' + iG'' (or an (N, 2) array [G', G''])
 
         Returns:
-            Relaxation modulus at time points
+            Relaxation modulus at time points (same unit as ``G_star``)
         """
-        from scipy.integrate import trapezoid
+        from rheojax.transforms.prony_conversion import PronyConversion
 
-        # Extract real part (storage modulus G')
-        if np.iscomplexobj(G_star):
-            G_prime = np.real(G_star)
-        elif G_star.ndim == 2 and G_star.shape[1] == 2:
-            G_prime = G_star[:, 0]
-        else:
-            G_prime = G_star
+        G_star = np.asarray(G_star)
+        if not (np.iscomplexobj(G_star) or (G_star.ndim == 2 and G_star.shape[1] == 2)):
+            raise ValueError(
+                "Frequency to time conversion requires both G' and G'': pass "
+                "complex G* or an (N, 2) array [G', G'']"
+            )
 
-        # Sort by frequency for proper integration
-        sort_idx = np.argsort(omega)
-        omega_sorted = omega[sort_idx]
-        G_prime_sorted = G_prime[sort_idx]
-
-        # Compute G(t) via numerical integration of inverse transform
-        G_t = np.zeros_like(t)
-
-        for i, t_i in enumerate(t):
-            # G(t) = (2/π) ∫ G'(ω) cos(ωt) dω
-            integrand = G_prime_sorted * np.cos(omega_sorted * t_i)
-            G_t[i] = (2.0 / np.pi) * trapezoid(integrand, omega_sorted)
-
-        # Ensure non-negative (physical constraint)
-        G_t = np.maximum(G_t, 0.0)
-
-        return G_t
+        # Units are handled by the caller; the transform works on raw numbers.
+        data = RheoData(x=omega, y=G_star, domain="frequency", validate=False)
+        out, _ = PronyConversion(direction="freq_to_time", t_out=t).transform(data)
+        return np.asarray(out.y)
 
 
 class SPPAmplitudeSweepPipeline(Pipeline):
@@ -1254,6 +1248,7 @@ class SPPAmplitudeSweepPipeline(Pipeline):
                     gamma_0_array,
                     sigma_array,
                     test_mode="oscillation",
+                    yield_type=yield_type,
                     **fit_kwargs,
                 )
                 self.history.append(("fit_bayesian", yield_type, "complete"))

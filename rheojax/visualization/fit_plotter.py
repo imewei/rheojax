@@ -36,6 +36,10 @@ jax, jnp = safe_import_jax()
 
 logger = get_logger(__name__)
 
+# Observation-noise sample sites created by numpyro_model_builder. Matched by
+# exact name: physical parameters such as sigma_y / sigma_c must NOT be dropped.
+_NOISE_SITES = frozenset({"sigma", "sigma_real", "sigma_imag"})
+
 # Grid styling (consistent with plotter.py)
 _GRID_ALPHA = 0.3
 _GRID_LINESTYLE = "--"
@@ -107,7 +111,7 @@ def compute_credible_band(
     )
 
     # Filter out noise parameters (startswith covers sigma_0, sigma_obs, etc.)
-    model_param_names = [p for p in param_names if not p.startswith("sigma")]
+    model_param_names = [p for p in param_names if p not in _NOISE_SITES]
 
     if not model_param_names:
         raise ValueError(
@@ -252,7 +256,7 @@ def generate_diagnostic_suite(
 
     # Filter variable names
     if var_names is None:
-        var_names = [v for v in trace.posterior.data_vars if not v.startswith("sigma")]
+        var_names = [v for v in trace.posterior.data_vars if v not in _NOISE_SITES]
 
     # Filter degenerate parameters (range < 1e-10) to prevent KDE crashes
     filtered_vars = []
@@ -657,7 +661,7 @@ class FitPlotter:
         y_pred_data = None
         if show_residuals:
             # Build median parameter vector
-            model_param_names = [p for p in param_names if not p.startswith("sigma")]
+            model_param_names = [p for p in param_names if p not in _NOISE_SITES]
             median_params = jnp.asarray(
                 [
                     np.median(bayesian_result.posterior_samples[p])
@@ -1060,14 +1064,14 @@ class FitPlotter:
                 param_names = [
                     k
                     for k in bayesian_result.posterior_samples
-                    if not k.startswith("sigma")
+                    if k not in _NOISE_SITES
                 ]
 
         columns = ["Parameter"]
         if fit_result is not None:
             columns.append("NLSQ ± σ")
         if bayesian_result is not None:
-            columns.append("Bayesian [95% HDI]")
+            columns.append("Bayesian [95% CI]")
 
         rows = []
         for name in param_names:

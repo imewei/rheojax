@@ -56,6 +56,9 @@ def fitted_maxwell():
     from rheojax.models import Maxwell
 
     t, G = _maxwell_data(G0=1000.0, tau=1.0)
+    # Noiseless data are fitted exactly (zero residual -> zero-width Hessian
+    # CI), so add small seeded noise to keep the intervals non-degenerate.
+    G = G * (1.0 + 0.01 * np.random.default_rng(0).standard_normal(G.shape))
     model = Maxwell()
     model.fit(t, G, test_mode="relaxation")
     return model, t, G
@@ -377,3 +380,69 @@ class TestPublicAPI:
 
         assert callable(hci)
         assert callable(bci)
+
+
+class _FakeParams:
+    def __init__(self, a):
+        self.a = a
+
+    def keys(self):
+        return ["a"]
+
+    def get_value(self, name):
+        return self.a
+
+
+class _FakeDecayModel:
+    """y = a*exp(-t); relative-LS fit; records min of every fitted dataset."""
+
+    fitted_ = True
+    _test_mode = "relaxation"
+    seen_min: list = []
+
+    def __init__(self, a):
+        self.parameters = _FakeParams(a)
+
+    def predict(self, X):
+        return self.parameters.a * np.exp(-np.asarray(X))
+
+    def fit(self, X, y, **kw):
+        _FakeDecayModel.seen_min.append(float(np.min(y)))
+        self.parameters.a = float(np.mean(np.asarray(y) / np.exp(-np.asarray(X))))
+        return self
+
+
+def test_bootstrap_ci_wide_range_uses_relative_residuals():
+    """Multiplicative noise over decades must not produce sign-flipped replicates."""
+    rng = np.random.default_rng(1)
+    t = np.linspace(0.0, 12.0, 80)  # y spans ~5 decades
+    y = 1e5 * np.exp(-t) * (1.0 + 0.05 * rng.standard_normal(t.size))
+    model = _FakeDecayModel(float(np.mean(y / np.exp(-t))))
+    _FakeDecayModel.seen_min.clear()
+    ci = bootstrap_ci(model, t, y, n_bootstrap=100, seed=0)
+    assert min(_FakeDecayModel.seen_min) > 0.0  # additive resampling gives < 0
+    lo, hi = ci["a"]
+    assert lo < 1e5 < hi
+    assert (hi - lo) / 1e5 < 0.05  # ~ 4*0.05/sqrt(80)
+
+
+def test_bootstrap_ci_honors_fit_use_log_residuals_false():
+    """use_log_residuals=False at fit time must survive FitOrchestrator's kwarg
+    stripping so bootstrap_ci resamples additive (not relative) residuals."""
+    import copy
+
+    from rheojax.models import Maxwell
+
+    t, G = _maxwell_data(G0=1000.0, tau=5.0, n=40, t_range=(0.05, 20.0))
+    G = G + np.random.default_rng(3).normal(scale=1.0, size=G.size)
+    model = Maxwell()
+    model.fit(t, G, test_mode="relaxation", use_log_residuals=False)
+    assert model._last_fit_use_log_residuals is False
+
+    ci_add = bootstrap_ci(model, t, G, n_bootstrap=60, seed=0)
+    heuristic = copy.deepcopy(model)
+    heuristic._last_fit_use_log_residuals = None  # span heuristic -> relative
+    ci_rel = bootstrap_ci(heuristic, t, G, n_bootstrap=60, seed=0)
+    w = lambda ci: ci["G0"][1] - ci["G0"][0]  # noqa: E731
+    # the two residual spaces give different intervals; the flag must select one
+    assert not np.isclose(w(ci_add), w(ci_rel), rtol=1e-3)

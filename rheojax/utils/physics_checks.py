@@ -21,6 +21,7 @@ The caller decides how to surface violations.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -163,6 +164,9 @@ def _build_param_map(
 # Checkers are pure functions with no side-effects.
 
 
+_FRACTIONAL_ORDER_RE = re.compile(r"(alpha|beta)(_?\d+)?|alpha_structure")
+
+
 def _check_positive_moduli(
     param_map: dict[str, tuple[float, tuple[float, float] | None]],
 ) -> list[PhysicsViolation]:
@@ -262,15 +266,19 @@ def _check_positive_viscosity(
         is_viscosity = lower.startswith("eta")
         if not is_viscosity:
             continue
-        if value <= 0.0:
+        # eta_s (solvent viscosity) = 0 is the valid "no solvent" default of
+        # the Giesekus/TNT/VLB/Saramito families, so only negatives are errors.
+        allows_zero = lower == "eta_s"
+        if value < 0.0 or (value == 0.0 and not allows_zero):
             violations.append(
                 PhysicsViolation(
                     parameter=name,
                     value=value,
                     check="positive_viscosity",
                     message=(
-                        f"Viscosity parameter '{name}' = {value:.4g} is non-positive. "
-                        "Viscosities must be strictly positive."
+                        f"Viscosity parameter '{name}' = {value:.4g} is "
+                        f"{'negative' if allows_zero else 'non-positive'}. "
+                        f"Viscosities must be {'non-negative' if allows_zero else 'strictly positive'}."
                     ),
                     severity="error",
                 )
@@ -289,7 +297,9 @@ def _check_fractional_orders(
     violations: list[PhysicsViolation] = []
     for name, (value, _bounds) in param_map.items():
         lower = name.lower()
-        is_fractional = lower.startswith("alpha") or lower.startswith("beta")
+        # Exact names only: beta_I (hvnm strain-amplification exponent, 1-10) and
+        # beta_cc (giesekus) are not fractional orders.
+        is_fractional = bool(_FRACTIONAL_ORDER_RE.fullmatch(lower))
         if not is_fractional:
             continue
         if not (0.0 < value < 1.0):

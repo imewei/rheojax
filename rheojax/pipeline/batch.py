@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 
 from rheojax.core._validation import reject_removed_options
+from rheojax.core.base import _as_complex_if_two_column
 from rheojax.core.data import RheoData
 from rheojax.io.writers.excel_writer import sanitize_excel_cell
 from rheojax.logging import get_logger, log_fit, log_pipeline_stage
@@ -145,8 +146,8 @@ class BatchPipeline:
             import warnings as _batch_warnings
 
             has_fit_steps = any(
-                step_action in ("fit", "fit_nlsq")
-                for step_action, _ in self.template_pipeline.steps
+                step[0] in ("fit", "fit_nlsq", "compare_models")
+                for step in self.template_pipeline.steps
             )
             if has_fit_steps:
                 _batch_warnings.warn(
@@ -350,10 +351,12 @@ class BatchPipeline:
                         # auto_load may return multiple segments; the batch
                         # pipeline expects a single RheoData per file.
                         if len(data) > 1:
-                            logger.debug(
-                                "Parallel preload got multiple segments; using first",
-                                filepath=str(fp),
-                                n_segments=len(data),
+                            # Same user-visible warning as Pipeline.load().
+                            warnings.warn(
+                                f"Loaded {len(data)} segments from {fp}. "
+                                "Using first segment.",
+                                UserWarning,
+                                stacklevel=2,
                             )
                         # Skip empty segment lists rather than storing None —
                         # preloaded.get(file_path) already returns None for a
@@ -434,8 +437,12 @@ class BatchPipeline:
         # and re-fit/re-transform on the new dataset, preserving fit kwargs that were
         # stored in _last_fit_kwargs by the model itself.
         fit_kwargs_replay: dict[str, Any] = {}
-        for step_action, step_obj in self.template_pipeline.steps:
-            if step_action in ("fit", "fit_nlsq"):
+        for _step in self.template_pipeline.steps:
+            # Steps are (action, obj) tuples; tolerate extra trailing elements.
+            step_action, step_obj = _step[0], _step[1]
+            # compare_models records the already-selected best model; replay it
+            # as a plain fit of that model class on the new dataset.
+            if step_action in ("fit", "fit_nlsq", "compare_models"):
                 if metrics.get("transform_replay_failed"):
                     # A prior transform step failed and left pipeline.data
                     # unprocessed; fitting against it would silently produce
@@ -469,6 +476,13 @@ class BatchPipeline:
                 }
                 for _k in _batch_strip_keys:
                     fit_kwargs_replay.pop(_k, None)
+                # The new file's own protocol (not the template's) must drive
+                # the fit; otherwise creep/oscillation files fit as relaxation.
+                _tm_new = (getattr(pipeline.data, "metadata", None) or {}).get(
+                    "test_mode"
+                )
+                if _tm_new is not None:
+                    fit_kwargs_replay.setdefault("test_mode", _tm_new)
                 new_model.fit(X, y, **fit_kwargs_replay)
                 pipeline._last_model = new_model
                 _fit_X = np.asarray(X)
@@ -518,6 +532,12 @@ class BatchPipeline:
                         error=str(_te),
                     )
                     metrics["transform_replay_failed"] = True
+                    # Fail the file: counting it as a success would report
+                    # results for unprocessed data.
+                    raise RuntimeError(
+                        f"Transform replay failed for {path}: "
+                        f"{type(step_obj).__name__}: {_te}"
+                    ) from _te
 
             elif step_action == "fit_bayesian":
                 if metrics.get("transform_replay_failed"):
@@ -663,9 +683,11 @@ class BatchPipeline:
                 # model.score(), which would re-run predict() a second
                 # time), matching BaseModel.score()'s formula and
                 # degeneracy guard exactly (rheojax/core/base.py:1047).
-                y_arr = np.asarray(y)
-                y_pred = model.predict(X)
-                residuals = y_arr - np.asarray(y_pred)
+                # (N, 2) [G', G''] data / predictions -> complex (N,), as in
+                # BaseModel.score(); otherwise (N,2) - (N,) fails to broadcast.
+                y_arr = _as_complex_if_two_column(np.asarray(y))
+                y_pred = _as_complex_if_two_column(np.asarray(model.predict(X)))
+                residuals = y_arr - y_pred
                 ss_res = float(np.sum(np.abs(residuals) ** 2))
                 ss_tot = float(np.sum(np.abs(y_arr - np.mean(y_arr)) ** 2))
                 eps = np.finfo(float).eps

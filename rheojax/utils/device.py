@@ -349,6 +349,11 @@ def get_gpu_memory_info() -> dict:
         - 'free_mb': Free GPU memory in MB
         - 'utilization_percent': GPU utilization percentage
 
+    With more than one GPU the same keys hold the totals across all GPUs
+    (memory summed, utilization averaged) and an extra ``'gpus'`` key holds
+    the per-GPU list of dicts with the four keys above. Single-GPU output is
+    unchanged (no ``'gpus'`` key).
+
     Returns empty dict if nvidia-smi is not available.
 
     Examples
@@ -371,14 +376,32 @@ def get_gpu_memory_info() -> dict:
         )
 
         if result.returncode == 0:
-            values = result.stdout.strip().split(",")
-            if len(values) >= 4:
-                return {
-                    "total_mb": int(values[0].strip()),
-                    "used_mb": int(values[1].strip()),
-                    "free_mb": int(values[2].strip()),
-                    "utilization_percent": int(values[3].strip()),
+            # nvidia-smi prints one CSV line per GPU.
+            gpus = []
+            for line in result.stdout.strip().splitlines():
+                values = line.split(",")
+                if len(values) < 4:
+                    return {}
+                gpus.append(
+                    {
+                        "total_mb": int(values[0].strip()),
+                        "used_mb": int(values[1].strip()),
+                        "free_mb": int(values[2].strip()),
+                        "utilization_percent": int(values[3].strip()),
+                    }
+                )
+            if len(gpus) == 1:
+                return gpus[0]
+            if gpus:
+                agg = {
+                    k: sum(g[k] for g in gpus)
+                    for k in ("total_mb", "used_mb", "free_mb")
                 }
+                agg["utilization_percent"] = round(
+                    sum(g["utilization_percent"] for g in gpus) / len(gpus)
+                )
+                agg["gpus"] = gpus
+                return agg
 
     except (subprocess.TimeoutExpired, FileNotFoundError, ValueError):
         pass

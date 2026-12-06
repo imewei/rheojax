@@ -27,6 +27,7 @@ from rheojax.core.base import BaseTransform
 from rheojax.core.data import RheoData
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import TransformRegistry
+from rheojax.io.readers._utils import normalize_units
 from rheojax.logging import get_logger
 
 jax, jnp = safe_import_jax()
@@ -55,7 +56,8 @@ class SpectrumInversion(BaseTransform):
         n_tau: Number of τ points in the spectrum (default: 100).
         tau_range: Tuple of (τ_min, τ_max). If None, auto-detected from data.
         regularization: Manual regularization parameter λ. If None,
-            automatically selected via L-curve (Tikhonov) or GCV.
+            Tikhonov uses generalized cross-validation and MaxEnt uses
+            a data-scaled entropy weight.
         source: Data type: ``"oscillation"`` or ``"relaxation"``.
         G_e: Equilibrium modulus (default: 0.0). Automatic estimation from
             data is not implemented; passing ``None`` raises
@@ -91,6 +93,21 @@ class SpectrumInversion(BaseTransform):
         """
         x = np.asarray(data.x)
         y = np.asarray(data.y)
+        if data.x_units:
+            x, x_units = normalize_units(x, data.x_units.strip())
+            expected = "rad/s" if self.source == "oscillation" else "s"
+            if x_units.lower() != expected:
+                raise ValueError(
+                    f"SpectrumInversion expects {expected} on the x axis, got {data.x_units!r}"
+                )
+        if data.y_units:
+            # Apply only the pressure scale and preserve the complex SI modulus.
+            scale, y_units = normalize_units(np.ones(1), data.y_units.strip())
+            if y_units.lower() != "pa":
+                raise ValueError(
+                    f"SpectrumInversion expects a modulus in Pa, got {data.y_units!r}"
+                )
+            y = y * scale[0]
 
         # G_e=None is not implemented (no data-driven estimator exists yet).
         # Fail loudly here rather than letting `y - None` raise an opaque
@@ -111,10 +128,8 @@ class SpectrumInversion(BaseTransform):
                 "The kernel matrix requires at least 2 τ points to compute d(ln τ) bin widths."
             )
 
-        # Validate inputs — x must be strictly positive for log-space operations.
-        # `~(x > 0)` (rather than `x <= 0`) also catches NaN, since NaN comparisons
-        # are always False and would otherwise silently pass the `x <= 0` check.
-        if np.any(~(x > 0)):
+        # The logarithmic grid needs finite, strictly positive coordinates.
+        if np.any(~np.isfinite(x) | (x <= 0)):
             raise ValueError(
                 f"SpectrumInversion: x (frequency/time) must be strictly positive "
                 f"and finite; got min(x) = {np.min(x):.4g}"
@@ -155,6 +170,8 @@ class SpectrumInversion(BaseTransform):
         result_data = RheoData(
             x=tau,
             y=H_tau,
+            x_units="s",
+            y_units="Pa",
             metadata={
                 "source_transform": "spectrum_inversion",
                 "method": self.method,
@@ -234,6 +251,22 @@ def _assemble_target(y: np.ndarray, source: str, G_e: float) -> np.ndarray:
         return y - G_e
 
 
+def _build_system(
+    x: np.ndarray, y: np.ndarray, tau: np.ndarray, source: str, G_e: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Assemble (A, b); real 1-D oscillation input is G' only, so drop G'' rows."""
+    A = _build_kernel(x, tau, source, G_e)
+    b = _assemble_target(y, source, G_e)
+    if (
+        source == "oscillation"
+        and not np.iscomplexobj(y)
+        and not (y.ndim == 2 and y.shape[1] == 2)
+    ):
+        n = len(x)
+        A, b = A[:n], b[:n]
+    return A, b
+
+
 # ---------------------------------------------------------------------------
 # Tikhonov regularization
 # ---------------------------------------------------------------------------
@@ -258,8 +291,7 @@ def _tikhonov_inversion(
 
     where L is the identity (zeroth order) for stability.
     """
-    A = _build_kernel(x, tau, source, G_e)
-    b = _assemble_target(y, source, G_e)
+    A, b = _build_system(x, y, tau, source, G_e)
 
     n_tau = len(tau)
     L = np.eye(n_tau)
@@ -400,8 +432,7 @@ def _max_entropy_inversion(
 
     Uses iterative multiplicative update (Bryan's algorithm).
     """
-    A = _build_kernel(x, tau, source, G_e)
-    b = _assemble_target(y, source, G_e)
+    A, b = _build_system(x, y, tau, source, G_e)
 
     n_tau = len(tau)
     n_data = len(b)

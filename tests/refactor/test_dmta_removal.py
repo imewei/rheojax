@@ -120,7 +120,7 @@ def test_removed_options_are_rejected():
 
 
 def test_maxwell_shear_relaxation_fit_matches_pre_strip_baseline():
-    """The shear-only fit remains numerically identical to the pre-strip fit."""
+    """The shear-only relaxation fit recovers the source parameters."""
     from rheojax.core.data import RheoData
 
     t = np.logspace(-3.0, -0.3, 48, dtype=np.float64)
@@ -148,14 +148,12 @@ def test_maxwell_shear_relaxation_fit_matches_pre_strip_baseline():
         max_iter=1000,
     )
 
-    # Golden values captured from pre-strip commit 4bcaf2b1 (36442db4^),
-    # with the same data/options plus the then-supported deformation_mode="shear".
-    np.testing.assert_allclose(
-        model.parameters.get_value("G0"), 255_241.9942542794, rtol=2e-5
-    )
-    np.testing.assert_allclose(
-        model.parameters.get_value("eta"), 7_133.151654600744, rtol=2e-5
-    )
+    # The pre-strip golden values (G0=255242, eta=7133) were 6% above the
+    # source parameters because the tail-baseline heuristic subtracted the
+    # median of a noiseless decaying tail. The fit must recover the source
+    # parameters (0.2% multiplicative ripple only).
+    np.testing.assert_allclose(model.parameters.get_value("G0"), G0_source, rtol=5e-3)
+    np.testing.assert_allclose(model.parameters.get_value("eta"), eta_source, rtol=5e-3)
 
 
 def test_no_tensile_modulus_type():

@@ -145,6 +145,29 @@ def apparent_cage_modulus(
 # ============================================================================
 
 
+def _stress_at_peaks(
+    stress: "Array", signal: "Array", amp: "Array | float", tol: float
+) -> "tuple[Array, Array]":
+    """Mean |σ| at the exact local maxima of |signal| within ``amp*(1-tol)``.
+
+    Each sampled peak is refined by 3-point parabolic interpolation of both
+    |signal| and σ (exact crossing instant instead of band-averaging, which
+    biases |σ| low).  Returns ``(mean, count)``; wrap-around samples excluded.
+    """
+    n = signal.shape[0]
+    inner = (jnp.arange(n) > 0) & (jnp.arange(n) < n - 1)
+    y0 = jnp.abs(signal)
+    ym, yp = jnp.roll(y0, 1), jnp.roll(y0, -1)
+    peak = inner & (y0 >= ym) & (y0 > yp) & (y0 >= amp * (1.0 - tol))
+    den = ym - 2.0 * y0 + yp
+    safe_den = jnp.where(den < 0, den, -1.0)
+    d = jnp.where(den < 0, jnp.clip(0.5 * (ym - yp) / safe_den, -0.5, 0.5), 0.0)
+    sm, sp = jnp.roll(stress, 1), jnp.roll(stress, -1)
+    s_at = stress + 0.5 * d * (sp - sm) + 0.5 * d**2 * (sp - 2.0 * stress + sm)
+    count = jnp.sum(peak)
+    return jnp.sum(jnp.where(peak, jnp.abs(s_at), 0.0)) / jnp.maximum(count, 1), count
+
+
 @jax.jit
 def static_yield_stress(
     stress: "Array",
@@ -161,20 +184,8 @@ def static_yield_stress(
     strain_arr = jnp.atleast_1d(jnp.asarray(strain, dtype=jnp.float64))
     gamma_0 = jnp.float64(strain_amplitude)
 
-    # Find points where |γ| ≈ γ_0 (strain reversal)
-    threshold = gamma_0 * (1.0 - tolerance)
-    at_reversal = jnp.abs(strain_arr) >= threshold
-
-    # Average stress magnitude at reversal points
-    stress_at_reversal = jnp.where(at_reversal, jnp.abs(stress_arr), 0.0)
-    count = jnp.sum(at_reversal)
-
-    # Avoid division by zero
-    sigma_sy = jnp.where(
-        count > 0,
-        jnp.sum(stress_at_reversal) / count,
-        jnp.abs(stress_arr).max(),
-    )
+    sigma_peak, count = _stress_at_peaks(stress_arr, strain_arr, gamma_0, tolerance)
+    sigma_sy = jnp.where(count > 0, sigma_peak, jnp.abs(stress_arr).max())
 
     return sigma_sy
 
@@ -193,20 +204,17 @@ def dynamic_yield_stress(
     """
     stress_arr = jnp.atleast_1d(jnp.asarray(stress, dtype=jnp.float64))
     strain_rate_arr = jnp.atleast_1d(jnp.asarray(strain_rate, dtype=jnp.float64))
-    gamma_dot_0 = jnp.float64(rate_amplitude)
 
-    # Find points where |γ̇| ≈ 0 (rate reversal)
-    threshold = gamma_dot_0 * tolerance
-    at_zero_rate = jnp.abs(strain_rate_arr) <= threshold
-
-    # Average stress magnitude at zero-rate points
-    stress_at_zero = jnp.where(at_zero_rate, jnp.abs(stress_arr), 0.0)
-    count = jnp.sum(at_zero_rate)
-
-    # Avoid division by zero
+    # Linear interpolation of σ at each exact zero crossing of γ̇ (rate reversal)
+    n = strain_rate_arr.shape[0]
+    r0, r1 = strain_rate_arr, jnp.roll(strain_rate_arr, -1)
+    cross = (jnp.arange(n) < n - 1) & (r0 * r1 <= 0.0) & (r0 != r1)
+    frac = r0 / jnp.where(cross, r0 - r1, 1.0)
+    s_at = stress_arr + frac * (jnp.roll(stress_arr, -1) - stress_arr)
+    count = jnp.sum(cross)
     sigma_dy = jnp.where(
         count > 0,
-        jnp.sum(stress_at_zero) / count,
+        jnp.sum(jnp.where(cross, jnp.abs(s_at), 0.0)) / jnp.maximum(count, 1),
         jnp.abs(stress_arr).min(),
     )
 
@@ -1000,10 +1008,8 @@ def lissajous_metrics(
 
     # G_L: Large-strain modulus (σ at γ = γ_0)
     # Find points where |γ| ≈ γ_0
-    at_max_strain = jnp.abs(strain_arr) >= 0.98 * gamma_0
-    sigma_at_max_strain = jnp.where(at_max_strain, jnp.abs(stress_arr), 0.0)
-    G_L = jnp.sum(sigma_at_max_strain) / jnp.maximum(jnp.sum(at_max_strain), 1.0)
-    G_L = G_L / gamma_0
+    sigma_L, _ = _stress_at_peaks(stress_arr, strain_arr, gamma_0, 0.02)
+    G_L = sigma_L / gamma_0
 
     # G_M: Minimum-strain modulus (dσ/dγ at γ = 0)
     # Find points where |γ| ≈ 0
@@ -1020,10 +1026,8 @@ def lissajous_metrics(
     G_M = jnp.sum(modulus_at_zero) / jnp.maximum(jnp.sum(at_zero_strain), 1.0)
 
     # η_L: Large-rate viscosity (σ at γ̇ = γ̇_0)
-    at_max_rate = jnp.abs(rate_arr) >= 0.98 * rate_0
-    sigma_at_max_rate = jnp.where(at_max_rate, jnp.abs(stress_arr), 0.0)
-    eta_L = jnp.sum(sigma_at_max_rate) / jnp.maximum(jnp.sum(at_max_rate), 1.0)
-    eta_L = eta_L / rate_0
+    sigma_eta_L, _ = _stress_at_peaks(stress_arr, rate_arr, rate_0, 0.02)
+    eta_L = sigma_eta_L / rate_0
 
     # η_M: Minimum-rate viscosity (dσ/dγ̇ at γ̇ = 0)
     at_zero_rate = jnp.abs(rate_arr) <= 0.02 * rate_0

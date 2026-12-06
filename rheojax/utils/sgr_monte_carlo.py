@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
 
+import numpy as np
+
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.logging import get_logger
 
@@ -92,11 +94,12 @@ def initialize_equilibrium(
     # Initial strain is zero (equilibrium)
     ell = jnp.zeros(n_particles, dtype=jnp.float64)
 
-    logger.debug(
-        "Equilibrium state initialized",
-        E_mean=float(jnp.mean(E)),
-        E_std=float(jnp.std(E)),
-    )
+    if not isinstance(E, jax.core.Tracer):  # stats need concrete values (not under jit)
+        logger.debug(
+            "Equilibrium state initialized",
+            E_mean=float(jnp.mean(E)),
+            E_std=float(jnp.std(E)),
+        )
     return SGRMCState(E=E, ell=ell, time=0.0)
 
 
@@ -407,7 +410,7 @@ def simulate_oscillatory(
     state = initialize_equilibrium(init_key, n_particles, x, xg)
 
     # Time-stepping with oscillatory rate
-    def scan_fn(carry, step_idx):
+    def scan_fn(carry, _step_idx):
         key, state = carry
         t = state.time
         # gamma(t) = gamma_0 * sin(omega * t)
@@ -424,13 +427,159 @@ def simulate_oscillatory(
         scan_fn, (key, state), jnp.arange(n_steps)
     )
 
-    logger.info(
-        "Oscillatory simulation complete",
-        final_time=float(times[-1]),
-        stress_amplitude=float(jnp.max(jnp.abs(stresses))),
-        n_cycles_completed=n_cycles,
-    )
+    if not isinstance(times, jax.core.Tracer):  # skip when traced under jit
+        logger.info(
+            "Oscillatory simulation complete",
+            final_time=float(times[-1]),
+            stress_amplitude=float(jnp.max(jnp.abs(stresses))),
+            n_cycles_completed=n_cycles,
+        )
     return times, strains, stresses
+
+
+# ============================================================================
+# LAOS parameter fitting
+# ============================================================================
+
+_LAOS_FIT_BOUNDS = (
+    (0.5, 2.5),  # x
+    (float(np.log(1e-3)), float(np.log(1e9))),  # log G0
+    (float(np.log(1e-9)), float(np.log(1e3))),  # log tau0
+)
+
+
+def laos_mc_stress(
+    t: np.ndarray,
+    gamma_0: float,
+    omega: float,
+    n_particles: int,
+    seed: int = 42,
+    points_per_cycle: int = 64,
+):
+    """Build ``f(x, G0, tau0) -> sigma(t)`` for absolute data times ``t``.
+
+    The MC simulator is run from absolute time 0 (strain ``gamma_0 sin(omega t)``)
+    to ``t[-1]`` with ``ceil(t[-1]/P)`` whole periods, and its own time grid is
+    used for interpolation (a step ends at ``t_i + dt``, so stress sample ``i``
+    belongs to ``t_i + dt``). ``t`` need not start at 0 or span whole periods.
+    """
+    t = np.asarray(t, dtype=float)
+    period = 2.0 * np.pi / omega
+    n_cycles = max(1, int(np.ceil(t[-1] / period - 1e-9)))
+    dt = period / points_per_cycle
+    t_mc = np.concatenate([[0.0], (np.arange(n_cycles * points_per_cycle) + 1) * dt])
+
+    @jax.jit
+    def _sim(x, k, Gamma0):
+        _, _, s = simulate_oscillatory(
+            key=jax.random.PRNGKey(seed),
+            gamma_0=gamma_0,
+            omega=omega,
+            n_cycles=n_cycles,
+            points_per_cycle=points_per_cycle,
+            x=x,
+            n_particles=n_particles,
+            k=k,
+            Gamma0=Gamma0,
+            xg=1.0,
+        )
+        return s
+
+    def stress(x: float, G0: float, tau0: float) -> np.ndarray:
+        s = np.concatenate([[0.0], np.asarray(_sim(x, G0, 1.0 / tau0))])
+        return np.interp(t, t_mc, s)
+
+    return stress
+
+
+def fit_laos_mc(
+    t: np.ndarray,
+    sigma: np.ndarray,
+    gamma_0: float,
+    omega: float,
+    n_particles: int,
+    x0: float,
+    tau0_0: float,
+    seed: int = 42,
+    max_iter: int = 50,
+    points_per_cycle: int | None = None,
+):
+    """Fit ``(x, G0, tau0)`` of the SGR MC model to a LAOS stress time series.
+
+    With a fixed seed the MC objective is piecewise constant in the parameters,
+    so gradient-based optimizers (finite-difference L-BFGS-B) see an exactly zero
+    gradient and stop at the start. A coarse (x, tau0) scan followed by a
+    derivative-free bounded Nelder-Mead search on
+    the relative squared stress residual (physical units, so ``G0`` is
+    identified) is used instead.
+
+    Returns
+    -------
+    scipy.optimize.OptimizeResult
+        ``x = (x, G0, tau0)``; ``fun`` relative residual; ``fun0`` residual at
+        the start; ``success`` is True only if the search actually reduced the
+        residual from the start (or the start is already at the noise floor,
+        ``fun0 < 1e-3``).
+    """
+    from scipy.optimize import minimize
+
+    t = np.asarray(t, dtype=float)
+    sigma = np.asarray(sigma, dtype=float)
+    period = 2.0 * np.pi / omega
+    span_cycles = max((t[-1] - t[0]) / period, 1.0)
+    ppc = points_per_cycle or int(np.clip(np.round(len(t) / span_cycles), 32, 128))
+    sim = laos_mc_stress(t, gamma_0, omega, n_particles, seed, ppc)
+    norm = float(np.sum(sigma**2)) + 1e-300
+
+    def objective(p):
+        x, logG0, logtau0 = p
+        try:
+            s = sim(float(x), float(np.exp(logG0)), float(np.exp(logtau0)))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"MC simulation failed: {e}")
+            return 1e10
+        r = float(np.sum((s - sigma) ** 2) / norm)
+        return r if np.isfinite(r) else 1e10
+
+    lo = np.array([b[0] for b in _LAOS_FIT_BOUNDS])
+    hi = np.array([b[1] for b in _LAOS_FIT_BOUNDS])
+
+    # Warm start: G0 from the stress amplitude.
+    G0_init = float(np.max(np.abs(sigma))) / gamma_0
+    p0 = np.clip([x0, np.log(G0_init), np.log(tau0_0)], lo, hi)
+    f0 = objective(p0)
+
+    # Coarse global scan (x, tau0 grid; G0 rescaled to the best amplitude match)
+    # because x, G0, tau0 trade off and a local search alone stalls in them.
+    best_p, best_f = p0, f0
+    for xg_ in np.linspace(0.8, 2.4, 5):
+        for lt in p0[2] + np.log(10.0) * np.linspace(-1.5, 1.5, 7):
+            p = np.clip([xg_, p0[1], lt], lo, hi)
+            s = sim(p[0], float(np.exp(p[1])), float(np.exp(p[2])))
+            a = float(s @ sigma) / (float(s @ s) + 1e-300)
+            if a > 0:
+                p[1] = np.clip(p[1] + np.log(a), lo[1], hi[1])
+                fp = objective(p)
+                if fp < best_f:
+                    best_p, best_f = p, fp
+    simplex = best_p + np.vstack([np.zeros(3), np.diag([0.2, 0.3, 0.3])])
+    res = minimize(
+        objective,
+        best_p,
+        method="Nelder-Mead",
+        bounds=_LAOS_FIT_BOUNDS,
+        options={
+            "maxiter": max_iter * 10,
+            "xatol": 1e-3,
+            "fatol": 1e-7,
+            "adaptive": True,
+            "initial_simplex": np.clip(simplex, lo, hi),
+        },
+    )
+    res.fun0 = f0
+    res.success = bool(res.fun < f0 - 1e-12 or f0 < 1e-3)
+    res.x = np.array([res.x[0], np.exp(res.x[1]), np.exp(res.x[2])])
+    return res
 
 
 # ============================================================================
@@ -438,6 +587,8 @@ def simulate_oscillatory(
 # ============================================================================
 
 __all__ = [
+    "fit_laos_mc",
+    "laos_mc_stress",
     "SGRMCState",
     "initialize_equilibrium",
     "step_mc",

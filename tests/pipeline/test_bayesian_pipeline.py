@@ -580,3 +580,37 @@ class TestBayesianPipelineResetAndRepr:
         assert "has_model=True" in full_repr
         assert "has_nlsq=True" in full_repr
         assert "has_bayesian=True" in full_repr
+
+
+class TestBayesianPipelineStateIntegrity:
+    """BP-1 / BP-2: Bayesian result bookkeeping."""
+
+    def test_fit_bayesian_records_step_and_last_result(self, sample_data):
+        """BP-1: step recorded and result visible to Pipeline accessors."""
+        pipeline = BayesianPipeline(data=sample_data)
+        pipeline.fit_nlsq(MockBayesianModel())
+        pipeline.fit_bayesian(num_samples=30, num_warmup=20, num_chains=1)
+
+        assert pipeline._last_bayesian_result is pipeline._bayesian_result
+        assert pipeline._last_bayesian_result is not None
+        assert [s for s, _ in pipeline.steps] == ["fit_nlsq", "fit_bayesian"]
+        kw = pipeline._last_model._last_bayesian_kwargs
+        assert kw["num_samples"] == 30 and kw["num_chains"] == 1
+
+    def test_refit_clears_stale_posterior(self, sample_data):
+        """BP-2: a new fit must drop the previous model's posterior."""
+        pipeline = BayesianPipeline(data=sample_data)
+        pipeline.fit_nlsq(MockBayesianModel())
+        pipeline.fit_bayesian(num_samples=30, num_warmup=20, num_chains=1)
+        assert pipeline._bayesian_result is not None
+
+        pipeline.fit_nlsq(MockBayesianModel())
+        assert pipeline._bayesian_result is None
+        assert pipeline._last_bayesian_result is None
+        with pytest.raises(ValueError):
+            pipeline.get_diagnostics()
+
+        # Base Pipeline.fit() must clear it as well.
+        pipeline.fit_bayesian(num_samples=30, num_warmup=20, num_chains=1)
+        pipeline.fit(MockBayesianModel())
+        assert pipeline._last_bayesian_result is None

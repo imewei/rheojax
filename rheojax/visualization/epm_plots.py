@@ -56,9 +56,9 @@ def _plot_scalar_lattice(
     fig.suptitle(title)
 
     # Stress Plot
-    max_stress = np.max(np.abs(stress))
+    max_stress = np.nanmax(np.abs(stress))
     # VIZ-009: prevent degenerate (zero-range) colormap
-    if max_stress == 0.0:
+    if max_stress == 0.0 or not np.isfinite(max_stress):
         max_stress = 1.0
     im1 = ax1.imshow(
         stress, cmap=cmap_stress, vmin=-max_stress, vmax=max_stress, origin="lower"
@@ -105,8 +105,8 @@ def _plot_tensorial_lattice(
 
     # Find global stress scale for consistent colormaps
     # VIZ-R6-007: Guard against all-zero stress (degenerate vmin=vmax=0)
-    max_stress = np.max(np.abs(stress))
-    if max_stress == 0.0:
+    max_stress = np.nanmax(np.abs(stress))
+    if max_stress == 0.0 or not np.isfinite(max_stress):
         max_stress = 1.0
 
     # Component labels
@@ -306,9 +306,9 @@ def plot_tensorial_fields(
         fig = axes[0].get_figure()
 
     # Find global stress scale for consistent colormaps
-    max_stress = np.max(np.abs(stress))
+    max_stress = np.nanmax(np.abs(stress))
     # VIZ-009: prevent degenerate (zero-range) colormap
-    if max_stress == 0.0:
+    if max_stress == 0.0 or not np.isfinite(max_stress):
         max_stress = 1.0
 
     # Component labels with LaTeX
@@ -584,7 +584,7 @@ def animate_tensorial_evolution(
         # animate_stress_evolution (line 219). Without this, vmin=vmax=0
         # produces a degenerate colormap and matplotlib normalization warning.
         max_stress = np.max(np.abs(stress_history))
-        if max_stress == 0.0:
+        if max_stress == 0.0 or not np.isfinite(max_stress):
             max_stress = 1.0
 
         labels = [r"$\sigma_{xx}$", r"$\sigma_{yy}$", r"$\sigma_{xy}$"]

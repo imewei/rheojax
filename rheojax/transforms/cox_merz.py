@@ -87,6 +87,11 @@ class CoxMerz(BaseTransform):
         if osc_x_units:
             omega, _ = normalize_units(omega, osc_x_units)
         y_osc = np.asarray(osc_data.y)
+        osc_y_units = getattr(osc_data, "y_units", "") or ""
+        if osc_y_units:
+            # Scale by the multiplicative factor (normalize_units would cast
+            # complex G* to float64 and drop the imaginary part).
+            y_osc = y_osc * float(normalize_units(np.ones(1), osc_y_units)[0][0])
 
         if np.iscomplexobj(y_osc):
             G_star_mag = np.abs(y_osc)

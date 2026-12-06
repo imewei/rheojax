@@ -1083,6 +1083,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 model_obj.fit(X, y, **fit_kwargs)
                 self._last_model = model_obj
                 self._last_fit_result = None  # Lazily built by get_fit_result()
+                self._last_bayesian_result = None  # posterior belongs to old model
                 self.steps.append(("fit", model_obj))
                 try:
                     score = model_obj.score(X, y)

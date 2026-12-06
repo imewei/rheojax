@@ -710,6 +710,7 @@ _PRONY_LAM_DECADES = 6.0
 _PRONY_OMEGA_POINTS = 60
 _PRONY_OMEGA_DECADES = 4.0
 _PRONY_SMOOTH_LAMBDA = 0.01
+_PRONY_NNLS_ITERS = 6
 
 
 def _second_difference_operator(n_modes: int) -> np.ndarray:
@@ -741,7 +742,21 @@ def _regularized_weighted_lstsq(
     A_reg = jnp.concatenate([A, smooth_lambda * smooth_block], axis=0)
     b_reg = jnp.concatenate([b, jnp.zeros(n_penalty)])
     coef, _residuals, _rank, _sv = jnp.linalg.lstsq(A_reg, b_reg, rcond=None)
-    return jnp.maximum(coef, 0.0)
+    # shortcut: fixed-count clamp-and-refit active-set heuristic (not exact NNLS);
+    # drop negative columns, re-solve on the free set, repeat _PRONY_NNLS_ITERS times.
+    # Clamped columns are pinned to 0 by identity rows rather than just zeroed, and
+    # the system is solved by QR: a zeroed-column matrix is rank-deficient (repeated
+    # zero singular values) and makes the lstsq/SVD VJP NaN under jax.grad.
+    n_coef = A_reg.shape[1]
+    b_aug = jnp.concatenate([b_reg, jnp.zeros(n_coef)])
+    free = jax.lax.stop_gradient(coef > 0.0)
+    for _ in range(_PRONY_NNLS_ITERS):
+        pin = jnp.diag(jnp.where(free, 0.0, 1.0))
+        Q, R = jnp.linalg.qr(jnp.concatenate([A_reg * free[None, :], pin], axis=0))
+        coef = jax.scipy.linalg.solve_triangular(R, Q.T @ b_aug)
+        free = free & jax.lax.stop_gradient(coef > 0.0)
+        coef = jnp.where(free, coef, 0.0)
+    return coef
 
 
 def fit_creep_retardation_series(
@@ -795,6 +810,9 @@ def fit_creep_retardation_series(
     J_star = 1.0 / G_star
     J_p = jnp.real(J_star)
     J_pp = -jnp.imag(J_star)  # Ferry convention J* = J' - iJ'' => J'' = -Im(J*)
+    # Unit-invariance: fit J/s so the smoothness penalty is scale-free, rescale after.
+    scale = jnp.maximum(jnp.max(jnp.abs(J_star)), 1e-300)
+    J_p, J_pp = J_p / scale, J_pp / scale
 
     wl2 = (omega[:, None] * lam[None, :]) ** 2
     n_omega = omega.shape[0]
@@ -823,6 +841,7 @@ def fit_creep_retardation_series(
     coef = _regularized_weighted_lstsq(
         A_weighted, b_weighted, smooth_block, smooth_lambda
     )
+    coef = coef * scale
     Jg, j_k, inv_eta0 = coef[0], coef[1 : 1 + n_modes], coef[-1]
 
     t_col = t[..., None]
@@ -901,6 +920,9 @@ def fit_relaxation_prony_series(
         n_coef = n_modes + 1
         col_offset = 1
     A = jnp.concatenate([A_p, A_pp], axis=0)
+    # Unit-invariance: fit G/s so the smoothness penalty is scale-free, rescale after.
+    scale = jnp.maximum(jnp.max(jnp.abs(G_prime + 1j * G_double_prime)), 1e-300)
+    G_prime, G_double_prime = G_prime / scale, G_double_prime / scale
     b = jnp.concatenate([G_prime, G_double_prime])
     weight = 1.0 / jnp.clip(
         jnp.concatenate([jnp.abs(G_prime), jnp.abs(G_double_prime)]), 1e-300
@@ -915,6 +937,7 @@ def fit_relaxation_prony_series(
     coef = _regularized_weighted_lstsq(
         A_weighted, b_weighted, smooth_block, smooth_lambda
     )
+    coef = coef * scale
     if liquid:
         G_e, g_i = 0.0, coef
     else:

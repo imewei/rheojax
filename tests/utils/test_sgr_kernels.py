@@ -194,27 +194,270 @@ class TestFrequencyDependentModulus:
         # At omega*tau0 = 1, we're in the transition region
 
     def test_Gp_low_frequency_limit(self):
-        """Test G''(omega) > G'(omega) at low frequencies (viscous dominance)."""
-        x = 1.5
-        omega_tau0_low = 0.01  # Low frequency
+        """Low-frequency SGR scaling (Sollich 1998, 1 < x < 2).
 
-        G_prime, G_double_prime = Gp(x, omega_tau0_low)
+        G' ~ G'' ~ omega^(x-1) and G''/G' -> tan(pi (x-1)/2) as omega -> 0.
+        (Previously asserted G'' > G' at x=1.5; the exact limit ratio there is 1
+        and the old inflated ratio came from the incorrect extra-E weight.)
+        """
+        for x in (1.3, 1.5, 1.8):
+            w = np.array([1e-9, 1e-8])
+            gp, gpp = (np.array([float(Gp(x, v)[i]) for v in w]) for i in (0, 1))
+            slope_p = np.diff(np.log10(gp))[0]
+            slope_pp = np.diff(np.log10(gpp))[0]
+            np.testing.assert_allclose(slope_p, x - 1.0, atol=1e-2)
+            np.testing.assert_allclose(slope_pp, x - 1.0, atol=1e-2)
+            np.testing.assert_allclose(
+                gpp[0] / gp[0], np.tan(np.pi * (x - 1.0) / 2.0), rtol=2e-2
+            )
 
-        # At low frequencies, viscous response (G'') should dominate
-        assert G_double_prime > G_prime
+    @pytest.mark.parametrize("x", [1.05, 1.3, 1.5, 1.8, 2.5])
+    @pytest.mark.parametrize("z", [1e-8, 1e-4, 1e-1, 1.0, 1e2, 1e6])
+    def test_Gp_matches_adaptive_quadrature(self, x, z):
+        """Gp equals direct quadrature of a*exp(-a l) i z e^l/(1+i z e^l) dl."""
+        from scipy.integrate import quad
+
+        a = x - 1.0
+        L = max(-np.log(z), 0.0)
+        pts = [0.0, L, L + 30.0, L + 80.0]
+
+        def part(p):
+            def f(l):
+                y = z * np.exp(l)
+                return a * np.exp(-a * l) * (y * y if p == 0 else y) / (1 + y * y)
+
+            return sum(
+                quad(f, pts[i], pts[i + 1], limit=1000, epsabs=0, epsrel=1e-13)[0]
+                for i in range(3)
+            )
+
+        ex_p = part(0) + np.exp(-a * (L + 80.0))
+        ex_pp = part(1)
+        gp, gpp = Gp(x, z)
+        np.testing.assert_allclose(float(gp), ex_p, rtol=1e-9)
+        np.testing.assert_allclose(float(gpp), ex_pp, rtol=1e-9)
 
     def test_Gp_high_frequency_limit(self):
-        """Test G'(omega) approaches G0(x) at high frequencies (elastic plateau)."""
-        x = 1.5
-        omega_tau0_high = 100.0  # High frequency
+        """G'(omega -> inf) -> 1 (unit modulus scale), G'' -> 0; x-independent."""
+        for x in (1.2, 1.5, 2.5):
+            G_prime, G_double_prime = Gp(x, 1e8)
+            np.testing.assert_allclose(float(G_prime), 1.0, rtol=1e-8)
+            assert float(G_double_prime) < 1e-6
 
-        G_prime, G_double_prime = Gp(x, omega_tau0_high)
-        G0_val = G0(x)
+    def test_Gp_glass_limit_is_elastic(self):
+        """x <= 1 (no equilibrium distribution): continuous elastic limit."""
+        for x in (0.7, 1.0):
+            G_prime, G_double_prime = Gp(x, 1.0)
+            np.testing.assert_allclose(float(G_prime), 1.0, atol=1e-5)
+            assert float(G_double_prime) < 1e-5
 
-        # At high frequencies, G' should be in the same order of magnitude as G0
-        # The exact matching depends on the SGR formulation details
-        # Just verify they're reasonably close (within factor of 2)
-        assert 0.3 * G0_val < G_prime < 2.0 * G0_val
+
+class TestTimeDomainKernels:
+    """G_relax(x, s) and J_creep(x, s) consistency with the Gp spectrum."""
+
+    @pytest.mark.parametrize("x", [1.2, 1.5, 1.8, 2.5])
+    def test_G_relax_matches_quadrature(self, x):
+        from scipy.integrate import quad
+
+        from rheojax.utils.sgr_kernels import G_relax
+
+        a = x - 1.0
+        for s in (1e-4, 1e-1, 1.0, 1e2, 1e5):
+            ex = quad(
+                lambda l: a * np.exp(-a * l) * np.exp(-s * np.exp(-l)),
+                0,
+                400,
+                points=[np.log(s) if s > 1 else 1.0],
+                limit=1000,
+                epsabs=0,
+                epsrel=1e-12,
+            )[0]
+            np.testing.assert_allclose(float(G_relax(x, s)), ex, rtol=1e-9)
+
+    def test_G_relax_is_fourier_pair_of_Gp(self):
+        """G*(omega) = i omega * int G(t) exp(-i omega t) dt at x=1.5."""
+        from scipy.integrate import quad
+
+        from rheojax.utils.sgr_kernels import G_relax
+
+        x, w = 1.5, 0.3
+        sin_t = quad(
+            lambda s: float(G_relax(x, s)), 0, np.inf, weight="sin", wvar=w, limit=500
+        )[0]
+        cos_t = quad(
+            lambda s: float(G_relax(x, s)), 0, np.inf, weight="cos", wvar=w, limit=500
+        )[0]
+        gp, gpp = Gp(x, w)
+        np.testing.assert_allclose(w * sin_t, float(gp), rtol=2e-3)
+        np.testing.assert_allclose(w * cos_t, float(gpp), rtol=2e-3)
+
+    @pytest.mark.parametrize("x", [0.8, 1.2, 1.5, 1.8, 2.0, 2.5, 3.0])
+    def test_G_relax_integral_matches_quadrature(self, x):
+        """Closed-form int_0^s G ds equals numerical quadrature of G_relax."""
+        from scipy.integrate import quad
+
+        from rheojax.utils.sgr_kernels import G_relax, G_relax_integral
+
+        for s in (1e-3, 1.0, 1e2, 1e4):
+            # integrate in log-time to resolve the s -> 0 end
+            ex = quad(
+                lambda u: float(G_relax(x, np.exp(u))) * np.exp(u),
+                -40.0,
+                np.log(s),
+                limit=500,
+                epsabs=0,
+                epsrel=1e-12,
+            )[0]
+            np.testing.assert_allclose(float(G_relax_integral(x, s)), ex, rtol=1e-6)
+
+    def test_G_relax_integral_limits(self):
+        from rheojax.utils.sgr_kernels import G_relax_integral
+
+        np.testing.assert_allclose(float(G_relax_integral(1.5, 1e-8)), 1e-8, rtol=1e-6)
+        assert float(G_relax_integral(1.5, 0.0)) == 0.0
+        # x > 2 plateau: int_0^inf G = (x-1)/(x-2)
+        for x in (2.5, 3.0):
+            np.testing.assert_allclose(
+                float(G_relax_integral(x, 1e12)), (x - 1) / (x - 2), rtol=1e-5
+            )
+        # x <= 2: no plateau
+        assert float(G_relax_integral(1.5, 1e8)) > 10 * float(
+            G_relax_integral(1.5, 1e4)
+        )
+
+    @pytest.mark.parametrize("x", [1.05, 1.2, 1.5, 1.8, 2.0, 2.5])
+    def test_J_creep_convolution_identity(self, x):
+        """int_0^T G(T-s) J(s) ds = T (to ~2e-3) over T/tau0 = 1e-2..1e8."""
+        from rheojax.utils.sgr_kernels import G_relax, J_creep
+
+        for T in (1e-2, 1.0, 1e2, 1e4, 1e6, 1e8):
+            u = np.concatenate([[0.0], np.logspace(-9, np.log10(T), 20000)])
+            G = np.asarray(G_relax(x, u))
+            J = np.asarray(J_creep(x, np.maximum(T - u, 1e-15)))
+            np.testing.assert_allclose(np.trapezoid(G * J, u) / T, 1.0, atol=2e-3)
+
+    # x = 2 (a = 1) is a removable singularity of the closed-form integral
+    # a/(a-1) * [...]; the kernels must be smooth and accurate through it.
+    NEAR_X2 = [
+        1.999999,
+        2.0 - 1e-9,
+        2.0 - 1e-6 + 1e-14,
+        2.0,
+        2.0 + 1e-9,
+        2.000001,
+        2.0009,
+        1.9991,
+    ]
+
+    @pytest.mark.parametrize("x", NEAR_X2)
+    def test_G_relax_integral_through_a_equals_1(self, x):
+        from scipy.integrate import quad
+
+        from rheojax.utils.sgr_kernels import G_relax, G_relax_integral
+
+        for s in (1e-3, 1.0, 50.0, 1e3):
+            ex = quad(
+                lambda u: float(G_relax(x, np.exp(u))) * np.exp(u),
+                -40.0,
+                np.log(s),
+                limit=500,
+                epsabs=0,
+                epsrel=1e-12,
+            )[0]
+            np.testing.assert_allclose(float(G_relax_integral(x, s)), ex, rtol=1e-8)
+
+    def test_G_relax_unbiased_at_x2(self):
+        """G(2, s) = (1 - e^-s)/s exactly (no additive shift of a)."""
+        from rheojax.utils.sgr_kernels import G_relax
+
+        s = np.logspace(-6, 4, 11)
+        np.testing.assert_allclose(
+            np.asarray(G_relax(2.0, s)), -np.expm1(-s) / s, rtol=1e-13
+        )
+
+    def test_Ein_matches_quadrature(self):
+        """Phi(a=1, T) = Ein(T): series (T<=8) and E1 continued fraction (T>8)."""
+        from scipy.integrate import quad
+
+        from rheojax.utils.sgr_kernels import _Ein
+
+        T = np.array([1e-9, 1e-3, 0.5, 3.0, 7.999, 8.001, 20.0, 1e3, 1e9])
+        ex = [
+            quad(
+                lambda u: -np.expm1(-np.exp(u)), -60, np.log(t), limit=500, epsrel=1e-13
+            )[0]
+            for t in T
+        ]
+        np.testing.assert_allclose(np.asarray(_Ein(jnp.asarray(T))), ex, rtol=1e-11)
+
+    @pytest.mark.parametrize("x", NEAR_X2)
+    def test_J_creep_continuous_and_finite_near_x2(self, x):
+        from rheojax.utils.sgr_kernels import J_creep
+
+        s = np.logspace(-3, 10, 14)
+        J = np.asarray(J_creep(x, s))
+        J2 = np.asarray(J_creep(2.0, s))
+        assert np.all(np.isfinite(J))
+        # J depends smoothly on x: |dlnJ/dx| <~ ln(s) <= 25 over this range
+        np.testing.assert_allclose(J, J2, rtol=30.0 * abs(x - 2.0) + 1e-9, atol=0)
+
+    @pytest.mark.parametrize("x", [1.5, 1.9991, 2.0, 2.0009, 2.5])
+    def test_kernel_grads_finite_and_match_fd(self, x):
+        from rheojax.utils.sgr_kernels import G_relax_integral, J_creep
+
+        h = 1e-5
+        for f in (J_creep, G_relax_integral):
+            g = float(jax.grad(lambda x_, f=f: f(x_, 30.0))(x))
+            fd = (float(f(x + h, 30.0)) - float(f(x - h, 30.0))) / (2 * h)
+            assert np.isfinite(g)
+            np.testing.assert_allclose(g, fd, rtol=1e-5)
+
+    @pytest.mark.parametrize("x", [1.05, 1.3, 1.7, 2.0, 2.5])
+    def test_J_creep_matches_fine_grid_reference(self, x):
+        """Self-consistency against a 4x denser solve (same scheme)."""
+        import rheojax.utils.sgr_kernels as K
+
+        n = 4
+        lo, hi = K._J_LOG10_MIN, K._J_LOG10_MAX
+        fine = np.concatenate(
+            [
+                [0.0],
+                10.0
+                ** np.linspace(lo, hi, int(round((hi - lo) * K._J_PER_DECADE)) * n + 1),
+            ]
+        )
+        a = K._a_exponent(x)
+        ds = fine[1:] - fine[:-1]
+        mids = fine[:-1] + K._J_COLLOC * ds
+        ii, jj = np.tril_indices(mids.size)
+        Phi = (
+            jnp.zeros((mids.size, fine.size))
+            .at[ii, jj]
+            .set(K._Phi_relax(a, jnp.asarray(mids[ii] - fine[jj])))
+        )
+        q = jax.scipy.linalg.solve_triangular(
+            Phi[:, :-1] - Phi[:, 1:], 1.0 - K.G_relax(x, mids), lower=True
+        )
+        J_fine = 1.0 + np.cumsum(np.asarray(q) * ds)
+        sq = np.logspace(-2, 9, 80)
+        ref = np.exp(np.interp(np.log(sq), np.log(fine[1:]), np.log(J_fine)))
+        np.testing.assert_allclose(np.asarray(K.J_creep(x, sq)), ref, rtol=2e-3)
+
+    def test_J_creep_limits_and_grad(self):
+        from rheojax.utils.sgr_kernels import J_creep
+
+        np.testing.assert_allclose(float(J_creep(1.5, 1e-10)), 1.0, atol=1e-6)
+        # glass phase: non-relaxing plateau
+        np.testing.assert_allclose(np.asarray(J_creep(0.8, [1.0, 1e4])), 1.0, atol=1e-3)
+        # long-time x>2: linear growth (finite viscosity)
+        j = np.asarray(J_creep(2.5, [1e10, 1e11]))
+        np.testing.assert_allclose(j[1] / j[0], 10.0, rtol=2e-2)
+        g = jax.grad(lambda x: J_creep(x, 10.0))(1.5)
+        assert np.isfinite(float(g)) and float(g) > 0
+
+
+class TestFrequencyDependentModulusShape:
+    """Vectorization and positivity of Gp."""
 
     def test_Gp_vectorization(self):
         """Test vectorized evaluation over frequency array."""

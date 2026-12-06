@@ -22,12 +22,15 @@ produces a structured :class:`~rheojax.core.fit_result.FitResult`.
 
 from __future__ import annotations
 
+import dataclasses
 import signal
+import threading
 import time
 from typing import Any
 
 import numpy as np
 
+from rheojax.core.base import _as_complex_if_two_column
 from rheojax.core.fit_result import FitResult, ModelComparison
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
@@ -153,10 +156,58 @@ def build_fit_result(
                 error=str(exc),
             )
 
+    # Same (N, 2) [G', G''] -> complex conversion as BaseModel.fit, so real
+    # two-column input is scored exactly like complex input (n = 2N, R2).
+    y_arr_all = _as_complex_if_two_column(np.asarray(y)) if y is not None else None
+    # Complex data: every model path is put on ONE convention, computed
+    # independently of how the model weighted/stacked its own residuals
+    # (GMM uses scale-normalised stacked residuals, Maxwell-type models use
+    # complex point counts).  Residuals are the 2N real elements
+    # [Re, Im] of y - predict(X) and n = 2N, so RSS and n count the same
+    # Gaussian observations and AIC/BIC are comparable across models.
+    _cplx_res: np.ndarray | None = None
+    # Real (N, 2) [G', G''] predictions (fractional models) -> complex (N,)
+    if (
+        _cached_pred is not None
+        and y_arr_all is not None
+        and np.iscomplexobj(y_arr_all)
+        and not np.iscomplexobj(_cached_pred)
+        and _cached_pred.ndim == 2
+        and _cached_pred.shape[-1] == 2
+    ):
+        _cached_pred = _cached_pred[..., 0] + 1j * _cached_pred[..., 1]
+    if (
+        _cached_pred is not None
+        and y_arr_all is not None
+        and np.iscomplexobj(y_arr_all)
+        and np.iscomplexobj(_cached_pred)
+        and _cached_pred.shape == y_arr_all.shape
+    ):
+        _cplx_res = np.concatenate(
+            [
+                (y_arr_all.real - _cached_pred.real).ravel(),
+                (y_arr_all.imag - _cached_pred.imag).ravel(),
+            ]
+        )
+
+    if _cplx_res is not None and opt_result is not None:
+        # Copy: keep fit stats (pcov, jac, ...) but never mutate the model's
+        # own result.  Raw residuals => drop normalisation / log flags.
+        opt_result = dataclasses.replace(
+            opt_result,
+            fun=float(np.sum(_cplx_res**2)),
+            residuals=_cplx_res,
+            y_data=y_arr_all,
+            n_data=_cplx_res.size,
+            _is_complex_split=True,
+            _normalization_weights=None,
+            _use_log_residuals=False,
+        )
+
     # Backfill y_data on the real OptimizationResult when missing, so that
     # R² and other statistical properties can be computed.
     if opt_result is not None and opt_result.y_data is None and y is not None:
-        opt_result.y_data = np.asarray(y)
+        opt_result.y_data = y_arr_all
         if opt_result.n_data is None:
             opt_result.n_data = len(opt_result.y_data)
 
@@ -167,19 +218,12 @@ def build_fit_result(
         try:
             from rheojax.utils.optimization import OptimizationResult
 
-            pred_arr = _cached_pred
-            y_arr = np.asarray(y)
-
-            if np.iscomplexobj(y_arr):
-                residuals = np.concatenate(
-                    [
-                        y_arr.real - pred_arr.real,
-                        y_arr.imag - pred_arr.imag,
-                    ]
-                )
+            y_arr = y_arr_all
+            if _cplx_res is not None:
+                residuals = _cplx_res
                 _is_complex = True
             else:
-                residuals = y_arr - pred_arr
+                residuals = y_arr - _cached_pred
                 _is_complex = False
 
             rss = float(np.sum(residuals**2))
@@ -190,7 +234,7 @@ def build_fit_result(
                 message="Reconstructed from predict()",
                 residuals=residuals,
                 y_data=y_arr,
-                n_data=len(y_arr),
+                n_data=residuals.size,
                 _is_complex_split=_is_complex,
             )
         except Exception as exc:
@@ -212,7 +256,7 @@ def build_fit_result(
         optimization_result=opt_result,
         fitted_curve=fitted_curve,
         X=np.asarray(X) if X is not None else None,
-        y=np.asarray(y) if y is not None else None,
+        y=y_arr_all,
     )
 
 
@@ -227,7 +271,6 @@ def compare_models(
     models: list[str | Any] | None = None,
     test_mode: str | None = None,
     criterion: str = "aic",
-    return_results: bool = False,
     per_model_timeout: float | None = 300.0,
     **fit_kwargs: Any,
 ) -> ModelComparison:
@@ -250,10 +293,6 @@ def compare_models(
             to let each model auto-detect the protocol from the data shape.
         criterion: Information criterion used for ranking.  One of ``"aic"``,
             ``"bic"``, or ``"aicc"``.  Defaults to ``"aic"``.
-        return_results: Unused — kept for forward compatibility with a future
-            API where the function returns ``(ModelComparison, list[FitResult])``.
-            Currently the full list of :class:`~rheojax.core.fit_result.FitResult`
-            objects is always accessible as ``ModelComparison.results``.
         per_model_timeout: Maximum wall-clock seconds per model fit. ``None``
             disables the timeout.  Defaults to 300 s (5 min).
         **fit_kwargs: Additional keyword arguments forwarded to every
@@ -305,6 +344,17 @@ def compare_models(
 
     fit_results: list[FitResult] = []
 
+    # signal.signal() only works on the main thread; elsewhere run un-timed.
+    use_alarm = (
+        per_model_timeout is not None
+        and hasattr(signal, "SIGALRM")
+        and threading.current_thread() is threading.main_thread()
+    )
+    if per_model_timeout is not None and hasattr(signal, "SIGALRM") and not use_alarm:
+        logger.warning(
+            "compare_models: per_model_timeout ignored (not on the main thread)"
+        )
+
     for idx, model_entry in enumerate(models):
         # ------------------------------------------------------------------
         # Resolve model instance
@@ -349,18 +399,18 @@ def compare_models(
         t0 = time.monotonic()
         try:
             # Use SIGALRM-based timeout on Unix; wall-clock fallback elsewhere
-            if per_model_timeout is not None and hasattr(signal, "SIGALRM"):
+            if use_alarm:
 
                 def _timeout_handler(
-                    signum: int,
-                    frame: Any,
+                    _signum: int,
+                    _frame: Any,
                     _label: str = model_label,
-                    _t: float = per_model_timeout,
+                    _t: float = per_model_timeout,  # type: ignore[assignment]
                 ) -> None:
                     raise TimeoutError(f"Model '{_label}' exceeded {_t}s timeout")
 
                 old_handler = signal.signal(signal.SIGALRM, _timeout_handler)
-                signal.alarm(max(1, int(per_model_timeout)))
+                signal.alarm(max(1, int(per_model_timeout)))  # type: ignore[arg-type]
                 try:
                     model.fit(X, y, **fit_kwargs_with_mode)
                 finally:

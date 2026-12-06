@@ -144,6 +144,9 @@ class LVEEnvelope(BaseTransform):
         result_data = RheoData(
             x=t,
             y=sigma_lve,
+            x_units="s",
+            y_units="Pa",
+            domain="time",
             metadata={
                 "test_mode": "startup",
                 "source_transform": "lve_envelope",

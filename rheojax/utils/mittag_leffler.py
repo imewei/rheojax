@@ -21,6 +21,8 @@ References
   and their applications. Journal of applied mathematics, 2011.
 """
 
+import numpy as np
+
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.logging import get_logger
 
@@ -58,7 +60,7 @@ def mittag_leffler_e(z: float | jnp.ndarray, alpha: float) -> float | jnp.ndarra
     """
     # Validate alpha when not traced (static values only)
     if not isinstance(alpha, (jax.core.Tracer, jnp.ndarray)):
-        if not (0 < alpha <= 2):
+        if not np.all((np.asarray(alpha) > 0) & (np.asarray(alpha) <= 2)):
             logger.error(
                 "Invalid alpha parameter for Mittag-Leffler function",
                 alpha=alpha,
@@ -69,7 +71,6 @@ def mittag_leffler_e(z: float | jnp.ndarray, alpha: float) -> float | jnp.ndarra
     return mittag_leffler_e2(z, alpha, beta=1.0)
 
 
-@jax.jit
 def mittag_leffler_e2(
     z: float | jnp.ndarray, alpha: float, beta: float
 ) -> float | jnp.ndarray:
@@ -97,10 +98,11 @@ def mittag_leffler_e2(
     float or jnp.ndarray
         Value(s) of E_{α,β}(z).
     """
-    # Validate alpha when not traced (static values only)
-    # Note: We check against Tracer and Array to allow JIT-compiled calls to pass through
+    # Validate alpha when not traced (static values only).  This wrapper is
+    # deliberately NOT jitted: under @jax.jit alpha is always a tracer, which
+    # silently skipped the check.  Tracers/arrays pass through to the kernel.
     if not isinstance(alpha, (jax.core.Tracer, jnp.ndarray)):
-        if not (0 < alpha <= 2):
+        if not np.all((np.asarray(alpha) > 0) & (np.asarray(alpha) <= 2)):
             logger.error(
                 "Invalid alpha parameter for Mittag-Leffler function",
                 alpha=alpha,
@@ -109,10 +111,29 @@ def mittag_leffler_e2(
             )
             raise ValueError(f"alpha must satisfy 0 < alpha <= 2, got alpha={alpha}")
 
+    return _mittag_leffler_e2_jit(z, alpha, beta)
+
+
+@jax.jit
+def _mittag_leffler_e2_jit(
+    z: float | jnp.ndarray, alpha: float, beta: float
+) -> float | jnp.ndarray:
+    """Jitted kernel behind :func:`mittag_leffler_e2` (no argument validation)."""
     # Convert scalar to array for consistency
     z_arr = jnp.asarray(z)
+    # Array alpha/beta broadcast against z (shapes are static under jit).
+    if jnp.ndim(alpha) > 0 or jnp.ndim(beta) > 0:
+        z_arr, alpha, beta = jnp.broadcast_arrays(
+            z_arr, jnp.asarray(alpha), jnp.asarray(beta)
+        )
     is_scalar = z_arr.ndim == 0
-    z_arr = jnp.atleast_1d(z_arr)
+    z_shape = z_arr.shape
+    # The vectorised kernel is 1-D; flatten N-d input and restore the shape.
+    z_arr = jnp.atleast_1d(z_arr).ravel()
+    if jnp.ndim(alpha) > 0:
+        alpha = jnp.asarray(alpha).ravel()
+    if jnp.ndim(beta) > 0:
+        beta = jnp.asarray(beta).ravel()
 
     # Use float64 for precision
     z_f64 = (
@@ -130,7 +151,7 @@ def mittag_leffler_e2(
 
     if is_scalar:
         return result[0]
-    return result
+    return result.reshape(z_shape)
 
 
 def _ml_taylor(z, alpha, beta, n_iter=300):
@@ -264,7 +285,7 @@ def _safe_rgamma(x):
     return jnp.where(is_reflection, val_refl, val_std)
 
 
-def _ml_asymptotic_neg(z, alpha, beta, n_terms=20):
+def _ml_asymptotic_neg(z, alpha, beta, n_terms=200):
     """
     Asymptotic expansion for large negative z (Relaxation mode).
     E_{a,b}(z) ~ - sum_{k=1}^N z^(-k) / Gamma(beta - alpha*k)
@@ -292,7 +313,54 @@ def _ml_asymptotic_neg(z, alpha, beta, n_terms=20):
 
     # Signed terms and sum; series is -sum(...)
     terms = inv_z_pow * rgamma_vals
+    # The expansion is asymptotic: terms shrink while (alpha*k)^alpha < |z| and
+    # then grow factorially.  Truncate at the smallest term, k_opt = |z|^(1/a)/a
+    # (error ~ exp(-|z|^(1/a))); summing past it corrupts small-alpha results.
+    k_opt = jnp.minimum(
+        jnp.exp(jnp.minimum(inv_alpha_log(alpha, abs_inv_z), 30.0)), 1e6
+    )
+    terms = jnp.where(ks <= jnp.maximum(k_opt, 1.0), terms, 0.0)
     return -jnp.sum(terms)
+
+
+def inv_alpha_log(alpha, abs_inv_z):
+    """log(|z|^(1/alpha) / alpha) for the optimal truncation index."""
+    return -jnp.log(jnp.maximum(abs_inv_z, 1e-300)) / alpha - jnp.log(alpha)
+
+
+# Crossover between Taylor and asymptotic series on the negative axis, in terms
+# of x = |z|^(1/alpha).  Taylor loses ~exp(x) of relative precision to
+# cancellation while the optimally truncated asymptotic series has error
+# ~exp(-x); measured against an mpmath reference the two cross at x ~ 17-19
+# for 0.6 <= alpha < 1 (errors ~1e-7..1e-5).  A narrow window keeps the
+# blend from mixing in the less accurate branch.
+# Between x=17 and x=19 the two are blended with a compactly supported
+# smoothstep, so each branch has exactly zero weight outside its valid range.
+_ML_CROSSOVER_X = 17.0
+_ML_CUTOFF_RATIO = 19.0 / 17.0
+# The 300-term Taylor series peaks near k = x/alpha and needs ~2x that many
+# terms, so for alpha < ~0.2 the crossover x must shrink (x <= 80*alpha) or
+# the series is truncated before convergence.  Accuracy then degrades to
+# ~exp(-x) for tiny alpha, but results stay bounded and finite.
+_ML_MAX_X_PER_ALPHA = 80.0
+
+
+def _neg_thresholds(alpha):
+    """(thresh_neg, cutoff_neg): Taylor weight is 1 above thresh, 0 below cutoff."""
+    x_c = jnp.minimum(_ML_CROSSOVER_X, _ML_MAX_X_PER_ALPHA * alpha)
+    return -(x_c**alpha), -((x_c * _ML_CUTOFF_RATIO) ** alpha)
+
+
+def _clamp_re(z, lo):
+    """max(Re z, lo) while keeping Im z (identity on z for real input)."""
+    zr = jnp.real(z)
+    return z + (jnp.maximum(zr, lo) - zr)
+
+
+def _taylor_weight(z, thresh_neg, cutoff_neg):
+    """C1 smoothstep: 0 for z <= cutoff_neg, 1 for z >= thresh_neg."""
+    t = jnp.clip((jnp.real(z) - cutoff_neg) / (thresh_neg - cutoff_neg), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
 
 def _sigmoid_blend(x, transition, width=1.0):
@@ -344,8 +412,8 @@ def _mittag_leffler_hybrid(z, alpha, beta):
     Thresholds & Widths
     -------------------
     WIDTH_POS=0.2  → sigmoid leakage at z=0 < 1e-17 (positive branch)
-    thresh_neg     → alpha-dependent; switches earlier for small alpha
-    cutoff_neg     → 4σ from thresh_neg (pure asymptotic below this)
+    thresh_neg     → |z|^(1/alpha) = 17 (Taylor weight 1 above it)
+    cutoff_neg     → |z|^(1/alpha) = 19 (pure asymptotic below this)
     """
     THRESH_POS = 8.0
     WIDTH_POS = 0.2
@@ -360,20 +428,23 @@ def _mittag_leffler_hybrid(z, alpha, beta):
     # When alpha/beta are uniform scalars (99% of calls), extract the scalar
     # to let XLA hoist the per-k gammaln computation out of the z-loop.
     # When they are arrays, fall back to the per-element vmap path.
-    alpha_is_scalar = a_b.ndim == 0 or (a_b.ndim == 1 and a_b.size == 1)
-    beta_is_scalar = b_b.ndim == 0 or (b_b.ndim == 1 and b_b.size == 1)
+    # Decide from the ORIGINAL alpha/beta: after broadcast_arrays they always
+    # take z's shape, which previously sent every array-z call down the slow path.
+    alpha_is_scalar = a_arr.size == 1
+    beta_is_scalar = b_arr.size == 1
 
     if alpha_is_scalar and beta_is_scalar:
         # --- Fast path: vectorised over z, scalar alpha/beta ---
-        a_s = a_b.ravel()[0] if a_b.ndim > 0 else a_b
-        b_s = b_b.ravel()[0] if b_b.ndim > 0 else b_b
+        a_s = a_arr.ravel()[0]
+        b_s = b_arr.ravel()[0]
 
-        thresh_neg = -0.9 - 7.1 * a_s
-        width_neg = 0.1 + 0.4 * a_s
-        cutoff_neg = thresh_neg - 4.0 * width_neg
+        thresh_neg, cutoff_neg = _neg_thresholds(a_s)
 
-        # Taylor — computed once for all z (gammaln is hoisted by XLA)
-        val_taylor = jax.vmap(lambda zi: _ml_taylor(zi, a_s, b_s))(z_b)
+        # Taylor — computed once for all z (gammaln is hoisted by XLA).  For
+        # alpha < 1 clamp the input to the blend window: beyond cutoff_neg the
+        # series is cancellation garbage that the blend weight cannot suppress.
+        z_tay = jnp.where(a_s < 1.0, _clamp_re(z_b, cutoff_neg), z_b)
+        val_taylor = jax.vmap(lambda zi: _ml_taylor(zi, a_s, b_s))(z_tay)
 
         # Asymptotic branches with guarded inputs
         z_pos_safe = jnp.maximum(z_b, 1.0)
@@ -384,7 +455,7 @@ def _mittag_leffler_hybrid(z, alpha, beta):
         val_neg = jnp.where(a_s < 1.0, val_neg_raw, val_taylor)
 
         # Blend neg <-> taylor (left transition)
-        w_neg = jax.nn.sigmoid((z_b - thresh_neg) / width_neg)
+        w_neg = _taylor_weight(z_b, thresh_neg, cutoff_neg)
         blended = (1.0 - w_neg) * val_neg + w_neg * val_taylor
 
         # Blend blended <-> pos (right transition)
@@ -394,31 +465,41 @@ def _mittag_leffler_hybrid(z, alpha, beta):
         # Override with pure branches outside blend regions
         result = jnp.where(z_b > CUTOFF_POS, val_pos, result)
         result = jnp.where(z_b < cutoff_neg, val_neg, result)
+        # E_{1,1}(z) = exp(z) exactly; the Taylor series cancels catastrophically
+        # for large negative z (E_1(-50) was 3.6e7).  Real z only.
+        if jnp.isrealobj(z_b):
+            # Below z=-8 the Taylor series is already worse than ~1e-9 and decays
+            # to garbage; above it keep the series so d/d(alpha) is not zeroed
+            # (shortcut: d/d(alpha) is 0 at exactly alpha=1 for z<-8, true value
+            # is algebraically small there; use alpha<1 if it matters).
+            result = jnp.where(
+                (a_s == 1.0) & (b_s == 1.0) & (z_b < -8.0), jnp.exp(z_b), result
+            )
         return result
 
     # --- Slow path: array alpha/beta — retain original per-element kernel ---
     # This path is rarely exercised (only when alpha/beta are data arrays).
     def _kernel(z_val, a_val, b_val):
-        thresh_neg = -0.9 - 7.1 * a_val
-        width_neg = 0.1 + 0.4 * a_val
-        cutoff_neg = thresh_neg - 4.0 * width_neg
+        thresh_neg, cutoff_neg = _neg_thresholds(a_val)
+        z_tay = jnp.where(a_val < 1.0, _clamp_re(z_val, cutoff_neg), z_val)
 
         def _pure_pos(_):
             return _ml_asymptotic_pos(z_val, a_val, b_val)
 
         def _pure_neg(_):
-            val = _ml_asymptotic_neg(z_val, a_val, b_val)
-            val_taylor = _ml_taylor(z_val, a_val, b_val, n_iter=300)
+            val = _ml_asymptotic_neg(jnp.minimum(z_val, thresh_neg), a_val, b_val)
+            val_taylor = _ml_taylor(z_tay, a_val, b_val, n_iter=300)
             return jnp.where(a_val < 1.0, val, val_taylor)
 
         def _blended_region(_):
-            val_taylor = _ml_taylor(z_val, a_val, b_val, n_iter=300)
+            val_taylor = _ml_taylor(z_tay, a_val, b_val, n_iter=300)
             z_pos_safe = jnp.maximum(z_val, 1.0)
             val_pos = _ml_asymptotic_pos(z_pos_safe, a_val, b_val)
             z_neg_safe = jnp.minimum(z_val, thresh_neg)
             val_neg_raw = _ml_asymptotic_neg(z_neg_safe, a_val, b_val)
             val_neg = jnp.where(a_val < 1.0, val_neg_raw, val_taylor)
-            res = _smooth_blend(val_neg, val_taylor, z_val, thresh_neg, width_neg)
+            w_neg = _taylor_weight(z_val, thresh_neg, cutoff_neg)
+            res = (1.0 - w_neg) * val_neg + w_neg * val_taylor
             res = _smooth_blend(res, val_pos, z_val, THRESH_POS, WIDTH_POS)
             return res
 
@@ -431,7 +512,14 @@ def _mittag_leffler_hybrid(z, alpha, beta):
             operand=None,
         )
 
-    return jax.vmap(_kernel)(z_b, a_b, b_b)
+    result = jax.vmap(_kernel)(z_b, a_b, b_b)
+    # E_{1,1}(z) = exp(z) exactly (see the fast path): the Taylor series is
+    # garbage for large negative z.  Real z only.
+    if jnp.isrealobj(z_b):
+        result = jnp.where(
+            (a_b == 1.0) & (b_b == 1.0) & (z_b < -8.0), jnp.exp(z_b), result
+        )
+    return result
 
 
 # Convenience aliases
