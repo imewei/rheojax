@@ -640,8 +640,8 @@ def glass_transition_criterion(
     For the F₁₂ model with m(Φ) = v₁Φ + v₂Φ², the glass transition occurs
     when the non-ergodicity parameter f (long-time limit of Φ) becomes non-zero.
 
-    At the glass transition: f_c = (1 - √(1 - λ_c)) / λ_c where
-    λ_c = 1 for the F₁₂ model, giving f_c ≈ 0.293 (for v₁=0, v₂=4).
+    On the critical line v₂_c = (1 + s)² with s = √(1 - v₁), the plateau
+    jumps to f_c = s/(1 + s) (f_c = 0.5 for v₁=0, v₂=4) and λ = 1 - f_c.
 
     Parameters
     ----------
@@ -689,12 +689,9 @@ def glass_transition_criterion(
         else:
             f_c = s / (1.0 + s)
             v2_critical = (1.0 + s) ** 2
-            # MCT exponent parameter λ: the exact F₁₂ result requires
-            # solving Γ(1-a)²/Γ(1-2a) = Γ(1+b)²/Γ(1+2b) = λ.
-            # For v₁=0: λ = 0.5 (Götze 2009).  The general formula is
-            # complex; we store 1-2f_c(1-f_c) as a reasonable approximation
-            # that gives 0.5 at v₁=0 and decreases smoothly for v₁>0.
-            lambda_exponent = 1.0 - 2.0 * f_c * (1.0 - f_c)
+            # MCT exponent parameter λ = (1-f_c)³ m''(f_c)/2 = (1-f_c)³ v₂_c
+            # = 1/(1+s) = 1 - f_c on the F₁₂ critical line (λ = 0.5 at v₁=0).
+            lambda_exponent = 1.0 - f_c
 
     if v2_critical > 0:
         epsilon = (v2 - v2_critical) / v2_critical
@@ -706,31 +703,19 @@ def glass_transition_criterion(
 
     # Non-ergodicity parameter: solve MCT self-consistency equation
     # Ref: Götze & Sjögren 1992, Eq. (2.6): f/(1-f) = v1*f + v2*f^2
-    # The physical solution is the LARGEST root f > f_c (≈ 0.5 for v1=0).
+    # For f > 0 this is exactly the quadratic v2 f² + (v1 - v2) f + (1 - v1) = 0;
+    # the physical solution is its LARGEST root (≥ f_c, which is < 0.5 for v1 > 0).
     if is_glass and v2 > 0:
-        import numpy as _np
-
-        if abs(v1) < 1e-10:
-            # Exact quadratic solution for v1=0:
-            # f/(1-f) = v2*f^2 → 1 = v2*f*(1-f) → f = (1+√(1-4/v2))/2
-            disc = 1.0 - 4.0 / v2
-            f_neq = (1.0 + _np.sqrt(max(disc, 0.0))) / 2.0 if disc >= 0 else 0.0
+        b = v1 - v2
+        c = 1.0 - v1
+        # The discriminant vanishes at v2 = v2_c; clamp rounding noise there.
+        sq = np.sqrt(max(b * b - 4.0 * v2 * c, 0.0))
+        if b <= 0.0:
+            f_neq = (sq - b) / (2.0 * v2)
         else:
-            # General case: numerical root-finding on (f_c, 1)
-            from scipy.optimize import brentq
-
-            def _f_neq_eq(f: float) -> float:
-                if f >= 1.0:
-                    return -1.0
-                return f / (1.0 - f) - (v1 * f + v2 * f * f)
-
-            try:
-                f_neq = brentq(_f_neq_eq, 0.5, 1.0 - 1e-8)
-            except ValueError:
-                try:
-                    f_neq = brentq(_f_neq_eq, 0.01, 1.0 - 1e-8)
-                except ValueError:
-                    f_neq = 0.0
+            # b > 0 only when v1 > v2 (so v1 >= 1, c <= 0): cancellation-free form.
+            f_neq = 2.0 * c / (-b - sq)
+        f_neq = float(f_neq)
     else:
         f_neq = 0.0
 

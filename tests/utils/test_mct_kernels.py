@@ -50,3 +50,74 @@ class TestF12MemoryKernel:
         # Should be monotonically increasing for v1=0, v2>0
         diffs = np.diff(np.asarray(result))
         assert np.all(diffs >= -1e-10)
+
+
+class TestGlassTransitionCriterionF12:
+    """f_neq is the larger root of 1 = (1 - f)(v1 + v2 f) on the glass side."""
+
+    @staticmethod
+    def _largest_root(v1, v2):
+        return max(np.roots([v2, v1 - v2, 1.0 - v1]).real)
+
+    @pytest.mark.parametrize("v1", [0.0, 0.2, 0.5, 0.9, 0.99])
+    @pytest.mark.parametrize("eps", [1e-9, 1e-6, 1e-3, 0.01, 0.1, 1.0])
+    def test_f_neq_matches_quadratic_root(self, v1, eps):
+        from rheojax.utils.mct_kernels import glass_transition_criterion
+
+        s = np.sqrt(1.0 - v1)
+        v2 = (1.0 + s) ** 2 * (1.0 + eps)
+        info = glass_transition_criterion(v1, v2)
+        assert info["is_glass"]
+        f_c = s / (1.0 + s)
+        # Square-root cusp: f - f_c ~ sqrt(eps) near the transition.
+        np.testing.assert_allclose(
+            info["f_neq"], self._largest_root(v1, v2), rtol=1e-12, atol=1e-7
+        )
+        assert info["f_neq"] >= f_c * (1.0 - 1e-12)
+        f = info["f_neq"]
+        np.testing.assert_allclose(
+            f / (1.0 - f), v1 * f + v2 * f * f, rtol=1e-6, atol=1e-6
+        )
+
+    def test_reported_repro_cases(self):
+        from rheojax.utils.mct_kernels import glass_transition_criterion
+
+        for v2, expected in [(2.95, 0.469518), (2.92, 0.436312), (3.2, 0.5693)]:
+            info = glass_transition_criterion(0.5, v2)
+            assert info["is_glass"]
+            assert info["f_neq"] == pytest.approx(expected, abs=1e-4)
+
+    def test_f_neq_continuous_at_transition(self):
+        from rheojax.utils.mct_kernels import glass_transition_criterion
+
+        v1 = 0.5
+        s = np.sqrt(1.0 - v1)
+        v2_c = (1.0 + s) ** 2
+        assert glass_transition_criterion(v1, v2_c * (1.0 - 1e-9))["f_neq"] == 0.0
+        f = glass_transition_criterion(v1, v2_c * (1.0 + 1e-12))["f_neq"]
+        assert f == pytest.approx(s / (1.0 + s), abs=1e-5)
+
+    def test_linear_vertex_above_one(self):
+        """v1 >= 1 arrests for any v2 > 0; f_neq stays inside [0, 1)."""
+        from rheojax.utils.mct_kernels import glass_transition_criterion
+
+        for v1, v2 in [(1.0, 0.5), (1.5, 0.5), (3.0, 2.0)]:
+            info = glass_transition_criterion(v1, v2)
+            assert info["is_glass"]
+            np.testing.assert_allclose(
+                info["f_neq"], self._largest_root(v1, v2), rtol=1e-12, atol=1e-15
+            )
+            assert 0.0 <= info["f_neq"] < 1.0
+
+    @pytest.mark.parametrize("v1", [0.0, 0.3, 0.5, 0.9])
+    def test_lambda_exponent_exact(self, v1):
+        """F12 exponent parameter λ = (1 - f_c)³ m''(f_c)/2 = 1/(1 + √(1 - v1))."""
+        from rheojax.utils.mct_kernels import glass_transition_criterion
+
+        s = np.sqrt(1.0 - v1)
+        v2_c = (1.0 + s) ** 2
+        f_c = s / (1.0 + s)
+        info = glass_transition_criterion(v1, 3.0 * v2_c)
+        np.testing.assert_allclose(
+            info["lambda_exponent"], (1.0 - f_c) ** 3 * v2_c, rtol=1e-12
+        )

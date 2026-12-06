@@ -493,3 +493,69 @@ class TestISMLAOSResolutionWarning:
         with warnings.catch_warnings():
             warnings.simplefilter("error", RuntimeWarning)
             model.predict(t, test_mode="laos", gamma_0=1e-2, omega=1.0)
+
+
+class TestISMStartupExactIntegration:
+    """Startup σ(t) = γ̇ ∫₀ᵗ G(s) h(γ̇s) ds against independent quadratures of
+    the Prony modulus from ``_relaxation_modulus_prony_modes``."""
+
+    @staticmethod
+    def _modes(model):
+        g, tau, G_inf = model._relaxation_modulus_prony_modes()
+        return g, tau, G_inf
+
+    @pytest.mark.parametrize("phi", [0.45, 0.55])
+    def test_linear_response_limit_matches_prony_primitive(self, phi):
+        """γ̇ → 0 (h ≈ 1): σ/γ̇ = G_∞ t + Σ g τ (1 - e^{-t/τ})."""
+        model = ITTMCTIsotropic(phi=phi)
+        g, tau, G_inf = self._modes(model)
+        t = np.logspace(-6, 2, 17)
+        gamma_dot = 1e-9
+        sigma = model.predict(t, test_mode="startup", gamma_dot=gamma_dot)
+        expected = G_inf * t + (g * tau * -np.expm1(-t[:, None] / tau)).sum(axis=1)
+        np.testing.assert_allclose(sigma / gamma_dot, expected, rtol=1e-6)
+
+    def test_finite_rate_matches_adaptive_quadrature(self):
+        from scipy.integrate import quad
+
+        model = ITTMCTIsotropic(phi=0.55)
+        gamma_c = model.parameters.get_value("gamma_c")
+        g, tau, G_inf = self._modes(model)
+        gamma_dot = 2.0
+        t = np.array([1e-5, 1e-3, 1e-2, 0.03, 0.1, 1.0])
+        sigma = model.predict(t, test_mode="startup", gamma_dot=gamma_dot)
+
+        def integrand(s):
+            G = G_inf + np.sum(g * np.exp(-s / tau))
+            return G * np.exp(-((gamma_dot * s / gamma_c) ** 2))
+
+        for t_i, s_i in zip(t, sigma, strict=True):
+            pts = [p for p in np.sort(tau) if p < t_i]
+            val, _ = quad(
+                integrand,
+                0.0,
+                t_i,
+                points=pts or None,
+                limit=1000,
+                epsabs=0.0,
+                epsrel=1e-11,
+            )
+            np.testing.assert_allclose(s_i, gamma_dot * val, rtol=1e-7)
+
+    @pytest.mark.parametrize("phi", [0.45, 0.55])
+    def test_long_time_startup_equals_flow_curve(self, phi):
+        model = ITTMCTIsotropic(phi=phi)
+        gamma_dot = 1.0
+        sigma_ss = model.predict(np.array([gamma_dot]), test_mode="flow_curve")[0]
+        sigma = model.predict(
+            np.array([0.0, 1e3]), test_mode="startup", gamma_dot=gamma_dot
+        )
+        assert sigma[0] == 0.0
+        np.testing.assert_allclose(sigma[1], sigma_ss, rtol=1e-10)
+
+    def test_odd_in_shear_rate(self):
+        model = ITTMCTIsotropic(phi=0.55)
+        t = np.logspace(-4, 1, 6)
+        pos = model.predict(t, test_mode="startup", gamma_dot=0.5)
+        neg = model.predict(t, test_mode="startup", gamma_dot=-0.5)
+        np.testing.assert_allclose(neg, -pos, rtol=1e-14)

@@ -37,7 +37,7 @@ from typing import Any, Literal
 import numpy as np
 import scipy.integrate
 from scipy.optimize import nnls
-from scipy.special import erfcx
+from scipy.special import erf, erfcx
 
 from rheojax.core.inventory import Protocol
 from rheojax.core.jax_config import safe_import_jax
@@ -760,6 +760,17 @@ class ITTMCTIsotropic(ITTMCTBase):
     ) -> np.ndarray:
         """Predict stress growth in startup flow.
 
+        σ(t) = γ̇ ∫₀ᵗ G(s) h(γ̇s) ds with G(s) = G_∞ + Σ gᵢ e^{-s/τᵢ} the exact
+        Prony modulus (``_relaxation_modulus_prony_modes``) and
+        h(γ) = exp[-(γ/γ_c)²]. With a = |γ̇|/γ_c and bᵢ = 1/(2aτᵢ), completing
+        the square integrates every mode in closed form:
+
+            ∫₀ᵗ e^{-s/τ - a²s²} ds = √π/(2a) · [erfcx(b) - erfcx(at+b) e^{-(at)² - t/τ}],
+            ∫₀ᵗ e^{-a²s²} ds = √π/(2a) · erf(at),
+
+        so modes much faster than any time grid are resolved exactly, and
+        σ(t→∞) reproduces ``_predict_flow_curve``.
+
         Parameters
         ----------
         t : np.ndarray
@@ -772,68 +783,23 @@ class ITTMCTIsotropic(ITTMCTBase):
         np.ndarray
             Stress response σ(t) (Pa)
         """
-        t = np.asarray(t)
-
-        D0 = self.parameters.get_value("D0")
-        kBT = self.parameters.get_value("kBT")
-        sigma_d = self.parameters.get_value("sigma_d")
+        # Startup begins at t = 0; earlier times carry the rest state σ = 0.
+        t = np.clip(np.asarray(t, dtype=np.float64), 0.0, None)
         gamma_c = self.parameters.get_value("gamma_c")
-
-        assert D0 is not None
-        assert kBT is not None
-        assert sigma_d is not None
         assert gamma_c is not None
 
-        Gamma_k = self.k_grid**2 * D0 / self.S_k
-        tau_k_arr = 1.0 / np.maximum(Gamma_k, 1e-30)
+        g, tau, G_inf = self._relaxation_modulus_prony_modes()
+        a = abs(gamma_dot) / gamma_c
+        if a == 0.0:
+            return np.zeros_like(t)
 
-        # Dimensionless wavevector q = k·σ_d and MCT prefactor; see
-        # _predict_flow_curve for the unit-analysis discussion.
-        q_grid = self.k_grid * sigma_d
-        G_prefactor = kBT / (60.0 * np.pi**2 * sigma_d**3)
-
-        info = self.get_glass_transition_info()
-        is_glass = info["is_glass"]
-        if is_glass:
-            f_k_arr = np.array(
-                [self._compute_nonergodicity_parameter(k) for k in self.k_grid]
-            )
-        else:
-            f_k_arr = np.zeros(len(self.k_grid))
-
-        # σ(t) = γ̇ · ∫₀ᵗ G(s) · h(γ̇s) ds  with  G(s) = G_prefactor · ∫dq q⁴ S² Φ²
-        t_max_val = float(np.max(t))
-        n_fine = max(500, 2 * len(t))
-        t_fine = np.linspace(0.0, t_max_val, n_fine)
-
-        exp_decay = np.exp(-t_fine[:, None] / tau_k_arr[None, :])
-        if is_glass:
-            phi_k_fine = f_k_arr[None, :] + (1.0 - f_k_arr[None, :]) * exp_decay
-        else:
-            phi_k_fine = exp_decay
-
-        # Dimensionless integrand q⁴ S(q)² Φ²
-        G_k_weights = q_grid**4 * self.S_k**2  # (n_k,)
-
-        # G(t_fine) = G_prefactor · ∫dq q⁴ S² Φ²   shape: (n_fine,)
-        G_t_fine = G_prefactor * np.trapezoid(
-            G_k_weights[None, :] * phi_k_fine**2, q_grid, axis=-1
+        pref = np.sqrt(np.pi) / (2.0 * a)
+        b = 1.0 / (2.0 * a * tau)  # (n_modes,)
+        x = a * t[..., None]
+        mode_int = pref * (
+            erfcx(b) - erfcx(x + b) * np.exp(-(x * x + t[..., None] / tau))
         )
-
-        # Strain decorrelation on the fine grid
-        gamma_t_fine = gamma_dot * t_fine
-        h_t_fine = np.exp(-((gamma_t_fine / gamma_c) ** 2))
-
-        # Cumulative integral: σ(t) = γ̇ · ∫₀ᵗ G(s) · h(γ̇s) ds
-        integrand_fine = G_t_fine * h_t_fine
-        sigma_cumulative = gamma_dot * scipy.integrate.cumulative_trapezoid(
-            integrand_fine, t_fine, initial=0.0
-        )
-
-        # Interpolate cumulative stress to the requested time points
-        sigma = np.interp(t, t_fine, sigma_cumulative)
-
-        return sigma
+        return gamma_dot * (G_inf * pref * erf(a * t) + mode_int @ g)
 
     def _relaxation_modulus_prony_modes(
         self,

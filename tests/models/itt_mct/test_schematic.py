@@ -750,6 +750,22 @@ class TestFlowCurveScipy:
         expected = G_inf * gamma_c * info["f_neq"] ** 2 * prefactor
         np.testing.assert_allclose(sigma[0], expected, rtol=1e-6)
 
+    def test_yield_stress_near_transition_with_linear_vertex(self):
+        """v1 > 0 just above v2_c: the zero-rate yield stress uses the physical
+        f_neq, the larger root of v2 f² + (v1 - v2) f + (1 - v1) = 0."""
+        model = ITTMCTSchematic()
+        model.parameters.set_value("v1", 0.5)
+        model.parameters.set_value("v2", 2.95)
+        sigma = model.predict(
+            np.array([0.0]), test_mode="flow_curve", use_diffrax=False
+        )
+        f_exact = max(np.roots([2.95, 0.5 - 2.95, 1.0 - 0.5]).real)
+        G_inf = model.parameters.get_value("G_inf")
+        gamma_c = model.parameters.get_value("gamma_c")
+        prefactor = np.sqrt(np.pi) / (2.0 * np.sqrt(2.0))
+        expected = G_inf * gamma_c * f_exact**2 * prefactor
+        np.testing.assert_allclose(sigma[0], expected, rtol=1e-10)
+
     def test_flow_curve_microscopic_stress_form(self):
         model = ITTMCTSchematic(epsilon=0.05, stress_form="microscopic", phi_volume=0.4)
         sigma = model.predict(
