@@ -229,6 +229,13 @@ def main(args: list[str] | None = None) -> int:
         print(
             f"Error applying transform '{parsed.transform_name}': {e}", file=sys.stderr
         )
+        if parsed.transform_name == "mastercurve" and "C1" in str(e):
+            print(
+                "Hint: WLF constants are material-specific and have no default. "
+                "Pass --param C1=<value> --param C2=<value> (K), or use "
+                "--param auto_shift=true.",
+                file=sys.stderr,
+            )
         logger.error("Transform failed", name=parsed.transform_name)
         logger.debug("Transform traceback", exc_info=True)
         return 1

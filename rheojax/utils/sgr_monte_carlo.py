@@ -465,7 +465,7 @@ def laos_mc_stress(
     """
     t = np.asarray(t, dtype=float)
     period = 2.0 * np.pi / omega
-    n_cycles = max(1, int(np.ceil(t[-1] / period - 1e-9)))
+    n_cycles = max(1, int(np.ceil(np.max(t) / period - 1e-9)))
     dt = period / points_per_cycle
     t_mc = np.concatenate([[0.0], (np.arange(n_cycles * points_per_cycle) + 1) * dt])
 
@@ -577,6 +577,7 @@ def fit_laos_mc(
         },
     )
     res.fun0 = f0
+    res.points_per_cycle = ppc  # predict() must reuse the fitted time grid
     res.success = bool(res.fun < f0 - 1e-12 or f0 < 1e-3)
     res.x = np.array([res.x[0], np.exp(res.x[1]), np.exp(res.x[2])])
     return res

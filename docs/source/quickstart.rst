@@ -169,8 +169,8 @@ dictionary with the shift information:
        sweep.metadata["temperature"] = celsius + 273.15
        data_list.append(sweep)
 
-   # Shift to the 50 degC reference with the WLF law
-   mastercurve = Mastercurve(reference_temp=323.15)
+   # Shift to the 50 degC reference; the WLF constants are fitted from the data
+   mastercurve = Mastercurve(reference_temp=323.15, auto_shift=True)
    master, shift_info = mastercurve.transform(data_list)
    print(sorted(shift_info))
 

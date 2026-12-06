@@ -230,23 +230,20 @@ MastercurvePipeline
 
    from rheojax.pipeline import MastercurvePipeline
 
-   # Create mastercurve pipeline
-   mc_pipeline = MastercurvePipeline(
-       reference_temp=50,      # Reference temperature ( degC)
-       method='wlf',           # 'wlf' or 'arrhenius'
-       optimize=True           # Optimize WLF/Arrhenius parameters
-   )
+   # Reference temperature in kelvin; C1 and C2 are fitted from the data when
+   # omitted (pass both to use fixed constants)
+   mc_pipeline = MastercurvePipeline(reference_temp=323.15)
 
-   # Load and process multi-temperature data
+   # Load and process multi-temperature data (temperatures in kelvin)
    files = ['data_25C.txt', 'data_40C.txt', 'data_55C.txt', 'data_70C.txt']
-   temperatures = [25, 40, 55, 70]
+   temperatures = [298.15, 313.15, 328.15, 343.15]
 
-   results = mc_pipeline.run(files, temperatures)
+   mc_pipeline.run(files, temperatures)   # returns the pipeline
 
    # Access mastercurve results
-   mastercurve = results['mastercurve']
-   shift_factors = results['shift_factors']
-   wlf_params = results['wlf_parameters']
+   mastercurve = mc_pipeline.get_result()
+   shift_factors = mc_pipeline.get_shift_factors()
+   wlf_params = mc_pipeline.wlf_parameters   # {'C1', 'C2', 'T_ref', 'source'}
 
    print(f"WLF C1 = {wlf_params['C1']:.2f}")
    print(f"WLF C2 = {wlf_params['C2']:.2f} K")
@@ -257,10 +254,10 @@ MastercurvePipeline
 
 **Key Methods**:
 
-- ``run(files, temperatures)``: Create mastercurve from files
+- ``run(files, temperatures)``: Create mastercurve from files (temperatures in kelvin)
 - ``fit(model)``: Fit model to mastercurve
 - ``get_shift_factors()``: Get temperature shift factors
-- ``get_wlf_parameters()``: Get fitted WLF C1, C2
+- ``wlf_parameters``: WLF constants used (``C1``, ``C2``, ``T_ref``, ``source``)
 
 ModelComparisonPipeline
 ~~~~~~~~~~~~~~~~~~~~~~~

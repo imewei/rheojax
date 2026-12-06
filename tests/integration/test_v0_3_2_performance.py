@@ -206,14 +206,14 @@ class TestV032PerformanceIntegration:
             datasets.append(data)
 
         # Warm-up JIT
-        mc_warmup = Mastercurve(reference_temp=50)
+        mc_warmup = Mastercurve(reference_temp=50, C1=17.44, C2=51.6)
         try:
             _ = mc_warmup.transform(datasets[:1])
         except Exception:
             pass
 
         # Time the transform
-        mc = Mastercurve(reference_temp=50)
+        mc = Mastercurve(reference_temp=50, C1=17.44, C2=51.6)
         start = time.perf_counter()
         try:
             result, shift_factors = mc.transform(datasets)
@@ -353,8 +353,11 @@ class TestV032PerformanceIntegration:
             metadata={"test_mode": "relaxation", "temperature": 50},
         )
 
-        # Old API should still work
-        mc = Mastercurve(reference_temp=50)
+        # Constructor + single-dataset transform with *explicit* WLF constants.
+        # (The old no-constants call is no longer supported: C1/C2 default to
+        # None and must be supplied or fitted; see tests/transforms/
+        # test_wlf_not_hardcoded.py.)
+        mc = Mastercurve(reference_temp=50, C1=17.44, C2=51.6)
 
         # Can handle single dataset
         try:
@@ -536,7 +539,7 @@ class TestV032SmokeBenchmarks:
             metadata={"temperature": 50, "test_mode": "oscillation"},
         )
 
-        mc = Mastercurve(reference_temp=50)
+        mc = Mastercurve(reference_temp=50, C1=17.44, C2=51.6)
         try:
             result = mc.transform([data])
             assert result is not None

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING:** WLF constants no longer default to the literature values (17.44, 51.6 K). `Mastercurve(method='wlf')` raises `ValueError` unless `C1` and `C2` are supplied or fitted with `optimize_wlf_parameters`; `MastercurvePipeline` and the GUI transform service fit them from the data when both are unset and reject a single supplied constant. Fitting needs at least two distinct non-reference temperatures (three counting the reference) and adjacent curves that overlap, otherwise it raises instead of returning the starting guess. Migration: pass `C1=...`/`C2=...` (CLI: `--param C1=... --param C2=...`; YAML: `C1:`/`C2:` under the transform step), or use `auto_shift=True`.
+
 ### Fixed
 
 - Fractional Maxwell Liquid rejects steady-flow modes. Use relaxation, creep, or oscillation with this model.

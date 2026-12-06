@@ -1036,6 +1036,8 @@ class ModelService:
                 "_sigma_0",
                 "_gamma_0",
                 "_omega_laos",
+                # SGR MC-LAOS solver settings: predict() must reuse the fit's trajectory
+                "_laos_mc_cfg",
                 # IKH/ML-IKH protocol state for model_function
                 "_fit_gamma_dot",
                 "_fit_sigma_applied",
@@ -1250,6 +1252,8 @@ class ModelService:
                     "_sigma_0",
                     "_gamma_0",
                     "_omega_laos",
+                    # SGR MC-LAOS solver settings: predict() must reuse the fit's trajectory
+                    "_laos_mc_cfg",
                     # IKH/ML-IKH protocol state for model_function
                     "_fit_gamma_dot",
                     "_fit_sigma_applied",

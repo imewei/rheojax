@@ -38,8 +38,11 @@ WLF Equation (Williams-Landel-Ferry)
    \log_{10}(a_T) = \frac{-C_1 (T - T_{\text{ref}})}{C2 + (T - T_{\text{ref}})}
 
 **Parameters**:
-   - :math:`C_1`: Dimensionless constant (universal ≈ 17.44)
-   - :math:`C_2`: Temperature constant in Kelvin (universal ≈ 51.6 K)
+   - :math:`C_1`: Dimensionless constant (literature ≈ 17.44 at :math:`T_{ref}=T_g`; material- and :math:`T_{ref}`-specific)
+   - :math:`C_2`: Temperature constant in Kelvin (literature ≈ 51.6 K at :math:`T_{ref}=T_g`; material- and :math:`T_{ref}`-specific)
+
+   ``Mastercurve`` has no default :math:`C_1`/:math:`C_2`: supply them, fit them with
+   ``optimize_wlf_parameters(datasets)``, or use ``auto_shift=True``.
    - :math:`T_{\text{ref}}`: Reference temperature (often :math:`T_g` + 50 °C)
 
 **Universal values** (reference at :math:`T_g`):
@@ -259,7 +262,7 @@ Decision Flowchart
       │         └─ NO  → Use auto-shift, then validate against manual
       │
       └─ NO  → Is the material standard (PS, PMMA, PE)?
-                ├─ YES → Try universal WLF (C1=17.44, C2=51.6)
+                ├─ YES → Fit WLF (optimize_wlf_parameters) or supply C1, C2
                 │         Optimize if needed: optimize_wlf_parameters()
                 │
                 └─ NO  → Use auto-shift (power-law intersection)

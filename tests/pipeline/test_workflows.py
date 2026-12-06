@@ -654,7 +654,7 @@ class TestMastercurveShiftDomain:
             RheoData(x=x, y=f(x, tau), domain=domain, validate=False)
             for tau in (tau_ref, a_t * tau_ref)
         ]
-        p = MastercurvePipeline(reference_temp=tref)
+        p = MastercurvePipeline(reference_temp=tref, C1=17.44, C2=51.6)
         p.data = p._merge_datasets(datasets, [tref, t2])
         assert p.data.domain == domain
         p._apply_mastercurve_shift()

@@ -596,7 +596,9 @@ freq_data = fft.transform(time_signal)
 dominant_period = fft.get_characteristic_time(freq_data)
 
 # Time-temperature superposition (mastercurves)
-mc = Mastercurve(reference_temp=298.15, method='wlf')
+# WLF constants are material-specific; supply them or fit them from the data
+mc = Mastercurve(reference_temp=298.15, method='wlf', C1=8.0, C2=90.0)
+# or: mc.optimize_wlf_parameters(datasets)  # needs >= 3 temperatures incl. reference
 
 # Option 1: Create mastercurve (basic)
 mastercurve = mc.create_mastercurve(datasets)

@@ -139,7 +139,7 @@ def _compute_y_band(
     return lo, hi
 
 
-def run_bayesian_isolated(
+def _run_bayesian_body(
     model_name: str,
     x_data: np.ndarray,
     y_data: np.ndarray,
@@ -151,7 +151,7 @@ def run_bayesian_isolated(
     priors: dict[str, Any],
     seed: int,
     progress_queue: mp.Queue,
-    cancel_event: mp.Event,
+    cancel_event: mp.Event | None,
     y2_data: np.ndarray | None = None,
     metadata: dict[str, Any] | None = None,
     fitted_model_state: dict[str, Any] | None = None,
@@ -161,7 +161,7 @@ def run_bayesian_isolated(
     max_tree_depth: int | None = None,
     param_bounds: dict[str, tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
-    """Run NUTS Bayesian sampling in an isolated subprocess.
+    """Run NUTS Bayesian sampling (in the calling process).
 
     Returns a serializable dict with all arrays as NumPy.
     The ``inference_data`` field is always ``None`` because ArviZ
@@ -185,8 +185,10 @@ def run_bayesian_isolated(
         PRNG seed for reproducibility.
     progress_queue : mp.Queue
         Queue for progress messages back to parent.
-    cancel_event : mp.Event
-        Event set by parent to request cancellation.
+    cancel_event : mp.Event or None
+        Polled by the progress callback only (fires before/after the single
+        blocking MCMC call, never inside it); run_bayesian_isolated() stops
+        sampling by terminating the child instead and passes None.
     y2_data : np.ndarray or None
         Imaginary part for complex modulus (oscillation).
     metadata : dict or None
@@ -244,7 +246,7 @@ def run_bayesian_isolated(
         iteration: int,
         total: int,
     ):
-        if cancel_event.is_set():
+        if cancel_event is not None and cancel_event.is_set():
             from rheojax.gui.jobs.cancellation import CancellationError
 
             raise CancellationError("Operation cancelled by user")
@@ -378,3 +380,113 @@ def run_bayesian_isolated(
         "diagnostics_valid": bayesian_result.diagnostics_valid,
         "y_band": y_band,
     }
+
+
+def _child_main(result_q, progress_q, kwargs) -> None:
+    """Child-process entry (module-level so the spawn start method can pickle it)."""
+    try:
+        result_q.put(
+            (
+                "ok",
+                _run_bayesian_body(
+                    progress_queue=progress_q, cancel_event=None, **kwargs
+                ),
+            )
+        )
+    except BaseException as exc:  # noqa: BLE001 - reported to the parent
+        result_q.put(("err", f"{type(exc).__name__}: {exc}"))
+
+
+def run_bayesian_isolated(
+    model_name: str,
+    x_data: np.ndarray,
+    y_data: np.ndarray,
+    test_mode: str,
+    num_warmup: int,
+    num_samples: int,
+    num_chains: int,
+    warm_start: dict[str, float] | None,
+    priors: dict[str, Any],
+    seed: int,
+    progress_queue: Any,
+    cancel_event: Any,
+    y2_data: np.ndarray | None = None,
+    metadata: dict[str, Any] | None = None,
+    fitted_model_state: dict[str, Any] | None = None,
+    dataset_id: str = "",
+    target_accept: float = 0.8,
+    model_config: dict[str, Any] | None = None,
+    max_tree_depth: int | None = None,
+    param_bounds: dict[str, tuple[float, float]] | None = None,
+) -> dict[str, Any]:
+    """Run :func:`_run_bayesian_body` in a spawned child process.
+
+    NumPyro's ``MCMC.run`` is one blocking call that cannot be interrupted
+    from Python, so the only way a Cancel request can stop sampling is to
+    kill the process running it. The parent polls *cancel_event* and, once it
+    is set, terminates (then kills) the child and raises
+    :class:`CancellationError`; the partial run is discarded. Parameters are
+    those of :func:`_run_bayesian_body`. Not usable from a daemonic process
+    (which cannot have children): ``ProcessWorkerAdapter`` calls the body
+    directly instead.
+    """
+    kwargs = {
+        k: v for k, v in locals().items() if k not in ("progress_queue", "cancel_event")
+    }
+    import queue as _queue
+
+    from rheojax.gui.jobs.cancellation import CancellationError
+
+    ctx = mp.get_context("spawn")  # JAX is not fork-safe
+    result_q, progress_q = ctx.Queue(), ctx.Queue()
+    proc = ctx.Process(
+        target=_child_main, args=(result_q, progress_q, kwargs), daemon=True
+    )
+    proc.start()
+
+    def _forward_progress() -> None:
+        while True:
+            try:
+                progress_queue.put(progress_q.get_nowait())
+            except _queue.Empty:
+                return
+
+    got_result = False
+    try:
+        while True:
+            if cancel_event.is_set():
+                raise CancellationError("Operation cancelled by user")
+            try:
+                kind, payload = result_q.get(timeout=0.1)
+                break
+            except _queue.Empty:
+                _forward_progress()
+                if not proc.is_alive():
+                    try:  # result may land between the get() and the liveness check
+                        kind, payload = result_q.get(timeout=1.0)
+                        break
+                    except _queue.Empty:
+                        raise RuntimeError(
+                            f"NUTS subprocess died (exit code {proc.exitcode})"
+                        ) from None
+        got_result = True
+        _forward_progress()
+        # A result racing with Cancel is discarded, never applied.
+        if cancel_event.is_set():
+            raise CancellationError("Operation cancelled by user")
+    finally:
+        if got_result:  # let a finished child exit on its own
+            proc.join(5.0)
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(2.0)
+            if proc.is_alive():
+                proc.kill()
+        proc.join()
+        for q in (result_q, progress_q):
+            q.close()
+            q.cancel_join_thread()
+
+    if kind == "err":
+        raise RuntimeError(payload)
+    return payload

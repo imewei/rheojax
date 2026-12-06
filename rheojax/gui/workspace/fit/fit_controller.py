@@ -349,7 +349,8 @@ def _make_sample_fn(library, fit_state, active_jobs=None, status_bar=None):
     def _sample_fn(priors, warm_start, config):
         rheo_data = library.load_payload(fit_state.data_ref)
         # Same real, cancellable token as _fit_fn (see its comment) so
-        # "Cancel them and continue?" can actually stop a running NUTS sample.
+        # "Cancel them and continue?" can actually stop a running NUTS sample:
+        # run_bayesian_isolated() watches token.event and kills its child process.
         # job_id carries a ":nuts" suffix (not the bare data_ref) -- see
         # _make_fit_fn's matching comment: NLSQ and NUTS running against the
         # same dataset must not collide on the same active_jobs.by_id key.
@@ -368,7 +369,7 @@ def _make_sample_fn(library, fit_state, active_jobs=None, status_bar=None):
         nlsq = fit_state.nlsq_result if isinstance(fit_state.nlsq_result, dict) else {}
         progress_queue = queue.Queue()  # in-process; see _fit_fn_body
         try:
-            return _run_on_thread(
+            result = _run_on_thread(
                 lambda: run_bayesian_isolated(
                     fit_state.model_key,
                     rheo_data.x,
@@ -397,6 +398,9 @@ def _make_sample_fn(library, fit_state, active_jobs=None, status_bar=None):
                 progress_queue=progress_queue,
                 on_progress=_make_progress_reporter(active_jobs, job_id, status_bar),
             )
+            # Cancel may land just as sampling completes; never apply that result.
+            token.check()
+            return result
         finally:
             if active_jobs is not None:
                 active_jobs.by_id.pop(job_id, None)

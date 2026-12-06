@@ -65,10 +65,15 @@ class Mastercurve(BaseTransform):
         Reference temperature in Kelvin
     method : ShiftMethod, default='wlf'
         Shift factor method: 'wlf', 'arrhenius', or 'manual'
-    C1 : float, default=17.44
-        WLF parameter C1 (universal value for polymers)
-    C2 : float, default=51.6
-        WLF parameter C2 in Kelvin (universal value)
+    C1 : float, optional
+        WLF parameter C1 (dimensionless). Material- and reference-temperature
+        specific, so there is no default: ``method='wlf'`` requires both C1 and
+        C2 to be supplied, or fitted from the data with
+        :meth:`optimize_wlf_parameters`, or use ``auto_shift=True``. The
+        literature "universal" values (17.44, 51.6 K) refer to T_ref = T_g and
+        are never applied silently.
+    C2 : float, optional
+        WLF parameter C2 in Kelvin (same rules as C1)
     E_a : float, optional
         Activation energy for Arrhenius (J/mol)
     vertical_shift : bool, default=False
@@ -97,8 +102,10 @@ class Mastercurve(BaseTransform):
     ...                     metadata={'temperature': T})
     ...     datasets.append(data)
     >>>
-    >>> # Create mastercurve at reference temperature (two equivalent APIs)
-    >>> mc = Mastercurve(reference_temp=298.15, method='wlf')
+    >>> # Create mastercurve at reference temperature (two equivalent APIs);
+    >>> # WLF constants are material-specific: supply them (or fit them with
+    >>> # optimize_wlf_parameters, or use auto_shift=True)
+    >>> mc = Mastercurve(reference_temp=298.15, method='wlf', C1=8.0, C2=90.0)
     >>>
     >>> # Option 1: Using create_mastercurve (explicit)
     >>> mastercurve = mc.create_mastercurve(datasets)
@@ -116,8 +123,8 @@ class Mastercurve(BaseTransform):
         self,
         reference_temp: float = 298.15,
         method: ShiftMethod = "wlf",
-        C1: float = 17.44,
-        C2: float = 51.6,
+        C1: float | None = None,
+        C2: float | None = None,
         E_a: float | None = None,
         vertical_shift: bool = False,
         optimize_shifts: bool = False,
@@ -131,10 +138,11 @@ class Mastercurve(BaseTransform):
             Reference temperature in Kelvin
         method : ShiftMethod
             Shift factor method
-        C1 : float
-            WLF parameter C1
-        C2 : float
-            WLF parameter C2 (Kelvin)
+        C1 : float, optional
+            WLF parameter C1. Required for shifting with ``method='wlf'`` (set
+            here or via :meth:`optimize_wlf_parameters`); ``None`` means unset.
+        C2 : float, optional
+            WLF parameter C2 (Kelvin); same rules as C1.
         E_a : float, optional
             Activation energy for Arrhenius (J/mol)
         vertical_shift : bool
@@ -157,6 +165,11 @@ class Mastercurve(BaseTransform):
                 "automatically optimize shift factors inside "
                 "create_mastercurve()/transform(). Call "
                 "optimize_wlf_parameters(datasets) manually instead."
+            )
+        if method == "wlf" and not auto_shift and (C1 is None) != (C2 is None):
+            raise ValueError(
+                "Provide both WLF constants C1 and C2, or neither (fit them "
+                "from the data with optimize_wlf_parameters)."
             )
         self.T_ref = reference_temp
         self.method = method
@@ -675,6 +688,13 @@ class Mastercurve(BaseTransform):
                 )
             return float(self.shift_factors_[T])
         if self.method == "wlf":
+            if self.C1 is None or self.C2 is None:
+                raise ValueError(
+                    "WLF shift requires material-specific C1 and C2 (K), which "
+                    "were not provided; no universal default is applied. Pass "
+                    "C1=/C2= to Mastercurve, call optimize_wlf_parameters(datasets) "
+                    "to fit them from the data, or use auto_shift=True."
+                )
             return float(self._calculate_wlf_shift(T, self.T_ref, self.C1, self.C2))
         elif self.method == "arrhenius":
             if self.E_a is None:
@@ -719,6 +739,11 @@ class Mastercurve(BaseTransform):
         if self.method != "wlf":
             raise ValueError(f"WLF parameters not available for method '{self.method}'")
 
+        if self.C1 is None or self.C2 is None:
+            raise ValueError(
+                "WLF parameters C1/C2 are not set; provide them or call "
+                "optimize_wlf_parameters(datasets)."
+            )
         return {
             "C1": self.C1,
             "C2": self.C2,
@@ -776,7 +801,7 @@ class Mastercurve(BaseTransform):
 
         Examples
         --------
-        >>> mc = Mastercurve(reference_temp=298.15, method='wlf')
+        >>> mc = Mastercurve(reference_temp=298.15, method='wlf', C1=8.0, C2=90.0)
         >>> temps, shifts = mc.get_shift_factors_array([273.15, 298.15, 323.15])
         >>> import matplotlib.pyplot as plt
         >>> plt.plot(temps - 273.15, np.log10(shifts))
@@ -1145,7 +1170,9 @@ class Mastercurve(BaseTransform):
             return mastercurve, shift_factors
         return mastercurve
 
-    def compute_overlap_error(self, datasets: list[RheoData]) -> float:
+    def compute_overlap_error(
+        self, datasets: list[RheoData], strict: bool = False
+    ) -> float:
         """Compute overlap error for multi-temperature data.
 
         This metric quantifies how well the datasets collapse onto a
@@ -1155,6 +1182,11 @@ class Mastercurve(BaseTransform):
         ----------
         datasets : list of RheoData
             List of datasets at different temperatures
+        strict : bool, default=False
+            If True, return ``inf`` when any pair of temperature-adjacent
+            curves does not overlap, so an optimiser cannot lower the
+            objective by shifting hard pairs out of range. If False, only the
+            overlapping pairs are averaged.
 
         Returns
         -------
@@ -1188,6 +1220,8 @@ class Mastercurve(BaseTransform):
                 x_max = min(x_i.max(), x_j.max())
 
                 if x_max <= x_min:
+                    if strict and j == i + 1:
+                        return float("inf")  # shifted list is sorted by T
                     continue  # No overlap
 
                 # Interpolate both datasets to common x-axis in overlap region
@@ -1246,16 +1280,20 @@ class Mastercurve(BaseTransform):
         initial_C1: float = 17.44,
         initial_C2: float = 51.6,
     ) -> tuple[float, float]:
-        """Optimize WLF parameters to minimize overlap error.
+        """Fit WLF parameters from the data by minimizing overlap error.
+
+        The result (stored in ``self.C1``/``self.C2``) is determined by the
+        data; ``initial_C1``/``initial_C2`` (default: literature values
+        17.44 and 51.6 K) are only the Nelder-Mead starting point.
 
         Parameters
         ----------
         datasets : list of RheoData
             Multi-temperature datasets
         initial_C1 : float
-            Initial guess for C1
+            Starting guess for C1 (not applied unless the fit keeps it)
         initial_C2 : float
-            Initial guess for C2
+            Starting guess for C2 (K)
 
         Returns
         -------
@@ -1273,25 +1311,88 @@ class Mastercurve(BaseTransform):
         """
         from scipy.optimize import minimize
 
-        def objective(params):
-            """Objective function: overlap error."""
-            C1, C2 = params
-            self.C1 = C1
-            self.C2 = C2
-            return self.compute_overlap_error(datasets)
+        check_wlf_fit_preconditions(datasets, self.T_ref)
+        C1_prev, C2_prev = self.C1, self.C2
 
-        # Optimize using Nelder-Mead (derivative-free, appropriate for non-JAX objective)
+        ys = [np.abs(np.asarray(d.y)) for d in datasets]
+        scale = max(float(np.max(y)) for y in ys if y.size) or 1.0
+
+        def objective(params):
+            """Strict overlap error; graded penalty keeps a gradient out of no-overlap."""
+            self.C1, self.C2 = params
+            try:
+                err = self.compute_overlap_error(datasets, strict=True)
+                if np.isfinite(err):
+                    return err
+                shifted = self.create_mastercurve(datasets, merge=False)
+            except ValueError:  # simplex stepped onto the WLF pole
+                return float("inf")
+            # No-overlap candidate: always worse than any overlapping one, but
+            # decreasing as the adjacent curves approach each other (in decades).
+            gap = 0.0
+            for a, b in zip(shifted[:-1], shifted[1:], strict=False):
+                lo = max(np.min(a.x), np.min(b.x))
+                hi = min(np.max(a.x), np.max(b.x))
+                if hi <= lo:
+                    gap += abs(np.log10(abs(lo) / abs(hi))) if lo * hi > 0 else 1.0
+            return 1e3 * scale * (1.0 + gap)
+
+        x0 = [float(initial_C1), float(initial_C2)]
         result = minimize(
-            objective,
-            x0=[initial_C1, initial_C2],
-            method="Nelder-Mead",
+            objective, x0=x0, method="Nelder-Mead", options={"maxiter": 2000}
         )
 
-        C1_opt, C2_opt = result.x
+        self.C1, self.C2 = (float(v) for v in result.x)
+        failure = None
+        try:
+            final = self.compute_overlap_error(datasets, strict=True)
+        except ValueError:
+            final = float("inf")
+        if not np.isfinite(final):
+            failure = "the objective is not finite (no overlap between adjacent curves)"
+        elif not result.success:
+            failure = f"the optimiser did not converge ({result.message})"
+        elif np.allclose(result.x, x0, rtol=0.0, atol=0.0):
+            failure = "the solution is the untouched starting guess"
+        if failure is not None:
+            self.C1, self.C2 = C1_prev, C2_prev
+            raise ValueError(
+                f"WLF constants could not be fitted from the data: {failure}. "
+                "Supply C1 and C2 explicitly or check that adjacent temperature "
+                "curves overlap in their reduced axis."
+            )
+
+        C1_opt, C2_opt = (float(v) for v in result.x)
         self.C1 = C1_opt
         self.C2 = C2_opt
 
         return C1_opt, C2_opt
+
+
+def check_wlf_fit_preconditions(datasets: list[RheoData], T_ref: float) -> None:
+    """Raise ValueError unless (C1, C2) are identifiable from ``datasets``.
+
+    Curve overlap is invariant to a common rescaling of all shift factors, so
+    only ratios a_T(Ti)/a_T(Tj) are observable. Fitting the two constants needs
+    two independent ratios, i.e. at least three distinct curve temperatures
+    (with only the reference and one other temperature, a single shift
+    C1*dT/(C2+dT) is known and many (C1, C2) pairs reproduce it).
+    """
+    temps = []
+    for d in datasets:
+        meta = d.metadata or {}
+        if "temperature" not in meta:
+            raise ValueError("All datasets must have 'temperature' in metadata")
+        temps.append(float(meta["temperature"]))
+    n_distinct = len({round(t, 9) for t in temps})
+    if n_distinct < 3:
+        raise ValueError(
+            "WLF constants (C1, C2) are not identifiable: fitting two constants "
+            "needs at least three distinct curve temperatures (two independent "
+            f"relative shifts; the reference temperature {T_ref} K counts only if "
+            f"a curve was measured there); got {n_distinct}. Supply C1 and C2 "
+            "explicitly."
+        )
 
 
 __all__ = ["Mastercurve"]

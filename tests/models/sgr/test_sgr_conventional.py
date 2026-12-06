@@ -1559,8 +1559,9 @@ class TestSGRConventionalPredictRouting:
         t = np.linspace(0, 2 * np.pi, 64)
         stress = model._predict(t, test_mode="laos", gamma_0=0.1, omega=1.0)
 
-        assert model._gamma_0 == 0.1
-        assert model._omega_laos == 1.0
+        # Per-call overrides are scoped to the call (fitted state untouched).
+        assert model._gamma_0 is None
+        assert model._omega_laos is None
         assert stress.shape == (64,)
         assert not np.any(np.isnan(stress))
 
@@ -1641,14 +1642,13 @@ class TestSGRConventionalModelFunction:
             model.parameters.set_value("x", float(self.PARAMS[0]))
             model.parameters.set_value("G0", float(self.PARAMS[1]))
             model.parameters.set_value("tau0", float(self.PARAMS[2]))
-            model.simulate_laos(gamma_0=g0, omega=2.0)
             out = np.asarray(
                 model.model_function(
                     t, self.PARAMS, test_mode="laos", gamma_0=g0, omega=2.0
                 )
             )
             assert out.shape == (25,)
-            ref = model._predict(t, test_mode="laos")
+            ref = model._predict(t, test_mode="laos", gamma_0=g0, omega=2.0)
             np.testing.assert_allclose(out, ref, rtol=1e-8)
 
     def test_model_function_laos_requires_amplitude(self):

@@ -454,6 +454,10 @@ class BayesianWorker(QRunnable):
                 if timer_thread.is_alive():
                     logger.debug("Timer thread did not stop within timeout")
 
+            # In-process sampling cannot be interrupted (MCMC.run is a single
+            # blocking call), so cancel only lands here: never emit its result.
+            self.cancel_token.check()
+
             sampling_time = time.perf_counter() - start_time
 
             # Emit sampling stage and 100% progress on completion
@@ -523,6 +527,9 @@ class BayesianWorker(QRunnable):
                 num_chains=self._num_chains,
                 divergences=num_divergences,
             )
+
+            # Cancel may land during diagnostics; never emit a cancelled run.
+            self.cancel_token.check()
 
             # Emit completion signal
             self.signals.completed.emit(result)
