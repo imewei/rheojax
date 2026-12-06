@@ -133,3 +133,29 @@ def test_rotation_fit_recovers_exact_herschel_bulkley():
     assert p.get_value("G_cage") == G_cage0
     assert p.get_value("sigma_sy_scale") == sy0
     np.testing.assert_allclose(model.predict(gamma_dot), sigma, rtol=1e-4)
+
+
+def test_rotation_fit_forwards_optimizer_options(monkeypatch):
+    """fit(..., method=...) reaches the flow-curve optimizer."""
+    import rheojax.utils.optimization as opt
+
+    seen = {}
+    real = opt.nlsq_optimize
+
+    def spy(objective, parameters, **kwargs):
+        seen.update(kwargs)
+        return real(objective, parameters, **kwargs)
+
+    monkeypatch.setattr(opt, "nlsq_optimize", spy)
+    gamma_dot = np.logspace(-2, 2, 30)
+    model = SPPYieldStress()
+    model.fit(
+        gamma_dot,
+        10.0 + 2.0 * gamma_dot**0.5,
+        test_mode=TestMode.ROTATION,
+        method="scipy",
+        max_iter=500,
+    )
+    assert seen["method"] == "scipy"
+    assert seen["max_iter"] == 500
+    np.testing.assert_allclose(model.parameters.get_value("K_flow"), 2.0, rtol=1e-4)

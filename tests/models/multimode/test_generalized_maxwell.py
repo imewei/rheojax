@@ -600,6 +600,19 @@ class TestGMMCreepExact:
         # t/tau_min ~ 1e13: expm squaring round-off measured at ~1e-7
         np.testing.assert_allclose(J, Je0 + t / eta0, rtol=1e-6)
 
+    def test_pre_trigger_times_give_zero_compliance(self):
+        """J(t) = 0 before the stress step (t < 0), in predict and model_function."""
+        G_i, tau_i = [1e5, 2e4], [0.1, 10.0]
+        model = self._model(5e2, G_i, tau_i)
+        t = np.array([-100.0, -1.0, -0.1, 0.0, 0.1, 1.0])
+        J = np.asarray(model.predict(t))
+        assert np.all(np.isfinite(J))
+        np.testing.assert_array_equal(J[:3], 0.0)
+        np.testing.assert_allclose(J[3:], np.asarray(model.predict(t[3:])), rtol=1e-14)
+        params = np.array([5e2, *G_i, *tau_i])
+        J_mf = np.asarray(model.model_function(t, params, test_mode="creep"))
+        np.testing.assert_allclose(J_mf, J, rtol=1e-14)
+
     def test_model_function_matches_predict(self):
         G_i, tau_i = [1e5, 2e4], [0.1, 10.0]
         model = self._model(5e2, G_i, tau_i)

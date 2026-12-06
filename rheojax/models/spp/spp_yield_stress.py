@@ -251,7 +251,7 @@ class SPPYieldStress(BaseModel):
         if test_mode in (TestMode.OSCILLATION, TestMode.LAOS):
             self._fit_oscillation(X_array, y_array, yield_type)
         elif test_mode in (TestMode.ROTATION, TestMode.FLOW_CURVE):
-            self._fit_rotation(X_array, y_array)
+            self._fit_rotation(X_array, y_array, **kwargs)
         else:
             raise ValueError(f"Unsupported test mode: {test_mode}")
 
@@ -317,7 +317,9 @@ class SPPYieldStress(BaseModel):
                 )
                 self.parameters.set_value("G_cage", np.clip(G_cage_est, 1e-3, 1e9))
 
-    def _fit_rotation(self, gamma_dot_array: np.ndarray, sigma_array: np.ndarray):
+    def _fit_rotation(
+        self, gamma_dot_array: np.ndarray, sigma_array: np.ndarray, **kwargs
+    ):
         """Fit to steady shear flow curve (rotation mode).
 
         Uses Herschel-Bulkley-like model: σ = σ_dy + K_flow * γ̇^n
@@ -328,6 +330,9 @@ class SPPYieldStress(BaseModel):
             Shear rates
         sigma_array : np.ndarray
             Shear stress values
+        **kwargs : dict
+            Optimizer options forwarded to ``nlsq_optimize``: method, use_jax,
+            max_iter, ftol, xtol, gtol.
         """
         if len(gamma_dot_array) < 2:
             raise ValueError("Need at least 2 data points for rotation fit")
@@ -390,9 +395,17 @@ class SPPYieldStress(BaseModel):
             jnp.asarray(sigma_sorted),
             normalize=True,
         )
-        result = nlsq_optimize(
-            objective, flow_params, ftol=1e-12, xtol=1e-12, gtol=1e-12
+        # Optimizer options given to fit() (e.g. method from the GUI) override
+        # the tight default tolerances.
+        opt_kwargs = {"ftol": 1e-12, "xtol": 1e-12, "gtol": 1e-12}
+        opt_kwargs.update(
+            {
+                k: kwargs[k]
+                for k in ("method", "use_jax", "max_iter", "ftol", "xtol", "gtol")
+                if k in kwargs
+            }
         )
+        result = nlsq_optimize(objective, flow_params, **opt_kwargs)
         if not result.success:
             logger.warning(f"SPP flow-curve fit warning: {result.message}")
 

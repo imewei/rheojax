@@ -1596,7 +1596,7 @@ class GeneralizedMaxwell(BaseModel):
         """JIT-compiled creep compliance, exact at every query time.
 
         Args:
-            t: Time array (t >= 0, measured from the stress step)
+            t: Time measured from the stress step; J = 0 for t < 0
             E_inf: Equilibrium modulus
             E_i: Prony coefficients (N,)
             tau_i: Relaxation times (N,)
@@ -1628,11 +1628,15 @@ class GeneralizedMaxwell(BaseModel):
             # beyond ~1e12.
             return jax.scipy.linalg.expm(M * t_k, max_squarings=64)[:n, n]
 
-        q = jax.vmap(q_at)(jnp.asarray(t, dtype=jnp.float64))
+        # Convention: the stress step is applied at t = 0 and J(t) = 0 for
+        # t < 0. The exponential is evaluated at max(t, 0) only, because the
+        # backward dynamics grow without bound for negative times.
+        t_arr = jnp.asarray(t, dtype=jnp.float64)
+        q = jax.vmap(q_at)(jnp.maximum(t_arr, 0.0))
         epsilon = (sigma_0 + q @ E_i) / E_g
 
         # Compute compliance
-        J_t = epsilon / sigma_0
+        J_t = jnp.where(t_arr < 0.0, 0.0, epsilon / sigma_0)
 
         return J_t
 
