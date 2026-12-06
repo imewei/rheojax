@@ -157,3 +157,45 @@ def test_empty_scheduled_sweep_returns_empty_array():
         np.asarray([]), 0.3, 1.0, 2.0, 0.005, 10.0, 101, per_rate_schedule=[]
     )
     assert out.shape == (0,)
+
+
+def test_default_modulus_is_bit_identical_to_explicit_sigma_c():
+    """modulus=None and modulus=sigma_c run the same shared-modulus path."""
+    t = jnp.linspace(0.1, 3.0, 12)
+    sc = 2.0
+    pairs = [
+        (
+            hk.run_startup(t, 1.0, 0.3, 0.37, sc, 0.01, SM, NB),
+            hk.run_startup(t, 1.0, 0.3, 0.37, sc, 0.01, SM, NB, modulus=sc),
+        ),
+        (
+            hk.run_creep(t, 1.0, 0.3, 0.37, sc, 1.0, 0.01, SM, NB),
+            hk.run_creep(t, 1.0, 0.3, 0.37, sc, 1.0, 0.01, SM, NB, modulus=sc),
+        ),
+        (
+            hk.run_laos(t, 0.5, 2.0, 0.3, 0.37, sc, 0.01, SM, NB),
+            hk.run_laos(t, 0.5, 2.0, 0.3, 0.37, sc, 0.01, SM, NB, modulus=sc),
+        ),
+        (
+            hk.run_flow_curve(jnp.asarray(GDOTS), 0.3, 1.0, sc, 0.01, SM, NB, 400),
+            hk.run_flow_curve(
+                jnp.asarray(GDOTS), 0.3, 1.0, sc, 0.01, SM, NB, 400, modulus=sc
+            ),
+        ),
+    ]
+    for default, explicit in pairs:
+        np.testing.assert_array_equal(np.asarray(default), np.asarray(explicit))
+
+
+def test_relaxation_physical_modulus_equals_normalized_units():
+    """G(t) with modulus G equals G times the sigma/G-normalized run, the
+    identity the model's relaxation path relies on."""
+    t = jnp.linspace(0.1, 3.0, 12)
+    G, sc = 20.0, 2.0
+    physical = hk.run_relaxation(t, 0.1, 0.3, 0.37, sc, 0.01, 5.0 * G, NB, modulus=G)
+    normalized = hk.run_relaxation(
+        t, 0.1, 0.3, 0.37, sc / G, 0.01, 5.0, NB, modulus=1.0
+    )
+    np.testing.assert_allclose(
+        np.asarray(physical), G * np.asarray(normalized), rtol=1e-9
+    )

@@ -546,7 +546,6 @@ def test_epm_creep_jit_kernel_matches_predict_below_yield():
             m.dt,
             10,
             16,
-            100,
         )
     )
     np.testing.assert_allclose(out, 0.3, rtol=2e-2)
@@ -601,15 +600,66 @@ def test_creep_predict_log_grid_matches_uniform_grid(model_cls):
     np.testing.assert_allclose(log, np.interp(_LOG_GRID, t_lin, lin), rtol=0.05)
 
 
+_SPARSE_GRID = np.array([0.0, 0.01, 0.02, 5.02, 10.02])
+_DENSE_GRID = np.linspace(0.0, 10.02, 1003)  # dt = 0.01 = model.dt
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize("model_cls", [LatticeEPM, TensorialEPM])
-def test_creep_model_function_traced_time_on_log_grid(model_cls):
-    """Traced time (NLSQ/NUTS) takes the substep count from the fit cache."""
+@pytest.mark.parametrize(
+    "mode,kw",
+    [
+        ("startup", {"gamma_dot": 0.5}),
+        ("relaxation", {"gamma": 2.0}),
+        ("oscillation", {"gamma0": 0.5, "omega": 1.0}),
+        ("creep", {"stress": 1.5}),
+    ],
+)
+def test_long_intervals_are_substepped(model_cls, mode, kw):
+    """A 5 s sampling gap must not become one explicit Euler step."""
+    m = model_cls(L=8)
+    p = np.array([m.parameters.get_value(k) for k in m.parameters.keys()])
+    dense = np.asarray(m.model_function(_DENSE_GRID, p, test_mode=mode, **kw))
+    sparse = np.asarray(m.model_function(_SPARSE_GRID, p, test_mode=mode, **kw))
+    ref = np.interp(_SPARSE_GRID, _DENSE_GRID, dense)
+    np.testing.assert_allclose(sparse, ref, rtol=1e-6, atol=1e-9)
+    pred = np.asarray(
+        m.predict(_SPARSE_GRID, test_mode=mode, smooth=True, seed=42, **kw).y
+    )
+    np.testing.assert_allclose(pred, sparse, rtol=1e-6, atol=1e-9)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_cls", [LatticeEPM, TensorialEPM])
+def test_creep_schedule_is_a_function_of_time_only(model_cls):
+    """Fresh model (no fit cache): eager and traced-time creep agree."""
     m = model_cls(L=8)
     p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
-    m._creep_dt_data = float(np.max(np.diff(_LOG_GRID)))  # as _fit caches it
-    concrete = m.model_function(_LOG_GRID, p, test_mode="creep", stress=1.5)
+    t = np.concatenate([[0.0], np.geomspace(0.01, 2.0, 15)])
+    eager = m.model_function(t, p, test_mode="creep", stress=1.5)
     traced = jax.jit(
-        lambda t, q: m.model_function(t, q, test_mode="creep", stress=1.5)
-    )(jnp.asarray(_LOG_GRID), p)
-    np.testing.assert_allclose(np.asarray(traced), np.asarray(concrete), rtol=1e-10)
+        lambda tt, q: m.model_function(tt, q, test_mode="creep", stress=1.5)
+    )(jnp.asarray(t), p)
+    np.testing.assert_allclose(np.asarray(traced), np.asarray(eager), rtol=1e-12)
+
+
+@pytest.mark.unit
+def test_transient_bayesian_runs_with_substep_while_loop():
+    """The data-dependent substep loop needs forward-mode AD in NUTS."""
+    m = LatticeEPM(L=4)
+    t = np.array([0.0, 0.05, 0.5, 1.0])
+    y = np.asarray(m.predict(t, test_mode="relaxation", gamma=0.5, smooth=True).y)
+    m._test_mode = "relaxation"
+    assert m._use_forward_mode_ad
+    m._test_mode = "flow_curve"
+    assert not m._use_forward_mode_ad
+    m._cached_gamma = 0.5  # step strain, as a relaxation fit caches it
+    result = m.fit_bayesian(
+        t,
+        y,
+        test_mode="relaxation",
+        num_warmup=2,
+        num_samples=2,
+        num_chains=1,
+    )
+    assert np.all(np.isfinite(np.asarray(result.posterior_samples["mu"])))

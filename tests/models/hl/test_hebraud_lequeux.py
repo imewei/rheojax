@@ -320,7 +320,15 @@ class TestHLModelFunction:
         calls = {"n": 0}
 
         def flaky_flow_curve(
-            gdot, alpha, tau, sigma_c, dt, sigma_max, n_bins, per_rate_schedule=None
+            gdot,
+            alpha,
+            tau,
+            sigma_c,
+            dt,
+            sigma_max,
+            n_bins,
+            per_rate_schedule=None,
+            modulus=None,
         ):
             calls["n"] += 1
             if per_rate_schedule is not None:
@@ -406,7 +414,15 @@ class TestHLSteadyShear:
         import rheojax.models.hl.hebraud_lequeux as hl_mod
 
         def fake_flow_curve(
-            gdot, alpha, tau, sigma_c, dt, sigma_max, n_bins, per_rate_schedule=None
+            gdot,
+            alpha,
+            tau,
+            sigma_c,
+            dt,
+            sigma_max,
+            n_bins,
+            per_rate_schedule=None,
+            modulus=None,
         ):
             g = np.abs(np.asarray(gdot, dtype=np.float64))
             # Herschel-Bulkley-like surrogate: finite yield + sqrt-rate tail.
@@ -439,7 +455,15 @@ class TestHLSteadyShear:
         import rheojax.models.hl.hebraud_lequeux as hl_mod
 
         def fake_flow_curve(
-            gdot, alpha, tau, sigma_c, dt, sigma_max, n_bins, per_rate_schedule=None
+            gdot,
+            alpha,
+            tau,
+            sigma_c,
+            dt,
+            sigma_max,
+            n_bins,
+            per_rate_schedule=None,
+            modulus=None,
         ):
             g = np.abs(np.asarray(gdot, dtype=np.float64))
             return jnp.asarray(0.5 * sigma_c + 0.1 * np.sqrt(g))
@@ -559,7 +583,15 @@ class TestHLFlowCurveNormalization:
         import rheojax.models.hl.hebraud_lequeux as hl_mod
 
         def fake_flow_curve(
-            gdot, alpha, tau, sigma_c, dt, sigma_max, n_bins, per_rate_schedule=None
+            gdot,
+            alpha,
+            tau,
+            sigma_c,
+            dt,
+            sigma_max,
+            n_bins,
+            per_rate_schedule=None,
+            modulus=None,
         ):
             g = np.abs(np.asarray(gdot, dtype=np.float64))
             return jnp.asarray(0.5 * sigma_c + 0.1 * np.sqrt(g))

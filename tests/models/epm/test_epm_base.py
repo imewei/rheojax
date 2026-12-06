@@ -344,8 +344,9 @@ def test_fit_flow_curve_smoke():
 
 
 @pytest.mark.unit
-def test_fit_creep_caches_data_cadence():
-    """Creep _fit caches the data cadence (dt) used by the substepped controller."""
+def test_fit_creep_needs_no_cadence_cache():
+    """The creep substep schedule depends only on the time array, so a fit
+    leaves no cadence cache that predict/NUTS on another grid could miss."""
     model = _small_lattice()
     X = np.linspace(0.0, 1.0, 6)
     y = np.linspace(0.0, 0.5, 6)
@@ -353,9 +354,7 @@ def test_fit_creep_caches_data_cadence():
     model.fit(X, y, test_mode="creep", max_iter=2, seed=0, stress=1.0)
 
     assert model.fitted_ is True
-    # _fit computes the creep cadence outside any JIT trace as a Python float.
-    expected_dt = float(X[1] - X[0])
-    assert np.isclose(model._creep_dt_data, expected_dt)
+    assert not hasattr(model, "_creep_dt_data")
 
 
 # =============================================================================
@@ -453,7 +452,6 @@ def test_model_creep_coarse_dt_matches_fine_dt():
 
     def run(n):
         t = jnp.linspace(0.5, 10.0, n)
-        model._creep_dt_data = float(t[1] - t[0])
         return float(model._model_creep(t, key, propagator_q, params, target)[-1])
 
     coarse = run(20)  # dt_data=0.5

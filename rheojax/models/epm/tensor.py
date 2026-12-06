@@ -16,7 +16,7 @@ from rheojax.core.data import RheoData
 from rheojax.core.inventory import Protocol
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
-from rheojax.models.epm.base import EPMBase, _resolve_stress
+from rheojax.models.epm.base import EPMBase, _resolve_stress, _substepped_scan
 from rheojax.utils.epm_kernels import update_yield_thresholds
 from rheojax.utils.epm_kernels_tensorial import (
     get_yield_criterion,
@@ -679,28 +679,17 @@ class TensorialEPM(EPMBase):
         # Constant shear rate from metadata
         gdot = data.metadata.get("gamma_dot", 0.1)
 
-        # Scan for N-1 steps, using the actual per-step dt (time[i+1]-time[i])
-        # rather than a single dt=time[1]-time[0] applied uniformly — matters
-        # when the caller supplies a non-uniformly-spaced time array.
-        n_steps = max(0, len(time) - 1)
+        # Each data interval in substeps <= self.dt; sample sigma_xy (index 2).
         state = self._init_state(key)
-
-        def body(carrier, dt_step):
-            curr_state = carrier
-            new_state = self._epm_step(
-                curr_state, propagator_q, gdot, dt_step, params, smooth
-            )
-            # Extract shear stress component (index 2)
-            return new_state, jnp.mean(new_state[0][2])
-
-        if n_steps > 0:
-            dt_steps = jnp.diff(jnp.asarray(time))
-            _, stresses_scan = jax.lax.scan(body, state, dt_steps, length=n_steps)
-            # Prepend initial stress
-            initial_stress = jnp.mean(state[0][2])
-            stresses = jnp.concatenate([jnp.array([initial_stress]), stresses_scan])
-        else:
-            stresses = jnp.array([jnp.mean(state[0][2])])
+        stresses_scan = _substepped_scan(
+            lambda c, t, h: self._epm_step(c, propagator_q, gdot, h, params, smooth),
+            lambda c: jnp.mean(c[0][2]),
+            state,
+            time,
+            self.dt,
+        )
+        initial_stress = jnp.mean(state[0][2])
+        stresses = jnp.concatenate([jnp.array([initial_stress]), stresses_scan])
 
         return RheoData(x=time, y=stresses, initial_test_mode="startup")
 
@@ -734,25 +723,15 @@ class TensorialEPM(EPMBase):
         # Initial G(0)
         g_0 = jnp.mean(stress[2]) / strain_step
 
-        # Relax (gdot = 0) for N-1 steps, using the actual per-step dt rather
-        # than a single dt=time[1]-time[0] applied uniformly — matters when
-        # the caller supplies a non-uniformly-spaced time array.
-        n_steps = max(0, len(time) - 1)
-
-        def body(carrier, dt_step):
-            curr_state = carrier
-            new_state = self._epm_step(
-                curr_state, propagator_q, 0.0, dt_step, params, smooth
-            )
-            # Return G(t) = Shear Stress / gamma_0
-            return new_state, jnp.mean(new_state[0][2]) / strain_step
-
-        if n_steps > 0:
-            dt_steps = jnp.diff(jnp.asarray(time))
-            _, moduli_scan = jax.lax.scan(body, state, dt_steps, length=n_steps)
-            moduli = jnp.concatenate([jnp.array([g_0]), moduli_scan])
-        else:
-            moduli = jnp.array([g_0])
+        # Relax (gdot = 0); each data interval in substeps <= self.dt.
+        moduli_scan = _substepped_scan(
+            lambda c, t, h: self._epm_step(c, propagator_q, 0.0, h, params, smooth),
+            lambda c: jnp.mean(c[0][2]) / strain_step,  # G(t) = sigma_xy / gamma_0
+            state,
+            time,
+            self.dt,
+        )
+        moduli = jnp.concatenate([jnp.array([g_0]), moduli_scan])
 
         return RheoData(x=time, y=moduli, initial_test_mode="relaxation")
 
@@ -775,9 +754,6 @@ class TensorialEPM(EPMBase):
         if time is None:
             raise ValueError("data.x (time array) must not be None")
 
-        # Outer cadence from data; substep the controller at <= self.dt inside.
-        dt_subs, n_sub = self._creep_substep_schedule(time)
-
         # Target stress: metadata is canonical; fall back to mean(y) only when
         # the caller passed y=constant (legacy pattern). See the matching
         # scalar fix in rheojax/models/epm/base.py::_run_creep.
@@ -791,33 +767,12 @@ class TensorialEPM(EPMBase):
         target_stress = float(target_stress)
 
         state = self._creep_init_state(key, target_stress, params["mu"])
-        aug_state = (state, 0.0)
-
         # Initial strain (elastic jump sigma*/mu)
         initial_strain = state[2]
-
-        n_steps = max(0, len(time) - 1)
-
-        def sub_body(carrier, dt_sub):
-            curr_epm, gdot = carrier
-            new_epm = self._creep_substep(
-                curr_epm, propagator_q, target_stress, dt_sub, params, smooth
-            )
-            return (new_epm, gdot), None
-
-        def outer_body(carrier, dt_sub):
-            carrier_next, _ = jax.lax.scan(
-                sub_body, carrier, jnp.full((n_sub,), dt_sub)
-            )
-            return carrier_next, carrier_next[0][2]  # sampled strain
-
-        if n_steps > 0:
-            _, strains_scan = jax.lax.scan(
-                outer_body, aug_state, dt_subs, length=n_steps
-            )
-            strains = jnp.concatenate([jnp.array([initial_strain]), strains_scan])
-        else:
-            strains = jnp.array([initial_strain])
+        strains_scan = self._creep_scan(
+            state, propagator_q, target_stress, params, smooth, time
+        )
+        strains = jnp.concatenate([jnp.array([initial_strain]), strains_scan])
 
         return RheoData(x=time, y=strains, initial_test_mode="creep")
 
@@ -846,32 +801,16 @@ class TensorialEPM(EPMBase):
         # Initial stress
         initial_stress = jnp.mean(state[0][2])
 
-        # Run for N-1 steps, using the actual per-step dt (time[i+1]-time[i])
-        # rather than a single dt=time[1]-time[0] applied uniformly — matters
-        # when the caller supplies a non-uniformly-spaced time array.
-        n_steps = max(0, len(time) - 1)
-        scan_time = time[:-1] if n_steps > 0 else jnp.array([])
-        dt_steps = jnp.diff(jnp.asarray(time)) if n_steps > 0 else jnp.array([])
-
-        def body(carrier, xs):
-            curr_state = carrier
-            t, dt_step = xs
-            # Time varying shear rate at current time t
+        # Each data interval in substeps <= self.dt; the shear rate is taken
+        # at the start of each substep. Sample sigma_xy (index 2).
+        def step(c, t, h):
             gdot = gamma0 * omega * jnp.cos(omega * t)
+            return self._epm_step(c, propagator_q, gdot, h, params, smooth)
 
-            new_state = self._epm_step(
-                curr_state, propagator_q, gdot, dt_step, params, smooth
-            )
-            # Extract shear stress component
-            return new_state, jnp.mean(new_state[0][2])
-
-        if n_steps > 0:
-            _, stresses_scan = jax.lax.scan(
-                body, state, (scan_time, dt_steps), length=n_steps
-            )
-            stresses = jnp.concatenate([jnp.array([initial_stress]), stresses_scan])
-        else:
-            stresses = jnp.array([initial_stress])
+        stresses_scan = _substepped_scan(
+            step, lambda c: jnp.mean(c[0][2]), state, time, self.dt
+        )
+        stresses = jnp.concatenate([jnp.array([initial_stress]), stresses_scan])
 
         return RheoData(x=time, y=stresses, initial_test_mode="oscillation")
 

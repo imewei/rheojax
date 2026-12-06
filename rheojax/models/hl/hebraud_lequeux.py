@@ -19,6 +19,7 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger, log_fit
 from rheojax.utils.hl_kernels import (
+    cfl_outer_dt,
     creep_kernel,
     laos_kernel,
     relaxation_kernel,
@@ -222,10 +223,19 @@ class HebraudLequeux(BaseModel):
         predict() and model_function() reuse the fit grid so both evaluate
         the curve that was fitted. A grid stored by a fit of a different
         protocol is ignored (relaxation stores a sigma/G0-normalized grid).
-        States saved without ``_grid_mode`` are treated as matching.
+
+        State saved before ``_grid_mode`` existed is classified by its keys:
+        ``_G0_relax`` marks a relaxation fit, ``_stress_scale`` a flow-curve
+        fit. Other legacy grids come from creep/startup/LAOS/SAOS fits, all in
+        physical stress units, and are treated as matching.
         """
         lfk = self._last_fit_kwargs
         stored_mode = lfk.get("_grid_mode")
+        if stored_mode is None:
+            if lfk.get("_G0_relax") is not None:
+                stored_mode = "relaxation"
+            elif lfk.get("_stress_scale") is not None:
+                stored_mode = "flow_curve"
         if lfk.get("_sigma_max") is None or (
             stored_mode is not None
             and _GRID_FAMILY.get(stored_mode, stored_mode)
@@ -242,6 +252,28 @@ class HebraudLequeux(BaseModel):
         """
         g0 = self._last_fit_kwargs.get("_G0_relax")
         return sigma_c if g0 is None else g0
+
+    @staticmethod
+    def _cfl_dt(
+        dt: float, t_max: float, velocity: float, sigma_max: float, n_bins: int
+    ) -> tuple[float, int]:
+        """Cap the outer dt at the advection CFL limit; return (dt, n_steps).
+
+        ``velocity`` is the largest drift speed ``modulus * |gdot|``. A large
+        modulus (e.g. from a relaxation fit) otherwise pushes step_hl's fixed
+        sub-steps past the Courant limit and the result depends on dt.
+        """
+        dt = min(float(dt), cfl_outer_dt(velocity, sigma_max, n_bins))
+        return dt, int(t_max / dt) + 1
+
+    @classmethod
+    def _cfl_dt_steps(
+        cls, dt: float, n_steps: int, velocity: float, sigma_max: float, n_bins: int
+    ) -> tuple[float, int]:
+        """``_cfl_dt`` for a scan already sized as (dt, n_steps); unchanged
+        when the CFL limit does not bind."""
+        dt_c, n_c = cls._cfl_dt(dt, n_steps * dt, velocity, sigma_max, n_bins)
+        return (dt, n_steps) if dt_c >= dt else (dt_c, n_c)
 
     def _adaptive_dt(self, t_max: float) -> tuple[float, int]:
         """Compute adaptive dt and n_steps to cap scan length.
@@ -762,6 +794,14 @@ class HebraudLequeux(BaseModel):
 
         # Grid sizing (uses updated sigma_c)
         sigma_max, n_bins = self._get_grid_params()
+        # Modulus = current sigma_c (a fit resets any stored _G0_relax).
+        dt, n_steps = self._cfl_dt_steps(
+            dt,
+            n_steps,
+            float(self.parameters.get_value("sigma_c")) * abs(float(gdot)),
+            sigma_max,
+            n_bins,
+        )
 
         def model_fn(x_data, params):
             alpha, tau, sigma_c = params
@@ -821,6 +861,15 @@ class HebraudLequeux(BaseModel):
 
         # Grid sizing (uses updated sigma_c)
         sigma_max, n_bins = self._get_grid_params()
+        # Modulus = current sigma_c (a fit resets any stored _G0_relax).
+        dt, n_steps = self._cfl_dt_steps(
+            dt,
+            n_steps,
+            float(self.parameters.get_value("sigma_c"))
+            * abs(float(gamma0) * float(omega)),
+            sigma_max,
+            n_bins,
+        )
 
         def model_fn(x_data, params):
             alpha, tau, sigma_c = params
@@ -1031,6 +1080,7 @@ class HebraudLequeux(BaseModel):
 
             tau_val = float(1.0 if tau is None else tau)
             sigma_c_norm = float(1.0 if sigma_c is None else sigma_c) / stress_scale
+            modulus_norm = modulus / stress_scale
             sigma_max_norm = max(5.0 * sigma_c_norm, sigma_max_min_norm)
             ds = 2.0 * sigma_max_norm / (n_bins_pred - 1)
 
@@ -1041,6 +1091,7 @@ class HebraudLequeux(BaseModel):
                     tau_val,
                     sigma_c_norm,
                     ds=ds,
+                    modulus=modulus_norm,
                 )
                 for i in range(len(X_np))
             ]
@@ -1053,6 +1104,7 @@ class HebraudLequeux(BaseModel):
                 float(sigma_max_norm),
                 int(n_bins_pred),
                 per_rate_schedule=per_rate_schedule,
+                modulus=modulus_norm,
             )
             return np.array(pred_norm) * stress_scale
 
@@ -1104,7 +1156,13 @@ class HebraudLequeux(BaseModel):
         elif self._test_mode == "startup":
             gdot = _kw(_GDOT_NAMES, 1.0)
             t_max = float(X_jax[-1])
-            dt_pred, _ = self._adaptive_dt(t_max)
+            dt_pred, _ = self._cfl_dt(
+                self._adaptive_dt(t_max)[0],
+                t_max,
+                modulus * abs(gdot),
+                sigma_max,
+                n_bins,
+            )
             return np.array(
                 run_startup(
                     X_jax,
@@ -1122,7 +1180,13 @@ class HebraudLequeux(BaseModel):
             gamma0 = _kw(_GAMMA0_NAMES, 1.0)
             omega = _kw(("omega",), 1.0)
             t_max = float(X_jax[-1])
-            dt_pred, _ = self._adaptive_dt(t_max)
+            dt_pred, _ = self._cfl_dt(
+                self._adaptive_dt(t_max)[0],
+                t_max,
+                modulus * abs(gamma0 * omega),
+                sigma_max,
+                n_bins,
+            )
             return np.array(
                 run_laos(
                     X_jax,
@@ -1198,7 +1262,15 @@ class HebraudLequeux(BaseModel):
         sigma_max = kwargs.get("_sigma_max", _sm0)
         n_bins = kwargs.get("_n_bins", _nb0)
         _g0 = kwargs.get("_G0_relax")
-        modulus = self._modulus(sigma_c) if _g0 is None else _g0
+        if _g0 is None:
+            _g0 = self._last_fit_kwargs.get("_G0_relax")
+        modulus = sigma_c if _g0 is None else _g0
+        # Concrete modulus for the time-step (CFL) choice; sigma_c may be a
+        # tracer, so its current parameter value stands in for it.
+        _sc_now = self.parameters.get_value("sigma_c")
+        modulus_est = float(
+            _g0 if _g0 is not None else (1.0 if _sc_now is None else _sc_now)
+        )
 
         # Helper to get adaptive dt and n_steps safely.
         # Bayesian uses a coarser cap because forward-mode AD through
@@ -1238,6 +1310,8 @@ class HebraudLequeux(BaseModel):
             tau_est = self._last_fit_kwargs.get("_tau_est", 1.0)
             sc_est = self._last_fit_kwargs.get("_sigma_c_est", 1.0)
             sc_norm_est = sc_est / stress_scale
+            # Shared modulus in normalized units (sigma_c_norm when none stored).
+            modulus_norm = None if _g0 is None else _g0 / stress_scale
             sigma_max_norm = max(5.0 * sc_norm_est, sigma_max_min_norm)
             ds = 2.0 * sigma_max_norm / (n_bins_bayes - 1)
 
@@ -1245,7 +1319,7 @@ class HebraudLequeux(BaseModel):
                 # Use precomputed schedule from _fit() if available —
                 # avoids np.asarray(X_jax) which can fail during JIT tracing.
                 schedule = self._last_fit_kwargs.get("_precomputed_schedule")
-                if schedule is None:
+                if schedule is None or modulus_norm is not None:
                     X_np = np.asarray(X_jax)
                     schedule = [
                         _compute_dt_and_steps_for_rate(
@@ -1253,6 +1327,7 @@ class HebraudLequeux(BaseModel):
                             tau_est,
                             sc_norm_est,
                             ds=ds,
+                            modulus=modulus_norm,
                         )
                         for i in range(len(X_np))
                     ]
@@ -1267,6 +1342,7 @@ class HebraudLequeux(BaseModel):
                     sigma_max_norm,
                     n_bins_bayes,
                     per_rate_schedule=schedule,
+                    modulus=modulus_norm,
                 )
                 return pred_norm * stress_scale
             except Exception as exc:
@@ -1285,6 +1361,7 @@ class HebraudLequeux(BaseModel):
                     dt,
                     sigma_max_norm,
                     n_bins_bayes,
+                    modulus=modulus_norm,
                 )
                 return pred_fb * stress_scale
 
@@ -1327,6 +1404,9 @@ class HebraudLequeux(BaseModel):
         elif mode == "startup":
             dt, n_steps = get_dt_and_n_steps(X_jax)
             gdot = _kw(_GDOT_NAMES, 1.0)
+            dt, n_steps = self._cfl_dt_steps(
+                dt, n_steps, modulus_est * abs(gdot), sigma_max, n_bins
+            )
 
             time_hist, stress_hist = startup_kernel(
                 n_steps, gdot, alpha, tau, sigma_c, dt, sigma_max, n_bins, modulus
@@ -1339,6 +1419,9 @@ class HebraudLequeux(BaseModel):
             dt, n_steps = get_dt_and_n_steps(X_jax)
             gamma0 = _kw(_GAMMA0_NAMES, 1.0)
             omega = _kw("omega", 1.0)
+            dt, n_steps = self._cfl_dt_steps(
+                dt, n_steps, modulus_est * abs(gamma0 * omega), sigma_max, n_bins
+            )
 
             time_hist, stress_hist = laos_kernel(
                 n_steps,

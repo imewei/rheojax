@@ -74,3 +74,52 @@ def test_relaxation_fit_modulus_is_used_by_startup():
     np.testing.assert_allclose(
         np.asarray(_restore(m).predict(t)), np.asarray(m.predict(t)), rtol=1e-12
     )
+
+
+def _relaxed_state(**extra):
+    """alpha=.3, tau=1, sigma_c=2 with a relaxation-fit modulus G0=20."""
+    m = HebraudLequeux()
+    m.parameters.set_values({"alpha": 0.3, "tau": 1.0, "sigma_c": 2.0})
+    m._last_fit_kwargs = {"_G0_relax": 20.0, **extra}
+    return m
+
+
+def test_flow_curve_uses_the_shared_modulus():
+    """Steady flow equals the long-time startup stress at the same rate."""
+    m = _relaxed_state()
+    t = np.linspace(0.0, 5.0, 51)
+    su = np.asarray(m.predict(t, test_mode="startup", gdot=1.0))
+    flow = np.asarray(m.predict(np.array([1.0]), test_mode="flow_curve"))
+    np.testing.assert_allclose(flow[0], su[-1], rtol=0.02)
+
+
+def test_startup_with_large_modulus_is_converged_in_dt():
+    from rheojax.utils.hl_kernels import run_startup
+
+    m = _relaxed_state()
+    t = np.linspace(0.0, 5.0, 51)
+    pred = np.asarray(m.predict(t, test_mode="startup", gdot=10.0))
+    sm, nb = m._get_grid_params()
+    ref = np.asarray(
+        run_startup(jnp.asarray(t), 10.0, 0.3, 1.0, 2.0, 2.5e-4, sm, nb, 20.0)
+    )
+    np.testing.assert_allclose(pred, ref, atol=0.01 * np.max(np.abs(ref)))
+
+
+def test_legacy_relaxation_grid_is_not_applied_to_physical_stresses():
+    """State saved before _grid_mode existed: a relaxation fit is recognised
+    by _G0_relax, so its normalized grid stays out of startup."""
+    t = np.linspace(0.0, 5.0, 11)
+
+    def startup(**extra):
+        m = HebraudLequeux()
+        m.parameters.set_values({"alpha": 0.3, "tau": 1.0, "sigma_c": 10.0})
+        m._last_fit_kwargs = {
+            "_G0_relax": 50.0,
+            "_sigma_max": 5.0,
+            "_n_bins": 51,
+            **extra,
+        }
+        return np.asarray(m.predict(t, test_mode="startup", gdot=1.0))
+
+    np.testing.assert_allclose(startup(), startup(_grid_mode="relaxation"), rtol=1e-12)

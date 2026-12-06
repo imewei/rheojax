@@ -212,6 +212,21 @@ def _physics_step(
     return HLState(P_new, stress_new, Gamma, D, t + dt)
 
 
+# Fixed sub-steps per outer step_hl call (see KRN-002 in step_hl).
+N_SUB_FIXED = 25
+
+
+def cfl_outer_dt(velocity: float, sigma_max: float, n_bins: int) -> float:
+    """Largest outer dt keeping step_hl's advection Courant number <= 0.5.
+
+    ``velocity`` is the drift speed ``modulus * |gdot|`` (its maximum for a
+    time-dependent rate); each outer step is split into ``N_SUB_FIXED``
+    sub-steps on a grid of spacing ``2 * sigma_max / (n_bins - 1)``.
+    """
+    ds = 2.0 * float(sigma_max) / (int(n_bins) - 1)
+    return 0.5 * N_SUB_FIXED * ds / max(abs(float(velocity)), 1e-12)
+
+
 @jit
 def step_hl(
     state: HLState,
@@ -261,7 +276,7 @@ def step_hl(
     # satisfies CFL (dt_sub * |sigma_c * gdot| / ds < 1) up to ~2.5x higher
     # effective rates than n_sub=10. For extreme sigma_c*gdot, callers
     # should reduce dt.
-    n_sub_fixed = 25
+    n_sub_fixed = N_SUB_FIXED
     dt_sub = dt / n_sub_fixed
 
     # Execute sub-steps
@@ -290,8 +305,9 @@ def flow_curve_kernel(
     sigma_max: float,
     n_bins: int,
     steps: int,
+    modulus: float | None = None,
 ) -> float:
-    """Core flow curve simulation kernel."""
+    """Core flow curve simulation kernel (``modulus=None`` uses ``sigma_c``)."""
     grid = make_grid(sigma_max, n_bins)
     sigma, ds, _ = grid
 
@@ -304,7 +320,7 @@ def flow_curve_kernel(
     init_state = HLState(P0, 0.0, 0.0, 0.0, 0.0)
 
     def body(state, _):
-        return step_hl(state, gdot, grid, alpha, tau, sigma_c, dt), None
+        return step_hl(state, gdot, grid, alpha, tau, sigma_c, dt, modulus), None
 
     final_state, _ = lax.scan(body, init_state, None, length=steps)
     return final_state.stress
@@ -487,6 +503,7 @@ def _compute_dt_and_steps_for_rate(
     ds: float = 0.02,
     max_steps: int = 30_000,
     bucket_size: int = 5_000,
+    modulus: float | None = None,
 ) -> tuple[float, int]:
     """Compute adaptive (dt, steps) for a given shear rate.
 
@@ -519,7 +536,7 @@ def _compute_dt_and_steps_for_rate(
     # sigma_c * gdot (step_hl's advection speed is sigma_c * gdot, not
     # gdot alone -- see the scale-invariance fix in _physics_step),
     # otherwise this cap under-restricts dt whenever sigma_c > 1.
-    effective_velocity = abs(sigma_c) * gdot_abs
+    effective_velocity = abs(sigma_c if modulus is None else modulus) * gdot_abs
     dt_desired = t_total / max_steps
     dt_max_cfl = 50 * 0.5 * ds / (effective_velocity + 1e-12)
 
@@ -548,11 +565,12 @@ def _flow_curve_batch(
     sigma_max: float,
     n_bins: int,
     steps: int,
+    modulus: float | None = None,
 ) -> Array:
     """flow_curve_kernel over a batch of (gdot, dt) pairs with equal ``steps``."""
     return jax.vmap(
         lambda g, d: flow_curve_kernel(
-            g, alpha, tau, sigma_c, d, sigma_max, n_bins, steps
+            g, alpha, tau, sigma_c, d, sigma_max, n_bins, steps, modulus
         )
     )(gdots, dts)
 
@@ -567,10 +585,12 @@ def run_flow_curve(
     n_bins: int = 501,
     steps: int = 20000,
     per_rate_schedule: list[tuple[float, int]] | None = None,
+    modulus: float | None = None,
 ) -> Array:
     """Calculate flow curve (steady state stress vs shear rate).
 
     Args:
+        modulus: Elastic modulus of the drift (``None`` uses ``sigma_c``).
         per_rate_schedule: If provided, a list of (dt_i, steps_i) tuples,
             one per shear rate. Uses adaptive dt so low rates (which need
             more physical time) use larger dt while high rates use smaller dt.
@@ -600,6 +620,7 @@ def run_flow_curve(
                     sigma_max,
                     n_bins,
                     steps_g,
+                    modulus,
                 )
             )
             order.extend(idx)
@@ -611,7 +632,7 @@ def run_flow_curve(
         # Uniform step count: use vmap for efficiency
         vectorized_kernel = jax.vmap(
             lambda g: flow_curve_kernel(
-                g, alpha, tau, sigma_c, dt, sigma_max, n_bins, steps
+                g, alpha, tau, sigma_c, dt, sigma_max, n_bins, steps, modulus
             )
         )
         return vectorized_kernel(gdots)
