@@ -240,7 +240,19 @@ class MutationNumber(BaseTransform):
         """
         logger.debug("Validating and preparing relaxation data")
 
-        mode = detect_test_mode(rheo_data)
+        # A complex G(t) is documented to be reduced to its real part, so the
+        # protocol is judged on that part (complex data alone reads as SAOS).
+        probe = rheo_data
+        if np.iscomplexobj(np.asarray(rheo_data.y)):
+            probe = RheoData(
+                x=rheo_data.x,
+                y=np.real(np.asarray(rheo_data.y)),
+                domain=rheo_data.domain,
+                x_units=rheo_data.x_units,
+                y_units=rheo_data.y_units,
+                initial_test_mode=getattr(rheo_data, "_explicit_test_mode", None),
+            )
+        mode = detect_test_mode(probe)
         if mode != TestMode.RELAXATION:
             logger.error(
                 "Invalid test mode for mutation number",
