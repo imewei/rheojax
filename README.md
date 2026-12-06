@@ -39,7 +39,10 @@ data. ✅ ⁴ means the registry declares the protocol but `predict` is not
 implemented; use the dedicated simulation methods named in note 4. ⚠ means
 the output was non-finite in the same check; the cause was not determined.
 ❌ means the registry does not declare the protocol, and `predict` raises
-`ValueError` when you pass that `test_mode` explicitly.
+`ValueError` when you pass that `test_mode` explicitly. One exception:
+SPP Yield Stress accepts `oscillation` as a legacy spelling of its LAOS
+amplitude sweep (its registry declares both); that is not a linear SAOS
+prediction, which is why its SAOS cell is ❌.
 
 | Model Type | Model Name | Flow Curve (Steady Shear) | Creep | Relaxation | Start-up | SAOS (Oscillation) | LAOS (Large Amplitude) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -114,7 +117,8 @@ the output was non-finite in the same check; the cause was not determined.
   kinetics the decreasing branch is unstable under imposed stress, so a
   stress-controlled test cannot follow it. The
   `flow_quantity` attribute of Fractional Jeffreys and Generalized Maxwell
-  reads `stress`; do not use it to infer what their `predict` returns.
+  reads `viscosity`; do not use it to infer what their `predict` returns for
+  other protocols.
 - **Relaxation and creep:** relaxation is a stress response, returned either
   as a modulus G(t) in Pa (a stress normalized by the strain step) or as a
   stress; creep is a strain response, returned either as a compliance J(t) in
@@ -157,10 +161,14 @@ the output was non-finite in the same check; the cause was not determined.
    `simulate_creep` and `simulate_startup`, which return a dictionary with the
    stress time trace and the spatial fields at one imposed rate or stress. A
    flow curve needs a rate sweep and a steady-state criterion that you supply.
-5. STZ relaxation, LAOS and (standard and full variants) start-up returned
-   non-finite values at default parameters, and fitting the standard variant
-   to a start-up curve did not complete (a JAX forward-mode differentiation
-   error followed by a stall).
+5. In the 2026-12-04 smoke check STZ relaxation, LAOS and (standard and full
+   variants) start-up returned non-finite values at default parameters, and
+   fitting the standard variant to a start-up curve did not complete (a JAX
+   forward-mode differentiation error followed by a stall). After the merge
+   with main's solver fix, `predict` at default parameters is finite for all
+   three variants in start-up, relaxation and LAOS on a 20-point grid; the
+   ⚠ cells record the historical check, and the fitting limitation was not
+   re-run.
 6. The EPM classes return a `RheoData`. Pass the time axis as a `RheoData`
    with the protocol input in its metadata: `gamma0` and `omega` for
    oscillation, `gamma_dot` for start-up, `gamma` for the relaxation step and
@@ -618,7 +626,7 @@ sgr.fit(omega, G_star, test_mode='oscillation')
 # Canonical model: x < 1 glass, 1 < x < 2 power-law low-frequency response,
 # x > 2 finite zero-shear viscosity; x = 1 and x = 2 are marginal cases.
 # The oscillation kernel follows G' ~ G'' ~ omega^(x-1) at low frequency for
-# 1 < x < 2 and is terminal (G' ~ omega^2, G'' ~ omega) for x >= 2.
+# 1 < x < 2 and for x > 2 has G'' ~ omega and G' ~ omega^min(x-1, 2).
 # The steady-flow prediction is a clipped power-law surrogate: viscosity ~
 # rate^(x-2) for 1 < x < 2 and constant for x >= 2. For x < 1 (glass) the
 # surrogate returns a nearly constant, weakly rising stress (an apparent yield

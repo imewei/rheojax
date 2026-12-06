@@ -21,10 +21,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from rheojax.core.data import angular_frequency_x
 from rheojax.core._validation import reject_removed_options
 from rheojax.core.arviz_utils import arviz_figure, arviz_plot_kwargs, import_arviz
 from rheojax.core.base import BaseModel
+from rheojax.core.data import angular_frequency_x
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger, log_bayesian, log_fit

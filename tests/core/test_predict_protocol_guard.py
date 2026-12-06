@@ -9,6 +9,7 @@ passed to ``predict``.
 import numpy as np
 import pytest
 
+from rheojax.core.base import BaseModel
 from rheojax.core.registry import ModelRegistry
 from rheojax.models import Carreau
 
@@ -50,11 +51,13 @@ class TestDeclaredProtocolGuard:
         )
         assert np.asarray(y).shape == X.shape
 
-    def test_unregistered_subclass_is_not_checked(self):
+    def test_unregistered_subclass_is_checked_against_its_registered_base(self):
         class CarreauVariant(Carreau):
-            """Not registered, so the registry declares nothing for it."""
+            """Not registered itself; inherits Carreau's declaration."""
 
-        y = np.asarray(CarreauVariant().predict(X, test_mode="oscillation"))
+        with pytest.raises(ValueError, match="does not support test_mode"):
+            CarreauVariant().predict(X, test_mode="oscillation")
+        y = np.asarray(CarreauVariant().predict(X, test_mode="flow_curve"))
         assert y.shape == X.shape
 
 
@@ -116,8 +119,14 @@ class TestLiveRegistryDeclarations:
 
     @staticmethod
     def _variant():
-        class Variant(Carreau):
-            """Unregistered subclass; registered below under test."""
+        class Variant(BaseModel):
+            """Unregistered model; registered below under test."""
+
+            def _fit(self, X, y, **kwargs):
+                return self
+
+            def _predict(self, X, **kwargs):
+                return np.ones_like(np.asarray(X, dtype=float))
 
         return Variant
 
@@ -151,6 +160,35 @@ class TestLiveRegistryDeclarations:
 
     def test_unregistered_class_declares_nothing(self):
         assert ModelRegistry.declared_protocols(self._variant()) == frozenset()
+
+    def test_unregistered_subclass_inherits_its_registered_base(self):
+        """A subclass cannot bypass the guard by not being registered itself."""
+
+        class CarreauChild(Carreau):
+            pass
+
+        assert ModelRegistry.declared_protocols(CarreauChild) == (
+            ModelRegistry.declared_protocols(Carreau)
+        )
+        with pytest.raises(ValueError, match="does not support test_mode"):
+            CarreauChild().predict(X, test_mode="oscillation")
+
+    def test_registering_a_subclass_gives_it_its_own_declaration(self):
+        class CarreauChild(Carreau):
+            pass
+
+        ModelRegistry.register("guard_test_child", protocols=["oscillation"])(
+            CarreauChild
+        )
+        try:
+            assert {
+                str(p) for p in ModelRegistry.declared_protocols(CarreauChild)
+            } == {"oscillation"}
+            # the parent's declaration is unchanged
+            with pytest.raises(ValueError, match="does not support test_mode"):
+                Carreau().predict(X, test_mode="oscillation")
+        finally:
+            ModelRegistry.unregister("guard_test_child")
 
 
 @pytest.mark.smoke

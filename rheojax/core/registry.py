@@ -710,16 +710,23 @@ class ModelRegistry:
 
         Returns the union over every name the class is registered under, read
         from the live registry on each call (no caching, so late registration
-        and unregistering take effect). Returns an empty set when the class is not
-        registered or declares no protocols. Does not import model modules.
+        and unregistering take effect). An unregistered subclass inherits the
+        declaration of its nearest registered base, so it cannot bypass the
+        protocol guard; registering the subclass gives it its own declaration.
+        Returns an empty set when nothing in the MRO is registered or declares
+        protocols. Does not import model modules.
         """
-        declared: set[Protocol] = set()
         # Iterate a snapshot: a concurrent register()/unregister() would
         # otherwise resize the live dict mid-iteration (RuntimeError).
-        for info in cls._get_registry()._models.copy().values():
-            if info.plugin_class is model_class:
-                declared.update(info.protocols)
-        return frozenset(declared)
+        models = list(cls._get_registry()._models.copy().values())
+        for klass in model_class.__mro__:
+            found: set[Protocol] = set()
+            for info in models:
+                if info.plugin_class is klass:
+                    found.update(info.protocols)
+            if found:
+                return frozenset(found)
+        return frozenset()
 
     @classmethod
     def get_info(cls, name: str) -> PluginInfo | None:

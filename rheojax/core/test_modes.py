@@ -372,6 +372,10 @@ def check_test_mode_supported(
 ) -> None:
     """Reject a ``test_mode`` the model did not declare at registration.
 
+    This validates the *declaration* only. The global aliases below are accepted
+    here, but a model's own ``predict`` dispatch may still reject a spelling it
+    does not implement (for example ``oscillation_laos`` on ``DMTLocal``).
+
     No-op when ``test_mode`` is None/"unknown" or the model declares no
     protocols (unregistered/custom models). Aliases ("rotation",
     "steady_shear", "saos", ...) resolve to their inventory protocol first.
@@ -391,9 +395,6 @@ def check_test_mode_supported(
     if not declared:
         return
     raw = str(getattr(test_mode, "value", test_mode)).lower()
-    # A model may name a legacy spelling of one of its declared protocols
-    # (SPP Yield Stress: 'oscillation' is the LAOS amplitude sweep).
-    raw = getattr(model_cls, "_test_mode_aliases", {}).get(raw, raw)
     try:
         mode = TestModeEnum(_TEST_MODE_ALIASES.get(raw, raw))
     except ValueError:

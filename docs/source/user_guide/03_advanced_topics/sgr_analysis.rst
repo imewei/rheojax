@@ -89,10 +89,12 @@ The **glass transition** at :math:`x = 1` is not a thermodynamic phase transitio
    constant (Newtonian) viscosity for :math:`x\ge2`, a clipped branch that is
    continuous at :math:`x=2` and does not represent the logarithmic
    corrections there. Creep compliance grows as :math:`t^{x-1}` for
-   :math:`1<x<2` and linearly for :math:`x\ge2`. Both classes
+   :math:`1<x<2` and asymptotically linearly for :math:`x>2` (with a subleading
+   :math:`t^{3-x}` term for :math:`2<x<3`; :math:`t/\log t` growth at :math:`x=2`). Both classes
    compute the public oscillation prediction with the same shipped kernel, which
    follows :math:`G'\sim G''\sim\omega^{x-1}` as :math:`\omega\to0` for
-   :math:`1<x<2` and is terminal for :math:`x\ge2`.
+   :math:`1<x<2` and, for :math:`x>2`, has loss :math:`\propto\omega` and storage
+   :math:`\propto\omega^{\min(x-1,\,2)}` (logarithmic corrections at :math:`x=2,3`).
 
 Theoretical Foundations
 =======================

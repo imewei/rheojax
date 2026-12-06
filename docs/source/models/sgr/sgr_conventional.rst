@@ -9,7 +9,7 @@ Quick Reference
 
 - **Use when:** Soft glassy materials (foams, emulsions, pastes, colloidal gels), yield stress fluids, aging materials
 - **Parameters:** 3 (:math:`x`, :math:`G_0`, :math:`\tau_0`)
-- **Key equation:** :math:`G'(\omega) \sim G''(\omega) \sim \omega^{x-1}` for :math:`1 < x < 2` (the ``oscillation`` kernel reproduces this law as :math:`\omega\to0`; it is terminal for :math:`x\ge2`)
+- **Key equation:** :math:`G'(\omega) \sim G''(\omega) \sim \omega^{x-1}` for :math:`1 < x < 2` (the ``oscillation`` kernel reproduces this law as :math:`\omega\to0`; for :math:`x>2` the loss modulus is :math:`\propto\omega` and the storage modulus :math:`\propto\omega^{\min(x-1,\,2)}`, with logarithmic corrections at :math:`x=2` and :math:`x=3`)
 - **Test modes:** Oscillation, relaxation, creep, steady shear, LAOS
 - **Material examples:** Concentrated emulsions, colloidal suspensions, foams, pastes, mayonnaise, hair gel
 
@@ -1268,7 +1268,7 @@ Predictive Power
 
 From a single parameter (:math:`x`) and two scales (:math:`G_0`, :math:`\tau_0`), the SGR model predicts:
 
-1. **Frequency-dependent moduli**: power-law exponents in equilibrium theory; the shipped oscillation kernel reproduces them for :math:`1<x<2` and is terminal for :math:`x\ge2`
+1. **Frequency-dependent moduli**: power-law exponents in equilibrium theory; the shipped oscillation kernel reproduces them for :math:`1<x<2`; for :math:`x>2` the loss modulus is :math:`\propto\omega` and the storage modulus :math:`\propto\omega^{\min(x-1,\,2)}`, with logarithmic corrections at :math:`x=2` and :math:`x=3`
 2. **Flow curve shape** (yield stress, power-law shear thinning for :math:`x<2`, Newtonian plateau for :math:`x\ge2`; clipped surrogate)
 3. **Creep compliance** functional form
 4. **Stress relaxation after step strain** with aging dependence
@@ -1276,8 +1276,9 @@ From a single parameter (:math:`x`) and two scales (:math:`G_0`, :math:`\tau_0`)
 
 **Fitting Strategy**: Oscillatory data give :math:`x` from the slope
 of :math:`\log(G')` vs :math:`\log(\omega)` for :math:`1<x<2`. Check the fitted :math:`x`
-against flow curve and transient experiments, because those protocols use separate
-power-law surrogates. Discrepancies indicate additional physics (e.g., thixotropy,
+against flow curve and transient experiments, because the steady-flow protocol uses a capped
+power-law surrogate (relaxation and creep follow the same trap spectrum as the
+oscillation kernel). Discrepancies indicate additional physics (e.g., thixotropy,
 shear banding) requiring extended models.
 
 ----

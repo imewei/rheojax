@@ -446,6 +446,15 @@ class TestFrequencyToTimePipeline:
         assert "equilibrium_modulus_omitted" not in out.metadata
         assert out.metadata["quantity"] == "G(t)"
 
+    def test_stale_equilibrium_omission_flag_is_dropped(self):
+        """The Prony fit includes G_e, so an earlier 'omitted' flag must not leak."""
+        omega = np.logspace(-3, 3, 200)
+        data = self._maxwell_sweep(omega, "rad/s", omega)
+        data.metadata = {**(data.metadata or {}), "equilibrium_modulus_omitted": True}
+        out = FrequencyToTimePipeline().run(data, n_points=8).data
+        assert "equilibrium_modulus_omitted" not in out.metadata
+        assert out.metadata["quantity"] == "G(t)"
+
     def test_real_valued_input_rejected(self):
         """Without G'' the relaxation modulus is not determined."""
         omega = np.logspace(-2, 2, 20)

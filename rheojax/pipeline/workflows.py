@@ -984,7 +984,13 @@ class FrequencyToTimePipeline(Pipeline):
                 y_units=frequency_data.y_units,
                 domain="time",
                 metadata={
-                    **(frequency_data.metadata or {}),
+                    # The Prony fit includes G_e, so a flag from an earlier
+                    # G(t) - G_e conversion no longer describes the output.
+                    **{
+                        k: v
+                        for k, v in (frequency_data.metadata or {}).items()
+                        if k != "equilibrium_modulus_omitted"
+                    },
                     "conversion": "frequency_to_time",
                     "original_domain": "frequency",
                     # The output is a transient, not an oscillation record.

@@ -341,7 +341,8 @@ def Gp(x: "float | Array", omega_tau0: "float | Array") -> "tuple[Array, Array]"
     - x <= 1 (glass, no equilibrium distribution): the exponent a = x - 1 is
       floored at 1e-6, giving the continuous limit G' = 1, G'' = 0 (purely
       elastic). This is a modelling choice, not Sollich's aging solution.
-    - For x >= 2: Newtonian with G' ~ omega^2, G'' ~ omega
+    - For x > 2: finite zero-shear viscosity, G'' ~ omega and
+      G' ~ omega^min(x-1, 2) (logarithmic corrections at x = 2 and x = 3)
     - G0(x) (equilibrium modulus integral above) is a different quantity and
       is NOT the high-frequency limit of G'.
 
@@ -704,7 +705,8 @@ def power_law_exponent(x: float) -> float:
     -----
     - Valid for 1 < x < 2 (power-law fluid regime)
     - For x < 1: Solid-like with yield stress (no power-law)
-    - For x >= 2: Newtonian with G' ~ omega^2, G'' ~ omega
+    - For x > 2: finite zero-shear viscosity, G'' ~ omega and
+      G' ~ omega^min(x-1, 2) (logarithmic corrections at x = 2 and x = 3)
     """
     return x - 1.0
 

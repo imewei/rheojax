@@ -1,8 +1,8 @@
-"""SGRConventional power-law surrogates for x >= 2.
+"""SGRConventional steady shear and creep for x >= 2.
 
-For x >= 2 the mean trap time is finite: steady shear is Newtonian and the
-creep compliance grows at most linearly. Both branches are clipped
-surrogates that are continuous at x = 2.
+For x > 2 the mean trap time is finite: steady shear is a Newtonian plateau (a
+clipped surrogate, continuous at x = 2) and the creep compliance grows at most
+linearly, approaching linear growth from below.
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ def test_creep_compliance_grows_at_most_linearly_for_x_at_least_two(x):
     assert np.all(np.diff(J) >= 0.0)
     local = np.diff(np.log(J)) / np.diff(np.log(T))
     assert np.max(local) <= 1.0 + 1e-9
-    # J = J0 + t/eta approaches linear growth from below, never above
+    # linear growth is approached from below (subleading t^(3-x) for 2 < x < 3)
     assert 0.95 <= _slope(T[-20:], J[-20:]) <= 1.0 + 1e-9
 
 

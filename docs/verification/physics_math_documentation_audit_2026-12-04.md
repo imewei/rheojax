@@ -87,32 +87,46 @@ classifications (S12); the S12 documentation requests are met by this section an
 
 - Strict Sphinx (`-E -b html -W --keep-going`) exited 0 with an empty warning log after the last
   documentation change.
-- 125 tests passed across the DMT directory, STZ kwargs, Saramito flow-curve closure, nonlocal
+- Historical, at the original closeout (before the merge with `origin/main`):
+  125 tests passed across the DMT directory, STZ kwargs, Saramito flow-curve closure, nonlocal
   fluidity, tensorial EPM limits and Hz boundaries. The full repository suite was not re-run at
   closeout. One failure that predates this work and is unrelated:
   `tests/gui/test_visual_regression.py::TestArvizCanvasVisual::test_arviz_canvas_plot_type_renders[rank]`
   (image size mismatch).
+- Merge status. `origin/main` (`a27e97d1`, seven commits after the baseline) was merged
+  into this branch (`ddc80aa9`); wording and test fallout were then corrected (`dcdbedf0`,
+  `0b7fd92e` and later). Main changed the SGR oscillation, relaxation and creep kernels,
+  DMT time-axis handling, the STZ solver and the frequency-to-time pipeline (now a Prony
+  fit, about 3 percent of G0 on the Maxwell example). Statements below that the merge
+  made false are marked. Verification on the merged tree is partial: targeted groups
+  (core guard, pipeline, DMT, STZ, SGR) pass, and a full run was stopped by host memory
+  pressure before completing.
 
 ### Remaining defects and limits (not fixed)
 
 - **DMT structured results.** For a valid start-up fit, `FitResult.fitted_curve` can be wrong:
   `build_fit_result` calls `predict(X)` without the resolved protocol and DMT defaults to
-  `flow_curve` (2855.60 Pa discrepancy on exact synthetic data, found by `t2c`). DMT LAOS
-  `model_function` ignores explicit `gamma_0`/`omega` keyword arguments on an unfitted instance.
+  `flow_curve` (2855.60 Pa discrepancy on exact synthetic data, found by `t2c`). (Fixed at the merge: DMT LAOS
+  `model_function` now honours explicit `gamma_0`/`omega` on an unfitted instance.)
 - **Saramito.** The public `flow_curve` closure disagrees with the long-time stress of the
   start-up ODE (documented and pinned by a test); start-up, creep and relaxation ignore `eta_s`.
 - **Bayesian support.** ITT-MCT (both variants) is unsupported by design; `dmt_nonlocal` flow curve
   lacks `model_function`; `vlb_nonlocal` flow curve has no array `predict`; `stz_conventional`
-  relaxation fails at its default `tau0`. Seven cells did not finish in 900 s; 13 were not probed.
+  relaxation failed at its default `tau0` in the sweep (historical: main's solver fix makes the
+  default relaxation prediction finite). Seven cells did not finish in 900 s; 13 were not probed.
   Start-up, creep and LAOS were not swept.
-- **Models and physics.** STZ standard and full start-up fails at large rates (warned);
+- **Models and physics.** The earlier claim that STZ standard and full start-up fails at large
+  rates did not reproduce after the merge at the rates checked (state the failing rate and axis if
+  a narrower failure remains); the DMT and STZ start-up time-origin convention is the first
+  reporting time on positive-start axes;
   tensorial EPM keeps a simplified propagator (documented); the nonlocal fluidity model cannot
   produce banding in its public protocols; FIKH creep gives NaN at 2000 Pa; the FIKH implicit solver, time-unit handling and
   LAOS/thermal covariance are unaudited or untested; Prony-retardation creep models share a
   short-time weakness; `mittag_leffler_e2` is inaccurate at beta = 2; HVNM and FZSL NUTS tests
   are load-sensitive.
-- **GUI, CLI and API.** Mastercurve Auto Shift casts complex ordinates to real; GUI Visualize drops
-  the imaginary part; the Derivative Padding Mode and Validate Window controls have no effect;
+- **GUI, CLI and API.** Mastercurve Auto Shift casts complex ordinates to real; the Fit Visualize overlay
+  draws real and imaginary traces separately (a different view may still drop the imaginary part;
+  the failing view and fixture were not identified); the Derivative Padding Mode and Validate Window controls have no effect;
   the spectrum-inversion GCV tooltip holds only for Tikhonov; `BaseModel.score` is inconsistent
   for (N, 2) predictions; the objective's component-wise relative weighting is fragile under
   additive noise.
