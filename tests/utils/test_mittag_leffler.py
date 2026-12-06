@@ -664,3 +664,57 @@ def test_positive_overflow_region_warns(caplog):
     with caplog.at_level(logging.WARNING):
         mittag_leffler_e2(np.array([-(800.0**0.5), 600.0**0.5]), 0.5, 1.0)
     assert "float64 range" not in caplog.text
+
+    # z < 1 at small alpha underflows x = z^(1/alpha) to 0; no saturation.
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        mittag_leffler_e2(0.1, 0.001, 2.0)
+    assert "float64 range" not in caplog.text
+
+
+# Positive z whose real pole z^(1/alpha) is exponentially close to zero
+# (beta > 1); references from the positive power series.
+_POSITIVE_TINY_POLE = [
+    (0.1, 0.001, 2.0, 1.1110588803833485),
+    (0.1, 0.001, 1.5, 1.2537494674011573),
+    (0.5, 0.001, 3.0, 0.9990779015557202),
+    (0.0015, 0.01, 2.5, 0.7533748946187545),
+]
+
+
+@pytest.mark.parametrize("z,alpha,beta,expected", _POSITIVE_TINY_POLE)
+def test_positive_axis_tiny_pole_finite_and_accurate(z, alpha, beta, expected):
+    f = jax.jit(lambda z, a, b: mittag_leffler_e2(z, a, b))
+    np.testing.assert_allclose(float(f(z, alpha, beta)), expected, rtol=1e-10)
+    grads = [float(g) for g in jax.jit(jax.grad(f, argnums=(0, 1, 2)))(z, alpha, beta)]
+    assert np.all(np.isfinite(grads))
+    hz, ha, hb = 1e-5 * z, 1e-5 * alpha, 1e-5
+    fd = [
+        (float(f(z + hz, alpha, beta)) - float(f(z - hz, alpha, beta))) / (2 * hz),
+        (float(f(z, alpha + ha, beta)) - float(f(z, alpha - ha, beta))) / (2 * ha),
+        (float(f(z, alpha, beta + hb)) - float(f(z, alpha, beta - hb))) / (2 * hb),
+    ]
+    np.testing.assert_allclose(grads, fd, rtol=1e-5, atol=1e-8)
+
+
+def test_no_nan_on_positive_axis_parameter_grid():
+    z = np.geomspace(1e-6, 1e300, 80)
+    for alpha in (0.001, 0.01, 0.1, 0.5, 0.99):
+        for beta in (-2.0, -0.5, 0.0, 1.0, 1.5, 2.5, 4.0):
+            val = np.asarray(mittag_leffler_e2(jnp.asarray(z), alpha, beta))
+            grad = np.asarray(
+                jax.vmap(jax.grad(lambda zi: mittag_leffler_e2(zi, alpha, beta)))(
+                    jnp.asarray(z)
+                )
+            )
+            assert not np.any(np.isnan(val)), (alpha, beta)
+            assert not np.any(np.isnan(grad)), (alpha, beta)
+
+
+def test_saturation_warning_only_when_saturated(caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        value = float(mittag_leffler_e2(701.0**0.001, 0.001, 1.0))
+    assert np.isfinite(value) and value < 1e308
+    assert "saturated" not in caplog.text

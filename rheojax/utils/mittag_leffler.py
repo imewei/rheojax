@@ -93,9 +93,9 @@ def mittag_leffler_e2(
     Real z > 0 with alpha < 1 (validated for alpha in [0.001, 0.9],
     beta in {alpha, 0.5 + alpha, 1, 1 + alpha}, x in [1e-4, 650]): relative
     error <= ~1e-9.  For x > ~709 E exceeds the float64 range and the result
-    saturates near 1.6e308.  Complex z is not covered by this validation.
+    saturates at e^709 ~ 8.2e307.  Complex z is not covered by this validation.
     Concrete (non-traced) alpha or beta outside the envelope, or concrete
-    positive z with x > 700, log a warning.
+    positive z where E saturates, log a warning.
 
     Parameters
     ----------
@@ -139,14 +139,19 @@ def mittag_leffler_e2(
         alpha, (jax.core.Tracer, jnp.ndarray)
     ):
         z_np = np.asarray(z)
-        if np.isrealobj(z_np):
-            with np.errstate(divide="ignore", invalid="ignore"):
-                ln_x = np.log(np.where(z_np > 0, z_np, 1.0)) / np.asarray(alpha)
-            if np.any(ln_x > np.log(700.0)):
+        if np.isrealobj(z_np) and not isinstance(beta, (jax.core.Tracer, jnp.ndarray)):
+            a_np, b_np = np.asarray(alpha, float), np.asarray(beta, float)
+            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                x = np.exp(np.log(np.where(z_np > 0, z_np, 1.0)) / a_np)
+                # log of the dominant term (1/a) x^(1-b) e^x, capped at 709.
+                log_e = x + (1.0 - b_np) * np.log(x) - np.log(a_np)
+            # x < 1 underflows log(x) to -inf, which must not read as overflow.
+            if np.any((z_np > 0) & (x > 1.0) & (log_e > 709.0)):
                 logger.warning(
-                    "Mittag-Leffler positive z beyond x = z^(1/alpha) = 700: "
-                    "E exceeds the float64 range and is saturated",
+                    "Mittag-Leffler positive z: E exceeds the float64 range "
+                    "and is saturated",
                     alpha=alpha,
+                    beta=beta,
                 )
 
     return _mittag_leffler_e2_jit(z, alpha, beta)
@@ -327,10 +332,9 @@ def _ml_asymptotic_pos(z, alpha, beta):
     # log_result, which computes z^((2-beta)/alpha) instead of
     # z^((1-beta)/alpha) * exp(z^(1/alpha)), silently dropping the dominant
     # exponential growth term.
-    z_root = jnp.exp(inv_alpha * log_z)
-    # Clip before the final exp() below to avoid overflow (float64 max
-    # exponent ~709), matching the original overflow-avoidance intent.
-    z_root_clipped = jnp.minimum(z_root, 700.0)
+    # Clip z^(1/alpha) at 700 in log space: the final exp() overflows beyond
+    # it, and an inf z_root would make the gradient NaN.
+    z_root_clipped = jnp.exp(jnp.minimum(inv_alpha * log_z, np.log(700.0)))
     log_power = (1.0 - beta) * inv_alpha * log_z
     log_prefactor = jnp.log(inv_alpha) + log_power
     log_result = log_prefactor + z_root_clipped
@@ -490,15 +494,19 @@ def _ml_talbot(z, alpha, beta):
     # Near the origin (|z| < 1) the poles are far inside the contour and the
     # residue p^(1-b) can overflow, so the subtraction is phased out there.
     log_x = jnp.log(jnp.maximum(x, 1e-300))
+    # For z > 0 the phase-out is on the pole p = z^(1/a) itself, which for
+    # small a is exponentially close to 0 although z is not.
     w_sub = jnp.where(
         pos,
-        _step(log_x, np.log(1e-3), np.log(2e-3)),
+        _step(log_x / a, np.log(0.5), 0.0),
         _step(a, 1.02, 1.05) * _step(log_x, np.log(0.5), 0.0),
     )
     # guard: no poles on the principal sheet for z < 0 and a < 1
     a_p = jnp.where(pos, a, jnp.maximum(a, 1.02))
-    log_p = jnp.log(jnp.maximum(x, jnp.where(pos, 1e-3, 0.5))) / a_p + 1j * jnp.where(
-        pos, 0.0, jnp.pi / a_p
+    log_p = jnp.where(
+        pos,
+        jnp.maximum(log_x / a_p, np.log(0.5)),
+        jnp.log(jnp.maximum(x, 0.5)) / a_p + 1j * jnp.pi / a_p,
     )
     p = jnp.exp(log_p)
     # The real pole is written as a conjugate pair of half residues.
@@ -526,10 +534,11 @@ def _ml_talbot(z, alpha, beta):
         )
     )
     head = 0.5 * np.exp(_TAL_R) * head
-    # res * e^p in log space; Re p reaches z^(1/a) on the positive axis.
-    log_back = log_res + p
+    # 2 res e^p in log space (Re p reaches z^(1/a) on the positive axis),
+    # capped below overflow so neither the value nor its gradient is inf.
+    log_back = log_res + p + np.log(2.0)
     back = jnp.exp(jnp.minimum(jnp.real(log_back), 709.0) + 1j * jnp.imag(log_back))
-    return (_TAL_R / _TAL_N) * (head + body) + 2.0 * w_sub * jnp.real(back)
+    return (_TAL_R / _TAL_N) * (head + body) + w_sub * jnp.real(back)
 
 
 def _ml_neg_poles(x, alpha, beta):
@@ -543,7 +552,9 @@ def _ml_neg_poles(x, alpha, beta):
     endpoints: e^{-x} (a=b=1), (1-e^{-x})/x (a=1, b=2), cos sqrt(x) (a=2, b=1).
     """
     a = jnp.clip(alpha, 0.9, 2.0)  # guard: Re s > 0 (overflow) for a < 2/3
-    log_r = jnp.log(jnp.maximum(x, 1e-300)) / a
+    # Beyond r = e^700 the term is e^(r cos(pi/a)) = 0 (|z| < 1.8e308 keeps
+    # r < e^355 at a = 2, where cos(pi/a) = 0); the cap keeps r finite.
+    log_r = jnp.minimum(jnp.log(jnp.maximum(x, 1e-300)) / a, 700.0)
     r = jnp.exp(log_r)
     log_s = log_r + 1j * (jnp.pi / a)
     s = jnp.exp(log_s)
