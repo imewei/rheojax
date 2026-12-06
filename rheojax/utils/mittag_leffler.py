@@ -89,8 +89,13 @@ def mittag_leffler_e2(
     200 for alpha < 1 and up to 60 for alpha >= 1.  The error is absolute,
     <= ~1e-9 (<= ~1e-11 for beta >= 0); where E itself is exponentially small
     (alpha near 1, beta <= 1, x > 20) the relative error can reach 1e-3.
-    Positive real z and complex z are not covered by this validation.
-    Concrete (non-traced) alpha or beta outside the envelope log a warning.
+
+    Real z > 0 with alpha < 1 (validated for alpha in [0.001, 0.9],
+    beta in {alpha, 0.5 + alpha, 1, 1 + alpha}, x in [1e-4, 650]): relative
+    error <= ~1e-9.  For x > ~709 E exceeds the float64 range and the result
+    saturates near 1.6e308.  Complex z is not covered by this validation.
+    Concrete (non-traced) alpha or beta outside the envelope, or concrete
+    positive z with x > 700, log a warning.
 
     Parameters
     ----------
@@ -130,6 +135,19 @@ def mittag_leffler_e2(
                 "Mittag-Leffler beta outside the validated range [-2, 3]",
                 beta=beta,
             )
+    if not isinstance(z, (jax.core.Tracer, jnp.ndarray)) and not isinstance(
+        alpha, (jax.core.Tracer, jnp.ndarray)
+    ):
+        z_np = np.asarray(z)
+        if np.isrealobj(z_np):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                ln_x = np.log(np.where(z_np > 0, z_np, 1.0)) / np.asarray(alpha)
+            if np.any(ln_x > np.log(700.0)):
+                logger.warning(
+                    "Mittag-Leffler positive z beyond x = z^(1/alpha) = 700: "
+                    "E exceeds the float64 range and is saturated",
+                    alpha=alpha,
+                )
 
     return _mittag_leffler_e2_jit(z, alpha, beta)
 
@@ -235,7 +253,10 @@ def _ml_taylor(z, alpha, beta, n_iter=300):
     abs_terms = jnp.exp(jnp.minimum(log_abs_terms, 700.0))
 
     # Zero out when z ≈ 0 and k > 0 (z^k → 0, but log-space gives artefacts)
-    abs_terms = jnp.where(((k > 0) & (abs_z < 1e-300)) | at_pole, 0.0, abs_terms)
+    abs_terms = jnp.where((k > 0) & (abs_z < 1e-300), 0.0, abs_terms)
+    # gammaln(g_arg = 1) = 0, so at the poles abs_terms is |z|^k (used below).
+    abs_zpow_pole = abs_terms
+    abs_terms = jnp.where(at_pole, 0.0, abs_terms)
 
     # R11-ML-001: Zero out negligible terms to avoid unnecessary computation
     max_term = jnp.max(abs_terms)
@@ -246,14 +267,8 @@ def _ml_taylor(z, alpha, beta, n_iter=300):
     # Fused sign computation — no separate neg_sign variable.
     sign = jnp.where(z >= 0, 1.0, jnp.where(k % 2 == 0, 1.0, -1.0))
     # gammaln drops the sign of Gamma for negative non-integer a*k + b.
-    z_sign = sign
+    pole_part = jnp.sum(sign * abs_zpow_pole * _rgamma_pole_slope(g_raw))
     sign = sign * jax.scipy.special.gammasgn(g_arg)
-    z_pow = jnp.where(
-        (k > 0) & (abs_z < 1e-300),
-        0.0,
-        z_sign * jnp.exp(jnp.minimum(jnp.where(k == 0, 0.0, k * log_abs_z), 700.0)),
-    )
-    pole_part = jnp.sum(z_pow * _rgamma_pole_slope(g_raw))
 
     # At z = 0 the log-space terms carry no z-derivative; supply the k = 1 term
     # dE/dz(0) = 1/Gamma(a + b) without changing the value.
@@ -453,33 +468,56 @@ _TAL_W = jnp.asarray(
 )
 
 
-def _ml_talbot_neg(x, alpha, beta):
-    """E_{a,b}(-x), x >= 0, 0 < a <= 2: invert s^(a-b)/(s^a + x) at t = 1.
+def _ml_talbot(z, alpha, beta):
+    """E_{a,b}(z), real z, 0 < a <= 2: invert s^(a-b)/(s^a - z) at t = 1.
 
-    For a < 1 the transform has only the branch cut on the negative real
-    axis, which the contour avoids.  For a > 1 it also has the poles
-    p = x^(1/a) e^{+-i pi/a}, residue p^(1-b)/a.  They are subtracted before
-    the inversion and their exact inverse, (1/a) p^(1-b) e^p each, is added
-    back, so poles close to the contour cost no accuracy.  The subtraction
-    is phased in over 1.02 < a < 1.05: at a = 1 the poles sit on the branch
-    cut, and up to a = 1.2 the plain inversion is already accurate.
+    Besides the branch cut on the negative real axis, which the contour
+    avoids, the transform has poles with residue p^(1-b)/a: for z < 0 and
+    a > 1 at p = |z|^(1/a) e^{+-i pi/a}, for z > 0 (any a < 2) at the real
+    p = z^(1/a).  They are subtracted before the inversion and their exact
+    inverse, (1/a) p^(1-b) e^p each, is added back, so poles close to the
+    contour cost no accuracy.  For z < 0 the subtraction is phased in over
+    1.02 < a < 1.05: at a = 1 the poles sit on the branch cut, and up to
+    a = 1.2 the plain inversion is already accurate.
     """
     a = jnp.minimum(alpha, 2.0)
+    pos = z > 0.0
+    x = jnp.abs(z)
     s_a = jnp.exp(a * _TAL_LOG_S)
     s_ab = jnp.exp((a - beta) * _TAL_LOG_S)
-    log_r = np.log(_TAL_R)
-    head = jnp.exp((a - beta) * log_r) / (jnp.exp(a * log_r) + x)
-    body_f = _TAL_W * s_ab / (s_a + x)
+    body_f = _TAL_W * s_ab / (s_a - z)
 
     # Near the origin (|z| < 1) the poles are far inside the contour and the
     # residue p^(1-b) can overflow, so the subtraction is phased out there.
-    w_sub = _step(a, 1.02, 1.05) * _step(
-        jnp.log(jnp.maximum(x, 1e-300)), np.log(0.5), 0.0
+    log_x = jnp.log(jnp.maximum(x, 1e-300))
+    w_sub = jnp.where(
+        pos,
+        _step(log_x, np.log(1e-3), np.log(2e-3)),
+        _step(a, 1.02, 1.05) * _step(log_x, np.log(0.5), 0.0),
     )
-    a_p = jnp.maximum(a, 1.02)  # guard: no poles on the principal sheet below 1
-    log_p = jnp.log(jnp.maximum(x, 0.5)) / a_p + 1j * (jnp.pi / a_p)
+    # guard: no poles on the principal sheet for z < 0 and a < 1
+    a_p = jnp.where(pos, a, jnp.maximum(a, 1.02))
+    log_p = jnp.log(jnp.maximum(x, jnp.where(pos, 1e-3, 0.5))) / a_p + 1j * jnp.where(
+        pos, 0.0, jnp.pi / a_p
+    )
     p = jnp.exp(log_p)
-    res = w_sub * jnp.exp((1.0 - beta) * log_p) / a_p
+    # The real pole is written as a conjugate pair of half residues.
+    log_res = (1.0 - beta) * log_p - jnp.log(a_p) - jnp.where(pos, np.log(2.0), 0.0)
+    res = w_sub * jnp.exp(log_res)
+
+    def g(s):  # transform minus the subtracted poles
+        log_s = jnp.log(s)
+        f = jnp.exp((a - beta) * log_s) / (jnp.exp(a * log_s) - z)
+        return f - res / (s - p) - jnp.conj(res) / (s - jnp.conj(p))
+
+    # Head term g(R).  When the real pole lies within 0.025 of R, g(R) is
+    # the mean over a circle of radius 0.05 (g is real on the real axis, so
+    # 3 points give the 4-point rule; error ~(0.05/R)^4).
+    near_r = pos & (jnp.abs(jnp.real(p) - _TAL_R) < 0.025)
+    rho = jnp.where(near_r, 0.05, 0.0)
+    head = 0.25 * jnp.real(g(_TAL_R + rho) + g(_TAL_R - rho)) + 0.5 * jnp.real(
+        g(_TAL_R + 1j * rho)
+    )
     s_nodes = jnp.exp(_TAL_LOG_S)
     body = jnp.sum(
         jnp.real(
@@ -487,9 +525,11 @@ def _ml_talbot_neg(x, alpha, beta):
             - _TAL_W * (res / (s_nodes - p) + jnp.conj(res) / (s_nodes - jnp.conj(p)))
         )
     )
-    head = head - jnp.real(res / (_TAL_R - p) + jnp.conj(res) / (_TAL_R - jnp.conj(p)))
     head = 0.5 * np.exp(_TAL_R) * head
-    return (_TAL_R / _TAL_N) * (head + body) + 2.0 * jnp.real(res * jnp.exp(p))
+    # res * e^p in log space; Re p reaches z^(1/a) on the positive axis.
+    log_back = log_res + p
+    back = jnp.exp(jnp.minimum(jnp.real(log_back), 709.0) + 1j * jnp.imag(log_back))
+    return (_TAL_R / _TAL_N) * (head + body) + 2.0 * w_sub * jnp.real(back)
 
 
 def _ml_neg_poles(x, alpha, beta):
@@ -525,6 +565,7 @@ _LN_TAY_HI = (np.log(4.0), np.log(5.0))  # negative z: Taylor -> Talbot
 _LN_ASY = (np.log(26.0), np.log(30.0))  # negative z: Talbot -> asymptotic
 _LN_TAL_MAX = np.log(40.0)  # Talbot input cap for a > 1 (asymptotic beyond 30)
 _LN_POS_GE1 = (np.log(20.0), np.log(22.0))  # alpha >= 1, z > 0
+_LN_POS_MAX = np.log(800.0)  # z > 0 Talbot input cap: E overflows beyond x ~ 710
 # Last series term exp(L): blend away from the series while L in (-45, -35).
 _TAY_TAIL = (35.0, 45.0)
 
@@ -535,20 +576,18 @@ def _ml_real(z, alpha, beta):
     Negative axis: Taylor where its 300 terms converge and x <= 4, the
     asymptotic series (plus the pole terms for a >= 0.9) for x >= 30 once it
     reaches its optimal truncation, Talbot inversion everywhere else.
-    Positive axis: a >= 1 keeps Taylor up to x = 20 (all terms positive);
-    a < 1 switches to the exponential asymptote at z = 8.
+    Positive axis: a >= 1 keeps Taylor up to x = 20 (all terms positive),
+    then the exponential asymptote; a < 1 uses the negative-axis Taylor
+    criterion and Talbot (with the real pole subtracted) elsewhere.
     Blends are C1 smoothsteps over windows where both sides are accurate.
     """
-    THRESH_POS = 8.0
-    WIDTH_POS = 0.2
-    CUTOFF_POS = 10.0
     lt1 = alpha < 1.0
     neg = z < 0.0
     log_az = jnp.log(jnp.maximum(jnp.abs(z), 1e-300))
     ln_x = log_az / alpha
 
     # Taylor, input clamped to the region where its weight can be non-zero.
-    z_pos_hi = jnp.where(lt1, CUTOFF_POS, jnp.exp(alpha * _LN_POS_GE1[1]))
+    z_pos_hi = jnp.exp(alpha * jnp.where(lt1, _LN_TAY_HI[1], _LN_POS_GE1[1]))
     z_tay = jnp.where(
         neg,
         jnp.maximum(z, -jnp.exp(alpha * _LN_TAY_HI[1])),
@@ -570,7 +609,12 @@ def _ml_real(z, alpha, beta):
     # truncation index x/a, or once its last term is negligible (small a,
     # |z| well above 1); otherwise Talbot covers every x.
     x_tal_max = jnp.where(alpha > 1.0, jnp.exp(alpha * _LN_TAL_MAX), 1e100)
-    val_tal = _ml_talbot_neg(jnp.minimum(jnp.abs(z), x_tal_max), alpha, beta)
+    z_tal = jnp.where(
+        neg,
+        -jnp.minimum(jnp.abs(z), x_tal_max),
+        jnp.minimum(z, jnp.exp(alpha * _LN_POS_MAX)),
+    )
+    val_tal = _ml_talbot(z_tal, alpha, beta)
     log_last = jax.scipy.special.gammaln(
         jnp.maximum(1.0 + 200.0 * alpha - beta, 0.5)
     ) - 200.0 * (jnp.log(x_asy))
@@ -583,12 +627,10 @@ def _ml_real(z, alpha, beta):
         w_tay_t * val_tay + (1.0 - w_tay_t) * val_tal
     )
 
-    # Positive axis.
+    # Positive axis.  a < 1: same Taylor/Talbot split as the negative axis
+    # (the Talbot inversion carries the exponential pole term exactly).
+    pos_lt1 = w_tay_t * val_tay + (1.0 - w_tay_t) * val_tal
     val_apos = _ml_asymptotic_pos(jnp.maximum(z, 1.0), alpha, beta)
-    w_pos_lt1 = jax.nn.sigmoid((z - THRESH_POS) / WIDTH_POS)
-    pos_lt1 = jnp.where(
-        z > CUTOFF_POS, val_apos, (1.0 - w_pos_lt1) * val_tay + w_pos_lt1 * val_apos
-    )
     w_pos_ge1 = _step(ln_x, *_LN_POS_GE1)
     pos_ge1 = (1.0 - w_pos_ge1) * val_tay + w_pos_ge1 * val_apos
     val_pos = jnp.where(lt1, pos_lt1, pos_ge1)

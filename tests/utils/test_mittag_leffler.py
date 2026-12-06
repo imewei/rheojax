@@ -605,3 +605,62 @@ def test_parameter_gradients_finite_when_dispatch_heuristics_hit_gamma_poles():
             jnp.float64(alpha), jnp.float64(beta)
         )
         assert all(np.isfinite(float(v)) for v in g)
+
+
+# Positive real z at small alpha, where x = z^(1/alpha) is moderate although z
+# is close to 1.  References: 30-digit sum of the (all-positive) power series.
+_MPMATH_POSITIVE = [
+    (1.0013872557113346, 0.001, 1.0, 54261.83306581282),
+    (1.003224061968681, 0.001, 1.0, 72004899337344.67),
+    (1.023292992280754, 0.01, 0.01, 21525087.91897738),
+    (1.405115826483646, 0.1, 1.1, 76054047503453.02),
+    (1.3903891703159093, 0.3, 0.8, 82.99779402033299),
+    (0.9794202975869268, 0.03, 1.0, 38.31568123135066),
+    (33.81216689031207, 0.9, 1.0, 5.760783920652272e21),
+    (3.0983866769659336, 0.5, 0.5, 91494.03066829826),
+    (0.9977000638225533, 0.001, 1.001, 457.5456304035959),
+    (1.0388004405460807, 0.01, 0.51, 2.2559310271724097e22),
+]
+
+
+@pytest.mark.parametrize("z,alpha,beta,expected", _MPMATH_POSITIVE)
+def test_positive_axis_small_alpha(z, alpha, beta, expected):
+    got = float(mittag_leffler_e2(z, alpha, beta))
+    np.testing.assert_allclose(got, expected, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "alpha,beta,x",
+    [
+        (0.01, 1.0, 4.0),
+        (0.1, 1.1, 9.6),  # real pole at the contour's real-axis point
+        (0.3, 0.3, 30.0),
+        (0.9, 1.4, 0.3),
+    ],
+)
+def test_positive_axis_gradients_match_differences(alpha, beta, x):
+    z = x**alpha
+    f = jax.jit(lambda z, a, b: mittag_leffler_e2(z, a, b))
+    grads = jax.jit(jax.grad(f, argnums=(0, 1, 2)))(z, alpha, beta)
+    # dE/dz = (E_{a,b-1} - (b-1) E_{a,b}) / (a z)
+    dz = (float(f(z, alpha, beta - 1.0)) - (beta - 1.0) * float(f(z, alpha, beta))) / (
+        alpha * z
+    )
+    ha, hb = 1e-4 * alpha / max(x, 1.0), 1e-5
+    da = (float(f(z, alpha + ha, beta)) - float(f(z, alpha - ha, beta))) / (2 * ha)
+    db = (float(f(z, alpha, beta + hb)) - float(f(z, alpha, beta - hb))) / (2 * hb)
+    np.testing.assert_allclose([float(g) for g in grads], [dz, da, db], rtol=1e-5)
+
+
+def test_positive_overflow_region_warns(caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        value = float(mittag_leffler_e2(800.0**0.5, 0.5, 1.0))
+    assert np.isfinite(value)
+    assert "E exceeds the float64 range" in caplog.text
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        mittag_leffler_e2(np.array([-(800.0**0.5), 600.0**0.5]), 0.5, 1.0)
+    assert "float64 range" not in caplog.text
