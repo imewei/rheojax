@@ -63,6 +63,91 @@ def stiff_creep_solver():
     )
 
 
+# Constraint relaxation time of the creep stress balance, relative to the
+# model's shortest relaxation time.
+CREEP_TAU_C_REL = 1e-6
+
+
+def creep_constrained_rate(rate_fn, stress_fn, conf, sigma_applied, eta_s, tau_c):
+    """Shear rate holding sigma_elastic(conf) + eta_s*gamma_dot = sigma_applied.
+
+    ``rate_fn(conf, gamma_dot)`` must be affine in gamma_dot (true for all
+    convected network kinetics here): dconf/dt = a + gamma_dot*b. With
+    c = d(sigma_elastic)/d(conf), the rate solves
+
+        eta_s*gamma_dot + tau_c*(c.a + gamma_dot*c.b) = sigma_applied - sigma_elastic
+
+    For eta_s = 0 this is the index-reduced constraint d(sigma_elastic)/dt = 0
+    with Baumgarte drift correction (the residual decays as exp(-t/tau_c)); for
+    eta_s > 0 it is the solvent balance with sigma_elastic lagged by tau_c.
+    Steady states are exact for any eta_s; no viscosity is added.
+
+    Returns
+    -------
+    tuple
+        (gamma_dot, dconf/dt)
+    """
+    a = rate_fn(conf, 0.0)
+    b = rate_fn(conf, 1.0) - a
+    sigma_elastic, c_a = jax.jvp(stress_fn, (conf,), (a,))
+    _, c_b = jax.jvp(stress_fn, (conf,), (b,))
+    denom = jnp.maximum(eta_s + tau_c * c_b, 1e-300)
+    gamma_dot = (sigma_applied - sigma_elastic - tau_c * c_a) / denom
+    return gamma_dot, a + gamma_dot * b
+
+
+def creep_jump_strain(sigma_applied, G_total, eta_s, L_max=None):
+    """Elastic strain jump at t=0+ under a step stress.
+
+    Zero for eta_s > 0 (the solvent resists an instantaneous strain). For
+    eta_s = 0 it is the affine step strain of the rest state S=I carrying
+    sigma_applied: sigma/G for linear stress, and for FENE-P the root of
+    sigma = G*(L^2-3)/(L^2-3-x^2)*x (trS = 3 + x^2), in cancellation-free form.
+    """
+    if L_max is None:
+        jump = sigma_applied / G_total
+    else:
+        a = L_max * L_max - 3.0
+        disc = jnp.sqrt((G_total * a) ** 2 + 4.0 * sigma_applied**2 * a)
+        jump = 2.0 * sigma_applied * a / (G_total * a + disc)
+    return jnp.where(eta_s > 0.0, 0.0, jump)
+
+
+def affine_step_conformation(gamma_0, n_modes=1):
+    """Rest state S=I after an affine (upper-convected) step shear gamma_0.
+
+    Returns [S_xx, S_yy, S_zz, S_xy] = [1 + gamma_0^2, 1, 1, gamma_0] per mode.
+    """
+    mode = jnp.stack([1.0 + gamma_0**2, 1.0, 1.0, gamma_0])
+    return jnp.tile(mode, n_modes)
+
+
+def creep_initial_state(sigma_applied, G_modes, eta_s):
+    """Multimode creep state [S_0, ..., S_{N-1}, gamma] at t=0+ (linear stress)."""
+    gamma_0 = creep_jump_strain(sigma_applied, jnp.sum(G_modes), eta_s)
+    return jnp.concatenate(
+        [affine_step_conformation(gamma_0, G_modes.shape[0]), gamma_0[None]]
+    )
+
+
+def tnt_multimode_creep_ode_rhs(t, state, sigma_applied, G_modes, tau_modes, eta_s):
+    """Multimode UCM creep RHS, state [S_0, ..., S_{N-1}, gamma] (4N+1).
+
+    Holds sum_k G_k S_xy_k + eta_s*gamma_dot = sigma_applied via
+    ``creep_constrained_rate``; start from ``creep_initial_state``.
+    """
+    n_modes = G_modes.shape[0]
+    gamma_dot, d_conf = creep_constrained_rate(
+        lambda conf, gd: tnt_multimode_ode_rhs(t, conf, gd, G_modes, tau_modes),
+        lambda conf: jnp.sum(G_modes * conf[3::4]),
+        state[: 4 * n_modes],
+        sigma_applied,
+        eta_s,
+        CREEP_TAU_C_REL * jnp.min(tau_modes),
+    )
+    return jnp.concatenate([d_conf, jnp.array([gamma_dot])])
+
+
 # =============================================================================
 # Breakage Rate Functions
 # =============================================================================
@@ -715,7 +800,9 @@ def tnt_single_mode_creep_ode_rhs(
     The applied stress is held constant::
 
         σ = G·S_xy + η_s·γ̇
-        γ̇ = (σ - G·S_xy) / η_s
+
+    solved by ``creep_constrained_rate`` (exact for η_s = 0; start from the
+    elastic jump, ``creep_jump_strain``/``affine_step_conformation``).
 
     Parameters
     ----------
@@ -737,21 +824,15 @@ def tnt_single_mode_creep_ode_rhs(
     jnp.ndarray
         Time derivatives [dS_xx/dt, dS_yy/dt, dS_zz/dt, dS_xy/dt, dγ/dt]
     """
-    S_xx, S_yy, S_zz, S_xy, gamma = state
-
-    # Compute shear rate from stress constraint
-    # Floor prevents division by zero when eta_s = 0 (dry network limit)
-    eta_s_reg = jnp.maximum(eta_s, 1e-10 * G * tau_b)
-    gamma_dot = (sigma_applied - G * S_xy) / eta_s_reg
-
-    # Conformation evolution (reuse rate-controlled RHS)
-    conf_state = jnp.array([S_xx, S_yy, S_zz, S_xy])
-    d_conf = tnt_single_mode_ode_rhs(t, conf_state, gamma_dot, G, tau_b)
-
-    # Strain evolution
-    d_gamma = gamma_dot
-
-    return jnp.concatenate([d_conf, jnp.array([d_gamma])])
+    gamma_dot, d_conf = creep_constrained_rate(
+        lambda conf, gd: tnt_single_mode_ode_rhs(t, conf, gd, G, tau_b),
+        lambda conf: G * conf[3],
+        state[:4],
+        sigma_applied,
+        eta_s,
+        CREEP_TAU_C_REL * tau_b,
+    )
+    return jnp.concatenate([d_conf, jnp.array([gamma_dot])])
 
 
 @jax.jit
@@ -946,33 +1027,22 @@ def build_tnt_creep_ode_rhs(breakage_type="constant", use_fene=False, use_gs=Fal
         L_max,
         xi,
     ):
-        S_xx, S_yy, S_zz, S_xy, gamma = state
+        def stress_fn(conf):
+            if use_fene:
+                return stress_fene_xy(conf[0], conf[1], conf[2], conf[3], G, L_max)
+            return stress_linear_xy(conf[3], G)
 
-        # Elastic stress from conformation
-        if use_fene:
-            sigma_elastic = stress_fene_xy(S_xx, S_yy, S_zz, S_xy, G, L_max)
-        else:
-            sigma_elastic = stress_linear_xy(S_xy, G)
+        def conf_rate(conf, gd):
+            return rate_ode(t, conf, gd, G, tau_b, nu, m_break, kappa, L_max, xi)
 
-        # Shear rate from stress constraint
-        eta_s_reg = jnp.maximum(eta_s, 1e-10 * G * tau_b)
-        gamma_dot = (sigma_applied - sigma_elastic) / eta_s_reg
-
-        # Conformation evolution
-        conf_state = jnp.array([S_xx, S_yy, S_zz, S_xy])
-        d_conf = rate_ode(
-            t,
-            conf_state,
-            gamma_dot,
-            G,
-            tau_b,
-            nu,
-            m_break,
-            kappa,
-            L_max,
-            xi,
+        gamma_dot, d_conf = creep_constrained_rate(
+            conf_rate,
+            stress_fn,
+            state[:4],
+            sigma_applied,
+            eta_s,
+            CREEP_TAU_C_REL * tau_b,
         )
-
         return jnp.concatenate([d_conf, jnp.array([gamma_dot])])
 
     return jax.checkpoint(ode_rhs)

@@ -425,6 +425,10 @@ class Registry:
                         continue
                     if target_proto not in info.protocols:
                         continue
+                    # Simulation-only models declare protocols for validation
+                    # but must not be suggested as a fit target for them.
+                    if info.metadata.get("simulation_only"):
+                        continue
 
                 if self._matches_criteria(info.metadata, criteria):
                     compatible.append(name)

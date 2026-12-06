@@ -77,6 +77,8 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.tnt._base import TNTBase
 from rheojax.models.tnt._kernels import (
+    affine_step_conformation,
+    creep_jump_strain,
     protocol_origin,
     stiff_creep_solver,
     tnt_base_relaxation_vec,
@@ -816,7 +818,8 @@ class TNTCates(TNTBase):
             "tau_d": tau_d,
             "eta_s": eta_s,
         }
-        y0 = jnp.array([1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
+        gamma_0 = creep_jump_strain(sigma_applied, G_0, eta_s)
+        y0 = jnp.concatenate([affine_step_conformation(gamma_0), gamma_0[None]])
 
         term = diffrax.ODETerm(ode_fn)
         # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
@@ -1093,7 +1096,8 @@ class TNTCates(TNTBase):
             "tau_d": tau_d,
             "eta_s": self.eta_s,
         }
-        y0 = jnp.array([1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
+        gamma_0 = creep_jump_strain(sigma_applied, self.G_0, self.eta_s)
+        y0 = jnp.concatenate([affine_step_conformation(gamma_0), gamma_0[None]])
 
         term = diffrax.ODETerm(ode_fn)
         # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
@@ -1142,9 +1146,9 @@ class TNTCates(TNTBase):
         }
 
         if return_rate:
-            eta_s_reg = max(self.eta_s, 1e-10 * self.G_0 * tau_d)
-            sigma_elastic = self.G_0 * S_xy
-            gamma_dot = (sigma_applied - sigma_elastic) / eta_s_reg
+            # The rate is the ODE's own strain derivative at each saved state
+            rates = jax.vmap(lambda ti, yi: ode_fn(ti, yi, args)[4])(t_jax, sol.ys)
+            gamma_dot = np.where(np.isnan(gamma), np.nan, np.asarray(rates))
             return gamma, gamma_dot
 
         return gamma

@@ -227,6 +227,30 @@ class TestFlowCurvePredictions:
         assert eta.shape == gamma_dot.shape
         assert np.all(eta > 0)
 
+    def test_model_function_accepts_numpy_params(self):
+        """model_function with a NumPy vector matches predict and the JAX path."""
+        model = GiesekusMultiMode(n_modes=3)
+        gamma_dot = np.logspace(-1, 1, 4)
+        p_np = np.array(
+            [model.parameters.get_value(k) for k in model.parameters.keys()]
+        )
+
+        y_np = model.model_function(gamma_dot, p_np, test_mode="flow_curve")
+        y_jnp = model.model_function(
+            gamma_dot, jnp.asarray(p_np), test_mode="flow_curve"
+        )
+
+        np.testing.assert_allclose(np.asarray(y_np), np.asarray(y_jnp), rtol=1e-12)
+        np.testing.assert_allclose(
+            np.asarray(y_np), model.predict_flow_curve(gamma_dot), rtol=1e-10
+        )
+        grads = jax.grad(
+            lambda p: jnp.sum(
+                model.model_function(gamma_dot, p, test_mode="flow_curve")
+            )
+        )(jnp.asarray(p_np))
+        assert np.all(np.isfinite(np.asarray(grads)))
+
 
 class TestStartupSimulation:
     """Tests for multi-mode startup simulation."""

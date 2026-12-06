@@ -11,15 +11,17 @@ Key Physics
 The bridge fraction f_B evolves dynamically via:
 
 - **Association**: loops → bridges (rate: 1/τ_a)
-- **Force-activated dissociation**: bridges → loops (rate: β(stretch))
+- **Force-activated dissociation**: bridges → loops (rate: k_off,0·b(stretch))
 
 The bridge fraction dynamics are coupled to the conformation tensor S
 (tracking bridge configurations) via force-dependent breakage:
 
-    df_B/dt = (1 - f_B)/τ_a - f_B·β(stretch)
-    β(stretch) = (1/τ_b)·exp(ν·(stretch - 1))
+    df_B/dt = (1 - f_B)/τ_a - f_B·k_off,0·b(stretch)
+    b(stretch) = exp(ν·(stretch - 1)),  k_off,0 = (1 - f_B_eq)/(f_B_eq·τ_a)
 
-where stretch = sqrt(tr(S)/3) represents the average bridge extension.
+so f_B_eq is the rest-state fixed point; S relaxes at b(stretch)/τ_b.
+stretch = sqrt(tr(S)/3) represents the average bridge extension. With
+f_B_eq = τ_b/(τ_a + τ_b), k_off,0 = 1/τ_b (single dissociation rate).
 
 Only bridges contribute to stress: σ = f_B·G·S_xy + η_s·γ̇
 
@@ -72,7 +74,12 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.tnt._base import TNTBase
 from rheojax.models.tnt._kernels import (
+    CREEP_TAU_C_REL,
+    affine_step_conformation,
+    creep_constrained_rate,
+    creep_jump_strain,
     protocol_origin,
+    stiff_creep_solver,
     tnt_saos_moduli_vec,
     upper_convected_2d,
 )
@@ -104,22 +111,21 @@ def _loop_bridge_ode_rhs(
     tau_b: float,
     tau_a: float,
     nu: float,
+    f_B_eq: float,
 ) -> jnp.ndarray:
     """ODE right-hand side for loop-bridge dynamics.
 
     State: [f_B, S_xx, S_yy, S_zz, S_xy] (5 components)
 
     Equations:
-        df_B/dt = (1 - f_B)/τ_a - f_B·β(stretch)
-        dS/dt = L·S + S·L^T + g_0·I - β(stretch)·S
+        df_B/dt = (1 - f_B)/τ_a - f_B·k_off,0·b(stretch)
+        dS/dt = L·S + S·L^T + g_0·I - b(stretch)/τ_b·S
 
-    where β(stretch) = (1/τ_b)·exp(ν·(stretch - 1))
-    and g_0 = 1/τ_b (creation rate).
-
-    Note: at gamma_dot=0, stretch=1 so beta=1/tau_b, giving a true
-    zero-flow fixed point f_B = tau_b/(tau_a+tau_b) for the f_B equation.
-    Callers seed y0 from the independently-fitted f_B_eq parameter rather
-    than this derived value; see TNTLoopBridge.f_B_eq for the distinction.
+    where b(stretch) = exp(ν·(stretch - 1)) is the Bell factor, g_0 = 1/τ_b,
+    and the rest-state bridge dissociation rate
+    k_off,0 = (1 - f_B_eq)/(f_B_eq·τ_a) makes f_B_eq the zero-flow fixed
+    point of the f_B equation (at S = I, b = 1). With
+    f_B_eq = τ_b/(τ_a + τ_b) this reduces to k_off,0 = 1/τ_b.
 
     Parameters
     ----------
@@ -132,11 +138,13 @@ def _loop_bridge_ode_rhs(
     G : float
         Network modulus (Pa)
     tau_b : float
-        Bridge detachment time (s)
+        Bridge (conformation) relaxation time (s)
     tau_a : float
         Loop attachment time (s)
     nu : float
         Bell force sensitivity (dimensionless)
+    f_B_eq : float
+        Equilibrium bridge fraction at rest
 
     Returns
     -------
@@ -150,11 +158,13 @@ def _loop_bridge_ode_rhs(
     tr_S = S_xx + S_yy + S_zz
     stretch = jnp.sqrt(jnp.maximum(tr_S / 3.0, 0.0) + 1e-30)
 
-    # Bell force-dependent breakage rate
-    beta = (1.0 / tau_b) * jnp.exp(jnp.minimum(nu * (stretch - 1.0), 500.0))
+    # Bell force factor (1 at rest)
+    bell = jnp.exp(jnp.minimum(nu * (stretch - 1.0), 500.0))
+    beta = bell / tau_b
 
     # Bridge fraction kinetics: attachment - force-activated dissociation
-    df_B = (1.0 - f_B) / tau_a - f_B * beta
+    k_off_0 = (1.0 - f_B_eq) / (f_B_eq * tau_a)
+    df_B = (1.0 - f_B) / tau_a - f_B * k_off_0 * bell
 
     # Conformation tensor evolution (bridges only)
     # Upper-convected derivative
@@ -190,7 +200,8 @@ def _loop_bridge_creep_ode_rhs(
 
     The applied stress is held constant:
         σ = f_B·G·S_xy + η_s·γ̇
-        γ̇ = (σ - f_B·G·S_xy) / η_s
+    solved by ``creep_constrained_rate`` (exact for η_s = 0; start from the
+    elastic jump, see ``_loop_bridge_creep_initial_state``).
 
     Parameters
     ----------
@@ -203,13 +214,13 @@ def _loop_bridge_creep_ode_rhs(
     G : float
         Network modulus (Pa)
     tau_b : float
-        Bridge detachment time (s)
+        Bridge (conformation) relaxation time (s)
     tau_a : float
         Loop attachment time (s)
     nu : float
         Bell force sensitivity
     f_B_eq : float
-        Equilibrium bridge fraction (unused in dynamics, for reference)
+        Equilibrium bridge fraction at rest
     eta_s : float
         Solvent viscosity (Pa·s)
 
@@ -218,28 +229,25 @@ def _loop_bridge_creep_ode_rhs(
     jnp.ndarray
         Time derivatives [df_B/dt, dS_xx/dt, dS_yy/dt, dS_zz/dt, dS_xy/dt, dγ/dt]
     """
-    f_B = state[0]
-    S_xx, S_yy, S_zz, S_xy = state[1], state[2], state[3], state[4]
-    _gamma = state[5]
+    gamma_dot, d_conf = creep_constrained_rate(
+        lambda conf, gd: _loop_bridge_ode_rhs(
+            t, conf, gd, G, tau_b, tau_a, nu, f_B_eq
+        ),
+        lambda conf: conf[0] * G * conf[4],
+        state[:5],
+        sigma_applied,
+        eta_s,
+        CREEP_TAU_C_REL * jnp.minimum(tau_a, tau_b),
+    )
+    return jnp.concatenate([d_conf, jnp.array([gamma_dot])])
 
-    # Elastic stress from bridges
-    sigma_elastic = f_B * G * S_xy
 
-    # Shear rate from stress constraint
-    # Two-level floor: 1e-2 of η₀ provides physical regularization, and
-    # |σ_applied|/γ̇_max=1000 caps initial γ̇ so Tsit5 stays non-stiff.
-    eta_s_floor = jnp.maximum(1e-2 * G * tau_b, jnp.abs(sigma_applied) / 1000.0)
-    eta_s_reg = jnp.maximum(eta_s, eta_s_floor)
-    gamma_dot = (sigma_applied - sigma_elastic) / eta_s_reg
-
-    # Conformation and bridge fraction evolution (reuse rate-controlled RHS)
-    conf_state = jnp.array([f_B, S_xx, S_yy, S_zz, S_xy])
-    d_conf = _loop_bridge_ode_rhs(t, conf_state, gamma_dot, G, tau_b, tau_a, nu)
-
-    # Strain evolution
-    d_gamma = gamma_dot
-
-    return jnp.concatenate([d_conf, jnp.array([d_gamma])])
+def _loop_bridge_creep_initial_state(sigma_applied, G, f_B_eq, eta_s):
+    """[f_B, S_xx, S_yy, S_zz, S_xy, gamma] at t=0+, incl. the elastic jump."""
+    gamma_0 = creep_jump_strain(sigma_applied, f_B_eq * G, eta_s)
+    return jnp.concatenate(
+        [jnp.array([f_B_eq]), affine_step_conformation(gamma_0), gamma_0[None]]
+    )
 
 
 @jax.jit
@@ -252,6 +260,7 @@ def _loop_bridge_laos_ode_rhs(
     tau_b: float,
     tau_a: float,
     nu: float,
+    f_B_eq: float,
 ) -> jnp.ndarray:
     """ODE right-hand side for loop-bridge LAOS.
 
@@ -270,11 +279,13 @@ def _loop_bridge_laos_ode_rhs(
     G : float
         Network modulus (Pa)
     tau_b : float
-        Bridge detachment time (s)
+        Bridge (conformation) relaxation time (s)
     tau_a : float
         Loop attachment time (s)
     nu : float
         Bell force sensitivity
+    f_B_eq : float
+        Equilibrium bridge fraction at rest
 
     Returns
     -------
@@ -282,7 +293,7 @@ def _loop_bridge_laos_ode_rhs(
         Time derivatives
     """
     gamma_dot = gamma_0 * omega * jnp.cos(omega * t)
-    return _loop_bridge_ode_rhs(t, state, gamma_dot, G, tau_b, tau_a, nu)
+    return _loop_bridge_ode_rhs(t, state, gamma_dot, G, tau_b, tau_a, nu, f_B_eq)
 
 
 @jax.jit
@@ -293,6 +304,7 @@ def _loop_bridge_relaxation_ode_rhs(
     tau_b: float,
     tau_a: float,
     nu: float,
+    f_B_eq: float,
 ) -> jnp.ndarray:
     """ODE right-hand side for loop-bridge relaxation (γ̇ = 0).
 
@@ -305,18 +317,20 @@ def _loop_bridge_relaxation_ode_rhs(
     G : float
         Network modulus (Pa)
     tau_b : float
-        Bridge detachment time (s)
+        Bridge (conformation) relaxation time (s)
     tau_a : float
         Loop attachment time (s)
     nu : float
         Bell force sensitivity
+    f_B_eq : float
+        Equilibrium bridge fraction at rest
 
     Returns
     -------
     jnp.ndarray
         Time derivatives
     """
-    return _loop_bridge_ode_rhs(t, state, 0.0, G, tau_b, tau_a, nu)
+    return _loop_bridge_ode_rhs(t, state, 0.0, G, tau_b, tau_a, nu, f_B_eq)
 
 
 # =============================================================================
@@ -369,7 +383,8 @@ class TNTLoopBridge(TNTBase):
     nu : float, default 1.0
         Bell force sensitivity (dimensionless), bounds (0.01, 20)
     f_B_eq : float, default 0.5
-        Equilibrium bridge fraction, bounds (0.01, 0.99)
+        Equilibrium (rest-state fixed point) bridge fraction, bounds (0.01, 0.99).
+        Sets the rest bridge dissociation rate (1 - f_B_eq)/(f_B_eq·tau_a).
     eta_s : float, default 0.0
         Solvent viscosity (Pa·s), bounds (0.0, 1e4)
 
@@ -460,12 +475,9 @@ class TNTLoopBridge(TNTBase):
             bounds=(0.01, 0.99),
             units="dimensionless",
             description=(
-                "Equilibrium bridge fraction at rest (phenomenological). "
-                "Fit independently of tau_a/tau_b; note the two-state "
-                "kinetics df_B/dt = (1-f_B)/tau_a - f_B*beta(stretch) have "
-                "their own true fixed point tau_b/(tau_a+tau_b) at "
-                "gamma_dot=0, which generally differs from the fitted value "
-                "used here to seed ODE initial conditions."
+                "Equilibrium bridge fraction at rest: the zero-flow fixed "
+                "point of df_B/dt = (1-f_B)/tau_a - f_B*k_off0*b(stretch), "
+                "with k_off0 = (1-f_B_eq)/(f_B_eq*tau_a)."
             ),
         )
         self.parameters.add(
@@ -625,13 +637,9 @@ class TNTLoopBridge(TNTBase):
     def f_B_eq(self) -> float:
         """Get equilibrium bridge fraction f_B_eq (dimensionless).
 
-        Note: this is an independently fitted, phenomenological value used
-        to seed ODE initial conditions (y0 = [f_B_eq, 1, 1, 1, 0]). The
-        two-state kinetics df_B/dt = (1-f_B)/tau_a - f_B*beta(stretch)
-        mathematically fix the true zero-flow bridge fraction to
-        tau_b/(tau_a+tau_b); f_B_eq only coincides with that value if the
-        fit happens to satisfy it. Treat f_B_eq as approximate, not the
-        model's exact equilibrium.
+        The zero-flow fixed point of the bridge kinetics: the rest
+        dissociation rate is (1 - f_B_eq)/(f_B_eq·tau_a), so flow, SAOS,
+        transient protocols and the ODE initial state share this value.
         """
         val = self.parameters.get_value("f_B_eq")
         return float(val) if val is not None else 0.0
@@ -644,22 +652,12 @@ class TNTLoopBridge(TNTBase):
 
     @property
     def G_eff(self) -> float:
-        """Get effective modulus G_eff = f_B_eq·G (Pa).
-
-        This is the linearized modulus at equilibrium, using the fitted
-        (phenomenological) f_B_eq rather than the kinetics' true fixed
-        point tau_b/(tau_a+tau_b); see the f_B_eq property docstring.
-        """
+        """Get effective (rest-state) modulus G_eff = f_B_eq·G (Pa)."""
         return self.f_B_eq * self.G
 
     @property
     def eta_0(self) -> float:
-        """Get zero-shear viscosity η₀ = f_B_eq·G·τ_b + η_s (Pa·s).
-
-        Uses the fitted (phenomenological) f_B_eq; see the f_B_eq property
-        docstring for how this can differ from the ODE's true zero-flow
-        limit.
-        """
+        """Get zero-shear viscosity η₀ = f_B_eq·G·τ_b + η_s (Pa·s)."""
         return self.f_B_eq * self.G * self.tau_b + self.eta_s
 
     # =========================================================================
@@ -669,10 +667,8 @@ class TNTLoopBridge(TNTBase):
     def get_equilibrium_state(self) -> jnp.ndarray:
         """Return equilibrium state [f_B_eq, 1, 1, 1, 0].
 
-        At rest: f_B = f_B_eq (fitted, phenomenological), S = I (unstretched,
-        isotropic). Note the two-state kinetics' true zero-flow fixed point
-        is tau_b/(tau_a+tau_b), which f_B_eq approximates but does not
-        generally equal; see the f_B_eq property docstring.
+        At rest: f_B = f_B_eq (the kinetics' zero-flow fixed point), S = I
+        (unstretched, isotropic).
 
         Returns
         -------
@@ -999,6 +995,7 @@ class TNTLoopBridge(TNTBase):
                     args["tau_b"],
                     args["tau_a"],
                     args["nu"],
+                    args["f_B_eq"],
                 )
 
             args = {
@@ -1007,6 +1004,7 @@ class TNTLoopBridge(TNTBase):
                 "tau_b": tau_b,
                 "tau_a": tau_a,
                 "nu": nu,
+                "f_B_eq": f_B_eq,
             }
             y0 = jnp.array([f_B_eq, 1.0, 1.0, 1.0, 0.0], dtype=jnp.float64)
 
@@ -1095,6 +1093,7 @@ class TNTLoopBridge(TNTBase):
                     args["tau_b"],
                     args["tau_a"],
                     args["nu"],
+                    args["f_B_eq"],
                 )
 
             args = {
@@ -1103,6 +1102,7 @@ class TNTLoopBridge(TNTBase):
                 "tau_b": tau_b,
                 "tau_a": tau_a,
                 "nu": nu,
+                "f_B_eq": f_B_eq,
             }
             y0 = jnp.array([f_B_eq, 1.0, 1.0, 1.0, 0.0], dtype=jnp.float64)
 
@@ -1168,6 +1168,7 @@ class TNTLoopBridge(TNTBase):
                 args["tau_b"],
                 args["tau_a"],
                 args["nu"],
+                args["f_B_eq"],
             )
 
         args = {
@@ -1176,6 +1177,7 @@ class TNTLoopBridge(TNTBase):
             "tau_b": tau_b,
             "tau_a": tau_a,
             "nu": nu,
+            "f_B_eq": f_B_eq,
         }
         y0 = jnp.array([f_B_eq, 1.0, 1.0, 1.0, 0.0], dtype=jnp.float64)
 
@@ -1240,10 +1242,22 @@ class TNTLoopBridge(TNTBase):
 
         def ode_fn(ti, yi, args):
             return _loop_bridge_relaxation_ode_rhs(
-                ti, yi, args["G"], args["tau_b"], args["tau_a"], args["nu"]
+                ti,
+                yi,
+                args["G"],
+                args["tau_b"],
+                args["tau_a"],
+                args["nu"],
+                args["f_B_eq"],
             )
 
-        args = {"G": G, "tau_b": tau_b, "tau_a": tau_a, "nu": nu}
+        args = {
+            "G": G,
+            "tau_b": tau_b,
+            "tau_a": tau_a,
+            "nu": nu,
+            "f_B_eq": f_B_eq,
+        }
 
         term = diffrax.ODETerm(ode_fn)
         solver = diffrax.Dopri5()
@@ -1321,11 +1335,12 @@ class TNTLoopBridge(TNTBase):
             "f_B_eq": f_B_eq,
             "eta_s": eta_s,
         }
-        y0 = jnp.array([f_B_eq, 1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
+        y0 = _loop_bridge_creep_initial_state(sigma_applied, G, f_B_eq, eta_s)
 
         term = diffrax.ODETerm(ode_fn)
-        solver = diffrax.Dopri5()
-        stepsize_controller = diffrax.PIDController(rtol=1e-4, atol=1e-6)
+        # Implicit: the eta_s -> 0 stress constraint is stiff
+        solver = stiff_creep_solver()
+        stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
         t0 = protocol_origin(t)
         t1 = t[-1]
@@ -1383,6 +1398,7 @@ class TNTLoopBridge(TNTBase):
                 args["tau_b"],
                 args["tau_a"],
                 args["nu"],
+                args["f_B_eq"],
             )
 
         args = {
@@ -1392,6 +1408,7 @@ class TNTLoopBridge(TNTBase):
             "tau_b": tau_b,
             "tau_a": tau_a,
             "nu": nu,
+            "f_B_eq": f_B_eq,
         }
         y0 = jnp.array([f_B_eq, 1.0, 1.0, 1.0, 0.0], dtype=jnp.float64)
 
@@ -1592,6 +1609,7 @@ class TNTLoopBridge(TNTBase):
                 args["tau_b"],
                 args["tau_a"],
                 args["nu"],
+                args["f_B_eq"],
             )
 
         args = {
@@ -1600,6 +1618,7 @@ class TNTLoopBridge(TNTBase):
             "tau_b": self.tau_b,
             "tau_a": self.tau_a,
             "nu": self.nu,
+            "f_B_eq": self.f_B_eq,
         }
         y0 = jnp.array([self.f_B_eq, 1.0, 1.0, 1.0, 0.0], dtype=jnp.float64)
 
@@ -1708,7 +1727,13 @@ class TNTLoopBridge(TNTBase):
 
         def ode_fn(ti, yi, args):
             return _loop_bridge_relaxation_ode_rhs(
-                ti, yi, args["G"], args["tau_b"], args["tau_a"], args["nu"]
+                ti,
+                yi,
+                args["G"],
+                args["tau_b"],
+                args["tau_a"],
+                args["nu"],
+                args["f_B_eq"],
             )
 
         args = {
@@ -1716,6 +1741,7 @@ class TNTLoopBridge(TNTBase):
             "tau_b": self.tau_b,
             "tau_a": self.tau_a,
             "nu": self.nu,
+            "f_B_eq": self.f_B_eq,
         }
 
         term = diffrax.ODETerm(ode_fn)
@@ -1832,11 +1858,14 @@ class TNTLoopBridge(TNTBase):
             "f_B_eq": self.f_B_eq,
             "eta_s": self.eta_s,
         }
-        y0 = jnp.array([self.f_B_eq, 1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
+        y0 = _loop_bridge_creep_initial_state(
+            sigma_applied, self.G, self.f_B_eq, self.eta_s
+        )
 
         term = diffrax.ODETerm(ode_fn)
-        solver = diffrax.Dopri5()
-        stepsize_controller = diffrax.PIDController(rtol=1e-4, atol=1e-6)
+        # Implicit: the eta_s -> 0 stress constraint is stiff
+        solver = stiff_creep_solver()
+        stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
         t0 = protocol_origin(t_jax)
         t1 = t_jax[-1]
@@ -1887,9 +1916,9 @@ class TNTLoopBridge(TNTBase):
         }
 
         if return_rate:
-            eta_s_reg = max(self.eta_s, 1e-4 * self.G * self.tau_b)
-            sigma_elastic = f_B_t * self.G * S_xy_t
-            gamma_dot = (sigma_applied - sigma_elastic) / eta_s_reg
+            # The rate is the ODE's own strain derivative at each saved state
+            rates = jax.vmap(lambda ti, yi: ode_fn(ti, yi, args)[5])(t_jax, sol.ys)
+            gamma_dot = np.where(np.isnan(gamma), np.nan, np.asarray(rates))
             return gamma, gamma_dot
 
         return gamma
@@ -1950,6 +1979,7 @@ class TNTLoopBridge(TNTBase):
                 args["tau_b"],
                 args["tau_a"],
                 args["nu"],
+                args["f_B_eq"],
             )
 
         args = {
@@ -1959,6 +1989,7 @@ class TNTLoopBridge(TNTBase):
             "tau_b": self.tau_b,
             "tau_a": self.tau_a,
             "nu": self.nu,
+            "f_B_eq": self.f_B_eq,
         }
         y0 = jnp.array([self.f_B_eq, 1.0, 1.0, 1.0, 0.0], dtype=jnp.float64)
 

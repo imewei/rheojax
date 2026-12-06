@@ -630,57 +630,46 @@ class VLBMultiNetwork(VLBBase):
         # For each mode i: d(mu_xy_i)/dt = -k_d_i * mu_xy_i + gamma_dot * 1
         # (mu_yy = 1 since creep is small strain initially)
         # Stress balance: sigma_0 = sum G_i * mu_xy_i + G_e * gamma + eta_s * gdot
+        #
+        # With s = sum G_i mu_xy_i + G_e gamma, ds/dt = c_a + gdot * c_b where
+        # c_a = -sum G_i k_d_i mu_xy_i and c_b = sum G_i + G_e. The rate solves
+        #   eta_s*gdot + tau_c*(c_a + gdot*c_b) = sigma_0 - s,
+        # i.e. ds/dt = 0 with Baumgarte drift correction for eta_s = 0 and the
+        # solvent balance (s lagged by tau_c) for eta_s > 0. Steady states are
+        # exact and no viscosity is added.
+        tau_c = 1e-6 / jnp.max(kd_modes)
+        c_b = jnp.sum(G_modes) + G_e
 
         def ode_fn(ti, yi, args):
             gamma = yi[0]
             mu_xy = yi[1:]
 
-            # Stress balance -> solve for gamma_dot
             elastic = jnp.sum(args["G_modes"] * mu_xy) + args["G_e"] * gamma
-            remaining = args["sigma_0"] - elastic
-
-            # If eta_s > 0: gdot = remaining / eta_s
-            # If eta_s = 0: gdot must come from mode balance directly
-            gdot = jnp.where(
-                args["eta_s"] > 1e-30,
-                remaining / args["eta_s"],
-                remaining / 1e-10,  # Fallback, shouldn't reach here if properly set
+            c_a = -jnp.sum(args["G_modes"] * args["kd_modes"] * mu_xy)
+            gdot = (args["sigma_0"] - elastic - tau_c * c_a) / (
+                args["eta_s"] + tau_c * c_b
             )
 
-            dgamma = gdot
             dmu_xy = -args["kd_modes"] * mu_xy + gdot * jnp.ones_like(mu_xy)
+            return jnp.concatenate([jnp.array([gdot]), dmu_xy])
 
-            return jnp.concatenate([jnp.array([dgamma]), dmu_xy])
-
-        # Initial conditions: elastic jump
-        G_total = jnp.sum(G_modes) + G_e
-        gamma_0 = sigma_0 / jnp.maximum(G_total, 1e-30)
-        mu_xy_0 = sigma_0 / jnp.maximum(G_total, 1e-30) * jnp.ones(N)
-
-        y0 = jnp.concatenate([jnp.array([gamma_0]), mu_xy_0])
-
-        # Regularize eta_s=0 (no solvent) with a fraction of the network's own
-        # viscosity (G_total / fastest relaxation rate) so the fast timescale
-        # eta_eff/G_total stays resolvable by the adaptive Tsit5 solver,
-        # matching the eta_eff pattern used in nonlocal_model.py.
-        # ponytail: this floors eta_s at ~1% of G_total/kd_max, inducing a
-        # ~1e-2 relative bias vs the exact eta_s=0 analytical limit; tighten
-        # the 1e-2 constant if validating against that limit.
-        G_total = jnp.sum(G_modes) + G_e
-        kd_max = jnp.max(kd_modes)
-        eta_eff = jnp.maximum(eta_s, 1e-2 * G_total / jnp.maximum(kd_max, 1e-30))
+        # Initial conditions: elastic jump for eta_s = 0 (the solvent
+        # prevents an instantaneous strain when eta_s > 0)
+        gamma_0 = jnp.where(eta_s > 0.0, 0.0, sigma_0 / jnp.maximum(c_b, 1e-30))
+        y0 = jnp.concatenate([jnp.array([gamma_0]), gamma_0 * jnp.ones(N)])
 
         args = {
             "G_modes": G_modes,
             "kd_modes": kd_modes,
-            "eta_s": eta_eff,
+            "eta_s": eta_s,
             "G_e": G_e,
             "sigma_0": sigma_0,
         }
 
         # Wrap with checkpoint to reduce VJP memory during NUTS reverse-mode AD
         term = diffrax.ODETerm(jax.checkpoint(ode_fn))
-        solver = diffrax.Tsit5()
+        # Implicit: the 1/tau_c constraint mode is stiff
+        solver = diffrax.Kvaerno5()
         controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
         t0 = _protocol_origin(t)

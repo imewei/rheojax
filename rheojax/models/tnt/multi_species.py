@@ -74,7 +74,10 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.tnt._base import TNTBase
 from rheojax.models.tnt._kernels import (
+    creep_initial_state,
     protocol_origin,
+    stiff_creep_solver,
+    tnt_multimode_creep_ode_rhs,
     tnt_multimode_ode_rhs,
     tnt_multimode_relaxation_vec,
     tnt_multimode_saos_moduli_vec,
@@ -903,8 +906,8 @@ class TNTMultiSpecies(TNTBase):
 
         The applied stress is held constant:
             σ = Σ G_i·S_xy_i + η_s·γ̇
-        so the shear rate is:
-            γ̇ = (σ - Σ G_i·S_xy_i) / η_s
+        (exact for η_s = 0, with the elastic jump γ(0+) = σ/Σ G_i; see
+        ``tnt_multimode_creep_ode_rhs``).
 
         Parameters
         ----------
@@ -926,33 +929,14 @@ class TNTMultiSpecies(TNTBase):
         """
 
         def ode_fn(ti, yi, args):
-            # Unpack state: [S_modes..., gamma]
-            N = args["G_modes"].shape[0]
-            S_state = yi[: 4 * N]
-            _gamma = yi[4 * N]
-
-            # Compute elastic stress contribution from each mode
-            S_xy_modes = S_state[3::4]  # Extract S_xy_i
-            sigma_elastic = jnp.sum(args["G_modes"] * S_xy_modes)
-
-            # Two-level floor: 1e-2 of η₀ provides physical regularization,
-            # |σ_applied|/γ̇_max=1000 caps initial γ̇ so Tsit5 stays non-stiff.
-            eta_s_floor = jnp.maximum(
-                1e-2 * jnp.max(args["G_modes"] * args["tau_modes"]),
-                jnp.abs(args["sigma_applied"]) / 1000.0,
+            return tnt_multimode_creep_ode_rhs(
+                ti,
+                yi,
+                args["sigma_applied"],
+                args["G_modes"],
+                args["tau_modes"],
+                args["eta_s"],
             )
-            eta_s_reg = jnp.maximum(args["eta_s"], eta_s_floor)
-            gamma_dot = (args["sigma_applied"] - sigma_elastic) / eta_s_reg
-
-            # Conformation evolution (multimode)
-            d_S = tnt_multimode_ode_rhs(
-                ti, S_state, gamma_dot, args["G_modes"], args["tau_modes"]
-            )
-
-            # Strain evolution
-            d_gamma = gamma_dot
-
-            return jnp.concatenate([d_S, jnp.array([d_gamma])])
 
         args = {
             "sigma_applied": sigma_applied,
@@ -961,12 +945,12 @@ class TNTMultiSpecies(TNTBase):
             "eta_s": eta_s,
         }
 
-        # Initial state: all modes at equilibrium + zero strain
-        y0_conf = self.get_equilibrium_conformation_multimode()
-        y0 = jnp.concatenate([y0_conf, jnp.array([0.0])])
+        # Elastic jump at t=0+ (zero when eta_s > 0)
+        y0 = creep_initial_state(sigma_applied, G_modes, eta_s)
 
         term = diffrax.ODETerm(ode_fn)
-        solver = diffrax.Tsit5()
+        # Implicit: the eta_s -> 0 stress constraint is stiff
+        solver = stiff_creep_solver()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
         t0 = protocol_origin(t)
@@ -1269,29 +1253,14 @@ class TNTMultiSpecies(TNTBase):
         G_modes, tau_modes = self._get_mode_arrays()
 
         def ode_fn(ti, yi, args):
-            N = args["G_modes"].shape[0]
-            S_state = yi[: 4 * N]
-            _gamma = yi[4 * N]
-
-            # Elastic stress
-            S_xy_modes = S_state[3::4]
-            sigma_elastic = jnp.sum(args["G_modes"] * S_xy_modes)
-
-            # Shear rate
-            # Two-level floor matching the other creep site
-            eta_s_floor = jnp.maximum(
-                1e-2 * jnp.max(args["G_modes"] * args["tau_modes"]),
-                jnp.abs(args["sigma_applied"]) / 1000.0,
+            return tnt_multimode_creep_ode_rhs(
+                ti,
+                yi,
+                args["sigma_applied"],
+                args["G_modes"],
+                args["tau_modes"],
+                args["eta_s"],
             )
-            eta_s_reg = jnp.maximum(args["eta_s"], eta_s_floor)
-            gamma_dot = (args["sigma_applied"] - sigma_elastic) / eta_s_reg
-
-            # Conformation evolution
-            d_S = tnt_multimode_ode_rhs(
-                ti, S_state, gamma_dot, args["G_modes"], args["tau_modes"]
-            )
-
-            return jnp.concatenate([d_S, jnp.array([gamma_dot])])
 
         args = {
             "sigma_applied": sigma_applied,
@@ -1300,11 +1269,10 @@ class TNTMultiSpecies(TNTBase):
             "eta_s": self.eta_s,
         }
 
-        y0_conf = self.get_equilibrium_conformation_multimode()
-        y0 = jnp.concatenate([y0_conf, jnp.array([0.0])])
+        y0 = creep_initial_state(sigma_applied, G_modes, self.eta_s)
 
         term = diffrax.ODETerm(ode_fn)
-        solver = diffrax.Tsit5()
+        solver = stiff_creep_solver()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
         t0 = protocol_origin(t_jax)
@@ -1341,15 +1309,9 @@ class TNTMultiSpecies(TNTBase):
         }
 
         if return_rate:
-            S_xy_modes = sol.ys[:, 3::4]
-            S_xy_modes = jnp.where(
-                sol.result == diffrax.RESULTS.successful,
-                S_xy_modes,
-                jnp.nan * jnp.ones_like(S_xy_modes),
-            )
-            sigma_elastic = jnp.sum(G_modes[None, :] * S_xy_modes, axis=1)
-            eta_s_reg = max(self.eta_s, 1e-4 * float(jnp.max(G_modes * tau_modes)))
-            gamma_dot = (sigma_applied - sigma_elastic) / eta_s_reg
+            # The rate is the ODE's own strain derivative at each saved state
+            rates = jax.vmap(lambda ti, yi: ode_fn(ti, yi, args)[-1])(t_jax, sol.ys)
+            gamma_dot = np.where(np.isnan(gamma), np.nan, np.asarray(rates))
             return gamma, np.asarray(gamma_dot)
 
         return gamma

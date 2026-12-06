@@ -270,6 +270,24 @@ class TestVLBNonlocalProtocols:
         with pytest.raises(NotImplementedError):
             vlb_nl_constant.fit(np.array([1.0]), np.array([1.0]))
 
+    def test_marked_simulation_only(self):
+        """Registry metadata flags the model as simulation-only."""
+        from rheojax.core.registry import ModelRegistry
+
+        info = ModelRegistry.get_info("vlb_nonlocal")
+        assert info.metadata.get("simulation_only") is True
+        assert ModelRegistry.create("vlb_nonlocal") is not None
+
+    @pytest.mark.parametrize("mode", ["flow_curve", "startup", "creep"])
+    def test_not_suggested_for_fitting(self, mode):
+        """Protocol-based fit suggestion must not offer a model whose fit raises."""
+        from rheojax.core.registry import ModelRegistry
+        from rheojax.core.test_modes import suggest_models_for_test_mode
+
+        assert "vlb_nonlocal" not in suggest_models_for_test_mode(mode)
+        assert "vlb_nonlocal" not in ModelRegistry.find(protocol=mode)
+        assert ModelRegistry.get_info("vlb_nonlocal").protocols
+
 
 # =============================================================================
 # FENE Nonlocal Tests

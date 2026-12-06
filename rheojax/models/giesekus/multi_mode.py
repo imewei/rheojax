@@ -481,6 +481,8 @@ class GiesekusMultiMode(BaseModel):
             )
         )
         X_jax = jnp.asarray(X, dtype=jnp.float64)
+        # NumPy params cannot be indexed by the vmapped tracer in the mode sums
+        params = jnp.asarray(params, dtype=jnp.float64)
 
         # Parse parameters - interleaved order:
         # [eta_s, eta_p_0, lambda_0, alpha_0, eta_p_1, lambda_1, alpha_1, ...]

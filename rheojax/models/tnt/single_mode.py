@@ -66,10 +66,12 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.tnt._base import TNTBase
 from rheojax.models.tnt._kernels import (
+    affine_step_conformation,
     build_tnt_creep_ode_rhs,
     build_tnt_laos_ode_rhs,
     build_tnt_ode_rhs,
     build_tnt_relaxation_ode_rhs,
+    creep_jump_strain,
     protocol_origin,
     stiff_creep_solver,
     tnt_base_relaxation_vec,
@@ -1147,6 +1149,12 @@ class TNTSingleMode(TNTBase):
         )
         return result
 
+    def _creep_initial_state(self, sigma_applied, G, eta_s, vp) -> jnp.ndarray:
+        """[S_xx, S_yy, S_zz, S_xy, gamma] at t=0+, incl. the elastic jump."""
+        L_max = vp["L_max"] if self._stress_type == "fene" else None
+        gamma_0 = creep_jump_strain(sigma_applied, G, eta_s, L_max)
+        return jnp.concatenate([affine_step_conformation(gamma_0), gamma_0[None]])
+
     def _simulate_creep_internal(
         self,
         t: jnp.ndarray,
@@ -1187,7 +1195,7 @@ class TNTSingleMode(TNTBase):
             "eta_s": eta_s,
             **vp,
         }
-        y0 = jnp.array([1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
+        y0 = self._creep_initial_state(sigma_applied, G, eta_s, vp)
 
         term = diffrax.ODETerm(ode_fn)
         # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
@@ -1640,7 +1648,7 @@ class TNTSingleMode(TNTBase):
             "eta_s": self.eta_s,
             **vp,
         }
-        y0 = jnp.array([1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
+        y0 = self._creep_initial_state(sigma_applied, self.G, self.eta_s, vp)
 
         term = diffrax.ODETerm(ode_fn)
         # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
@@ -1698,20 +1706,9 @@ class TNTSingleMode(TNTBase):
         }
 
         if return_rate:
-            eta_s_reg = max(self.eta_s, 1e-10 * self.G * self.tau_b)
-            # For FENE: σ_elastic = G·f(trS)·S_xy, for linear: G·S_xy
-            if self._stress_type == "fene":
-                L2 = vp["L_max"] ** 2
-                tr_S = (
-                    np.asarray(sol.ys[:, 0])
-                    + np.asarray(sol.ys[:, 1])
-                    + np.asarray(sol.ys[:, 2])
-                )
-                f_pet = (L2 - 3.0) / np.maximum(L2 - tr_S, 1e-10)
-                sigma_elastic = self.G * f_pet * S_xy
-            else:
-                sigma_elastic = self.G * S_xy
-            gamma_dot = (sigma_applied - sigma_elastic) / eta_s_reg
+            # The rate is the ODE's own strain derivative at each saved state
+            rates = jax.vmap(lambda ti, yi: ode_fn(ti, yi, args)[4])(t_jax, sol.ys)
+            gamma_dot = np.where(np.isnan(gamma), np.nan, np.asarray(rates))
             return gamma, gamma_dot
 
         return gamma

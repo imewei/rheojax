@@ -110,7 +110,10 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.tnt._base import TNTBase
 from rheojax.models.tnt._kernels import (
+    creep_initial_state,
     protocol_origin,
+    stiff_creep_solver,
+    tnt_multimode_creep_ode_rhs,
     tnt_multimode_ode_rhs,
     tnt_multimode_relaxation_vec,
     tnt_multimode_saos_moduli_vec,
@@ -815,49 +818,17 @@ class TNTStickyRouse(TNTBase):
         jnp.ndarray
             Creep strain γ(t), shape (len(t),)
         """
-        N = self._n_modes
+        # Elastic jump at t=0+ (zero when eta_s > 0)
+        y0 = creep_initial_state(sigma_applied, G_modes, eta_s)
 
-        # Initial state: all modes at equilibrium, zero strain
-        y0 = jnp.concatenate(
-            [jnp.tile(jnp.array([1.0, 1.0, 1.0, 0.0]), N), jnp.array([0.0])]
-        )
-
-        # ODE RHS
         def ode_rhs(t_val, state, args):
-            # Unpack state
-            conf_state = state[: 4 * N]
-            _gamma = state[4 * N]
-
-            # Compute gamma_dot from stress constraint
-            conf_reshaped = conf_state.reshape((N, 4))
-            S_xy_modes = conf_reshaped[:, 3]
-            sigma_elastic = jnp.sum(G_modes * S_xy_modes)
-
-            # Two-level floor to keep the creep ODE non-stiff:
-            #  (a) 1e-2 of η₀ provides a physical regularizer
-            #  (b) |σ_applied|/γ̇_max caps the initial shear rate so Tsit5
-            #      doesn't explode when fitted η_s underflows. γ̇_max=1000 1/s
-            #      is far above any realistic creep response.
-            eta_s_floor = jnp.maximum(
-                1e-2 * jnp.sum(G_modes * tau_eff),
-                jnp.abs(sigma_applied) / 1000.0,
-            )
-            eta_s_reg = jnp.maximum(eta_s, eta_s_floor)
-            gamma_dot = (sigma_applied - sigma_elastic) / eta_s_reg
-
-            # Conformation evolution
-            d_conf = tnt_multimode_ode_rhs(
-                t_val, conf_state, gamma_dot, G_modes, tau_eff
+            return tnt_multimode_creep_ode_rhs(
+                t_val, state, sigma_applied, G_modes, tau_eff, eta_s
             )
 
-            # Strain evolution
-            d_gamma = gamma_dot
-
-            return jnp.concatenate([d_conf, jnp.array([d_gamma])])
-
-        # Solve ODE
+        # Implicit: the eta_s -> 0 stress constraint is stiff
         term = diffrax.ODETerm(ode_rhs)
-        solver = diffrax.Tsit5()
+        solver = stiff_creep_solver()
         saveat = diffrax.SaveAt(ts=t)
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
@@ -875,7 +846,7 @@ class TNTStickyRouse(TNTBase):
         )
 
         # Extract strain
-        gamma = solution.ys[:, 4 * N]
+        gamma = solution.ys[:, -1]
 
         # Handle solver failures
         gamma = jnp.where(

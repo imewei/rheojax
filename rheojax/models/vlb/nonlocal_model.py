@@ -66,12 +66,14 @@ StressType = Literal["linear", "fene"]
 @ModelRegistry.register(
     "vlb_nonlocal",
     # Declared protocols are served by the dedicated simulate_* methods;
-    # fit()/predict() raise NotImplementedError.
+    # fit()/predict() raise NotImplementedError, so protocol-based fit
+    # suggestion must skip this model (simulation_only metadata).
     protocols=[
         Protocol.FLOW_CURVE,
         Protocol.STARTUP,
         Protocol.CREEP,
     ],
+    simulation_only=True,
 )
 class VLBNonlocal(VLBBase):
     """Nonlocal VLB with tensor diffusion for shear banding.
