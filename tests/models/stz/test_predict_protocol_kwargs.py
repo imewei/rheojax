@@ -1,21 +1,37 @@
 """STZConventional.predict(): protocol amplitudes passed per call are honoured.
 
-The NaN-contract tests below rely on the default ``tau0 = 1e-12`` making the ODE
-solve fail on a seconds-long axis. They are characterization tests of that
-known-bad default: if the default or the solver is fixed they must be rewritten to
-force the failure (for example by patching the solver to return NaN).
+The NaN-contract tests below force a failed ODE solve by patching the solver to
+return NaN, so they do not depend on any parameter default.
 """
 
 from __future__ import annotations
 
 import warnings
 
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from rheojax.models import STZConventional
 
 T = np.linspace(0.01, 5.0, 30)
+
+
+def _force_solver_failure(monkeypatch):
+    """Make both ODE entry points return NaN, as a failed diffrax solve does."""
+    monkeypatch.setattr(
+        STZConventional,
+        "_simulate_transient_jit",
+        lambda self, t, *a, **k: jnp.full(jnp.shape(t), jnp.nan),
+    )
+    monkeypatch.setattr(
+        STZConventional,
+        "_simulate_laos_internal",
+        lambda self, t, *a, **k: (
+            jnp.zeros(jnp.shape(t)),
+            jnp.full(jnp.shape(t), jnp.nan),
+        ),
+    )
 
 
 def _soft(variant="minimal"):
@@ -39,7 +55,8 @@ def test_relaxation_and_creep_kwargs_are_not_shadowed():
     m = _soft()
     a = m.predict(T, test_mode="relaxation", sigma_0=200.0)
     b = m.predict(T, test_mode="relaxation", sigma_0=800.0)
-    assert not np.allclose(a, b)
+    # absolute tolerance 0: the relaxation stress decays to ~1e-10 here
+    assert not np.allclose(a, b, rtol=1e-6, atol=0.0)
     c = m.predict(T, test_mode="creep", sigma_applied=500.0)
     d = m.predict(T, test_mode="creep", sigma_applied=1500.0)
     assert not np.allclose(c, d)
@@ -51,8 +68,8 @@ def test_predict_does_not_mutate_stored_protocol_state():
     assert m._gamma_dot_applied is None
 
 
-def test_failed_ode_solve_warns_instead_of_returning_silent_nan():
-    # standard variant at default tau0 (1e-12): the start-up ODE solve fails
+def test_failed_ode_solve_warns_instead_of_returning_silent_nan(monkeypatch):
+    _force_solver_failure(monkeypatch)
     m = STZConventional(variant="standard")
     with pytest.warns(RuntimeWarning, match="non-finite"):
         y = m.predict(T, test_mode="startup", gamma_dot=1.0)
@@ -62,14 +79,14 @@ def test_failed_ode_solve_warns_instead_of_returning_silent_nan():
 def test_finite_prediction_does_not_warn():
     m = _soft()
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
+        warnings.simplefilter("error", RuntimeWarning)
         y = m.predict(T, test_mode="startup", gamma_dot=1.0)
     assert np.all(np.isfinite(y))
 
 
 @pytest.mark.parametrize("variant", ["minimal", "standard", "full"])
-def test_failed_laos_solve_warns(variant):
-    # default tau0=1e-12 is far below the cycle time: the LAOS ODE solve fails
+def test_failed_laos_solve_warns(monkeypatch, variant):
+    _force_solver_failure(monkeypatch)
     m = STZConventional(variant=variant)
     t = np.linspace(0.0, 6.0, 30)
     with pytest.warns(RuntimeWarning, match="non-finite"):
@@ -87,8 +104,9 @@ def test_warning_does_not_attribute_a_cause_it_did_not_diagnose():
     assert "creep" in msg
 
 
-def test_simulate_laos_warns_on_failed_solve():
-    m = STZConventional(variant="minimal")  # default tau0=1e-12: solve fails
+def test_simulate_laos_warns_on_failed_solve(monkeypatch):
+    _force_solver_failure(monkeypatch)
+    m = STZConventional(variant="minimal")
     with pytest.warns(RuntimeWarning, match="non-finite"):
         _, stress = m.simulate_laos(0.5, 1.0, n_cycles=1, n_points_per_cycle=32)
     assert not np.all(np.isfinite(stress))
@@ -97,7 +115,7 @@ def test_simulate_laos_warns_on_failed_solve():
 def test_simulate_laos_finite_does_not_warn():
     m = _soft()
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
+        warnings.simplefilter("error", RuntimeWarning)
         _, stress = m.simulate_laos(0.5, 1.0, n_cycles=1, n_points_per_cycle=32)
     assert np.all(np.isfinite(stress))
 
@@ -116,7 +134,7 @@ def test_extract_harmonics_finite_trace_is_unchanged_and_silent():
     th = np.linspace(0.0, 2 * np.pi, 64, endpoint=False)
     stress = np.sin(th) + 0.1 * np.sin(3 * th)
     with warnings.catch_warnings():
-        warnings.simplefilter("error")
+        warnings.simplefilter("error", RuntimeWarning)
         h = m.extract_harmonics(stress, n_points_per_cycle=64)
     assert h["I_3_I_1"] == pytest.approx(0.1, rel=1e-6)
 

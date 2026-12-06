@@ -1039,6 +1039,8 @@ class FrequencyToTimePipeline(Pipeline):
         from rheojax.transforms.prony_conversion import PronyConversion
 
         G_star = np.asarray(G_star)
+        if not np.all(np.isfinite(G_star)):
+            raise ValueError("Modulus data must be finite.")
         if not (np.iscomplexobj(G_star) or (G_star.ndim == 2 and G_star.shape[1] == 2)):
             raise ValueError(
                 "Frequency to time conversion requires both G' and G'': pass "

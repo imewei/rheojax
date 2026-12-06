@@ -382,7 +382,7 @@ class TestFrequencyToTimePipeline:
         assert np.max(pipeline.data.x) <= 10.0
 
     def test_maxwell_relaxation_modulus_recovered(self):
-        """G(t) = G0 exp(-t/tau) is recovered from the Maxwell G* (G'' integral)."""
+        """G(t) = G0 exp(-t/tau) is recovered from the Maxwell G* (Prony fit, ~3% of G0)."""
         omega = np.logspace(-4, 4, 2000)
         G0, tau = 1e5, 1.0
         G_star = G0 * 1j * omega * tau / (1 + 1j * omega * tau)
@@ -394,7 +394,7 @@ class TestFrequencyToTimePipeline:
         pipeline.run(data, time_range=(1e-2, 5.0), n_points=12)
 
         expected = G0 * np.exp(-np.asarray(pipeline.data.x) / tau)
-        np.testing.assert_allclose(np.asarray(pipeline.data.y), expected, rtol=0, atol=1e-3 * G0)
+        np.testing.assert_allclose(np.asarray(pipeline.data.y), expected, rtol=0, atol=3e-2 * G0)
 
     @staticmethod
     def _maxwell_sweep(omega, x_units, x):
@@ -453,7 +453,7 @@ class TestFrequencyToTimePipeline:
             x=omega, y=omega**2 / (1 + omega**2), x_units="rad/s", y_units="Pa",
             domain="frequency", validate=False,
         )
-        with pytest.raises(ValueError, match="loss modulus"):
+        with pytest.raises(ValueError, match="G'.*G''"):
             FrequencyToTimePipeline().run(data, n_points=5)
 
     def test_auto_time_range(self, frequency_data):

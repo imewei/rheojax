@@ -150,7 +150,7 @@ class TestLiveRegistryDeclarations:
             ModelRegistry.unregister("guard_test_b")
 
     def test_unregistered_class_declares_nothing(self):
-        assert ModelRegistry.declared_protocols(self._variant()) is None
+        assert ModelRegistry.declared_protocols(self._variant()) == frozenset()
 
 
 @pytest.mark.smoke

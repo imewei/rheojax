@@ -55,6 +55,10 @@ _CREEP_STRESS_NAMES = (
 )
 _CREEP_SIGMA_DEFAULT = 10.0
 
+# Initial-stress aliases for relaxation (canonical name first), shared by fit,
+# predict and model_function so all three read the same amplitude.
+_RELAX_STRESS_NAMES = ("sigma_init", "sigma_0")
+
 
 def _first_kw(src: dict, names: tuple[str, ...]):
     """Return the first non-None value among ``names`` in ``src`` (else None)."""
@@ -772,7 +776,9 @@ class DMTLocal(DMTBase):
 
         if not self.include_elasticity:
             raise ValueError(_RELAX_NEEDS_ELASTICITY)
-        sigma_init = kwargs.get("sigma_init", float(stress[0]))
+        sigma_init = _first_kw(kwargs, _RELAX_STRESS_NAMES)
+        if sigma_init is None:
+            sigma_init = float(stress[0])
         lam_init = kwargs.get("lam_init", 0.5)
 
         # Cache for model_function (Bayesian inference bridge)
@@ -847,9 +853,9 @@ class DMTLocal(DMTBase):
         """Predict relaxation stress."""
         if not self.include_elasticity:
             raise ValueError(_RELAX_NEEDS_ELASTICITY)
-        _si = kwargs.get("sigma_init", _MISSING)
+        _si = _first_kw(kwargs, _RELAX_STRESS_NAMES)
         sigma_init = (
-            _si if _si is not _MISSING else getattr(self, "_relax_sigma_init", 100.0)
+            _si if _si is not None else getattr(self, "_relax_sigma_init", 100.0)
         )
         _li = kwargs.get("lam_init", _MISSING)
         lam_init = _li if _li is not _MISSING else getattr(self, "_relax_lam_init", 0.5)
@@ -1856,9 +1862,9 @@ class DMTLocal(DMTBase):
         """Stress relaxation prediction: σ(t) after cessation of shear."""
         if not self.include_elasticity:
             raise ValueError(_RELAX_NEEDS_ELASTICITY)
-        _si = kwargs.get("sigma_init", _MISSING)
+        _si = _first_kw(kwargs, _RELAX_STRESS_NAMES)
         sigma_init = (
-            _si if _si is not _MISSING else getattr(self, "_relax_sigma_init", 100.0)
+            _si if _si is not None else getattr(self, "_relax_sigma_init", 100.0)
         )
         lam_init = getattr(self, "_relax_lam_init", 0.5)
         dts = _step_sizes(X_jax)

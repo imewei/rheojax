@@ -53,11 +53,17 @@ def test_fit_caches_the_amplitude_given_by_either_name():
 
 
 @pytest.mark.parametrize("mode", ["creep", "relaxation", "startup"])
-def test_non_uniform_time_axis_is_rejected(mode):
+def test_non_uniform_time_axis_is_integrated_over_its_own_spacing(mode):
+    """A non-uniform grid gives one finite value per sample (no rejection)."""
     m = DMTLocal()
-    kw = {"creep": {"sigma_applied": 50.0}, "relaxation": {"sigma_0": 50.0}, "startup": {"gamma_dot": 1.0}}[mode]
-    with pytest.raises(ValueError, match="uniformly sampled"):
-        m.predict(np.array([0.0, 0.01, 0.1, 1.0]), test_mode=mode, **kw)
+    kw = {
+        "creep": {"sigma_applied": 50.0},
+        "relaxation": {"sigma_0": 50.0},
+        "startup": {"gamma_dot": 1.0},
+    }[mode]
+    t = np.array([0.0, 0.01, 0.1, 1.0])
+    y = np.asarray(m.predict(t, test_mode=mode, **kw))
+    assert y.shape == t.shape and np.all(np.isfinite(y))
 
 
 def test_laos_predict_uses_the_supplied_time_axis():
@@ -79,43 +85,56 @@ def test_laos_fit_caches_the_amplitude_and_frequency_it_was_given():
     np.testing.assert_allclose(m2.predict(t, test_mode="laos"), m2.predict(t, test_mode="laos", gamma_0=0.5, omega=1.0))
 
 
-def test_failed_nonuniform_fit_does_not_change_cached_state():
-    m = DMTLocal()
-    m._sigma_applied = 7.0
-    t = np.array([0.0, 0.01, 0.1, 1.0])
-    with pytest.raises(ValueError, match="uniformly sampled"):
-        m.fit(t, np.ones(4), test_mode="creep", sigma_0=50.0)
-    assert m._sigma_applied == 7.0
+def test_failed_fit_does_not_change_cached_state():
+    m = DMTLocal(include_elasticity=False)
+    m._relax_sigma_init = 7.0
+    t = np.linspace(0.01, 5.0, 20)
+    with pytest.raises(ValueError, match="include_elasticity"):
+        m.fit(t, np.ones(20), test_mode="relaxation", sigma_0=50.0)
+    assert m._relax_sigma_init == 7.0
 
 
-@pytest.mark.parametrize("mode,kw,attr", [("startup", {"gamma_dot": 9.0}, "_gamma_dot_applied"), ("relaxation", {"sigma_init": 9.0}, "_relax_sigma_init"), ("laos", {"gamma_0": 0.9}, "_gamma_0")])
-def test_rejected_nonuniform_fit_leaves_every_cache_untouched(mode, kw, attr):
+@pytest.mark.parametrize(
+    "mode,method,attr",
+    [
+        ("startup", "_fit_transient", "_gamma_dot_applied"),
+        ("relaxation", "_fit_relaxation", "_relax_sigma_init"),
+        ("laos", "_fit_laos", "_gamma_0"),
+    ],
+)
+def test_failed_fit_leaves_every_cache_untouched(monkeypatch, mode, method, attr):
+    """A fit that fails after writing its cache restores the previous value."""
     m = DMTLocal()
     setattr(m, attr, 1.25)
-    t = np.array([0.0, 0.01, 0.1, 1.0])
-    with pytest.raises(ValueError, match="uniformly sampled"):
-        m.fit(t, np.ones(4), test_mode=mode, **kw)
+
+    def boom(self, X, y, **kwargs):
+        setattr(self, attr, 9.9)
+        raise ValueError("boom after caching")
+
+    monkeypatch.setattr(DMTLocal, method, boom)
+    with pytest.raises(ValueError, match="boom"):
+        m.fit(np.linspace(0.01, 5.0, 20), np.ones(20), test_mode=mode)
     assert getattr(m, attr) == 1.25
 
 
 @pytest.mark.parametrize("return_result", [False, True])
-def test_rejected_fit_after_a_successful_fit_preserves_the_whole_fitted_state(
+def test_failed_fit_after_a_successful_fit_preserves_the_whole_fitted_state(
     return_result,
 ):
     g = np.logspace(-2, 1, 10)
-    m = DMTLocal()
+    m = DMTLocal(include_elasticity=False)
     y = m.predict(g, test_mode="flow_curve")
     m.fit(g, y, test_mode="flow_curve", max_iter=1)
     before = {k: getattr(m, k) for k in ("_test_mode", "X_data", "y_data")}
     params = {n: m.parameters.get_value(n) for n in m.parameters.keys()}
-    bad_t = np.array([0.0, 0.01, 0.1, 1.0])
-    kw = {"test_mode": "startup", "gamma_dot": 3.0, "return_result": return_result}
+    bad_t = np.linspace(0.01, 5.0, 20)
+    kw = {"test_mode": "relaxation", "sigma_0": 3.0, "return_result": return_result}
     if return_result:
-        res = m.fit(bad_t, np.ones(4), **kw)
+        res = m.fit(bad_t, np.ones(20), **kw)
         assert res.metadata["error_type"] == "ValueError"
     else:
-        with pytest.raises(ValueError, match="uniformly sampled"):
-            m.fit(bad_t, np.ones(4), **kw)
+        with pytest.raises(ValueError, match="include_elasticity"):
+            m.fit(bad_t, np.ones(20), **kw)
     assert m._test_mode == before["_test_mode"] == "flow_curve"
     assert m.X_data is before["X_data"] and m.y_data is before["y_data"]
     assert {n: m.parameters.get_value(n) for n in m.parameters.keys()} == params
