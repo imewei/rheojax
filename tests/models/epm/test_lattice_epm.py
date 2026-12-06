@@ -691,3 +691,43 @@ def test_model_function_reverse_mode_matches_forward_mode(model_cls, mode, kw, t
     e = jnp.zeros_like(p).at[i].set(h)
     fd = (float(loss(p + e)) - float(loss(p - e))) / (2 * h)
     np.testing.assert_allclose(g_rev[i], fd, rtol=1e-4, atol=1e-6)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_cls", [LatticeEPM, TensorialEPM])
+def test_transient_bayesian_with_jit_model_args(model_cls):
+    """With jit_model_args=True the times are traced inside NUTS, so the
+    substep count is data dependent and NUTS must use forward-mode AD."""
+    m = model_cls(L=4)
+    t = np.array([0.0, 0.05, 0.5, 1.0])
+    y = np.asarray(m.predict(t, test_mode="relaxation", gamma=0.5, smooth=True).y)
+    m._cached_gamma = 0.5
+    result = m.fit_bayesian(
+        t,
+        y,
+        test_mode="relaxation",
+        num_warmup=2,
+        num_samples=2,
+        num_chains=1,
+        jit_model_args=True,
+    )
+    assert np.all(np.isfinite(np.asarray(result.posterior_samples["mu"])))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_cls", [LatticeEPM, TensorialEPM])
+def test_parameter_gradient_with_traced_time(model_cls):
+    """With t passed as a jit argument the parameter gradient is available in
+    forward mode and equals the concrete-time reverse-mode gradient."""
+    m = model_cls(L=8)
+    p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
+    t = np.asarray(_SPARSE_GRID)
+
+    def loss(q, tt):
+        return jnp.sum(m.model_function(tt, q, test_mode="startup", gamma_dot=0.5))
+
+    g_traced = jax.jit(jax.jacfwd(loss))(p, jnp.asarray(t))
+    g_concrete = jax.grad(loss)(p, t)
+    np.testing.assert_allclose(
+        np.asarray(g_traced), np.asarray(g_concrete), rtol=1e-8, atol=1e-10
+    )

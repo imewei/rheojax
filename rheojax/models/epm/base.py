@@ -1489,6 +1489,18 @@ class EPMBase(BaseModel):
 
         return elapsed
 
+    def fit_bayesian(self, *args, **kwargs):
+        """Bayesian fit; see ``BaseModel.fit_bayesian``.
+
+        With ``jit_model_args=True`` NumPyro traces the times, so the substep
+        schedule is data dependent (see ``_substepped_scan``) and only
+        forward-mode AD applies; NUTS is switched to forward mode unless the
+        caller sets ``forward_mode_differentiation`` explicitly.
+        """
+        if kwargs.get("jit_model_args"):
+            kwargs.setdefault("forward_mode_differentiation", True)
+        return super().fit_bayesian(*args, **kwargs)
+
     def _is_scalar_epm(self) -> bool:
         """Check if this is a scalar (not tensorial) EPM.
 
