@@ -19,8 +19,8 @@ Key Functions
 Physical Interpretation
 ----------------------
 x < 1: Glass phase with yield stress (solid-like)
-1 < x < 2: Power-law viscoelastic fluid with G' ~ G'' ~ omega^(x-1) in equilibrium
-    theory (the implemented Gp kernel is terminal at low omega; see Gp Notes)
+1 < x < 2: Power-law viscoelastic fluid with G' ~ G'' ~ omega^(x-1) (reproduced by
+    the Gp kernel as omega -> 0; see Gp Notes)
 x >= 2: Newtonian viscous liquid with constant viscosity
 
 References

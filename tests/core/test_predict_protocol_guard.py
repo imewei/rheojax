@@ -31,7 +31,7 @@ class TestDeclaredProtocolGuard:
     )
     def test_unsupported_mode_raises(self, name, mode):
         model = ModelRegistry.create(name)
-        with pytest.raises(ValueError, match="test mode .* is not supported"):
+        with pytest.raises(ValueError, match="does not support test_mode"):
             model.predict(X, test_mode=mode)
 
     @pytest.mark.parametrize("mode", ["flow_curve", "rotation", "flow", "steady_shear"])
@@ -106,7 +106,7 @@ class TestSPPOscillationAlias:
         np.testing.assert_allclose(osc, laos)
 
     def test_other_models_still_reject_oscillation(self):
-        with pytest.raises(ValueError, match="is not supported"):
+        with pytest.raises(ValueError, match="does not support test_mode"):
             ModelRegistry.create("carreau").predict(X, test_mode="oscillation")
 
 
@@ -126,7 +126,7 @@ class TestLiveRegistryDeclarations:
         assert np.asarray(cls().predict(X, test_mode="oscillation")).shape == X.shape
         ModelRegistry.register("guard_test_late", protocols=["flow_curve"])(cls)
         try:
-            with pytest.raises(ValueError, match="is not supported"):
+            with pytest.raises(ValueError, match="does not support test_mode"):
                 cls().predict(X, test_mode="oscillation")
         finally:
             ModelRegistry.unregister("guard_test_late")
@@ -143,7 +143,7 @@ class TestLiveRegistryDeclarations:
             }
             y = np.asarray(cls().predict(X, test_mode="oscillation"))
             assert y.shape == X.shape
-            with pytest.raises(ValueError, match="is not supported"):
+            with pytest.raises(ValueError, match="does not support test_mode"):
                 cls().predict(X, test_mode="creep")
         finally:
             ModelRegistry.unregister("guard_test_a")

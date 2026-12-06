@@ -1268,7 +1268,7 @@ Predictive Power
 
 From a single parameter (:math:`x`) and two scales (:math:`G_0`, :math:`\tau_0`), the SGR model predicts:
 
-1. **Frequency-dependent moduli**: power-law exponents in equilibrium theory; the shipped oscillation kernel is terminal at low frequency for every :math:`x>1`
+1. **Frequency-dependent moduli**: power-law exponents in equilibrium theory; the shipped oscillation kernel reproduces them for :math:`1<x<2` and is terminal for :math:`x\ge2`
 2. **Flow curve shape** (yield stress, power-law shear thinning for :math:`x<2`, Newtonian plateau for :math:`x\ge2`; clipped surrogate)
 3. **Creep compliance** functional form
 4. **Stress relaxation after step strain** with aging dependence

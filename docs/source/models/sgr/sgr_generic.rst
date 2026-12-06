@@ -635,9 +635,9 @@ which for :math:`1<x<2` has the positive-storage, positive-loss low-frequency
 asymptote :math:`G_0\Gamma(x)\Gamma(2-x)(i\omega\tau_0)^{x-1}`.
 
 This is the theory. The shipped ``SGRGeneric`` ``oscillation`` prediction uses the same
-quadrature kernel as ``SGRConventional`` (``rheojax.utils.sgr_kernels.Gp``), which is
-terminal at low frequency for every :math:`x>1` and does not reproduce this
-:math:`\omega^{x-1}` form (see the implementation note in :doc:`sgr_conventional`).
+kernel as ``SGRConventional`` (``rheojax.utils.sgr_kernels.Gp``), which reproduces
+this :math:`\omega^{x-1}` form as :math:`\omega\to0` for :math:`1<x<2` and is
+terminal for :math:`x\ge2`.
 In theory the GENERIC formulation allows verification that the response satisfies:
    - Kramers-Kronig relations (causality)
    - Fluctuation-dissipation theorem

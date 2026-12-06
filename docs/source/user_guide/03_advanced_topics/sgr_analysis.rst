@@ -90,9 +90,9 @@ The **glass transition** at :math:`x = 1` is not a thermodynamic phase transitio
    continuous at :math:`x=2` and does not represent the logarithmic
    corrections there. Creep compliance grows as :math:`t^{x-1}` for
    :math:`1<x<2` and linearly for :math:`x\ge2`. Both classes
-   compute the public oscillation prediction with the same shipped quadrature
-   (terminal at low frequency for every :math:`x>1`), so neither returns the
-   equilibrium-theory :math:`\omega^{x-1}` slope from a fit.
+   compute the public oscillation prediction with the same shipped kernel, which
+   follows :math:`G'\sim G''\sim\omega^{x-1}` as :math:`\omega\to0` for
+   :math:`1<x<2` and is terminal for :math:`x\ge2`.
 
 Theoretical Foundations
 =======================
@@ -158,9 +158,8 @@ This gives, in that regime:
 
 **How to estimate** :math:`x` **from data** (valid only when the data are in the
 low-frequency power-law regime of an equilibrated, non-aging sample;
-this is a theory-side estimate of the data, not the value the shipped
-``SGRConventional`` oscillation fit returns, whose kernel is terminal at low
-frequency for every :math:`x>1`):
+the shipped ``SGRConventional`` oscillation kernel follows the same exponent
+for :math:`1<x<2`):
 
 1. Plot :math:`\log G'` vs :math:`\log \omega`
 2. Fit linear region to get slope :math:`m`

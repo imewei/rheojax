@@ -107,8 +107,7 @@ classifications (S12); the S12 documentation requests are met by this section an
   Start-up, creep and LAOS were not swept.
 - **Models and physics.** STZ standard and full start-up fails at large rates (warned);
   tensorial EPM keeps a simplified propagator (documented); the nonlocal fluidity model cannot
-  produce banding in its public protocols; the SGR oscillation kernel is terminal at low
-  frequency; FIKH creep gives NaN at 2000 Pa; the FIKH implicit solver, time-unit handling and
+  produce banding in its public protocols; FIKH creep gives NaN at 2000 Pa; the FIKH implicit solver, time-unit handling and
   LAOS/thermal covariance are unaudited or untested; Prony-retardation creep models share a
   short-time weakness; `mittag_leffler_e2` is inaccurate at beta = 2; HVNM and FZSL NUTS tests
   are load-sensitive.

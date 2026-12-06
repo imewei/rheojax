@@ -934,8 +934,8 @@ class SGRConventional(BaseModel):
 
         Notes:
             - Uses Gp kernel from rheojax.utils.sgr_kernels
-            - Terminal low-frequency response (G'' ~ omega) for every x > 1; the
-              equilibrium-theory omega^(x-1) law is not reproduced (see Gp)
+            - Low-frequency G' ~ G'' ~ omega^(x-1) for 1 < x < 2; terminal
+              (G'' ~ omega) for x >= 2 (see Gp)
         """
         # Compute dimensionless frequency
         omega_tau0 = omega * tau0
