@@ -179,6 +179,28 @@ class TestEnvelopeDomainRoundTrip:
         assert "time-domain" in capsys.readouterr().err
 
 
+class TestMastercurveMigrationHint:
+    @pytest.mark.unit
+    def test_mastercurve_pipe_without_constants_tells_user_to_pass_params(
+        self, capsys, monkeypatch
+    ):
+        import io
+
+        from rheojax.cli._envelope import create_data_envelope
+
+        w = np.logspace(-1, 1, 16)
+        text = create_data_envelope(
+            w,
+            w,
+            domain="frequency",
+            metadata={"test_mode": "oscillation", "temperature": 310.0},
+        ).to_json()
+        monkeypatch.setattr("sys.stdin", io.StringIO(text))
+        assert main(["mastercurve", "--input", "-", "--json"]) == 1
+        err = capsys.readouterr().err
+        assert "--param C1=" in err and "--param C2=" in err
+
+
 class TestParseParams:
     @pytest.mark.unit
     def test_bool_int_float_str(self):

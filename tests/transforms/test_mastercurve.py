@@ -329,7 +329,9 @@ class TestMastercurve:
         # Create synthetic data with known WLF parameters
         C1_true, C2_true = 15.0, 60.0
         T_ref = 298.15
-        temps = [273.15, 298.15, 323.15, 348.15]
+        # Close temperatures: adjacent curves must overlap after shifting at
+        # the true constants (the fit rejects non-overlapping candidates).
+        temps = [292.15, 295.15, 298.15, 301.15, 304.15]
 
         datasets = []
         for T in temps:

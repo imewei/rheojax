@@ -19,7 +19,9 @@ class TestMastercurveParallelLoad:
             f.write_text("".join(lines))
             files.append(str(f))
 
-        mc = MastercurvePipeline(reference_temp=60.0)
+        mc = MastercurvePipeline(
+            reference_temp=60.0, C1=8.0, C2=90.0
+        )  # I/O test: two temps cannot identify a WLF fit
         # parallel_io must actually be accepted and run to completion, not
         # just be a keyword the signature happens to allow.
         mc.run(files, temps, parallel_io=True, x_col="omega", y_col="G")
@@ -58,7 +60,9 @@ class TestMastercurveParallelLoad:
             f.write_text("".join(lines))
             files.append(str(f))
 
-        mc = MastercurvePipeline(reference_temp=60.0)
+        mc = MastercurvePipeline(
+            reference_temp=60.0, C1=8.0, C2=90.0
+        )  # I/O test: two temps cannot identify a WLF fit
         mc.run(files, temps, parallel_io=False, x_col="omega", y_col="G")
         if mc.data is None:
             raise AssertionError("mc.data should not be None")

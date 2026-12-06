@@ -353,7 +353,10 @@ class TestV032PerformanceIntegration:
             metadata={"test_mode": "relaxation", "temperature": 50},
         )
 
-        # Old API should still work
+        # Constructor + single-dataset transform with *explicit* WLF constants.
+        # (The old no-constants call is no longer supported: C1/C2 default to
+        # None and must be supplied or fitted; see tests/transforms/
+        # test_wlf_not_hardcoded.py.)
         mc = Mastercurve(reference_temp=50, C1=17.44, C2=51.6)
 
         # Can handle single dataset

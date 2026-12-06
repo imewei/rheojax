@@ -637,6 +637,15 @@ class TransformService:
                     shift_method=shift_method,
                     n_datasets=len(data),
                 )
+                if (
+                    shift_method == "wlf"
+                    and not auto_shift
+                    and ((params.get("C1") is None) != (params.get("C2") is None))
+                ):
+                    raise ValueError(
+                        "Provide both WLF constants C1 and C2, or neither "
+                        "(fit from data)."
+                    )
                 mc = Mastercurve(
                     reference_temp=reference_temp,
                     auto_shift=auto_shift,
@@ -644,11 +653,7 @@ class TransformService:
                     C1=params.get("C1"),
                     C2=params.get("C2"),
                 )
-                if (
-                    shift_method == "wlf"
-                    and not auto_shift
-                    and (mc.C1 is None or mc.C2 is None)
-                ):
+                if shift_method == "wlf" and not auto_shift and mc.C1 is None:
                     # No user-supplied WLF constants: fit them from the data
                     # rather than applying literature constants.
                     mc.optimize_wlf_parameters(data)

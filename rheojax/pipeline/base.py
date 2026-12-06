@@ -833,7 +833,9 @@ class _PipelinePlotting(_PipelineState):
             self for method chaining
 
         Example:
-            >>> pipeline.transform('mastercurve', reference_temp=25.0).plot_transform()
+            >>> pipeline.transform(
+            ...     'mastercurve', reference_temp=25.0, C1=8.0, C2=90.0
+            ... ).plot_transform()  # WLF constants are material-specific
         """
         from rheojax.visualization.transform_plotter import TransformPlotter
 

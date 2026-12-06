@@ -125,6 +125,9 @@ steps:
   - type: transform
     name: mastercurve
     reference_temp: 298.15  # Kelvin
+    # WLF constants are material-specific; replace with values for your material
+    C1: 8.0
+    C2: 90.0  # Kelvin
 
   - type: fit
     model: generalized_maxwell

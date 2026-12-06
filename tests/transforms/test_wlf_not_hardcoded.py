@@ -67,3 +67,60 @@ def test_explicit_constants_still_applied(datasets):
     _, shifts = mc.transform(datasets)
     for T, a_T in shifts.items():
         assert np.log10(a_T) == pytest.approx(_log_aT(T), abs=1e-12)
+
+
+def _curves(temps, ys):
+    x = np.geomspace(1, 10, 8)
+    return [
+        RheoData(
+            x=x,
+            y=y(x),
+            domain="frequency",
+            metadata={"temperature": T},
+            validate=False,
+        )
+        for T, y in zip(temps, ys, strict=True)
+    ]
+
+
+def test_review_repro_two_curves_300_340_raises():
+    # Seed (17.44, 51.6) shifts the 340 K curve completely out of range; this
+    # used to return the seed labelled "fitted".
+    data = _curves([300.0, 340.0], [lambda x: x, lambda x: 2 * x])
+    mc = Mastercurve(reference_temp=300.0)
+    with pytest.raises(ValueError, match="not identifiable"):
+        mc.optimize_wlf_parameters(data)
+    assert mc.C1 is None and mc.C2 is None
+
+
+def test_optimize_rejects_non_identifiable_two_temperature_fit():
+    # T_ref and one other temperature identify only C1/(C2+dT), not (C1, C2).
+    data = _curves([300.0, 310.0], [lambda x: x, lambda x: 2 * x])
+    mc = Mastercurve(reference_temp=300.0)
+    with pytest.raises(ValueError, match="not identifiable"):
+        mc.optimize_wlf_parameters(data)
+
+
+def test_optimize_rejects_duplicate_temperatures():
+    data = _curves([310.0, 310.0, 310.0], [lambda x: x] * 3)
+    with pytest.raises(ValueError, match="not identifiable"):
+        Mastercurve(reference_temp=300.0).optimize_wlf_parameters(data)
+
+
+def test_three_distinct_temperatures_is_enough(datasets):
+    sub = [d for d in datasets if d.metadata["temperature"] in (280.0, 300.0, 340.0)]
+    C1, C2 = Mastercurve(reference_temp=T_REF).optimize_wlf_parameters(sub)
+    assert C1 == pytest.approx(C1_TRUE, rel=0.05)
+    assert C2 == pytest.approx(C2_TRUE, rel=0.05)
+
+
+def test_optimizer_failure_is_raised_not_published(datasets, monkeypatch):
+    # Infinite objective everywhere (no overlap for any constants): must raise
+    # and leave the constants unset instead of returning the literature seed.
+    mc = Mastercurve(reference_temp=T_REF)
+    monkeypatch.setattr(
+        Mastercurve, "compute_overlap_error", lambda self, d, strict=False: np.inf
+    )
+    with pytest.raises(ValueError, match="could not be fitted"):
+        mc.optimize_wlf_parameters(datasets)
+    assert mc.C1 is None and mc.C2 is None

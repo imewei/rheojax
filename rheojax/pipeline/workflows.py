@@ -77,7 +77,7 @@ class MastercurvePipeline(Pipeline):
     multi-temperature rheological data using horizontal shift factors from the
     WLF equation. The WLF constants are never assumed: pass ``C1``/``C2``
     explicitly, or leave both ``None`` to fit them from the data
-    (``Mastercurve.optimize_wlf_parameters``, needs >= 2 temperatures).
+    (``Mastercurve.optimize_wlf_parameters``, needs >= 2 distinct non-reference temperatures).
 
     Attributes:
         reference_temp: Reference temperature for mastercurve
@@ -335,11 +335,6 @@ class MastercurvePipeline(Pipeline):
         source = "user"
         if self.C1 is None:
             unique_temps = np.unique(temps)
-            if len(unique_temps) < 2:
-                raise ValueError(
-                    "Cannot fit WLF constants from a single temperature; "
-                    "pass C1= and C2= to MastercurvePipeline."
-                )
             x_all, y_all = np.asarray(self.data.x), np.asarray(self.data.y)
             per_temp = [
                 RheoData(

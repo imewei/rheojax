@@ -68,5 +68,29 @@ def test_single_temperature_cannot_fit_and_raises():
     p.data = p._merge_datasets(
         [RheoData(x=w, y=w, domain="frequency", validate=False)], [310.0]
     )
-    with pytest.raises(ValueError, match="single temperature"):
+    with pytest.raises(ValueError, match="not identifiable"):
         p._apply_mastercurve_shift()
+
+
+def _two_curve_pipeline(temps):
+    p = MastercurvePipeline(reference_temp=300.0)
+    x = np.geomspace(1, 10, 8)
+    p.data = p._merge_datasets(
+        [
+            RheoData(x=x, y=k * x, domain="frequency", validate=False)
+            for k in (1.0, 2.0)
+        ],
+        temps,
+    )
+    return p
+
+
+def test_failed_fit_is_not_reported_as_fitted_seed():
+    # Review repro: two curves at 300 and 340 K, no overlap at the seed.
+    with pytest.raises(ValueError, match="not identifiable|could not be fitted"):
+        _two_curve_pipeline([300.0, 340.0])._apply_mastercurve_shift()
+
+
+def test_reference_plus_one_temperature_is_not_identifiable():
+    with pytest.raises(ValueError, match="not identifiable"):
+        _two_curve_pipeline([300.0, 310.0])._apply_mastercurve_shift()

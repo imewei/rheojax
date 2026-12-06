@@ -147,3 +147,46 @@ def test_preview_returns_error_on_failure():
     result = service.preview_transform("nonexistent_transform", data, {})
     assert "error" in result
     assert isinstance(result["error"], str)
+
+
+def _tts_sets(temps):
+    x = np.geomspace(1, 10, 8)
+    return [
+        RheoData(
+            x=x, y=x, domain="frequency", metadata={"temperature": T}, validate=False
+        )
+        for T in temps
+    ]
+
+
+def test_mastercurve_service_rejects_incomplete_wlf_pair():
+    import pytest
+
+    for params in ({"C1": 4.0}, {"C2": 90.0}):
+        with pytest.raises(ValueError, match="both WLF constants"):
+            TransformService().apply_transform(
+                "mastercurve",
+                _tts_sets([290.0, 300.0, 310.0]),
+                {"reference_temp": 300.0, **params},
+            )
+
+
+def test_mastercurve_service_preserves_explicit_pair():
+    _, info = TransformService().apply_transform(
+        "mastercurve",
+        _tts_sets([290.0, 300.0, 310.0]),
+        {"reference_temp": 300.0, "C1": 8.0, "C2": 90.0},
+    )
+    np.testing.assert_allclose(
+        np.log10(info["shift_factors"][310.0]), -8.0 * 10 / 100.0, atol=1e-12
+    )
+
+
+def test_mastercurve_service_fit_preconditions_match_pipeline():
+    import pytest
+
+    for temps in ([310.0], [310.0, 310.0, 310.0], [300.0, 310.0]):
+        with pytest.raises(ValueError, match="not identifiable"):
+            TransformService().apply_transform(
+                "mastercurve", _tts_sets(temps), {"reference_temp": 300.0}
+            )
