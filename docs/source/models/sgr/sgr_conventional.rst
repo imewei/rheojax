@@ -262,7 +262,7 @@ The glass transition occurs at :math:`x_g = 1`:
      - :math:`G' \sim G'' \sim \omega^{x-1}`; viscoelastic liquid with infinite viscosity
    * - :math:`x > 2`
      - Newtonian liquid
-     - Finite viscosity; exponential stress relaxation
+     - Finite viscosity; stress relaxation with a :math:`t^{1-x}` tail (single-exponential only as :math:`x\to\infty`)
 
 Trap Distribution and Glass Transition
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1214,7 +1214,7 @@ Material Classification
    * - **:math:`1 < x < 1.5`**
      - Weak power-law fluid
      - Dilute emulsions, soft foams, near-critical suspensions
-     - No true yield stress; in equilibrium theory :math:`G' \approx G'' \approx \omega^{(x-1)}` (not reproduced by the shipped oscillation kernel) with weak frequency dependence, :math:`\tan(\delta) \approx 0.5\text{--}1.0` (constant)
+     - No true yield stress; in equilibrium theory :math:`G' \approx G'' \approx \omega^{(x-1)}` (reproduced by the shipped oscillation kernel as :math:`\omega\to0`) with weak frequency dependence, :math:`\tan(\delta) \approx 0.5\text{--}1.0` (constant)
    * - **:math:`1.5 < x < 2`**
      - Strong power-law fluid
      - Low-concentration surfactant solutions, polymer-colloid mixtures
@@ -1418,7 +1418,7 @@ Scaling Predictions
      - :math:`G(t) \approx G_{\text{plateau}}` (aging plateau)
    * - **Creep**
      - Fluid (:math:`x > 1`)
-     - :math:`J(t) \sim t^{x-1}` for :math:`1<x<2`; :math:`J(t) \sim t` (steady viscous flow) for :math:`x\ge2`
+     - :math:`J(t) \sim t^{x-1}` for :math:`1<x<2`; :math:`J(t) \sim t` (steady viscous flow) for :math:`x>2`, :math:`J(t)\sim t/\ln t` at :math:`x=2`
    * -
      - Glass (:math:`\sigma < \sigma_y`)
      - :math:`J(t) \to \text{const}` (solid-like)

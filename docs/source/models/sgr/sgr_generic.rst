@@ -638,7 +638,7 @@ This is the theory. The shipped ``SGRGeneric`` ``oscillation`` prediction uses t
 kernel as ``SGRConventional`` (``rheojax.utils.sgr_kernels.Gp``), which reproduces
 this :math:`\omega^{x-1}` form as :math:`\omega\to0` for :math:`1<x<2` and, for
 :math:`x>2`, has loss :math:`\propto\omega` and storage
-:math:`\propto\omega^{\min(x-1,\,2)}`.
+:math:`\propto\omega^{\min(x-1,\,2)}`, with logarithmic corrections at :math:`x=2` and :math:`x=3`.
 In theory the GENERIC formulation allows verification that the response satisfies:
    - Kramers-Kronig relations (causality)
    - Fluctuation-dissipation theorem
@@ -743,7 +743,7 @@ Solid-like response below yield stress.
 Oscillatory Shear (SAOS)
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Fluid Regime** (:math:`1 < x < 2`, equilibrium theory; not reproduced by the shipped kernel, see above):
+**Fluid Regime** (:math:`1 < x < 2`, equilibrium theory; the shipped kernel reproduces the exponent as :math:`\omega\to0`):
 
 .. math::
    G'(\omega) &\propto \omega^{x-1} \\
@@ -788,13 +788,13 @@ Scaling Summary Table
      - :math:`G(t) \approx G_{\text{plateau}}`
    * - **Creep**
      - Fluid (:math:`x > 1`)
-     - :math:`J(t) \sim t^{x-1}` for :math:`1<x<2`; :math:`J(t) \sim t` for :math:`x\ge2`
+     - :math:`J(t) \sim t^{x-1}` for :math:`1<x<2`; :math:`J(t) \sim t` for :math:`x>2` (:math:`t/\ln t` at :math:`x=2`)
    * -
      - Glass (:math:`\sigma < \sigma_y`)
      - :math:`J(t) \to \text{const}`
    * - **Oscillation**
      - Fluid (:math:`1 < x < 2`)
-     - Theory: :math:`G', G'' \sim \omega^{x-1}`, :math:`\tan\delta = \tan((x-1)\pi/2)`; not reproduced by the shipped kernel
+     - Theory: :math:`G', G'' \sim \omega^{x-1}`, :math:`\tan\delta = \tan((x-1)\pi/2)`; the shipped kernel reproduces the exponent as :math:`\omega\to0`
 
 ----
 

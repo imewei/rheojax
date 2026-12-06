@@ -712,9 +712,10 @@ class ModelRegistry:
         from the live registry on each call (no caching, so late registration
         and unregistering take effect). An unregistered subclass inherits the
         declaration of its nearest registered base, so it cannot bypass the
-        protocol guard; registering the subclass gives it its own declaration.
-        Returns an empty set when nothing in the MRO is registered or declares
-        protocols. Does not import model modules.
+        protocol guard. A class with a *nonempty* declaration of its own overrides
+        its bases; a registration with ``protocols=[]`` or ``None`` declares
+        nothing and so still inherits. Returns an empty set when nothing in the
+        MRO declares a protocol. Does not import model modules.
         """
         # Iterate a snapshot: a concurrent register()/unregister() would
         # otherwise resize the live dict mid-iteration (RuntimeError).

@@ -626,7 +626,8 @@ sgr.fit(omega, G_star, test_mode='oscillation')
 # Canonical model: x < 1 glass, 1 < x < 2 power-law low-frequency response,
 # x > 2 finite zero-shear viscosity; x = 1 and x = 2 are marginal cases.
 # The oscillation kernel follows G' ~ G'' ~ omega^(x-1) at low frequency for
-# 1 < x < 2 and for x > 2 has G'' ~ omega and G' ~ omega^min(x-1, 2).
+# 1 < x < 2 and for x > 2 has G'' ~ omega and G' ~ omega^min(x-1, 2)
+# (logarithmic corrections at x = 2 and x = 3).
 # The steady-flow prediction is a clipped power-law surrogate: viscosity ~
 # rate^(x-2) for 1 < x < 2 and constant for x >= 2. For x < 1 (glass) the
 # surrogate returns a nearly constant, weakly rising stress (an apparent yield

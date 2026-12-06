@@ -935,7 +935,8 @@ class SGRConventional(BaseModel):
         Notes:
             - Uses Gp kernel from rheojax.utils.sgr_kernels
             - Low-frequency G' ~ G'' ~ omega^(x-1) for 1 < x < 2;
-              G'' ~ omega and G' ~ omega^min(x-1, 2) for x > 2 (see Gp)
+              G'' ~ omega and G' ~ omega^min(x-1, 2) for x > 2, with
+              logarithmic corrections at x = 2 and x = 3 (see Gp)
         """
         # Compute dimensionless frequency
         omega_tau0 = omega * tau0

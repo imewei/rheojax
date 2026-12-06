@@ -117,21 +117,25 @@ classifications (S12); the S12 documentation requests are met by this section an
   Start-up, creep and LAOS were not swept.
 - **Models and physics.** The earlier claim that STZ standard and full start-up fails at large
   rates did not reproduce after the merge at the rates checked (state the failing rate and axis if
-  a narrower failure remains); the DMT and STZ start-up time-origin convention is the first
-  reporting time on positive-start axes;
+  a narrower failure remains); start-up predictions measure elapsed time from zero, so
+  `t[0] > 0` is already post-onset (the shared convention is the origin `min(t[0], 0)`);
   tensorial EPM keeps a simplified propagator (documented); the nonlocal fluidity model cannot
-  produce banding in its public protocols; FIKH creep gives NaN at 2000 Pa; the FIKH implicit solver, time-unit handling and
-  LAOS/thermal covariance are unaudited or untested; Prony-retardation creep models share a
+  produce banding in its public protocols; FIKH creep gives NaN at 2000 Pa; the FIKH implicit solver and the time-unit covariance of its LAOS and
+  thermal paths are unaudited or untested (explicit isothermal start-up covariance, including
+  a nonuniform grid, is covered by `tests/models/fikh/test_time_convention.py`); Prony-retardation creep models share a
   short-time weakness; `mittag_leffler_e2` is inaccurate at beta = 2; HVNM and FZSL NUTS tests
   are load-sensitive.
 - **GUI, CLI and API.** Mastercurve Auto Shift casts complex ordinates to real; the Fit Visualize overlay
   draws real and imaginary traces separately (a different view may still drop the imaginary part;
   the failing view and fixture were not identified); the Derivative Padding Mode and Validate Window controls have no effect;
   the spectrum-inversion GCV tooltip holds only for Tikhonov; `BaseModel.score` is inconsistent
-  for (N, 2) predictions; the objective's component-wise relative weighting is fragile under
-  additive noise.
-- **Conventions and docs.** Start-up predictions treat `t[0]` as shear onset (TNT and STZ first
-  output is 0; DMT's first sample is post-step). Casson is still mentioned in
+  for (N, 2) predictions; the objective's component-wise relative weighting can still be fragile under
+  additive noise (main added a per-component floor for `normalize=True` when the sampling and
+  detector gates identify additive noise; other weighting modes and gate misses are unchanged).
+- **Conventions and docs.** Start-up predictions (DMT, STZ, TNT) take the origin `min(t[0], 0)`:
+  the first output is 0 only for a zero start, and a positive `t[0]` is elapsed time since onset
+  (at `gamma_dot=2` the stress at 0.1 s is 19.96 Pa for DMT Local, 4,847 Pa for STZ Conventional
+  and 190.33 Pa for TNT Single Mode). Casson is still mentioned in
   `herschel_bulkley.rst`, `bingham.rst` and `data_formats.rst`.
 
 The audit checked the documentation claims against constitutive equations, dimensions, limiting cases, package entry points, selected numerical examples, and literature. A confirmed documentation error can coexist with a correct kernel. An implementation difference can also represent a valid approximation whose scope and consequences need to be documented. P0 flags a wrong observable, a material reversal of an equation or limit, or a prediction users could mistake for the physical result. P1 flags discrepancies that affect model choice, parameter interpretation, or reproducibility. P2 covers presentation, terminology, and maintenance.

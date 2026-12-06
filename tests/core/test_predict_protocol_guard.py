@@ -173,7 +173,19 @@ class TestLiveRegistryDeclarations:
         with pytest.raises(ValueError, match="does not support test_mode"):
             CarreauChild().predict(X, test_mode="oscillation")
 
-    def test_registering_a_subclass_gives_it_its_own_declaration(self):
+    def test_empty_registration_still_inherits_the_base_declaration(self):
+        class CarreauChild(Carreau):
+            pass
+
+        ModelRegistry.register("guard_test_empty", protocols=[])(CarreauChild)
+        try:
+            assert ModelRegistry.declared_protocols(CarreauChild) == (
+                ModelRegistry.declared_protocols(Carreau)
+            )
+        finally:
+            ModelRegistry.unregister("guard_test_empty")
+
+    def test_registering_a_subclass_with_protocols_overrides_its_base(self):
         class CarreauChild(Carreau):
             pass
 

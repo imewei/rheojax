@@ -116,6 +116,6 @@ For each registered model class and each of the protocols `flow_curve`, `oscilla
 
 - Do not state that every model supports NLSQ-to-NUTS fitting. ITT-MCT (both variants) raises from `fit_bayesian`; `dmt_nonlocal` flow-curve Bayesian fitting fails for lack of `model_function`; `vlb_nonlocal` flow curve has no array `predict`.
 - A completed cell is a code-path check only. Convergence claims need R-hat, ESS and BFMI from a production-length run.
-- Known and not changed: DMT LAOS `model_function` ignores explicit `gamma_0`/`omega` keyword arguments on an unfitted instance.
+- Historical at the sweep revision, fixed at the merge with main: DMT LAOS `model_function` ignored explicit `gamma_0`/`omega` keyword arguments on an unfitted instance. FIKH and FMLIKH relaxation now also require an explicit `sigma_0`, which this sweep did not pass; that changes a prerequisite and adds no Bayesian completion count.
 - Reproduce one cell with `python docs/verification/bayesian_support_sweep_probe.py <model> <protocol>` (prints one `JSON {...}` line). The first-pass and retry logs were kept outside the repository.
 
