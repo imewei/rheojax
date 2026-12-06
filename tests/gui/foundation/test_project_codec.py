@@ -754,3 +754,29 @@ def test_validate_ref_id_rejects_traversal_and_accepts_uuid():
     for bad in ("../../etc/passwd", "foo/bar", "foo\\bar", "", None):
         with pytest.raises(ValueError):
             _validate_ref_id(bad)
+
+
+def test_nlsq_parameter_table_config_roundtrip_with_bounds_fixed_and_inf(tmp_path):
+    # Regression: the NLSQ parameter table was never written into
+    # FitState.nlsq_config.parameters, so a save/open round trip lost custom
+    # values, bounds and fixed flags. The codec must preserve all of them,
+    # including non-finite bounds (json "Infinity").
+    params = [
+        ParameterConfig(name="G0", value=3.5e3, lower=1.0, upper=1e9, fixed=False),
+        ParameterConfig(
+            name="eta", value=42.0, lower=-np.inf, upper=np.inf, fixed=True
+        ),
+        ParameterConfig(name="alpha", value=0.5, lower=0.0, upper=np.inf, fixed=False),
+    ]
+    state = AppState()
+    state.fit = FitState(
+        protocol="oscillation",
+        model_key="maxwell",
+        nlsq_config=NlsqConfig(multi_start=True, n_starts=3, parameters=params),
+    )
+    path = tmp_path / "p.rheojax"
+    save_project_v2(state, path)
+    loaded = load_project_v2(path)
+    assert loaded.fit.nlsq_config.parameters == params
+    assert loaded.fit.nlsq_config.multi_start is True
+    assert loaded.fit.nlsq_config.n_starts == 3

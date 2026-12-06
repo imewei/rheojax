@@ -22,7 +22,11 @@ def test_complex_modulus_kpa_and_pa_give_the_same_relaxation():
     )
     scaled, _ = converter.transform(
         RheoData(
-            x=omega, y=modulus / 1000, x_units="rad/s", y_units="kPa", domain="frequency"
+            x=omega,
+            y=modulus / 1000,
+            x_units="rad/s",
+            y_units="kPa",
+            domain="frequency",
         )
     )
     np.testing.assert_allclose(scaled.y, si.y, atol=1e-8)

@@ -380,6 +380,16 @@ class TestFFTAnalysis:
         assert freq_data.metadata["transform"] == "fft"
         assert freq_data.metadata["window"] == "hamming"
 
+    @pytest.mark.parametrize("detrend", [True, False])
+    def test_round_trip_restores_trend(self, detrend):
+        """window='none' round trip is lossless, incl. the removed linear trend."""
+        t = np.arange(1000) * 0.01
+        y = 2.0 + 0.5 * t + np.sin(2 * np.pi * 5 * t)
+        fft = FFTAnalysis(window="none", detrend=detrend)
+        freq = fft.transform(RheoData(x=t, y=y, x_units="s", domain="time"))
+        back = fft.inverse_transform(freq)
+        np.testing.assert_allclose(np.asarray(back.y), y, atol=1e-9)
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

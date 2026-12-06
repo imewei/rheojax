@@ -439,6 +439,17 @@ def plot_model_fit(
         y_data = _ensure_numpy(data.y)
         y_pred = _ensure_numpy(predictions)
 
+        # [G', G''] column pairs (N, 2) on frequency data -> complex G*
+        if (
+            np.isrealobj(y_data)
+            and y_data.ndim == 2
+            and y_data.shape[1] == 2
+            and getattr(data, "domain", None) == "frequency"
+        ):
+            y_data = y_data[:, 0] + 1j * y_data[:, 1]
+            if np.isrealobj(y_pred) and y_pred.shape == (len(y_data), 2):
+                y_pred = y_pred[:, 0] + 1j * y_pred[:, 1]
+
         # VIS-P1-005: Validate that data and predictions have matching shapes
         if len(y_data) != len(y_pred):
             raise ValueError(
@@ -483,11 +494,7 @@ def plot_model_fit(
                     label="Model",
                     linewidth=style_params["lines.linewidth"],
                 )
-                axes[0, 0].set_ylabel(
-                    f"{fit_storage_label} ({data.y_units})"
-                    if data.y_units
-                    else f"{fit_storage_label} (Pa)"
-                )
+                axes[0, 0].set_ylabel(fit_storage_label)
                 axes[0, 0].legend()
                 axes[0, 0].grid(True, which="both", alpha=0.3, linestyle="--")
 
@@ -516,11 +523,7 @@ def plot_model_fit(
                     linewidth=style_params["lines.linewidth"],
                     color="C1",
                 )
-                axes[0, 1].set_ylabel(
-                    f"{fit_loss_label} ({data.y_units})"
-                    if data.y_units
-                    else f"{fit_loss_label} (Pa)"
-                )
+                axes[0, 1].set_ylabel(fit_loss_label)
                 axes[0, 1].legend()
                 axes[0, 1].grid(True, which="both", alpha=0.3, linestyle="--")
 
@@ -649,11 +652,7 @@ def plot_model_fit(
                     if data.x_units
                     else "Frequency (rad/s)"
                 )
-                axes[0].set_ylabel(
-                    f"{fit_storage_label} ({data.y_units})"
-                    if data.y_units
-                    else f"{fit_storage_label} (Pa)"
-                )
+                axes[0].set_ylabel(fit_storage_label)
                 axes[0].legend()
                 axes[0].grid(True, which="both", alpha=0.3, linestyle="--")
 
@@ -687,11 +686,7 @@ def plot_model_fit(
                     if data.x_units
                     else "Frequency (rad/s)"
                 )
-                axes[1].set_ylabel(
-                    f"{fit_loss_label} ({data.y_units})"
-                    if data.y_units
-                    else f"{fit_loss_label} (Pa)"
-                )
+                axes[1].set_ylabel(fit_loss_label)
                 axes[1].legend()
                 axes[1].grid(True, which="both", alpha=0.3, linestyle="--")
 

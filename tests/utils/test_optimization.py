@@ -1897,3 +1897,24 @@ class TestNlsqMethodResolutionSiteGuard:
             f"method='nlsq'. Use resolve_nlsq_method() instead. Offenders: "
             f"{offenders}"
         )
+
+
+def test_real_model_on_complex_data_weights_match_residuals_when_probe_fails():
+    import jax.numpy as jnp
+
+    from rheojax.core.parameters import ParameterSet
+    from rheojax.utils.optimization import create_least_squares_objective, nlsq_optimize
+
+    x = np.linspace(1, 10, 20)
+    y = (2 * x + 1) * (1 + 0j) + 1j * x
+
+    def model(xx, p):
+        a, b = p  # unpacking makes the 1-element eval_shape probe fail
+        return a * xx + b
+
+    obj = create_least_squares_objective(model, x, y)
+    assert obj(jnp.array([2.0, 1.0])).shape == obj._normalization_weights.shape
+    ps = ParameterSet()
+    ps.add("a", value=1.0, bounds=(0, 10))
+    ps.add("b", value=0.5, bounds=(0, 10))
+    assert nlsq_optimize(obj, ps).r_squared > 0.99

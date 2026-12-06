@@ -74,12 +74,11 @@ def test_mastercurve_has_shift_method():
     assert params["shift_method"]["type"] == "choice"
 
 
-def test_derivative_has_mode():
-    """Derivative must include mode (padding) param."""
-    service = TransformService()
-    params = service.get_transform_params("derivative")
-    assert "mode" in params
-    assert params["mode"]["type"] == "choice"
+def test_derivative_params_match_smooth_derivative_signature():
+    """No no-op controls: SmoothDerivative accepts neither mode nor validate_window."""
+    params = TransformService().get_transform_params("derivative")
+    assert "mode" not in params
+    assert "validate_window" not in params
 
 
 def test_get_transform_metadata_returns_all_transforms():
@@ -128,10 +127,8 @@ def test_preview_returns_plot_data():
             "window_length": 11,
             "poly_order": 3,
             "method": "savgol",
-            "validate_window": True,
             "smooth_before": False,
             "smooth_after": False,
-            "mode": "mirror",
         },
     )
     assert "x_before" in result

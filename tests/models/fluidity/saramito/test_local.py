@@ -470,6 +470,27 @@ class TestBayesianInterface:
         assert np.all(np.isfinite(result))
 
 
+class TestLAOSPredictKwargs:
+    """_predict(test_mode='laos') must honor gamma_0/omega kwargs."""
+
+    def test_predict_laos_uses_kwargs_unfitted(self):
+        model = FluiditySaramitoLocal(coupling="minimal")
+        t = np.linspace(0, 2 * np.pi, 15)
+        out = model._predict(t, test_mode="laos", gamma_0=0.1, omega=1.0)
+        assert out.shape == t.shape
+        assert np.all(np.isfinite(out))
+
+    def test_predict_laos_kwargs_override_stale_state(self):
+        model = FluiditySaramitoLocal(coupling="minimal")
+        t = np.linspace(0, 2 * np.pi, 15)
+        model._gamma_0, model._omega_laos = 0.01, 5.0  # stale fit state
+        out = model._predict(t, test_mode="laos", gamma_0=0.1, omega=1.0)
+        fresh = FluiditySaramitoLocal(coupling="minimal")._predict(
+            t, test_mode="laos", gamma_0=0.1, omega=1.0
+        )
+        np.testing.assert_allclose(out, fresh)
+
+
 class TestNormalStressPredictions:
     """Tests for normal stress difference predictions."""
 

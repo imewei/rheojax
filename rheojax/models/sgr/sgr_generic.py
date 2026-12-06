@@ -65,7 +65,7 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.core.test_modes import TestMode
 from rheojax.logging import get_logger, log_fit
-from rheojax.utils.sgr_kernels import G0, Gp
+from rheojax.utils.sgr_kernels import G0, G_relax, G_relax_integral, Gp, J_creep
 
 # Safe JAX import (enforces float64)
 jax, jnp = safe_import_jax()
@@ -1074,121 +1074,53 @@ class SGRGeneric(BaseModel):
             **kwargs: Optimizer arguments
 
         Note:
-            Uses scipy.optimize.minimize (L-BFGS-B) because the objective function
-            calls Monte Carlo simulations which are stochastic and not JAX-traceable.
-            This is acceptable per Technical Guidelines as it's used only for large-
-            amplitude LAOS fitting, not the primary oscillation/relaxation modes.
+            Uses a coarse scan + derivative-free bounded Nelder-Mead search
+            (:func:`rheojax.utils.sgr_monte_carlo.fit_laos_mc`): with a fixed seed
+            the MC objective is piecewise constant, so a finite-difference
+            gradient (L-BFGS-B) is identically zero. Data times are absolute
+            (strain is ``gamma_0 sin(omega t)``), need not start at 0 or span
+            whole periods.
         """
-        from scipy.optimize import minimize
-
-        from rheojax.utils.sgr_monte_carlo import simulate_oscillatory
+        from rheojax.utils.sgr_monte_carlo import fit_laos_mc
 
         logger.info(
             f"Full MC-based LAOS fitting: {n_particles} particles, "
             f"gamma_0={gamma_0}, omega={omega:.3f} rad/s"
         )
 
-        # Determine simulation parameters from data
-        period = 2.0 * np.pi / omega
-        t_total = t[-1] - t[0]
-        n_cycles = max(1, int(t_total / period))
-        points_per_cycle = max(10, len(t) // n_cycles)
-
-        # Warm-start: estimate parameters from stress amplitude
-        sigma_max = np.max(np.abs(sigma))
-        G0_init = sigma_max / gamma_0
         x_init = self.parameters.get_value("x")
         tau0_init = self.parameters.get_value("tau0")
         assert x_init is not None
         assert tau0_init is not None
 
-        # Normalize target stress for residual calculation
-        sigma_norm = sigma / (sigma_max + 1e-12)
-
-        # Fixed random seed for reproducibility within optimization
-        seed = kwargs.get("seed", 42)
-
-        def objective(params):
-            """Compute residual between MC stress and measured stress."""
-            x_val, log_G0, log_tau0 = params
-            G0_val = np.exp(log_G0)
-            tau0_val = np.exp(log_tau0)
-
-            # Clamp x to valid range
-            x_val = np.clip(x_val, 0.5, 2.5)
-
-            try:
-                # Run MC simulation
-                key = jax.random.PRNGKey(seed)
-                _, _, sigma_mc = simulate_oscillatory(
-                    key=key,
-                    gamma_0=gamma_0,
-                    omega=omega,
-                    n_cycles=n_cycles,
-                    points_per_cycle=points_per_cycle,
-                    x=x_val,
-                    n_particles=n_particles,
-                    k=G0_val,
-                    Gamma0=1.0 / tau0_val,
-                    xg=1.0,
-                )
-
-                # Interpolate to match data time points
-                t_mc = np.linspace(0, t_total, len(sigma_mc))
-                sigma_mc_interp = np.interp(t - t[0], t_mc, np.array(sigma_mc))
-
-                # Normalize MC stress
-                sigma_mc_max = np.max(np.abs(sigma_mc_interp)) + 1e-12
-                sigma_mc_norm = sigma_mc_interp / sigma_mc_max
-
-                # Compute residual (allow phase shift by minimizing over shifts)
-                residual = np.sum((sigma_mc_norm - sigma_norm) ** 2)
-
-                return residual
-
-            except Exception as e:
-                logger.warning(f"MC simulation failed: {e}")
-                return 1e10  # Large penalty
-
-        # Initial guess in log space for G0, tau0
-        x0 = np.array([x_init, np.log(G0_init), np.log(tau0_init)])
-
-        # Bounds
-        bounds = [
-            (0.5, 2.5),  # x
-            (np.log(1e-3), np.log(1e9)),  # log(G0)
-            (np.log(1e-9), np.log(1e3)),  # log(tau0)
-        ]
-
-        # Run optimization
-        max_iter = kwargs.get("max_iter", 50)
-
-        logger.info(f"Starting MC-LAOS optimization (max {max_iter} iterations)...")
-
-        result = minimize(
-            objective,
-            x0,
-            method="L-BFGS-B",
-            bounds=bounds,
-            options={"maxiter": max_iter, "disp": False},
+        result = fit_laos_mc(
+            t,
+            sigma,
+            gamma_0,
+            omega,
+            n_particles,
+            x0=x_init,
+            tau0_0=tau0_init,
+            seed=kwargs.get("seed", 42),
+            max_iter=kwargs.get("max_iter", 50),
         )
 
-        # Update parameters
-        x_opt, log_G0_opt, log_tau0_opt = result.x
-        self.parameters.set_value("x", float(x_opt))
-        self.parameters.set_value("G0", float(np.exp(log_G0_opt)))
-        self.parameters.set_value("tau0", float(np.exp(log_tau0_opt)))
+        x_opt, G0_opt, tau0_opt = (float(v) for v in result.x)
+        self.parameters.set_value("x", x_opt)
+        self.parameters.set_value("G0", G0_opt)
+        self.parameters.set_value("tau0", tau0_opt)
 
         if result.success:
             logger.info(
-                f"MC-LAOS fit converged: x={x_opt:.4f}, "
-                f"G0={np.exp(log_G0_opt):.2e}, tau0={np.exp(log_tau0_opt):.2e}, "
-                f"cost={result.fun:.3e}"
+                f"MC-LAOS fit converged: x={x_opt:.4f}, G0={G0_opt:.2e}, "
+                f"tau0={tau0_opt:.2e}, rel. residual {result.fun0:.3e} -> "
+                f"{result.fun:.3e} ({result.nit} iterations)"
             )
         else:
             logger.warning(
-                f"MC-LAOS fit did not fully converge: {result.message}. "
-                f"Best: x={x_opt:.4f}, G0={np.exp(log_G0_opt):.2e}"
+                f"MC-LAOS fit did not improve on the starting point "
+                f"(rel. residual {result.fun0:.3e} -> {result.fun:.3e}, "
+                f"{result.nit} iterations): {result.message}"
             )
 
         self.fitted_ = True
@@ -1203,7 +1135,8 @@ class SGRGeneric(BaseModel):
     ) -> jnp.ndarray:
         """JIT-compiled creep prediction: J(t).
 
-        Theory: J(t) ~ t^(x-1) for x > 1 (fluid regime)
+        Volterra inverse of the relaxation modulus
+        (``rheojax.utils.sgr_kernels.J_creep``); J ~ t^(x-1) for 1 < x < 2.
 
         Args:
             t: Time array (s)
@@ -1214,24 +1147,7 @@ class SGRGeneric(BaseModel):
         Returns:
             Creep compliance J(t) with shape (M,)
         """
-        # Dimensionless time
-        t_scaled = t / tau0
-
-        # Compute equilibrium modulus factor
-        G0_dim = G0(x)
-
-        epsilon = 1e-12
-        t_safe = jnp.maximum(t_scaled, epsilon)
-
-        # Creep compliance: J(t) ~ (1 + t/tau0)^(x-1) / G0
-        # This is the inverse relationship to G(t)
-        # Capped at 1 for x >= 2: linear growth (steady viscous flow), a clipped
-        # surrogate branch continuous at x = 2 (exponent > 1 is not passive).
-        growth_exp = jnp.clip(x - 1.0, 0.0, 1.0)
-        J_t = jnp.power(1.0 + t_safe, growth_exp) / (G0_scale * G0_dim)
-
-        # Monotonicity enforced by physical parameter bounds, not in NUTS path
-        return J_t
+        return J_creep(x, t / tau0) / G0_scale
 
     @staticmethod
     @jax.jit
@@ -1296,44 +1212,13 @@ class SGRGeneric(BaseModel):
         """JIT-compiled startup flow prediction: eta_plus(t).
 
         Computes stress growth coefficient η⁺(t) = σ(t)/γ̇ = ∫₀ᵗ G(s) ds.
-        Same analytical form as SGRConventional for linear viscoelastic envelope.
+        Closed-form integral of G_relax (see SGRConventional); gamma_dot is unused.
         """
-        from rheojax.utils.sgr_kernels import G0 as G0_func
-
-        # Dimensionless time
-        t_scaled = t / tau0
-
-        # Compute equilibrium modulus factor
-        G0_dim = G0_func(x)
-
-        epsilon = 1e-12
-        t_safe = jnp.maximum(t_scaled, epsilon)
-        # eta_plus = INT_0^t G ds with G ~ (1+s/tau0)^(1-x) gives exponent (2-x):
-        # 1<x<2 grows (no finite zero-shear viscosity), x>2 saturates to
-        # eta_0 = G0*G0(x)*tau0/(x-2) analytically. (Earlier versions used x-1
-        # plus a steady-state clamp; that clamp encoded the old, incorrect
-        # exponent and would now wrongly cap the growing 1<x<2 regime, so it is
-        # removed — kept in lockstep with SGRConventional.)
-        exp = 2.0 - x
-
-        def exp_near_zero(_):
-            # INT (1+s/tau0)^(-1) ds = tau0 * ln(1 + t/tau0)   (x = 2)
-            return G0_scale * G0_dim * tau0 * jnp.log(1.0 + t_safe)
-
-        def exp_nonzero(_):
-            # [(1+t/tau0)^(2-x) - 1] / (2-x)
-            return (
-                G0_scale * G0_dim * tau0 * ((jnp.power(1.0 + t_safe, exp) - 1.0) / exp)
-            )
-
-        eta_plus = jax.lax.cond(
-            jnp.abs(exp) < 1e-6,
-            exp_near_zero,
-            exp_nonzero,
-            operand=None,
-        )
-
-        return eta_plus
+        # Exact linear-regime envelope eta+(t) = INT_0^t G_relax ds, the closed-form
+        # integral of the same G(t) used for relaxation/SAOS/creep. gamma_dot only
+        # sets the stress scale (sigma = gamma_dot * eta+); the model has no
+        # rate-dependent startup overshoot, so it is intentionally not used here.
+        return G0_scale * tau0 * G_relax_integral(x, t / tau0)
 
     @staticmethod
     @jax.jit
@@ -1382,7 +1267,9 @@ class SGRGeneric(BaseModel):
     ) -> jnp.ndarray:
         """JIT-compiled relaxation prediction: G(t).
 
-        Uses power-law form consistent with SGR theory.
+        Exact relaxation modulus of the Sollich trap spectrum
+        (``rheojax.utils.sgr_kernels.G_relax``), identical to
+        SGRConventional and consistent with the SAOS kernel ``Gp``.
 
         Args:
             t: Time array (s)
@@ -1393,23 +1280,7 @@ class SGRGeneric(BaseModel):
         Returns:
             Relaxation modulus G(t) with shape (M,)
         """
-        # Dimensionless time
-        t_scaled = t / tau0
-
-        # Compute equilibrium modulus factor (dimensionless)
-        G0_dim = G0(x)
-
-        epsilon = 1e-12
-        t_safe = jnp.maximum(t_scaled, epsilon)
-
-        # Power-law form: G(t) ~ (1 + t/tau0)^(1-x), i.e. G(t) ~ t^(1-x) for
-        # 1 < x < 2 — the theoretical SGR relaxation exponent (Fourier-
-        # consistent with SAOS G', G'' ~ omega^(x-1); negative of the creep
-        # exponent x-1). Kept in lockstep with SGRConventional so the
-        # relaxation parity test holds at all x. (Old form used x-2.)
-        G_t = G0_scale * G0_dim / jnp.power(1.0 + t_safe, x - 1.0)
-
-        return G_t
+        return G0_scale * G_relax(x, t / tau0)
 
     @staticmethod
     @jax.jit

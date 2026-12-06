@@ -581,7 +581,13 @@ def load_project_v2(path: Path):
                             str(tmp_root / "transform_results" / f"{ref_id}.hdf5")
                         )
             transform_dict["result"] = restored_result
-            state.transform = TransformState(**transform_dict)
+            state.transform = TransformState(
+                **{
+                    k: v
+                    for k, v in transform_dict.items()
+                    if k in TransformState.__dataclass_fields__
+                }
+            )
 
             pipeline_dict = json.loads((tmp_root / "pipeline.json").read_text())
             pipeline_dict["steps"] = [
@@ -624,6 +630,12 @@ def load_project_v2(path: Path):
             )
 
             ui_dict = json.loads((tmp_root / "ui.json").read_text())
-            state.ui = UiState(**ui_dict)
+            state.ui = UiState(
+                **{
+                    k: v
+                    for k, v in ui_dict.items()
+                    if k in UiState.__dataclass_fields__
+                }
+            )
 
             return state

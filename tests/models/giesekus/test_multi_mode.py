@@ -415,6 +415,19 @@ class TestModelFunction:
         with pytest.raises(ValueError, match="Unknown test_mode"):
             model.model_function(x, params, test_mode="not_a_real_mode")
 
+    @pytest.mark.unit
+    def test_unknown_test_mode_message_lists_only_supported(self):
+        """Error message must not advertise modes the model rejects."""
+        model = GiesekusMultiMode(n_modes=2)
+        params = jnp.array([5.0, 100.0, 10.0, 0.3, 50.0, 1.0, 0.2])
+        x = jnp.logspace(-1, 1, 10)
+
+        with pytest.raises(ValueError) as exc:
+            model.model_function(x, params, test_mode="laos")
+        msg = str(exc.value)
+        for bad in ("relaxation", "creep", "laos."):
+            assert f"{bad}" not in msg.split("Supported modes:")[1]
+
 
 class TestParameterSetRoundtrip:
     """Tests for ParameterSet→model_function roundtrip (the actual NUTS path).

@@ -21,6 +21,7 @@ class LibraryRail(QWidget):
     dataset_selected = Signal(str)
     dataset_preview_requested = Signal(str)
     dataset_delete_requested = Signal(str)
+    dataset_protocol_change_requested = Signal(str)
     import_requested = Signal()
 
     def __init__(self, library: DatasetLibrary, parent: QWidget | None = None) -> None:
@@ -94,9 +95,14 @@ class LibraryRail(QWidget):
         menu = QMenu(self)
         preview_action = menu.addAction("Preview…")
         delete_action = menu.addAction("Delete…")
+        protocol_action = menu.addAction("Set protocol…")
         chosen = self._exec_context_menu(menu, self._list.mapToGlobal(pos))
         if chosen is preview_action:
             self.dataset_preview_requested.emit(item.data(Qt.ItemDataRole.UserRole))
+        elif chosen is protocol_action:
+            self.dataset_protocol_change_requested.emit(
+                item.data(Qt.ItemDataRole.UserRole)
+            )
         elif chosen is delete_action:
             self.dataset_delete_requested.emit(item.data(Qt.ItemDataRole.UserRole))
 

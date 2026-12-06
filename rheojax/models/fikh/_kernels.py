@@ -37,6 +37,7 @@ from rheojax.models.fikh._thermal import (
     temperature_evolution_rate,
     thermal_yield_stress,
 )
+from rheojax.models.ikh._kernels import _protocol_increments
 
 
 @jax.jit
@@ -824,8 +825,7 @@ def fikh_scan_kernel_isothermal(
         sigma_total_series: Array of stress values.
     """
     # Calculate increments
-    dts = jnp.diff(times, prepend=times[0])
-    d_gammas = jnp.diff(strains, prepend=strains[0])
+    dts, d_gammas = _protocol_increments(times, strains)
 
     # Initial state: (sigma=0, alpha=0, R=0, gamma_p=0, lambda=1)
     init_state = (
@@ -893,8 +893,7 @@ def fikh_scan_kernel_thermal(
         sigma_total_series: Array of stress values.
         T_series: Array of temperature values.
     """
-    dts = jnp.diff(times, prepend=times[0])
-    d_gammas = jnp.diff(strains, prepend=strains[0])
+    dts, d_gammas = _protocol_increments(times, strains)
 
     # Initial state: (sigma, alpha, R, T, gamma_p, lambda)
     init_state = (
@@ -949,7 +948,8 @@ def fikh_flow_curve_steady_state(
     At steady state:
     - λ_ss = 1 / (1 + Γ·τ_thix·|γ̇|)  (integer-order limit)
     - σ_y = σ_y0 + δσ_y·λ_ss
-    - σ = σ_y + η_eff·|γ̇|
+    - α_sat = (C/γ_dyn)^(1/m)  (Armstrong-Frederick backstress saturation)
+    - σ = α_sat + σ_y + η_eff·|γ̇|
 
     For the fractional case, λ_ss depends on α but the qualitative
     behavior is similar.
@@ -968,6 +968,9 @@ def fikh_flow_curve_steady_state(
     Gamma_thix = params.get("Gamma", 0.5)
     eta_inf = params.get("eta_inf", 0.1)
     mu_p = params.get("mu_p", 1e-3)
+    C = params.get("C", 0.0)
+    gamma_dyn = params.get("gamma_dyn", 1.0)
+    m = params.get("m", 1.0)
     gamma_dot_abs = jnp.abs(gamma_dot)
 
     # Steady-state structure parameter
@@ -982,8 +985,15 @@ def fikh_flow_curve_steady_state(
     # Effective viscosity (Perzyna + background)
     eta_eff = mu_p + eta_inf
 
-    # Herschel-Bulkley type flow curve
-    # σ = σ_y + η_eff·|γ̇| for |γ̇| > 0
-    sigma = sigma_y_ss + eta_eff * gamma_dot_abs
+    # Saturated backstress: C - γ_dyn·α^m = 0 (matches ikh_flow_curve_steady_state
+    # and the long-time startup plateau of the return-mapping kernel)
+    # (C floored so d/dm of 0**(1/m) stays finite)
+    alpha_sat = jnp.power(
+        jnp.maximum(C, 1e-30) / jnp.maximum(gamma_dyn, 1e-12),
+        1.0 / jnp.maximum(m, 1e-12),
+    )
+
+    # σ = α_sat + σ_y + η_eff·|γ̇| for |γ̇| > 0
+    sigma = alpha_sat + sigma_y_ss + eta_eff * gamma_dot_abs
 
     return sigma * jnp.sign(gamma_dot + 1e-20)

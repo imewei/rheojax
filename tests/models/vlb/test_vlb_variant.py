@@ -727,3 +727,12 @@ class TestVLBVariantProtocols:
         model = VLBVariant()
         model.fit(t, np.asarray(G_t), test_mode="relaxation")
         assert model.G0 == pytest.approx(1000.0, rel=0.1)
+
+
+def test_flow_curve_low_wi_linear_limit(vlb_constant):
+    """sigma/(G0*Wi) -> 1 at Wi << 1e-5 (atol must scale with Wi)."""
+    G0 = vlb_constant.parameters.get_value("G0")
+    k_d = vlb_constant.parameters.get_value("k_d_0")
+    wi = np.array([1e-7, 1e-6, 1e-5])
+    sigma = np.asarray(vlb_constant.predict(wi * k_d, test_mode="flow_curve"))
+    np.testing.assert_allclose(sigma / (G0 * wi), 1.0, atol=1e-3)

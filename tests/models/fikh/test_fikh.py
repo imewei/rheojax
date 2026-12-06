@@ -804,3 +804,70 @@ class TestFIKHIsotropicHardening:
         stress_explicit_off = model_explicit_off.predict_startup(t, gamma_dot=0.5)
 
         assert jnp.allclose(stress_default, stress_explicit_off, rtol=1e-8)
+
+
+class TestFIKHAuditFixes:
+    """Regression tests for the FIKH audit findings."""
+
+    @pytest.fixture
+    def model(self):
+        return FIKH(include_thermal=False, alpha_structure=0.5)
+
+    def test_flow_curve_matches_startup_plateau(self, model):
+        """Analytic steady state includes the saturated backstress C/gamma_dyn."""
+        gd = 0.1
+        t = np.linspace(0, 300, 6001)
+        plateau = float(
+            np.asarray(model.predict(t, test_mode="startup", strain=gd * t))[-1]
+        )
+        flow = float(
+            np.asarray(model.predict(np.array([gd]), test_mode="flow_curve"))[0]
+        )
+        assert flow == pytest.approx(plateau, rel=1e-3)
+        assert flow > 500.0  # includes C/gamma_dyn = 500 Pa
+
+    def test_creep_starts_at_elastic_strain(self, model):
+        sigma = 10.0
+        model.parameters.set_value("G", 1000.0)
+        t = np.linspace(0, 1e-3, 5)
+        strain = np.asarray(model.predict(t, test_mode="creep", sigma_applied=sigma))
+        assert strain[0] == pytest.approx(sigma / 1000.0, rel=1e-9)
+
+    def test_missing_protocol_inputs_raise(self, model):
+        t = np.array([0.0, 1.0])
+        with pytest.raises(ValueError, match="sigma_applied"):
+            model.predict(t, test_mode="creep")
+        with pytest.raises(ValueError, match="sigma_0"):
+            model.predict(t, test_mode="relaxation")
+        with pytest.raises(ValueError, match="sigma_applied"):
+            model.fit(t, np.array([0.0, 1.0]), test_mode="creep")
+
+    def test_jit_matches_eager_once_substeps_cached(self, model):
+        t = np.linspace(0, 100, 201)
+        X = np.stack([t, 0.5 * t])
+        p = np.array(model.parameters.get_values())
+        eager = np.asarray(model.model_function(X, p, test_mode="startup"))
+        model._n_sub_cached = model._compute_n_sub(t)
+        assert model._n_sub_cached > 1
+        jitted = jax.jit(
+            lambda X_, p_: model.model_function(X_, p_, test_mode="startup")
+        )
+        np.testing.assert_allclose(np.asarray(jitted(X, p)), eager, rtol=1e-10)
+
+    def test_stale_substep_cache_does_not_coarsen_fine_grid(self, model):
+        coarse = np.linspace(0, 100, 11)  # dt=10 -> large n_sub
+        model._n_sub_cached = 1  # as left by an earlier fit on a fine grid
+        _, _, n_sub = model._densify_grid_for_return_mapping(
+            jnp.asarray(coarse), jnp.asarray(0.5 * coarse)
+        )
+        assert n_sub == model._compute_n_sub(coarse) > 1
+
+    def test_bayesian_data_prep_primes_substep_cache(self, model):
+        t = np.linspace(0, 100, 11)
+        # LAOS resolves to STARTUP through _resolve_test_mode (what fit_bayesian stores)
+        _, _, model._test_mode = model._resolve_test_mode(
+            np.stack([t, 0.5 * t]), "laos"
+        )
+        model._n_sub_cached = None
+        model._prepare_jax_data(np.stack([t, 0.5 * t]), np.ones_like(t))
+        assert model._n_sub_cached == model._compute_n_sub(t) > 1

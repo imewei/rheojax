@@ -63,6 +63,7 @@ from pathlib import Path
 import numpy as np
 
 from rheojax.core.data import RheoData
+from rheojax.io.readers.trios.common import TRIOS_UNIT_CONVERSIONS, convert_unit
 from rheojax.logging import get_logger
 
 # Configure logger for auto-chunking notifications
@@ -149,6 +150,57 @@ def convert_units(
         )
 
     return value
+
+
+def _to_si(values: np.ndarray, unit: str) -> tuple[np.ndarray, str]:
+    """Convert *values* to the SI unit registered in TRIOS_UNIT_CONVERSIONS.
+
+    Unknown or empty units are returned unchanged. Mirrors the TRIOS
+    csv/excel/json readers (``min`` -> ``s``, ``%`` -> ``dimensionless``, ...).
+    """
+    u = (unit or "").strip()
+    entry = TRIOS_UNIT_CONVERSIONS.get(u) or next(
+        (v for k, v in TRIOS_UNIT_CONVERSIONS.items() if k.lower() == u.lower()),
+        None,
+    )
+    if entry is None:
+        return values, unit
+    return convert_unit(values, u, entry[0])
+
+
+def _find_step_name(lines: list[str]) -> str | None:
+    """Return the TRIOS step name from the head of a ``[step]`` segment.
+
+    Handles both ``Step name<TAB>Creep - 1`` and the label-less form where the
+    name is the bare line right after ``[step]``.
+    """
+    head = lines[:6]
+    for line in head:
+        if "Step name" in line:
+            parts = line.rstrip("\r\n").split("\t", 1)
+            return parts[1].strip() if len(parts) > 1 and parts[1].strip() else None
+    if len(head) > 1 and re.match(r"\[step\]\s*$", head[0], re.IGNORECASE):
+        cand = head[1].strip()
+        if cand and "\t" not in cand:
+            return cand
+    return None
+
+
+def _mode_from_step_name(step_name: str | None) -> str | None:
+    """Map a TRIOS step name to a test mode, or None if it is not decisive."""
+    if not step_name:
+        return None
+    name = step_name.lower()
+    if "creep" in name:
+        return "creep"
+    if "relax" in name or "step strain" in name:
+        return "relaxation"
+    if "flow" in name or "steady" in name:
+        return "rotation"
+    # Same convention as the OWChirp mapping in readers/_utils.py.
+    if "arbitrary wave" in name:
+        return "oscillation"
+    return None
 
 
 def load_trios(filepath: str | Path, **kwargs) -> RheoData | list[RheoData]:
@@ -238,7 +290,7 @@ def load_trios(filepath: str | Path, **kwargs) -> RheoData | list[RheoData]:
             if _seg_count > 1:
                 logger.warning(
                     "Multiple segments detected but segment_index not specified; "
-                    "defaulting to segment_index=0 (all segments will be merged)",
+                    "defaulting to segment_index=0 (only segment 0 is returned)",
                     filepath=str(filepath),
                     num_segments=_seg_count,
                 )
@@ -320,84 +372,65 @@ def load_trios(filepath: str | Path, **kwargs) -> RheoData | list[RheoData]:
             # Aggregate chunks on-the-fly to avoid keeping all in memory
             progress_callback = kwargs.pop("progress_callback", None)
 
-            # R11-TXT-001/002: auto-chunk always uses segment_index=0, unlike
-            # the non-chunked path above which returns ALL segments by
-            # default for multi-segment files (see the `return_all` check at
-            # the end of this function). Without this warning a >5MB
-            # multi-segment file would silently lose every segment past the
-            # first the moment it crosses the auto-chunk size threshold.
+            # R11-TXT-001/002: load every segment, as the non-chunked path does.
             _seg_count = _count_txt_segments(filepath, _detect_txt_encoding(filepath))
             if _seg_count > 1:
-                logger.warning(
+                logger.info(
                     "Multiple segments detected in a file large enough to "
-                    "auto-chunk; only segment 0 will be returned. Pass "
-                    "auto_chunk=False (or chunk_size + segment_index="
-                    "<n> explicitly) to access other segments.",
+                    "auto-chunk; each segment is loaded and returned as a list.",
                     filepath=str(filepath),
                     num_segments=_seg_count,
                 )
 
-            x_parts = []
-            y_parts = []
-            first_chunk = None
-            chunk_count = 0
-
-            for chunk in load_trios_chunked(
-                filepath,
-                chunk_size=10000,
-                segment_index=0,  # Only first segment — matches non-chunked behavior
-                progress_callback=progress_callback,
-                **kwargs,
-            ):
-                if first_chunk is None:
-                    first_chunk = chunk
-
-                # Append chunk data (accumulate references, concatenate once at end)
-                x_parts.append(chunk.x)
-                y_parts.append(chunk.y)
-                chunk_count += 1
-
-            logger.debug("Auto-chunking complete", num_chunks=chunk_count)
-
-            # R11-TXT-001: Auto-chunk currently only returns segment 0.
-            # TODO: support multi-segment via return_all_segments.
-            if kwargs.get("return_all_segments", False):
-                logger.warning(
-                    "return_all_segments is not supported in auto-chunk mode; "
-                    "only segment 0 is returned. Use auto_chunk=False for multi-segment files.",
-                    filepath=str(filepath),
+            # Aggregate each segment's chunks into one RheoData, mirroring the
+            # non-chunked path (list for multi-segment files).
+            return_all = kwargs.get("return_all_segments", False)
+            seg_indices = (
+                [kwargs["segment_index"]]
+                if "segment_index" in kwargs
+                else range(max(_seg_count, 1))
+            )
+            kwargs.pop("segment_index", None)
+            results: list[RheoData] = []
+            for seg_idx in seg_indices:
+                chunks = list(
+                    load_trios_chunked(
+                        filepath,
+                        chunk_size=10000,
+                        segment_index=seg_idx,
+                        progress_callback=progress_callback,
+                        **kwargs,
+                    )
+                )
+                if not chunks:
+                    continue
+                first_chunk = chunks[0]
+                results.append(
+                    RheoData(
+                        x=np.concatenate([c.x for c in chunks]),
+                        y=np.concatenate([c.y for c in chunks]),
+                        x_units=first_chunk.x_units,
+                        y_units=first_chunk.y_units,
+                        domain=first_chunk.domain,
+                        metadata=first_chunk.metadata.copy(),
+                        initial_test_mode=first_chunk.test_mode,
+                        validate=kwargs.get("validate_data", True),
+                    )
                 )
 
-            # Aggregate chunks into single RheoData object
-            if first_chunk is not None:
-                # Concatenate all chunk data
-                x_combined = np.concatenate(x_parts)
-                y_combined = np.concatenate(y_parts)
-
-                # Create aggregated RheoData
-                aggregated_data = RheoData(
-                    x=x_combined,
-                    y=y_combined,
-                    x_units=first_chunk.x_units,
-                    y_units=first_chunk.y_units,
-                    domain=first_chunk.domain,
-                    metadata=first_chunk.metadata.copy(),
-                    initial_test_mode=first_chunk.test_mode,
-                    validate=kwargs.get("validate_data", True),
-                )
-
-                logger.info(
-                    "TRIOS TXT load complete (auto-chunked)",
-                    filepath=str(filepath),
-                    num_points=len(x_combined),
-                    num_chunks=chunk_count,
-                )
-                return aggregated_data
-            else:
+            logger.info(
+                "TRIOS TXT load complete (auto-chunked)",
+                filepath=str(filepath),
+                num_segments=len(results),
+            )
+            if not results:
                 logger.error(
                     "No data chunks returned from auto-chunking", filepath=str(filepath)
                 )
                 raise ValueError("No data chunks returned from chunked reader")
+            if len(results) == 1 and not return_all:
+                return results[0]
+            return results
 
     # Read file contents
     # VIS-TXT-001: Use encoding cascade (UTF-8-sig → UTF-8 → Latin-1) to
@@ -834,7 +867,11 @@ def _process_complex_row(
 
 
 def _process_real_row(
-    row: list[float], x_col: int, y_col: int
+    row: list[float],
+    x_col: int,
+    y_col: int,
+    factor_x: float = 1.0,
+    factor_y: float = 1.0,
 ) -> tuple[float | None, float | None]:
     """Process a single row for real-valued data.
 
@@ -842,12 +879,14 @@ def _process_real_row(
         row: Parsed row values
         x_col: X column index
         y_col: Y column index
+        factor_x: Unit conversion multiplier for x (constant per segment)
+        factor_y: Unit conversion multiplier for y
 
     Returns:
         Tuple of (x_val, y_val) or (None, None) if invalid
     """
-    x_val = row[x_col]
-    y_val = row[y_col]
+    x_val = row[x_col] * factor_x
+    y_val = row[y_col] * factor_y
 
     if np.isnan(x_val) or np.isnan(y_val):
         return None, None
@@ -958,7 +997,7 @@ def _read_segment_chunked(
         if header_result is None:
             return
 
-        step_temperature, line_num, num_points_line = header_result
+        step_temperature, line_num, num_points_line, step_name = header_result
 
         # Phase 2: Process the data section starting at "Number of points"
         yield from _process_data_section(
@@ -971,6 +1010,7 @@ def _read_segment_chunked(
             chunk_size,
             validate_data,
             progress_callback,
+            step_name,
         )
 
 
@@ -983,25 +1023,29 @@ def _parse_segment_header(file_handle, seg_start: int, seg_end: int | None):
         seg_end: Segment end line number
 
     Returns:
-        Tuple of (step_temperature, line_num, num_points_line) or None
+        Tuple of (step_temperature, line_num, num_points_line, step_name) or None
     """
     step_temperature = None
     line_num = seg_start
+    head: list[str] = []
 
     for line in file_handle:
         line_num += 1
+        if len(head) < 6:
+            head.append(line)
 
         # Extract temperature from step name
         if "Step name" in line and step_temperature is None:
             step_temperature = _extract_step_temperature(line)
 
-        # Check if we've reached segment end
-        if seg_end is not None and line_num >= seg_end:
+        # line_num is 1-based, seg_end 0-based: line_num == seg_end is the
+        # segment's last line, so stop only once line_num > seg_end.
+        if seg_end is not None and line_num > seg_end:
             return None
 
         # Check if we found "Number of points" (data section starts next)
         if line.startswith("Number of points"):
-            return step_temperature, line_num, line
+            return step_temperature, line_num, line, _find_step_name(head)
 
     return None
 
@@ -1016,6 +1060,7 @@ def _process_data_section(
     chunk_size: int,
     validate_data: bool,
     progress_callback: Callable | None,
+    step_name: str | None = None,
 ):
     """Process the data section of a segment.
 
@@ -1029,6 +1074,7 @@ def _process_data_section(
         chunk_size: Chunk size
         validate_data: Whether to validate data
         progress_callback: Progress callback
+        step_name: TRIOS step name (takes precedence for test-mode inference)
 
     Yields:
         RheoData chunks
@@ -1081,6 +1127,7 @@ def _process_data_section(
         x_units,
         y_units,
         all_columns=columns,
+        step_name=step_name,
     )
     segment_metadata = _build_segment_metadata(
         metadata, test_mode, columns, units, step_temperature
@@ -1090,6 +1137,7 @@ def _process_data_section(
     is_complex = y_col2 is not None
     y_units_orig = y_units
     y_units2_orig = y_units2 if is_complex else None
+    x_units_orig = x_units
 
     # Process sample array
     if is_complex:
@@ -1101,6 +1149,8 @@ def _process_data_section(
         y_units = "Pa"  # Standardized after conversion
     else:
         x_chunk, y_chunk = _process_sample_array_real(sample_array, x_col, y_col)
+        x_chunk, x_units = _to_si(x_chunk, x_units)
+        y_chunk, y_units = _to_si(y_chunk, y_units)
 
     # Initialize accumulators and progress tracking
     current_x: list = []
@@ -1133,6 +1183,7 @@ def _process_data_section(
         segment_metadata,
         chunk_size,
         validate_data,
+        x_units_orig,
     )
 
 
@@ -1191,6 +1242,7 @@ def _process_remaining_rows(
     segment_metadata: dict,
     chunk_size: int,
     validate_data: bool,
+    x_units_orig: str | None = None,
 ):
     """Process remaining data rows after sample rows.
 
@@ -1226,14 +1278,17 @@ def _process_remaining_rows(
                 f"{y_units!r}: {factor_imag}"
             )
     else:
-        factor_real = 1.0
+        factor_real = float(_to_si(np.ones(1), y_units_orig)[0][0])
         factor_imag = 1.0
+    factor_x = (
+        float(_to_si(np.ones(1), x_units_orig or "")[0][0]) if not is_complex else 1.0
+    )
 
     for line in file_handle:
         line_num += 1
 
-        # Check segment boundary
-        if seg_end is not None and line_num >= seg_end:
+        # Check segment boundary (1-based line_num vs 0-based seg_end)
+        if seg_end is not None and line_num > seg_end:
             break
 
         if not line.strip() or line.startswith("["):
@@ -1257,7 +1312,9 @@ def _process_remaining_rows(
                     row, x_col, y_col, y_col2, factor_real, factor_imag
                 )
             else:
-                x_val, y_val = _process_real_row(row, x_col, y_col)
+                x_val, y_val = _process_real_row(
+                    row, x_col, y_col, factor_x, factor_real
+                )
 
             if x_val is not None:
                 current_x.append(x_val)
@@ -1373,6 +1430,23 @@ def _find_data_segments(lines: list[str]) -> list[tuple]:
     return segment_pairs
 
 
+def _is_float(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_numeric_row(line: str) -> bool:
+    """True if most non-empty tab fields of *line* are numbers (>= 2 fields).
+
+    Majority (not all) because data rows may carry a date/time string column.
+    """
+    fields = [f.strip() for f in line.split("\t") if f.strip()]
+    return len(fields) >= 2 and sum(map(_is_float, fields)) * 2 >= len(fields)
+
+
 def _parse_segment(
     lines: list[str], start: int, end: int, metadata: dict
 ) -> RheoData | None:
@@ -1425,8 +1499,18 @@ def _parse_segment(
     if num_points_line is not None:
         header_offset = num_points_line + 1
     else:
-        # Try to find column headers
-        header_offset = 1
+        # No "Number of points" (TA LIMS exports): header is the first line that
+        # is followed by a units line and then a numeric data row.
+        header_offset = next(
+            (
+                i
+                for i in range(1, len(segment_lines) - 2)
+                if segment_lines[i].strip()
+                and not _is_numeric_row(segment_lines[i + 1])
+                and _is_numeric_row(segment_lines[i + 2])
+            ),
+            1,
+        )
 
     # Extract column headers and units
     if header_offset >= len(segment_lines):
@@ -1459,18 +1543,27 @@ def _parse_segment(
     data_rows = []
     skipped_rows = 0
 
+    # Column 0 is a row label ("Data point N") unless there is no "Number of
+    # points" line and the first cell is numeric (label-less TA LIMS exports).
+    skip_label_col = num_points_line is not None or not (
+        data_start < len(segment_lines)
+        and _is_float(segment_lines[data_start].split("\t")[0].strip())
+    )
+
     for line in segment_lines[data_start:]:
         if not line.strip() or line.startswith("["):
             break
 
         values = line.split("\t")
+        if not skip_label_col and len(values) < len(columns):
+            # TA LIMS exports drop trailing empty cells; pad them as missing.
+            values += [""] * (len(columns) - len(values))
         if len(values) == len(columns):
-            # Skip first column (row label like "Data point")
+            # Skip first column (row label like "Data point") when present
             # Convert remaining columns, using np.nan for non-numeric values
             row = []
             for i, v in enumerate(values):
-                if i == 0:
-                    # Skip first column (row label)
+                if i == 0 and skip_label_col:
                     continue
                 if not v.strip():
                     row.append(np.nan)
@@ -1499,8 +1592,9 @@ def _parse_segment(
     data_array = np.array(data_rows)
 
     # Adjust column indices since we skipped column 0
-    columns = columns[1:]  # Remove first column ("Variables" or similar)
-    units = units[1:]  # Remove first unit
+    if skip_label_col:
+        columns = columns[1:]  # Remove first column ("Variables" or similar)
+        units = units[1:]  # Remove first unit
 
     # Determine x and y columns based on common column names
     x_col, x_units, y_col, y_units, y_col2, y_units2 = _determine_xy_columns(
@@ -1548,6 +1642,10 @@ def _parse_segment(
         x_data_array = np.real_if_close(np.asarray(x_data))
         y_data_array = np.real_if_close(np.asarray(y_data))
 
+        # Convert to SI (min -> s, % -> dimensionless, MPa -> Pa, ...)
+        x_data_array, x_units = _to_si(x_data_array, x_units)
+        y_data_array, y_units = _to_si(y_data_array, y_units)
+
         # Remove NaN values
         valid_mask = ~(np.isnan(x_data_array) | np.isnan(y_data_array))
         y_data = y_data_array  # type: ignore[assignment]
@@ -1565,6 +1663,7 @@ def _parse_segment(
         x_units,
         y_units,
         all_columns=columns,
+        step_name=_find_step_name(segment_lines),
     )
 
     # Update metadata
@@ -1741,6 +1840,17 @@ def _determine_xy_columns(
     for priority in y_priorities:
         for i, col in enumerate(columns_lower):
             if priority in col and i != x_col:
+                # "stress" must not pick up the (separate) normal-stress column.
+                if priority == "stress" and "normal stress" in col:
+                    continue
+                # A constant column (e.g. the applied stress in a creep step)
+                # is a set-point, not the measured response. Use a relative
+                # tolerance: exported set-points carry float jitter (~1e-11).
+                if i < data.shape[1]:
+                    valid = data[:, i][~np.isnan(data[:, i])]
+                    scale = float(np.max(np.abs(valid))) if valid.size else 0.0
+                    if _column_range(data[:, i]) <= 1e-6 * scale:
+                        continue
                 y_col = i
                 break
         if y_col is not None:
@@ -1772,8 +1882,14 @@ def _infer_domain_and_mode(
     x_units: str,
     y_units: str,
     all_columns: list[str] | None = None,
+    step_name: str | None = None,
 ) -> tuple:
     """Infer domain and test mode from column names and units.
+
+    A decisive TRIOS step name (Creep, Stress Relaxation, Flow ramp,
+    Arbitrary Wave) overrides the column-based mode; the column logic mirrors
+    ``trios.common.detect_test_type`` (time+strain -> creep, time+stress ->
+    relaxation).
 
     Args:
         x_name: X column name
@@ -1782,10 +1898,26 @@ def _infer_domain_and_mode(
         y_units: Y units
         all_columns: All column names in the segment (used to detect
             paired G'/G'' for disambiguating oscillation vs relaxation)
+        step_name: TRIOS step name, if known
 
     Returns:
         Tuple of (domain, test_mode)
     """
+
+    domain, mode = _infer_domain_and_mode_from_columns(
+        x_name, y_name, x_units, y_units, all_columns
+    )
+    return domain, _mode_from_step_name(step_name) or mode
+
+
+def _infer_domain_and_mode_from_columns(
+    x_name: str,
+    y_name: str,
+    x_units: str,
+    y_units: str,
+    all_columns: list[str] | None = None,
+) -> tuple:
+    """Column-based domain/test-mode inference (see _infer_domain_and_mode)."""
     x_lower = x_name.lower()
     y_lower = y_name.lower()
 
@@ -1811,11 +1943,11 @@ def _infer_domain_and_mode(
                 return "time", "oscillation"
             # No loss pair → fall through to modulus check (relaxation)
         if "stress" in y_lower:
-            # Check if strain or stress in name
-            if "relax" in y_lower:
-                return "time", "relaxation"
-            else:
-                return "time", "creep"
+            # Same as trios.common.detect_test_type: time+stress -> relaxation
+            return "time", "relaxation"
+        elif "strain" in y_lower:
+            # time+strain (stress is the constant set-point) -> creep
+            return "time", "creep"
         elif "modulus" in y_lower:
             return "time", "relaxation"
 

@@ -12,6 +12,7 @@ import numpy as np
 
 from rheojax.core.data import RheoData
 from rheojax.io.json_encoder import NumpyJSONEncoder as _NumpyEncoder
+from rheojax.io.json_encoder import numpy_json_object_hook
 from rheojax.logging import get_logger
 
 logger = get_logger(__name__)
@@ -78,7 +79,7 @@ def save_npz(
 
     # Serialise metadata to JSON bytes (handles numpy types via custom encoder)
     metadata_bytes = json.dumps(
-        data.metadata or {}, cls=_NumpyEncoder, allow_nan=True
+        data.metadata or {}, cls=_NumpyEncoder, allow_nan=True, preserve_keys=True
     ).encode("utf-8")
 
     arrays: dict[str, np.ndarray] = {
@@ -141,10 +142,9 @@ def save_fit_result_npz(
             result.optimization_result._is_complex_split
         )
 
-    # Units as JSON-encoded string (informational; not read back by
-    # FitResult._load_npz, which always sets params_units={}).
+    # Units as JSON-encoded string, same key as FitResult._save_npz.
     if result.params_units:
-        arrays["_params_units"] = _encode_str(json.dumps(result.params_units))
+        arrays["params_units"] = _encode_str(json.dumps(result.params_units))
 
     # Fitted curve
     if result.fitted_curve is not None:
@@ -213,7 +213,10 @@ def load_npz(filepath: str | Path) -> RheoData:
 
         # Parse metadata from UTF-8 bytes
         try:
-            metadata: dict = json.loads(npz["_metadata_json"].tobytes().decode("utf-8"))
+            metadata: dict = json.loads(
+                npz["_metadata_json"].tobytes().decode("utf-8"),
+                object_hook=numpy_json_object_hook,
+            )
         except (json.JSONDecodeError, KeyError, UnicodeDecodeError):
             logger.warning("Could not parse metadata JSON from npz, using empty dict")
             metadata = {}

@@ -174,6 +174,9 @@ class FitOrchestrator:
 
         # --- post-fit bookkeeping (never conflated with _fit() failures) ---
         model.fitted_ = True
+        # Resolved residual-space flag; uncertainty.bootstrap_ci reads it to match
+        # the fit (it is not retained in _last_fit_kwargs).
+        model._last_fit_use_log_residuals = use_log_residuals
         self._strip_optimization_kwargs(model)
         self._log_fit_completion(model, X, y, data_shape)
 

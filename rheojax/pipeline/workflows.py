@@ -332,8 +332,11 @@ class MastercurvePipeline(Pipeline):
         for unique_temp in np.unique(temps):
             mask = temps == unique_temp
             shift = self.shift_factors[float(unique_temp)]
-            # R8-PIPE-001: multiply (not divide) by shift factor for TTS
-            shifted_x[mask] = shifted_x[mask] * shift
+            # Frequency reduces as w*a_T, time as t/a_T (matches Mastercurve transform)
+            if self.data.domain == "time":
+                shifted_x[mask] = shifted_x[mask] / shift
+            else:
+                shifted_x[mask] = shifted_x[mask] * shift
 
         self.data.x = shifted_x
 
@@ -912,7 +915,8 @@ class FrequencyToTimePipeline(Pipeline):
     """Convert frequency domain data to time domain.
 
     This pipeline converts dynamic modulus G*(ω) to relaxation modulus G(t)
-    using Fourier transform techniques.
+    by fitting a Prony series to G' and G'' (``PronyConversion``). The input
+    must contain both G' and G'' (complex ``y`` or an (N, 2) array).
 
     Example:
         >>> pipeline = FrequencyToTimePipeline()
@@ -970,12 +974,7 @@ class FrequencyToTimePipeline(Pipeline):
 
             t = np.logspace(np.log10(t_min), np.log10(t_max), n_points)
 
-            # Simplified conversion using inverse Fourier transform approximation
-            # In practice, this would use proper numerical FFT
             G_star = np.asarray(frequency_data.y)
-
-            # Placeholder: proper implementation would use FFT
-            # For now, use simple numerical integration
             G_t = self._approximate_inverse_transform(t, omega, G_star)
 
             self.data = RheoData(
@@ -994,8 +993,7 @@ class FrequencyToTimePipeline(Pipeline):
                     ),
                     "test_mode": "relaxation",
                     "detected_test_mode": "relaxation",
-                    "quantity": "G(t) - G_e",
-                    "equilibrium_modulus_omitted": True,
+                    "quantity": "G(t)",
                 },
                 validate=False,
             )
@@ -1021,57 +1019,36 @@ class FrequencyToTimePipeline(Pipeline):
     def _approximate_inverse_transform(
         self, t: np.ndarray, omega: np.ndarray, G_star: np.ndarray
     ) -> np.ndarray:
-        """Inverse Fourier transform from G*(ω) to the relaxation modulus G(t).
+        """Convert G*(omega) to the relaxation modulus G(t).
 
-        Uses the loss modulus only:
-
-            G(t) - G_e = (2/π) ∫₀^∞ [G''(ω)/ω] cos(ωt) dω
-                       = (2/π) ∫ G''(ω) cos(ωt) d ln ω
-
-        evaluated by the trapezoid rule in ln ω over the measured window. The
-        equilibrium modulus G_e of a solid cannot be recovered from G'' and is
-        not included; contributions outside the measured frequency window are
-        neglected.
+        Delegates to ``PronyConversion(direction="freq_to_time")``, which fits a
+        non-negative Prony series (plus equilibrium modulus G_e) to G' and G''
+        and evaluates G(t) = G_e + sum_i G_i exp(-t/tau_i). The naive inversion
+        (2/pi) int G'(w) cos(wt) dw diverges (G' tends to a plateau or grows
+        as w^2), so a convergent kernel is required. Reliable range is roughly
+        1/omega_max <= t <= 1/omega_min; outside it the result is extrapolated.
 
         Args:
-            t: Time points
-            omega: Angular frequency points (rad/s, finite and positive)
-            G_star: Complex modulus G' + iG'' or an (N, 2) array [G', G'']
+            t: Time points (s)
+            omega: Angular frequency points (rad/s)
+            G_star: Complex modulus G' + iG'' (or an (N, 2) array [G', G''])
 
         Returns:
-            Relaxation modulus at time points
-
-        Raises:
-            ValueError: If G'' is unavailable (real-valued input) or the
-                frequencies are not positive.
+            Relaxation modulus at time points (same unit as ``G_star``)
         """
-        from scipy.integrate import trapezoid
+        from rheojax.transforms.prony_conversion import PronyConversion
 
         G_star = np.asarray(G_star)
-        if not np.all(np.isfinite(G_star)):
-            raise ValueError("Modulus data must be finite.")
-        if np.iscomplexobj(G_star):
-            G_double_prime = np.imag(G_star)
-        elif G_star.ndim == 2 and G_star.shape[1] == 2:
-            G_double_prime = G_star[:, 1]
-        else:
+        if not (np.iscomplexobj(G_star) or (G_star.ndim == 2 and G_star.shape[1] == 2)):
             raise ValueError(
-                "Frequency-to-time conversion requires the loss modulus G''; "
-                "pass complex G* or an (N, 2) array [G', G'']."
+                "Frequency to time conversion requires both G' and G'': pass "
+                "complex G* or an (N, 2) array [G', G'']"
             )
-        if np.any(omega <= 0):
-            raise ValueError("Frequency data must be positive for time conversion")
 
-        sort_idx = np.argsort(omega)
-        log_omega = np.log(omega[sort_idx])
-        omega_sorted = omega[sort_idx]
-        G_pp_sorted = G_double_prime[sort_idx]
-
-        G_t = np.zeros_like(t, dtype=float)
-        for i, t_i in enumerate(t):
-            integrand = G_pp_sorted * np.cos(omega_sorted * t_i)
-            G_t[i] = (2.0 / np.pi) * trapezoid(integrand, log_omega)
-        return G_t
+        # Units are handled by the caller; the transform works on raw numbers.
+        data = RheoData(x=omega, y=G_star, domain="frequency", validate=False)
+        out, _ = PronyConversion(direction="freq_to_time", t_out=t).transform(data)
+        return np.asarray(out.y)
 
 
 class SPPAmplitudeSweepPipeline(Pipeline):
@@ -1317,6 +1294,7 @@ class SPPAmplitudeSweepPipeline(Pipeline):
                     gamma_0_array,
                     sigma_array,
                     test_mode="oscillation",
+                    yield_type=yield_type,
                     **fit_kwargs,
                 )
                 self.history.append(("fit_bayesian", yield_type, "complete"))

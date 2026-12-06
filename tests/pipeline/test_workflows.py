@@ -435,7 +435,7 @@ class TestFrequencyToTimePipeline:
         with pytest.raises(ValueError, match="finite"):
             FrequencyToTimePipeline().run(data)
 
-    def test_output_is_tagged_relaxation_without_equilibrium_term(self):
+    def test_output_is_tagged_relaxation_modulus(self):
         omega = np.logspace(-3, 3, 400)
         out = FrequencyToTimePipeline().run(
             self._maxwell_sweep(omega, "rad/s", omega), n_points=10
@@ -443,8 +443,8 @@ class TestFrequencyToTimePipeline:
         assert out.domain == "time"
         assert out.metadata["test_mode"] == "relaxation"
         assert out.metadata["source_test_mode"] == "oscillation"
-        assert out.metadata["equilibrium_modulus_omitted"] is True
-        assert out.metadata["quantity"] == "G(t) - G_e"
+        assert "equilibrium_modulus_omitted" not in out.metadata
+        assert out.metadata["quantity"] == "G(t)"
 
     def test_real_valued_input_rejected(self):
         """Without G'' the relaxation modulus is not determined."""
@@ -487,6 +487,76 @@ class TestMastercurveMerge:
         assert merged.metadata["test_mode"] == "oscillation"
 
 
+def _f2t(G_star, omega, **kw):
+    data = RheoData(
+        x=omega,
+        y=G_star,
+        x_units=kw.pop("x_units", "rad/s"),
+        y_units="Pa",
+        domain="frequency",
+        validate=False,
+    )
+    res = FrequencyToTimePipeline().run(data, **kw).get_result()
+    return np.asarray(res.x), np.asarray(res.y), res
+
+
+class TestFrequencyToTimeOracles:
+    """G*(w) -> G(t) against analytic Maxwell/Zener (regression: the old
+    (2/pi) int G' cos(wt) dw kernel diverged, giving errors ~200*G0)."""
+
+    G0, eta = 1e3, 500.0
+    omega = np.logspace(-2, 3, 60)
+
+    def test_maxwell_oracle(self):
+        tau = self.eta / self.G0
+        x = 1j * self.omega * tau
+        t, G_t, res = _f2t(self.G0 * x / (1 + x), self.omega)
+        assert t.min() == pytest.approx(1 / self.omega.max())
+        assert t.max() == pytest.approx(1 / self.omega.min())
+        err = np.abs(G_t - self.G0 * np.exp(-t / tau))
+        assert err.max() / self.G0 < 0.02
+        assert res.y_units == "Pa"
+        assert res.domain == "time"
+
+    def test_zener_oracle(self):
+        Ge, G1, tau = 200.0, 800.0, 0.5
+        x = 1j * self.omega * tau
+        t, G_t, _ = _f2t(Ge + G1 * x / (1 + x), self.omega)
+        ex = Ge + G1 * np.exp(-t / tau)
+        assert np.max(np.abs(G_t - ex) / ex) < 0.03
+
+    def test_non_negative_and_noise_robust(self):
+        tau = self.eta / self.G0
+        x = 1j * self.omega * tau
+        rng = np.random.default_rng(0)
+        Gs = self.G0 * x / (1 + x) * (1 + 0.02 * rng.standard_normal(x.size))
+        t, G_t, _ = _f2t(Gs, self.omega, time_range=(0.01, 5.0), n_points=40)
+        assert np.all(G_t >= 0)
+        err = np.abs(G_t - self.G0 * np.exp(-t / tau))
+        assert err.max() / self.G0 < 0.05
+
+    def test_two_column_input_matches_complex(self):
+        tau = self.eta / self.G0
+        x = 1j * self.omega * tau
+        Gs = self.G0 * x / (1 + x)
+        _, y1, _ = _f2t(Gs, self.omega)
+        _, y2, _ = _f2t(np.c_[Gs.real, Gs.imag], self.omega)
+        np.testing.assert_allclose(y1, y2)
+
+    def test_hz_units_converted(self):
+        """x_units='Hz' must be converted to rad/s (time axis and values)."""
+        tau = self.eta / self.G0
+        x = 1j * self.omega * tau
+        Gs = self.G0 * x / (1 + x)
+        t, G_t, _ = _f2t(Gs, self.omega / (2 * np.pi), x_units="Hz")
+        assert t.min() == pytest.approx(1 / self.omega.max())
+        assert np.max(np.abs(G_t - self.G0 * np.exp(-t / tau))) / self.G0 < 0.02
+
+    def test_storage_only_input_rejected(self):
+        with pytest.raises(ValueError, match="G'.*G''"):
+            _f2t(self.G0 * np.ones_like(self.omega), self.omega)
+
+
 class TestWorkflowIntegration:
     """Test integration between workflow pipelines."""
 
@@ -517,3 +587,34 @@ class TestWorkflowIntegration:
 
         assert len(pipeline.results) == 1
         assert pipeline.results["mock_maxwell"]["r_squared"] is not None
+
+
+class TestMastercurveShiftDomain:
+    """Maxwell curves with tau(T)=a_T*tau_ref must collapse in both domains."""
+
+    @pytest.mark.parametrize("domain", ["frequency", "time"])
+    def test_shift_collapses_curves(self, domain):
+        tref, t2, tau_ref, g0 = 300.0, 305.0, 1.0, 1e3
+        a_t = 10 ** (-17.44 * (t2 - tref) / (51.6 + t2 - tref))
+        x = np.logspace(-2, 2, 9)
+        if domain == "frequency":
+
+            def f(x, tau):
+                return np.abs(g0 * 1j * x * tau / (1 + 1j * x * tau))
+
+        else:
+
+            def f(x, tau):
+                return g0 * np.exp(-x / tau)
+
+        datasets = [
+            RheoData(x=x, y=f(x, tau), domain=domain, validate=False)
+            for tau in (tau_ref, a_t * tau_ref)
+        ]
+        p = MastercurvePipeline(reference_temp=tref)
+        p.data = p._merge_datasets(datasets, [tref, t2])
+        assert p.data.domain == domain
+        p._apply_mastercurve_shift()
+        xs = np.asarray(p.data.x)[9:]
+        ys = np.asarray(p.data.y)[9:]
+        np.testing.assert_allclose(ys, f(xs, tau_ref), rtol=1e-10)

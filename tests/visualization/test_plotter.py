@@ -501,3 +501,31 @@ class TestModulusLabels:
         s, l, g = _modulus_labels(y_units="MPa")
         assert "MPa" in s
         assert "MPa" in l
+
+
+class TestOscillationDomainDispatch:
+    def test_time_domain_laos_waveform_not_frequency_plot(self):
+        t = np.linspace(0, 4 * np.pi, 800)
+        data = RheoData(
+            x=t,
+            y=100 * np.sin(t),
+            x_units="s",
+            y_units="Pa",
+            domain="time",
+            metadata={"test_mode": "oscillation"},
+        )
+        fig, ax = plot_rheo_data(data)
+        ax0 = np.atleast_1d(ax)[0]
+        assert ax0.get_xscale() == "linear"
+        assert len(ax0.get_lines()[0].get_xdata()) == 800
+        plt.close(fig)
+
+    def test_two_column_modulus_plots_like_complex(self):
+        w = np.logspace(-1, 2, 20)
+        y2 = np.column_stack([10 * w**0.5, 5 * w**0.3])
+        data = RheoData(
+            x=w, y=y2, domain="frequency", metadata={"test_mode": "oscillation"}
+        )
+        fig, ax = plot_rheo_data(data)
+        assert len(ax) == 2
+        plt.close(fig)

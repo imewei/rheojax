@@ -1305,8 +1305,16 @@ class DataService:
 
         stem = file_path.stem
         # Number followed by an explicit C/°C or K unit (e.g. _-5C, _25.5°C, _298K)
-        m = re.search(r"[-_](-?\d+(?:\.\d+)?)\s*(°?[Cc]|[Kk])(?:\b|$)", stem)
+        # Units are case-sensitive (lowercase "10k" = kilo, "2c" = a run label) and
+        # must not be followed by an alphanumeric so "25Cmax" or "run_2cycles"
+        # do not match ("PS_25C(1)", "PS_25C,rep" still do).
+        m = re.search(r"[-_](-?\d+(?:\.\d+)?)\s*(°?C|K)(?![A-Za-z0-9])", stem)
         if m:
             value = float(m.group(1))
-            return value if m.group(2).upper() == "K" else value + 273.15
+            return value if m.group(2) == "K" else value + 273.15
+        # shortcut: lowercase "c" (e.g. sample_40c.csv) is accepted only after a
+        # >=2-digit number, so single-digit run labels like "run_2c" stay rejected.
+        m = re.search(r"[-_](-?\d{2,}(?:\.\d+)?)c(?![A-Za-z0-9])", stem)
+        if m:
+            return float(m.group(1)) + 273.15
         return None

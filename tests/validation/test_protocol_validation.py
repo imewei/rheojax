@@ -151,7 +151,8 @@ class ProtocolDataFactory:
             # Times from 0.01 to 100 s
             X = np.logspace(-2, 2, n_points)
             # gamma_dot needed by ODE models (Giesekus) as pre-shear rate
-            kwargs = {"test_mode": "relaxation", "gamma_dot": 1.0}
+            # sigma_0 needed by FIKH/FMLIKH (no silent default stress)
+            kwargs = {"test_mode": "relaxation", "gamma_dot": 1.0, "sigma_0": 100.0}
 
         elif protocol == Protocol.CREEP:
             # Times from 0.01 to 100 s with applied stress

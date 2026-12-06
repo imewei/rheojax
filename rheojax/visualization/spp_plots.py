@@ -126,9 +126,10 @@ def plot_lissajous(
 
         if ax is None:
             fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 4))
-        elif isinstance(ax, tuple):
-            fig = _get_figure(ax[0])
-            ax1, ax2 = ax
+        elif isinstance(ax, (tuple, list, np.ndarray)):
+            # plt.subplots(1, 2) returns an ndarray of Axes
+            ax1, ax2 = tuple(np.ravel(ax))
+            fig = _get_figure(ax1)
         else:
             fig = _get_figure(ax)
             ax1 = ax2 = ax
@@ -383,8 +384,8 @@ def plot_moduli_evolution(
             # VIZ-019: removed unreachable `if n_plots == 1` block — n_plots is always >= 2
             fig, axes = plt.subplots(n_plots, 1, figsize=(8, 3 * n_plots), sharex=True)
         else:
-            if isinstance(ax, tuple):
-                axes = list(ax)
+            if isinstance(ax, (tuple, list, np.ndarray)):
+                axes = list(np.ravel(ax))
             elif Axes is not None and isinstance(ax, Axes):
                 # VIS-P1-002: single Axes passed — only valid when n_plots == 1
                 if n_plots > 1:
@@ -878,8 +879,14 @@ def create_spp_report(
             strain_rate = np.asarray(spp_results["strain_rate_normalized"]) * omega
         else:
             # R11-SPP-VIZ-001: Use numerical derivative for non-ideal LAOS
-            dt = (2 * np.pi / omega) / max(len(strain) - 1, 1)
-            strain_rate = np.gradient(strain, dt)
+            # Prefer the analysis time base (spans all cycles); fall back to one
+            # period spread over the samples when it is unavailable.
+            _t_new = spp_results.get("time_new")
+            if _t_new is not None and len(_t_new) == len(strain) > 1:
+                strain_rate = np.gradient(strain, np.asarray(_t_new))
+            else:
+                dt = (2 * np.pi / omega) / max(len(strain) - 1, 1)
+                strain_rate = np.gradient(strain, dt)
 
         # VIS-SPP-001: Reconcile strain/stress/strain_rate to SPP result length
         # (Gp_t). SPP analysis trims endpoints, so Gp_t may be shorter than
@@ -896,7 +903,11 @@ def create_spp_report(
             strain = strain[:trim]
             stress = stress[:trim]
             strain_rate = strain_rate[:trim]
-        time = np.linspace(0, 2 * np.pi / omega, len(Gp_t))
+        _t_new = spp_results.get("time_new")
+        if _t_new is not None and len(_t_new) >= len(Gp_t):
+            time = np.asarray(_t_new)[: len(Gp_t)]
+        else:
+            time = np.linspace(0, 2 * np.pi / omega, len(Gp_t))
 
         # Lissajous plots
         ax1.plot(strain / gamma_0, stress, "b-", linewidth=1.5)

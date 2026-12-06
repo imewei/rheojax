@@ -8,7 +8,7 @@ and LAOS protocols.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 
@@ -34,13 +34,62 @@ from rheojax.utils.hl_kernels import (
 # Safe JAX import (enforces float64)
 jax, jnp = safe_import_jax()
 
-if TYPE_CHECKING:
-    import jax.numpy as jnp_typing
-else:
-    jnp_typing = Any
-
 # Module logger
 logger = get_logger(__name__)
+
+# Protocol-kwarg aliases shared by _fit_*, _predict and model_function.
+# Canonical name first: first present name wins, so fit/predict/NUTS agree
+# when a caller forwards both canonical and alias names.
+_STRESS_NAMES = ("stress_target", "sigma_applied", "stress")
+_GAMMA0_NAMES = ("gamma0", "gamma_0")
+_GDOT_NAMES = ("gdot", "gamma_dot")
+# SAOS defaults shared by _fit_oscillation, _predict and model_function.
+_SAOS_N_CYCLES_DEFAULT = 10
+_SAOS_GAMMA0_DEFAULT = 0.01
+
+
+def _saos_amplitude(call_kw: dict, last_fit_kw: dict) -> tuple[float, int]:
+    """SAOS (gamma0, n_cycles): call kwargs > stored SAOS keys > defaults.
+
+    Reads only the dedicated ``_saos_*`` keys from the fit state: plain
+    ``gamma0`` in ``_last_fit_kwargs`` may be a relaxation step strain or a
+    LAOS amplitude and must not leak into an oscillation prediction.
+    """
+    g = _first_kw(call_kw, _GAMMA0_NAMES)
+    if g is None:
+        g = last_fit_kw.get("_saos_gamma0")
+    n = call_kw.get("n_cycles")
+    if n is None:
+        n = last_fit_kw.get("_saos_n_cycles")
+    return (
+        float(_SAOS_GAMMA0_DEFAULT if g is None else g),
+        int(_SAOS_N_CYCLES_DEFAULT if n is None else n),
+    )
+
+
+def _first_kw(src: dict, names: tuple[str, ...]):
+    """Return the first non-None value among ``names`` in ``src`` (else None)."""
+    for n in names:
+        if src.get(n) is not None:
+            return src[n]
+    return None
+
+
+def _canonical_protocol_kwargs(src: dict) -> dict:
+    """Collapse alias protocol kwargs to the canonical name (canonical wins).
+
+    Keeps ``_last_fit_kwargs`` single-entry per quantity so a later call-time
+    alias overwrites a stale canonical value (last-given wins) instead of
+    coexisting with it.
+    """
+    out = dict(src)
+    for names in (_STRESS_NAMES, _GAMMA0_NAMES, _GDOT_NAMES):
+        val = _first_kw(out, names)
+        for n in names:
+            out.pop(n, None)
+        if val is not None:
+            out[names[0]] = val
+    return out
 
 
 @ModelRegistry.register(
@@ -203,9 +252,9 @@ class HebraudLequeux(BaseModel):
             "_optimization_meta",
             "method",
         }
-        self._last_fit_kwargs = {
-            k: v for k, v in kwargs.items() if k not in _optimization_keys
-        }
+        self._last_fit_kwargs = _canonical_protocol_kwargs(
+            {k: v for k, v in kwargs.items() if k not in _optimization_keys}
+        )
 
         # Store metadata for Bayesian reconstruction
         if len(X) > 0:
@@ -237,6 +286,16 @@ class HebraudLequeux(BaseModel):
 
             self.fitted_ = True
         return self
+
+    def fit_bayesian(self, X, y=None, *args, **kwargs):
+        """Bayesian fit; alias protocol kwargs are canonicalized first.
+
+        BayesianMixin merges call kwargs into ``_last_fit_kwargs`` under the
+        name given, so ``fit(gdot=1)`` followed by ``fit_bayesian(gamma_dot=5)``
+        would leave both keys and make predict() (canonical wins) disagree
+        with the NUTS model_function (call kwargs win).
+        """
+        return super().fit_bayesian(X, y, *args, **_canonical_protocol_kwargs(kwargs))
 
     def _fit_steady_shear(self, gdot: np.ndarray, stress: np.ndarray, **kwargs):
         """Fit flow curve using derivative-free optimization.
@@ -422,7 +481,7 @@ class HebraudLequeux(BaseModel):
             nlsq_optimize,
         )
 
-        stress_target = kwargs.get("stress_target")
+        stress_target = _first_kw(kwargs, _STRESS_NAMES)
         if stress_target is None:
             raise ValueError(
                 "stress_target must be provided in kwargs for creep fitting"
@@ -507,7 +566,7 @@ class HebraudLequeux(BaseModel):
 
         from scipy.optimize import minimize as scipy_minimize
 
-        gamma0 = kwargs.get("gamma0")
+        gamma0 = _first_kw(kwargs, _GAMMA0_NAMES)
         if gamma0 is None:
             raise ValueError(
                 "gamma0 (step strain) must be provided in kwargs for relaxation fitting"
@@ -642,7 +701,7 @@ class HebraudLequeux(BaseModel):
             nlsq_optimize,
         )
 
-        gdot = kwargs.get("gdot")
+        gdot = _first_kw(kwargs, _GDOT_NAMES)
         if gdot is None:
             raise ValueError(
                 "gdot (shear rate) must be provided in kwargs for startup fitting"
@@ -707,7 +766,7 @@ class HebraudLequeux(BaseModel):
             nlsq_optimize,
         )
 
-        gamma0 = kwargs.get("gamma0")
+        gamma0 = _first_kw(kwargs, _GAMMA0_NAMES)
         omega = kwargs.get("omega")
         if gamma0 is None or omega is None:
             raise ValueError("gamma0 and omega must be provided for LAOS fitting")
@@ -796,8 +855,12 @@ class HebraudLequeux(BaseModel):
 
         # Grid sizing (uses updated sigma_c)
         sigma_max, n_bins = self._get_grid_params()
-        n_cycles = kwargs.get("n_cycles", 10)
-        gamma0_saos = kwargs.get("gamma0", 0.01)
+        n_cycles = kwargs.get("n_cycles")
+        if n_cycles is None:
+            n_cycles = _SAOS_N_CYCLES_DEFAULT
+        gamma0_saos = _first_kw(kwargs, _GAMMA0_NAMES)
+        if gamma0_saos is None:
+            gamma0_saos = _SAOS_GAMMA0_DEFAULT
 
         # Data-scale starting point for multi-start
         tau_est = self.parameters.get_value("tau")
@@ -890,8 +953,8 @@ class HebraudLequeux(BaseModel):
         )
 
         # Store protocol kwargs for model_function (Bayesian inference)
-        self._last_fit_kwargs["n_cycles"] = int(n_cycles)
-        self._last_fit_kwargs["gamma0"] = float(gamma0_saos)
+        self._last_fit_kwargs["_saos_n_cycles"] = int(n_cycles)
+        self._last_fit_kwargs["_saos_gamma0"] = float(gamma0_saos)
         self._last_fit_kwargs["_sigma_max"] = float(sigma_max)
         self._last_fit_kwargs["_n_bins"] = int(n_bins)
 
@@ -906,6 +969,14 @@ class HebraudLequeux(BaseModel):
         sigma_c = self.parameters.get_value("sigma_c")
 
         sigma_max, n_bins = self._get_grid_params(sigma_c)
+
+        def _kw(names: tuple[str, ...], default: float) -> float:
+            # call kwargs (any alias) > fit kwargs (any alias) > default
+            for src in (kwargs, self._last_fit_kwargs):
+                for n in names:
+                    if src.get(n) is not None:
+                        return float(src[n])
+            return default
 
         # The run_xxx functions in hl_kernels.py are now wrappers that
         # handle t_max/n_steps correctly (computes it from X array)
@@ -947,7 +1018,7 @@ class HebraudLequeux(BaseModel):
             return np.array(pred_norm) * stress_scale
 
         elif self._test_mode == "creep":
-            stress_target = self._last_fit_kwargs.get("stress_target", 1.0)
+            stress_target = _kw(_STRESS_NAMES, 1.0)
             t_max = float(X_jax[-1])
             dt_pred = max(self._min_dt, t_max / self._max_scan_steps_creep)
             return np.array(
@@ -964,7 +1035,7 @@ class HebraudLequeux(BaseModel):
                 )
             )
         elif self._test_mode == "relaxation":
-            gamma0 = self._last_fit_kwargs.get("gamma0", 1.0)
+            gamma0 = _kw(_GAMMA0_NAMES, 1.0)
             G0 = self._last_fit_kwargs.get("_G0_relax", 1.0)
             # Use normalized grid stored during fit (kernel works in σ/G0 units)
             sigma_max_norm = self._last_fit_kwargs.get("_sigma_max", 5.0)
@@ -988,7 +1059,7 @@ class HebraudLequeux(BaseModel):
                 * G0
             )
         elif self._test_mode == "startup":
-            gdot = self._last_fit_kwargs.get("gdot", 1.0)
+            gdot = _kw(_GDOT_NAMES, 1.0)
             t_max = float(X_jax[-1])
             dt_pred, _ = self._adaptive_dt(t_max)
             return np.array(
@@ -1004,8 +1075,8 @@ class HebraudLequeux(BaseModel):
                 )
             )
         elif self._test_mode == "laos":
-            gamma0 = self._last_fit_kwargs.get("gamma0", 1.0)
-            omega = self._last_fit_kwargs.get("omega", 1.0)
+            gamma0 = _kw(_GAMMA0_NAMES, 1.0)
+            omega = _kw(("omega",), 1.0)
             t_max = float(X_jax[-1])
             dt_pred, _ = self._adaptive_dt(t_max)
             return np.array(
@@ -1022,12 +1093,15 @@ class HebraudLequeux(BaseModel):
                 )
             )
         elif self._test_mode in ("oscillation", "saos"):
+            gamma0_p, n_cycles_p = _saos_amplitude(kwargs, self._last_fit_kwargs)
             result = np.array(
                 run_saos(
                     X_jax,
                     float(0.5 if alpha is None else alpha),
                     float(1.0 if tau is None else tau),
                     float(1.0 if sigma_c is None else sigma_c),
+                    gamma0=gamma0_p,
+                    n_cycles=n_cycles_p,
                     sigma_max=float(sigma_max),
                     n_bins=int(n_bins),
                 )
@@ -1059,18 +1133,20 @@ class HebraudLequeux(BaseModel):
         # Helper: read protocol kwarg from explicit kwargs (forwarded by
         # BayesianMixin), falling back to _last_fit_kwargs, then default.
         def _kw(key, default):
-            val = kwargs.get(key)
-            if val is not None:
-                return val
-            val = self._last_fit_kwargs.get(key)
-            if val is not None:
-                return val
+            # call kwargs (any alias) > fit kwargs (any alias) > default
+            names = (key,) if isinstance(key, str) else key
+            for src in (kwargs, self._last_fit_kwargs):
+                for n in names:
+                    if src.get(n) is not None:
+                        return src[n]
             return default
 
         # Use fixed grid for Bayesian (sigma_c is dynamic tracer, can't resize
-        # in JIT). Use sigma_max from NLSQ fit if available, else conservative.
-        sigma_max = _kw("_sigma_max", 50.0)
-        n_bins = _kw("_n_bins", 201)
+        # in JIT). Use the grid stored by fit; unfitted/hand-set state falls back
+        # to the same grid predict() derives from the current parameters.
+        _sm0, _nb0 = self._get_grid_params()
+        sigma_max = _kw("_sigma_max", _sm0)
+        n_bins = _kw("_n_bins", _nb0)
 
         # Helper to get adaptive dt and n_steps safely.
         # Bayesian uses a coarser cap because forward-mode AD through
@@ -1163,7 +1239,7 @@ class HebraudLequeux(BaseModel):
         elif mode == "creep":
             # Creep uses tighter cap due to super-linear compilation cost
             dt, n_steps = get_dt_and_n_steps(X_jax, creep=True)
-            stress_target = _kw("stress_target", 1.0)
+            stress_target = _kw(_STRESS_NAMES, 1.0)
 
             time_hist, gamma_hist = creep_kernel(
                 n_steps, stress_target, alpha, tau, sigma_c, 1.0, dt, sigma_max, n_bins
@@ -1174,7 +1250,7 @@ class HebraudLequeux(BaseModel):
 
         elif mode == "relaxation":
             dt, n_steps = get_dt_and_n_steps(X_jax)
-            gamma0 = _kw("gamma0", 1.0)
+            gamma0 = _kw(_GAMMA0_NAMES, 1.0)
             G0 = _kw("_G0_relax", 1.0)
             sigma_c_norm = sigma_c / G0  # Kernel works in σ/G0 units
 
@@ -1189,7 +1265,7 @@ class HebraudLequeux(BaseModel):
 
         elif mode == "startup":
             dt, n_steps = get_dt_and_n_steps(X_jax)
-            gdot = _kw("gdot", 1.0)
+            gdot = _kw(_GDOT_NAMES, 1.0)
 
             time_hist, stress_hist = startup_kernel(
                 n_steps, gdot, alpha, tau, sigma_c, dt, sigma_max, n_bins
@@ -1200,7 +1276,7 @@ class HebraudLequeux(BaseModel):
 
         elif mode == "laos":
             dt, n_steps = get_dt_and_n_steps(X_jax)
-            gamma0 = _kw("gamma0", 1.0)
+            gamma0 = _kw(_GAMMA0_NAMES, 1.0)
             omega = _kw("omega", 1.0)
 
             time_hist, stress_hist = laos_kernel(
@@ -1211,9 +1287,10 @@ class HebraudLequeux(BaseModel):
             return jnp.interp(X_jax, time_full, stress_full)
 
         elif mode in ("oscillation", "saos"):
-            # SAOS for Bayesian: use stored n_cycles/gamma0 from _fit_oscillation()
-            n_cycles_bayes = int(_kw("n_cycles", 5))
-            gamma0_bayes = float(_kw("gamma0", 0.01))
+            # SAOS for Bayesian: stored _saos_* values from _fit_oscillation()
+            gamma0_bayes, n_cycles_bayes = _saos_amplitude(
+                kwargs, self._last_fit_kwargs
+            )
             return run_saos(
                 X_jax,
                 alpha,

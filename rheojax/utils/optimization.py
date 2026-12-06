@@ -2762,6 +2762,84 @@ class ResidualFunction:
         return self._fn(params)
 
 
+# Floor multiplier: |y| = 30 sigma is where additive noise sigma equals a typical
+# 3% relative (multiplicative) noise, i.e. the crossover below which dividing
+# residuals by |y| over-weights points whose value is mostly noise.
+_NOISE_FLOOR_SIGMAS = 30.0
+# Engagement gates (see ``_noise_floor``): relative noise of the lowest-|y| points
+# must exceed ``_NOISE_TAIL_MIN_REL`` and ``_NOISE_TAIL_FOLD`` times that of the
+# upper half (additive, not multiplicative); stencil residuals of the lowest
+# quartile must have both signs (noise, not systematic curvature), each
+# making up at least ``_NOISE_SIGN_MIN`` of them.
+_NOISE_TAIL_MIN_REL = 0.06
+_NOISE_TAIL_FOLD = 5.0
+_NOISE_SIGN_MIN = 0.1
+
+
+def _noise_floor(x: np.ndarray, y: np.ndarray, base: float) -> float:
+    """Denominator floor for relative residuals: ``max(base, 30 * sigma_hat)``.
+
+    Dividing residuals by ``|y|`` assumes ``|y|`` is a faithful scale.  Where
+    data decay into an additive measurement noise floor (``|y| ~ sigma``) it is
+    not: those points get weights up to ``1/|y|`` (unbounded when noise drives
+    ``y`` through zero) and bias the fit.  Returns ``base`` (relative weighting
+    unchanged) unless additive noise is detected.
+
+    Residuals are taken against the cubic Lagrange interpolant through each
+    point's four nearest neighbours, in ``log10(x)`` when all ``x > 0`` (rheological
+    axes are log-spaced; interpolating in linear ``x`` would read curvature as
+    noise).  Additive noise is declared only when, over the lowest-|y| points
+    (a) the relative residual is at least ``_NOISE_TAIL_MIN_REL`` and
+    ``_NOISE_TAIL_FOLD`` times that of the upper half of the data, which excludes
+    multiplicative noise (residual ~ |y|) and smooth curves, and (b) the lowest-|y|
+    quartile residuals take both signs, which excludes systematic interpolation
+    error of steep power laws.  Then ``sigma_hat`` is the MAD of that quartile.
+    Coarsely sampled exponential tails remain indistinguishable from noise and
+    may engage the floor; this only affects points far below ``max|y|``.
+    ``base`` is also returned when the estimate is unavailable (non-1D ``x``,
+    fewer than 7 points, non-finite data, duplicate-x stencils).
+    """
+    x = np.asarray(x, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    if x.ndim != 1 or y.ndim != 1 or x.size != y.size or y.size < 7:
+        return base
+    if not (np.all(np.isfinite(x)) and np.all(np.isfinite(y))):
+        return base
+    order = np.argsort(x, kind="stable")
+    x, y = x[order], y[order]
+    if np.all(x > 0.0):
+        x = np.log10(x)
+    idx = np.arange(2, y.size - 2)
+    nb = np.stack([idx - 2, idx - 1, idx + 1, idx + 2], axis=1)
+    xn, xi = x[nb], x[idx]
+    w = np.ones_like(xn)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for j in range(4):
+            for k in range(4):
+                if k != j:
+                    w[:, j] *= (xi - xn[:, k]) / (xn[:, j] - xn[:, k])
+    good = np.all(np.isfinite(w), axis=1)  # drops duplicate-x stencils
+    if good.sum() < 3:
+        return base
+    w, nb, idx = w[good], nb[good], idx[good]
+    r = (y[idx] - np.sum(w * y[nb], axis=1)) / np.sqrt(1.0 + np.sum(w * w, axis=1))
+    a = np.abs(y[idx])
+    by_mag = np.argsort(a, kind="stable")
+    n = a.size
+    quart = by_mag[: max(3, int(np.ceil(0.25 * n)))]
+    tail = by_mag[: max(3, int(np.ceil(0.1 * n)))]
+    bulk = by_mag[n // 2 :]
+    tiny = np.finfo(np.float64).tiny
+    rel_tail = 1.4826 * np.median(np.abs(r[tail])) / max(np.median(a[tail]), tiny)
+    rel_bulk = 1.4826 * np.median(np.abs(r[bulk]) / np.maximum(a[bulk], tiny))
+    if rel_tail < _NOISE_TAIL_MIN_REL or rel_tail < _NOISE_TAIL_FOLD * rel_bulk:
+        return base
+    rq = r[quart]
+    if min(np.sum(rq > 0), np.sum(rq < 0)) < _NOISE_SIGN_MIN * quart.size:
+        return base
+    return max(base, _NOISE_FLOOR_SIGMAS * 1.4826 * float(np.median(np.abs(rq))))
+
+
 def create_least_squares_objective(
     model_fn: Callable[[np.ndarray, np.ndarray], np.ndarray],
     x_data: np.ndarray,
@@ -2825,10 +2903,26 @@ def create_least_squares_objective(
     # magnitude.  At the elastic plateau G'' can be orders of magnitude below
     # G', so an absolute floor of 1e-10 Pa biases the optimizer.  Using a
     # relative floor (1e-10 * max|y|) keeps the weighting proportional.
+    # Additionally, per channel, when additive noise is detected the floor is
+    # raised to 30 estimated noise sigmas (``_noise_floor``) so points buried
+    # in the noise do not dominate; otherwise the relative floor is unchanged.
     _norm_floor = jnp.float64(1e-10)
+    _floors: dict[str, float] = {}
     if normalize and not use_log_residuals:
         _max_modulus = jnp.max(jnp.abs(y_data_jax))
         _norm_floor = jnp.maximum(jnp.float64(1e-10), jnp.float64(1e-10) * _max_modulus)
+        _base = float(_norm_floor)
+        _x_np = np.asarray(x_data_jax)
+        _y_np = np.asarray(y_data_jax)
+        if y_data_is_complex:
+            _floors["re"] = _noise_floor(_x_np, _y_np.real, _base)
+            _floors["im"] = _noise_floor(_x_np, _y_np.imag, _base)
+            _floors["mag"] = _noise_floor(_x_np, np.abs(_y_np), _base)
+        elif _y_np.ndim == 2 and _y_np.shape[-1] == 2:
+            _floors["c0"] = _noise_floor(_x_np, _y_np[:, 0], _base)
+            _floors["c1"] = _noise_floor(_x_np, _y_np[:, 1], _base)
+        else:
+            _floors["y"] = _noise_floor(_x_np, _y_np, _base)
 
     # OPT-03: Determine the model's output format once at construction time
     # using jax.eval_shape (zero-cost abstract evaluation, no actual compute).
@@ -2865,6 +2959,8 @@ def create_least_squares_objective(
         # requires concrete values, or uses Python control flow on shape).
         _static_dispatch = None
 
+    _late: dict = {}  # filled after construction; read lazily by residuals()
+
     def residuals(params: np.ndarray) -> np.ndarray:
         """Compute residual vector for all data points."""
         # Data-relative floor for log-residual guards: scale the clamp by the
@@ -2892,6 +2988,17 @@ def create_least_squares_objective(
             # Dynamic fallback (only reached when eval_shape failed)
             y_pred_is_complex = jnp.iscomplexobj(y_pred)
             y_pred_is_2d = y_pred.ndim == 2 and y_pred.shape[-1] == 2
+            # Real-output model on complex data whose eval_shape probe failed:
+            # residuals are (N,) magnitude-based, so replace the (2N,) weights
+            # that were built assuming a complex output.
+            if (
+                y_data_is_complex
+                and not y_pred_is_complex
+                and not y_pred_is_2d
+                and "rf" in _late
+                and _late.get("real_weights") is not None
+            ):
+                _late["rf"]._normalization_weights = _late["real_weights"]
 
         if y_pred_is_2d:
             # Case 1: 2D [G', G"] format (e.g., FractionalZenerSolidSolid)
@@ -2916,10 +3023,10 @@ def create_least_squares_objective(
 
                     if normalize:
                         resid_real = resid_real / jnp.maximum(
-                            jnp.abs(jnp.real(y_data_jax)), _norm_floor
+                            jnp.abs(jnp.real(y_data_jax)), _floors["re"]
                         )
                         resid_imag = resid_imag / jnp.maximum(
-                            jnp.abs(jnp.imag(y_data_jax)), _norm_floor
+                            jnp.abs(jnp.imag(y_data_jax)), _floors["im"]
                         )
 
                 return jnp.concatenate([resid_real, resid_imag])
@@ -2945,10 +3052,10 @@ def create_least_squares_objective(
 
                         if normalize:
                             resid_col0 = resid_col0 / jnp.maximum(
-                                jnp.abs(y_data_jax[:, 0]), _norm_floor
+                                jnp.abs(y_data_jax[:, 0]), _floors["c0"]
                             )
                             resid_col1 = resid_col1 / jnp.maximum(
-                                jnp.abs(y_data_jax[:, 1]), _norm_floor
+                                jnp.abs(y_data_jax[:, 1]), _floors["c1"]
                             )
 
                     return jnp.concatenate([resid_col0, resid_col1])
@@ -2961,7 +3068,7 @@ def create_least_squares_objective(
                     _resid = y_pred_magnitude - y_data_jax
 
                     if normalize:
-                        _resid = _resid / jnp.maximum(jnp.abs(y_data_jax), _norm_floor)
+                        _resid = _resid / jnp.maximum(jnp.abs(y_data_jax), _floors["y"])
 
                     return _resid
 
@@ -2990,10 +3097,10 @@ def create_least_squares_objective(
 
                     if normalize:
                         resid_real = resid_real / jnp.maximum(
-                            jnp.abs(jnp.real(y_data_jax)), _norm_floor
+                            jnp.abs(jnp.real(y_data_jax)), _floors["re"]
                         )
                         resid_imag = resid_imag / jnp.maximum(
-                            jnp.abs(jnp.imag(y_data_jax)), _norm_floor
+                            jnp.abs(jnp.imag(y_data_jax)), _floors["im"]
                         )
 
                 return jnp.concatenate([resid_real, resid_imag])
@@ -3004,7 +3111,7 @@ def create_least_squares_objective(
                 _resid = y_pred_magnitude - y_data_jax
 
                 if normalize:
-                    _resid = _resid / jnp.maximum(jnp.abs(y_data_jax), _norm_floor)
+                    _resid = _resid / jnp.maximum(jnp.abs(y_data_jax), _floors["y"])
 
                 return _resid
         else:
@@ -3022,7 +3129,7 @@ def create_least_squares_objective(
                 else:
                     _resid = y_pred - y_data_magnitude
                     if normalize:
-                        _resid = _resid / jnp.maximum(y_data_magnitude, _norm_floor)
+                        _resid = _resid / jnp.maximum(y_data_magnitude, _floors["mag"])
 
                 return _resid
             else:
@@ -3036,22 +3143,19 @@ def create_least_squares_objective(
                 else:
                     _resid = y_pred - y_data_jax
                     if normalize:
-                        _resid = _resid / jnp.maximum(jnp.abs(y_data_jax), _norm_floor)
+                        _resid = _resid / jnp.maximum(jnp.abs(y_data_jax), _floors["y"])
 
                 return _resid
 
     # P1-6: Compute normalization weights so that downstream
     # OptimizationResult can un-normalize for correct R²/AIC/BIC.
     # OPT-WGT-001: Compute weights in pure NumPy from the original y_data to
-    # avoid unnecessary JAX dispatch + host-device transfer.  The _norm_floor
-    # value is already available as a Python float (converted from the JAX
-    # scalar via float()).  This saves ~10-25 µs per create_least_squares_objective
-    # call (measured: 10.7 µs → 0.75 µs for real data; 26.6 µs → 2.5 µs for
-    # complex data).
+    # avoid unnecessary JAX dispatch + host-device transfer.  The per-channel
+    # floors are already available as Python floats in ``_floors``.  This saves
+    # ~10-25 µs per create_least_squares_objective call (measured: 10.7 µs →
+    # 0.75 µs for real data; 26.6 µs → 2.5 µs for complex data).
     weights: np.ndarray | None = None
     if normalize and not use_log_residuals:
-        # Use float(_norm_floor) to get the Python scalar; avoids a JAX roundtrip.
-        _norm_floor_f = float(_norm_floor)
         # Work from the original y_data (possibly still numpy) to avoid a device
         # transfer.  np.asarray on a numpy array is zero-copy.
         y_data_np = np.asarray(y_data)
@@ -3061,17 +3165,18 @@ def create_least_squares_objective(
                 # magnitude-based (Case 3 in residuals()), so weights must also
                 # be (N,) — otherwise r_squared broadcasts (N,) * (2N,) and
                 # raises ValueError.
-                weights = np.maximum(np.abs(y_data_np), _norm_floor_f)
+                weights = np.maximum(np.abs(y_data_np), _floors["mag"])
             else:
-                w_real = np.maximum(np.abs(np.real(y_data_np)), _norm_floor_f)
-                w_imag = np.maximum(np.abs(np.imag(y_data_np)), _norm_floor_f)
+                _late["real_weights"] = np.maximum(np.abs(y_data_np), _floors["mag"])
+                w_real = np.maximum(np.abs(np.real(y_data_np)), _floors["re"])
+                w_imag = np.maximum(np.abs(np.imag(y_data_np)), _floors["im"])
                 weights = np.concatenate([w_real, w_imag])
         elif y_data_np.ndim == 2 and y_data_np.shape[-1] == 2:
-            w0 = np.maximum(np.abs(y_data_np[:, 0]), _norm_floor_f)
-            w1 = np.maximum(np.abs(y_data_np[:, 1]), _norm_floor_f)
+            w0 = np.maximum(np.abs(y_data_np[:, 0]), _floors["c0"])
+            w1 = np.maximum(np.abs(y_data_np[:, 1]), _floors["c1"])
             weights = np.concatenate([w0, w1])
         else:
-            weights = np.maximum(np.abs(y_data_np), _norm_floor_f)
+            weights = np.maximum(np.abs(y_data_np), _floors["y"])
 
     # OPT-YDATA-001: Carry the raw y_data through so downstream optimizer
     # wrappers can attach it to OptimizationResult.y_data — otherwise the
@@ -3080,12 +3185,14 @@ def create_least_squares_objective(
     # gate).  Convert to numpy at the boundary; we keep complex dtype intact
     # because the r_squared property handles complex y_data correctly.
     y_data_for_result = np.asarray(y_data)
-    return ResidualFunction(
+    _rf = ResidualFunction(
         residuals,
         normalization_weights=weights,
         y_data=y_data_for_result,
         use_log_residuals=use_log_residuals,
     )
+    _late["rf"] = _rf
+    return _rf
 
 
 # Convenience aliases for compatibility with different naming conventions

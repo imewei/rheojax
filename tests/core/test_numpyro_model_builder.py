@@ -448,3 +448,95 @@ def test_numpyro_model_tolerates_y_none_for_complex_data():
     X = jnp.linspace(0.1, 10.0, 5)
     # Must not raise TypeError: 'NoneType' object is not subscriptable
     _trace_model(numpyro_model, X, None)
+
+
+class TestInfiniteBoundsNUTS:
+    """One-sided / infinite bounds must not break NUTS initialisation."""
+
+    @pytest.mark.parametrize(
+        "bounds", [(1e3, None), (1e3, float("inf")), (float("-inf"), 1e7)]
+    )
+    def test_maxwell_nuts_recovers_nlsq_value(self, bounds):
+        import numpy as np
+
+        from rheojax.models import Maxwell
+
+        t = np.logspace(-2, 2, 40)
+        y = 1e5 * np.exp(-t) * (1 + 0.01 * np.random.default_rng(0).standard_normal(40))
+        m = Maxwell()
+        m.parameters["G0"].bounds = bounds
+        m.fit(t, y, test_mode="relaxation")
+        g_nlsq = m.parameters.get_value("G0")
+        r = m.fit_bayesian(
+            t,
+            y,
+            test_mode="relaxation",
+            num_warmup=100,
+            num_samples=100,
+            num_chains=1,
+            seed=0,
+        )
+        s = np.asarray(r.posterior_samples["G0"])
+        assert np.isfinite(s).all()  # nosec B101
+        assert abs(np.mean(s) - g_nlsq) / g_nlsq < 0.05  # nosec B101
+        lo = bounds[0] if bounds[0] is not None else -np.inf
+        assert (s > lo).all()  # nosec B101
+
+    @pytest.mark.parametrize(
+        "bounds,value",
+        [
+            ((1e3, None), 1e5),
+            ((None, 1e7), 1e5),
+            ((None, None), 1e5),
+            ((1e3, float("inf")), 1e3 + 1e-9),
+            ((None, 1e7), -3.0),
+        ],
+    )
+    def test_init_to_value_is_in_support(self, bounds, value):
+        from numpyro.infer.util import initialize_model
+
+        from rheojax.core.parameters import _normalize_bounds
+
+        model = _FakeModel({"a": (0.0, 1.0)})
+        model.parameters.get("a").bounds = bounds
+        model.model_function = _linear_model_function
+        numpyro_model = build_numpyro_model(
+            model,
+            ["a"],
+            {"a": _normalize_bounds(bounds)},
+            TestMode.RELAXATION,
+            False,
+            {"n_points": 5},
+        )
+        X = jnp.linspace(0.1, 10.0, 5)
+        info = initialize_model(
+            jax_random.PRNGKey(0),
+            numpyro_model,
+            model_args=(X, X * 1e5),
+            init_strategy=numpyro.infer.init_to_value(
+                values={"a": value, "sigma": 1.0}
+            ),
+        )
+        assert jnp.isfinite(info.potential_fn(info.param_info.z))  # nosec B101
+
+    def test_nlsq_value_at_lower_bound_initialises(self):
+        import numpy as np
+
+        from rheojax.models import Maxwell
+
+        t = np.logspace(-2, 2, 30)
+        y = 1e3 * np.exp(-t)
+        m = Maxwell()
+        m.parameters["G0"].bounds = (1e3, None)  # truth sits on the bound
+        m.parameters["G0"].value = 1e3
+        r = m.fit_bayesian(
+            t,
+            y + 1.0,
+            test_mode="relaxation",
+            num_warmup=50,
+            num_samples=50,
+            num_chains=1,
+            seed=0,
+            initial_values={"G0": 1e3, "eta": 1e3},
+        )
+        assert np.isfinite(np.asarray(r.posterior_samples["G0"])).all()  # nosec B101

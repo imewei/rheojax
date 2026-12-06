@@ -14,6 +14,7 @@ import pytest
 
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.models.ikh._kernels import (
+    creep_maxwell_branch_stress,
     evolution_lambda,
     ikh_creep_ode_rhs,
     ikh_flow_curve_steady_state,
@@ -815,9 +816,10 @@ class TestIKHKernels:
         sigma_y_current = params["sigma_y0"] + params["delta_sigma_y"] * state[2]
         np.testing.assert_allclose(jnp.abs(xi_next), sigma_y_current, rtol=1e-3)
 
-    def test_creep_ode_uses_eta_inf(self):
-        """MIKH's creep RHS must add the eta_inf (high-shear-viscosity) term,
-        not silently drop it in favor of the Maxwell relaxation viscosity."""
+    def test_creep_ode_eta_inf_is_parallel(self):
+        """eta_inf is a PARALLEL solvent dashpot (sigma_total = sigma + eta_inf*gdot,
+        as in the flow curve): below yield, creep must NOT flow at sigma/eta_inf.
+        Constraint sigma_applied = sigma_M + eta_inf*gamma_dot must hold."""
         y = jnp.array([0.0, 0.0, 1.0])  # gamma, alpha, lambda
         args = {
             "eta": 1e6,
@@ -833,7 +835,40 @@ class TestIKHKernels:
 
         dy = ikh_creep_ode_rhs(0.0, y, args)
 
-        expected_gamma_dot = 50.0 / 1e6 + 50.0 / 0.1  # eta term + eta_inf term
-        np.testing.assert_allclose(dy[0], expected_gamma_dot, rtol=1e-6)
-        # eta_inf's contribution dominates the (near-negligible) eta term
-        assert dy[0] > 400.0
+        # Below yield only the Maxwell dashpot flows: sigma/(eta + eta_inf)
+        np.testing.assert_allclose(dy[0], 50.0 / (1e6 + 0.1), rtol=1e-6)
+        assert dy[0] < 1e-4
+
+    def test_creep_ode_stress_balance_above_yield(self):
+        """Above yield: sigma_applied == sigma_M + eta_inf*gamma_dot (parallel)."""
+        y = jnp.array([0.0, 10.0, 0.5])
+        args = {
+            "eta": 1e6,
+            "eta_inf": 2.0,
+            "C": 5e2,
+            "gamma_dyn": 1.0,
+            "m": 1.0,
+            "sigma_y0": 10.0,
+            "delta_sigma_y": 40.0,
+            "mu_p": 0.5,
+            "sigma_applied": 100.0,
+        }
+        sigma_y = 10.0 + 40.0 * 0.5
+        sigma_M = creep_maxwell_branch_stress(
+            100.0, 10.0, sigma_y, args["eta"], args["eta_inf"], args["mu_p"]
+        )
+        dy = ikh_creep_ode_rhs(0.0, y, args)
+        np.testing.assert_allclose(sigma_M + 2.0 * dy[0], 100.0, rtol=1e-9)
+        # Perzyna: plastic rate follows the branch stress, not sigma_applied
+        np.testing.assert_allclose(
+            dy[0] - sigma_M / 1e6, (sigma_M - 10.0 - sigma_y) / 0.5, rtol=1e-9
+        )
+
+    def test_creep_below_yield_does_not_flow(self):
+        """MIKH creep at sigma far below yield must stay near the elastic jump."""
+        model = MIKH()
+        model.parameters.set_value("eta_inf", 0.1)
+        t = np.linspace(0.01, 10.0, 6)
+        gamma = np.asarray(model.predict(t, test_mode="creep", sigma_applied=1.0))
+        G = model.parameters.get_value("G")
+        np.testing.assert_allclose(gamma, 1.0 / G, rtol=0.05)

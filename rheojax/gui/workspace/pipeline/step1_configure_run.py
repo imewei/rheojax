@@ -227,7 +227,14 @@ class PipelineConfigureRunStep(QWidget):
         self._dataset_list.blockSignals(True)
         try:
             self._dataset_list.clear()
-            for ref in self._library.all():
+            refs = self._library.all()
+            # Datasets deleted from the library must not stay selected (a
+            # batch run would otherwise try to load missing payloads).
+            live_ids = {r.id for r in refs}
+            self._state.selected_dataset_ids = [
+                i for i in self._state.selected_dataset_ids if i in live_ids
+            ]
+            for ref in refs:
                 item = QListWidgetItem(ref.name)
                 item.setData(_DATASET_ID_ROLE, ref.id)
                 item.setSelected(ref.id in self._state.selected_dataset_ids)

@@ -136,6 +136,18 @@ class TestCoxMerz:
         result, meta = transform.transform([osc, flow_stress_kpa])
         assert meta["cox_merz_result"].mean_deviation < 0.15
 
+    def test_kpa_oscillation_stress_units_converted_to_si(self):
+        """Oscillation G* labeled 'kPa' gives the same deviation as in Pa."""
+        osc, flow = self._make_matching_data()
+        osc_pa = RheoData(x=osc.x, y=osc.y, y_units="Pa")
+        osc_kpa = RheoData(x=osc.x, y=np.asarray(osc.y) / 1000.0, y_units="kPa")
+        dev = []
+        for o in (osc_pa, osc_kpa):
+            _, meta = CoxMerz(tolerance=0.1).transform([o, flow])
+            dev.append(meta["cox_merz_result"].mean_deviation)
+        assert dev[0] < 1e-6
+        assert dev[1] == pytest.approx(dev[0], abs=1e-9)
+
     def test_hz_x_units_converted_to_rad_per_s(self):
         """Oscillation x-axis labeled 'Hz' must be scaled by 2*pi, not used
         at face value, so physically-matching data still passes."""

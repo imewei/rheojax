@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 
 from rheojax.logging import configure_logging, get_logger
 
@@ -104,7 +105,13 @@ def apply_globals(args: argparse.Namespace) -> None:
         elif verbosity == 1:
             level = "INFO"
         else:
-            level = "WARNING"
+            # No CLI flag: honor RHEOJAX_LOG_LEVEL, else stay quiet.
+            _env = os.environ.get("RHEOJAX_LOG_LEVEL", "").upper()
+            level = (
+                _env
+                if _env in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+                else "WARNING"
+            )
 
     configure_logging(level=level)
 

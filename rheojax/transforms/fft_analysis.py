@@ -132,8 +132,8 @@ class FFTAnalysis(BaseTransform):
         else:
             raise ValueError(f"Unknown window type: {self.window}")
 
-    def _detrend_data(self, y: JaxArray) -> JaxArray:
-        """Remove linear trend from data.
+    def _detrend_data(self, y: JaxArray) -> tuple[JaxArray, float, float]:
+        """Remove linear trend (in sample index) from data.
 
         Parameters
         ----------
@@ -143,13 +143,14 @@ class FFTAnalysis(BaseTransform):
 
         Returns
         -------
-        jnp.ndarray
-            Detrended data
+        tuple
+            ``(detrended, slope, intercept)`` where the removed trend is
+            ``slope * arange(n) + intercept``.
         """
         n = len(y)
         # Guard: need at least 2 points to fit a linear trend
         if n < 2:
-            return y
+            return y, 0.0, 0.0
 
         # Fit linear trend: y = a*x + b
         x = jnp.arange(n, dtype=jnp.float64)
@@ -170,7 +171,7 @@ class FFTAnalysis(BaseTransform):
 
         # Remove trend
         trend = slope * x + intercept
-        return y - trend
+        return y - trend, float(slope), float(intercept)
 
     def _transform(self, data: RheoData) -> RheoData:
         """Apply FFT transform to time-domain data.
@@ -266,9 +267,10 @@ class FFTAnalysis(BaseTransform):
             # only linear in sample index once the axis is uniform, so
             # detrending before resampling would leave a residual trend in
             # the (originally nonuniform) signal that leaks into the spectrum.
+            trend_slope = trend_intercept = 0.0
             if self.detrend:
                 logger.debug("Applying detrending")
-                y = self._detrend_data(y)
+                y, trend_slope, trend_intercept = self._detrend_data(y)
 
             # R9-FFT-002: recompute n after resampling so rfftfreq and window
             # length stay consistent with the (possibly resampled) y array.
@@ -340,8 +342,13 @@ class FFTAnalysis(BaseTransform):
                     "dt": float(dt),
                     # Store complex coefficients as serializable list (T-010)
                     "fft_complex": fft_result.tolist(),
+                    # Removed linear trend (per sample index), restored by the
+                    # inverse transform.
+                    "trend_slope": trend_slope,
+                    "trend_intercept": trend_intercept,
                     # T-011: inverse FFT reconstructs the windowed signal, not
-                    # the original.  For lossless round-trip, use window='none'.
+                    # the original.  Lossless round-trip needs window='none'
+                    # (the detrend trend is restored via trend_slope/intercept).
                     "_windowed": self.window != "none",
                 }
             )
@@ -435,6 +442,12 @@ class FFTAnalysis(BaseTransform):
         # Convert from serializable list back to JAX array (T-010)
         fft_complex = jnp.array(fft_complex)
         y_reconstructed = jnp.fft.irfft(fft_complex, n=n_points)
+        # Restore the linear trend removed by detrend=True
+        y_reconstructed = (
+            y_reconstructed
+            + _fft_meta.get("trend_slope", 0.0) * jnp.arange(n_points)
+            + _fft_meta.get("trend_intercept", 0.0)
+        )
 
         # Reconstruct time array
         t = t0 + jnp.arange(n_points) * dt

@@ -41,3 +41,20 @@ def test_spp_pipeline_uses_rogers_defaults_and_sets_metadata():
     for g in gamma_levels:
         assert g in pipeline.results
         assert "sigma_sy" in pipeline.results[g]
+
+
+def test_fit_model_bayesian_forwards_yield_type():
+    g = np.logspace(-2, 0, 8)
+    p = SPPAmplitudeSweepPipeline()
+    p._gamma_0_values = list(g)
+    p._sigma_sy_values = list(100 * g**0.5)
+    p._sigma_dy_values = list(5 * g**0.2 + 1)
+    p.fit_model(
+        bayesian=True,
+        yield_type="dynamic",
+        num_warmup=20,
+        num_samples=20,
+        num_chains=1,
+        seed=0,
+    )
+    assert p.model._yield_type == "dynamic"

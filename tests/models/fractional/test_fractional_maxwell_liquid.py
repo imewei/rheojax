@@ -61,7 +61,10 @@ class TestFractionalMaxwellLiquidInitialization:
         with pytest.raises(ValueError, match="test mode"):
             model.model_function(rates, np.array([1000.0, 0.5, 1.0]), test_mode=mode)
         data = RheoData(
-            x=rates, y=rates, x_units="1/s", y_units="Pa",
+            x=rates,
+            y=rates,
+            x_units="1/s",
+            y_units="Pa",
             metadata={"test_mode": mode},
         )
         with pytest.raises(ValueError, match="test mode|Test mode|supported"):

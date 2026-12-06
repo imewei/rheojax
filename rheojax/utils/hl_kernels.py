@@ -434,7 +434,9 @@ def laos_kernel(
     init_state = HLState(P0, 0.0, 0.0, 0.0, 0.0)
 
     def body(state, step_idx):
-        t_curr = step_idx * dt
+        # Step covers [i*dt, (i+1)*dt] and is stamped at (i+1)*dt; evaluating
+        # the rate at the midpoint removes a -omega*dt/2 phase lag (G'' < 0).
+        t_curr = (step_idx + 0.5) * dt
         gdot = gamma0 * omega * jnp.cos(omega * t_curr)
         new_state = step_hl(state, gdot, grid, alpha, tau, sigma_c, dt)
         return new_state, new_state.stress

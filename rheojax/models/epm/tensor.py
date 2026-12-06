@@ -16,7 +16,7 @@ from rheojax.core.data import RheoData
 from rheojax.core.inventory import Protocol
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
-from rheojax.models.epm.base import EPMBase
+from rheojax.models.epm.base import EPMBase, _resolve_stress
 from rheojax.utils.epm_kernels import update_yield_thresholds
 from rheojax.utils.epm_kernels_tensorial import (
     get_yield_criterion,
@@ -609,6 +609,14 @@ class TensorialEPM(EPMBase):
                 metadata["gamma0"] = self._cached_gamma0
             if hasattr(self, "_cached_omega"):
                 metadata["omega"] = self._cached_omega
+            # Explicit protocol kwargs override fit-time caches.
+            for _k in ("gamma_dot", "gamma", "gamma0", "omega"):
+                if kwargs.get(_k) is not None:
+                    metadata[_k] = kwargs[_k]
+            # Creep stress aliases (docs use sigma_applied=...); "stress" wins.
+            _stress = _resolve_stress(kwargs)
+            if _stress is not None:
+                metadata["stress"] = _stress
             # BaseModel.predict unwraps RheoData before dispatch.  Request
             # metadata is forwarded separately and must override fit-time
             # caches so each prediction uses the caller's protocol inputs.
@@ -756,7 +764,7 @@ class TensorialEPM(EPMBase):
         params: dict,
         smooth: bool,
     ) -> RheoData:
-        """Creep: Strain(t) at constant stress using Adaptive P-Controller.
+        """Creep: Strain(t) at constant stress (exact stress control).
 
         Extracts shear component from tensorial stress. The controller is
         substepped at ``self.dt`` between adjacent data points, matching the
@@ -784,44 +792,20 @@ class TensorialEPM(EPMBase):
                 target_stress = 1.0
         target_stress = float(target_stress)
 
-        # Controller Params
-        Kp_base = 0.01
-        alpha = 10.0
-
-        state = self._init_state(key)
-        # Augmented state: (EPM_State, current_gdot)
+        state = self._creep_init_state(key, target_stress, params["mu"])
         aug_state = (state, 0.0)
 
-        # Initial strain (0.0)
+        # Initial strain (elastic jump sigma*/mu)
         initial_strain = state[2]
 
         n_steps = max(0, len(time) - 1)
 
         def sub_body(carrier, _):
             curr_epm, gdot = carrier
-            stress_grid = curr_epm[0]
-            # Extract shear stress component
-            curr_stress = jnp.mean(stress_grid[2])
-
-            # Adaptive Control
-            error = target_stress - curr_stress
-            # Gain scheduling: Boost gain if error is large relative to target
-            rel_error = jnp.abs(error) / (jnp.abs(target_stress) + 1e-6)
-            Kp = Kp_base * (1.0 + alpha * rel_error)
-
-            # Update shear rate (P-control on rate)
-            gdot_new = gdot + Kp * error
-            # Clamp by sign of target_stress so a negative target creep stress
-            # can still drive a negative shear rate toward it (mirroring the
-            # positive-target case) instead of freezing at gdot=0 forever.
-            target_sign = jnp.sign(target_stress)
-            gdot_new = target_sign * jnp.maximum(target_sign * gdot_new, 0.0)
-
-            # Step EPM at the stable substep
-            new_epm = self._epm_step(
-                curr_epm, propagator_q, gdot_new, dt_sub, params, smooth
+            new_epm = self._creep_substep(
+                curr_epm, propagator_q, target_stress, dt_sub, params, smooth
             )
-            return (new_epm, gdot_new), None
+            return (new_epm, gdot), None
 
         def outer_body(carrier, _):
             carrier_next, _ = jax.lax.scan(sub_body, carrier, None, length=n_sub)

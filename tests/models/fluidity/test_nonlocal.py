@@ -857,3 +857,17 @@ class TestFluidityNonlocalLaosInternals:
         # Should complete without raising; the trajectory-store is swallowed.
         out = jax.jit(run)(1.0)
         assert np.isfinite(float(out))
+
+
+class TestFluidityNonlocalSolverFailureSurfaced:
+    """A failed diffrax solve must warn, not silently return all-NaN."""
+
+    def test_max_steps_failure_warns(self, monkeypatch):
+        import rheojax.models.fluidity.nonlocal_model as nl
+
+        monkeypatch.setattr(nl, "_MAX_STEPS_TRANSIENT", 5)
+        model = FluidityNonlocal(N_y=16)
+        t = np.linspace(0, 20, 11)
+        with pytest.warns(RuntimeWarning, match="PDE solver did not succeed"):
+            out = model._predict_transient(t, mode="startup", gamma_dot=1.0)
+        assert np.all(np.isnan(out))

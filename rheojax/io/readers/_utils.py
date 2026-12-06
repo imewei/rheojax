@@ -123,7 +123,7 @@ _MODULUS_PATTERN = re.compile(r"[EG]['\"]", re.IGNORECASE)
 _TENSILE_MODULUS_PATTERNS: list[re.Pattern] = [
     re.compile(p, re.IGNORECASE)
     for p in [
-        r"E['\"]",  # E' or E''
+        r"(?<![A-Za-z])E['\"]",  # E' or E'' (not the tail of "Rate\"" / "Time'")
         r"E\*",  # E*
         r"E[-_]?stor",  # E_stor, Estor, E-stor
         r"E[-_]?loss",  # E_loss, Eloss, E-loss
@@ -567,8 +567,20 @@ def check_file_for_unsupported_data(filepath: Path) -> None:
     else:
         # Text files (CSV, TSV, TXT, JSON)
         try:
+            # Binary containers (xlsx zip / xls OLE / any NUL-bearing non-UTF-16
+            # file) are not text: decoding their bytes with errors="ignore"
+            # randomly matches the E'/E* patterns (timestamp-dependent flake).
+            with open(filepath, "rb") as fb:
+                head = fb.read(4096)
+            utf16 = head.startswith((b"\xff\xfe", b"\xfe\xff"))
+            if head.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0")) or (
+                b"\x00" in head and not utf16
+            ):
+                return
             # Check file content (only first 200 lines to avoid loading large files completely)
-            with open(filepath, encoding="utf-8", errors="ignore") as f:
+            with open(
+                filepath, encoding="utf-16" if utf16 else "utf-8", errors="ignore"
+            ) as f:
                 lines = [f.readline() for _ in range(200)]
                 content = "".join(lines)
 
@@ -585,8 +597,21 @@ def check_file_for_unsupported_data(filepath: Path) -> None:
                         f"Unsupported bending data detected: matching pattern '{p.pattern}' in file content. "
                         "RheoJAX only supports shear deformation mode."
                     )
+            # TRIOS "Axial force for sample compression" / "Control axial force
+            # type: Compression" are shear-geometry control parameters, not data.
+            # Strip only metadata lines: a lone key, "key<TAB>number...", or a
+            # "...axial force...type<TAB>value" control line. Column-header rows
+            # ("Axial force (N),Compressive modulus (Pa)", "Axial force<TAB>
+            # Compressive stress") have commas / a non-numeric value and are
+            # still scanned.
+            compression_scan = re.sub(
+                r"(?im)^(?:[^\t\n,]*axial force[^\t\n,]*type[^\t\n,]*\t[^\t\n,]*"
+                r"|[^\t\n,]*axial force[^\t\n,]*(?:\t\s*[-+.]?\d[^\t\n,]*)?)[ \r]*$",
+                "",
+                content,
+            )
             for p in _COMPRESSION_MODULUS_PATTERNS:
-                if p.search(content):
+                if p.search(compression_scan):
                     raise UnsupportedDataError(
                         f"Unsupported compression data detected: matching pattern '{p.pattern}' in file content. "
                         "RheoJAX only supports shear deformation mode."

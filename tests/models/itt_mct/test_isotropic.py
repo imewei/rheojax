@@ -232,6 +232,28 @@ class TestISMProtocols:
         assert sigma.shape == t.shape
 
 
+class TestISMLAOSIntegralForm:
+    """LAOS uses strain accumulated since t' (not instantaneous strain)."""
+
+    def test_small_amplitude_matches_linear_modulus(self):
+        model = ITTMCTIsotropic(phi=0.55)
+        t = np.linspace(0, 20, 400)
+        gamma_0 = 1e-3
+        sigma = model.predict(t, test_mode="laos", gamma_0=gamma_0, omega=1.0)
+        G_star = model.predict(np.array([1.0]), test_mode="oscillation")
+        assert np.max(np.abs(sigma[-100:])) / gamma_0 == pytest.approx(
+            abs(G_star[0]), rel=0.05
+        )
+
+    def test_large_strain_stress_not_annihilated(self):
+        """Old form damped stress by h(gamma(t)) -> ~1e-31 at gamma_0=1."""
+        model = ITTMCTIsotropic(phi=0.55)
+        t = np.linspace(0, 20, 400)
+        sigma = model.predict(t, test_mode="laos", gamma_0=1.0, omega=1.0)
+        assert np.all(np.isfinite(sigma))
+        assert np.max(np.abs(sigma)) > 1e-3
+
+
 class TestISMCreepVolterra:
     """Physics checks for the Volterra (history-integral) creep solver."""
 
@@ -427,13 +449,17 @@ class TestISMFluidVsGlass:
             for amplitude, time_constant in zip(g, tau, strict=True):
                 scale = min(time_constant, gamma_c / rate)
                 integral, _ = quad(
-                    lambda u: np.exp(-u * scale / time_constant - (rate * scale * u / gamma_c) ** 2),
+                    lambda u: np.exp(
+                        -u * scale / time_constant - (rate * scale * u / gamma_c) ** 2
+                    ),
                     0,
                     np.inf,
                 )
                 transient += amplitude * scale * integral
             reference.append(rate * transient + plateau * gamma_c * np.sqrt(np.pi) / 2)
-        np.testing.assert_allclose(model.predict(rates, test_mode="flow_curve"), reference, rtol=1e-8)
+        np.testing.assert_allclose(
+            model.predict(rates, test_mode="flow_curve"), reference, rtol=1e-8
+        )
 
 
 class TestRepr:
@@ -448,3 +474,22 @@ class TestRepr:
         assert "φ=" in repr_str
         assert "n_k=" in repr_str
         assert "glass" in repr_str  # φ=0.55 is glass
+
+
+class TestISMLAOSResolutionWarning:
+    def test_warns_when_strain_decorrelation_under_resolved(self):
+        model = ITTMCTIsotropic(phi=0.55)
+        model.parameters.set_value("gamma_c", 0.1)
+        omega = 1.0
+        t = np.linspace(0, 3 * 2 * np.pi / omega, 400)
+        with pytest.warns(RuntimeWarning, match="strain increment"):
+            model.predict(t, test_mode="laos", gamma_0=50.0, omega=omega)
+
+    def test_no_resolution_warning_for_small_amplitude(self):
+        import warnings
+
+        model = ITTMCTIsotropic(phi=0.55)
+        t = np.linspace(0, 20, 400)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            model.predict(t, test_mode="laos", gamma_0=1e-2, omega=1.0)

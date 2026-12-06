@@ -165,7 +165,12 @@ class Maxwell(BaseModel):
             # subtracting it would silently bias G0/eta, so leave the data
             # untouched and warn instead.
             noise_scale = tail_noise / np.sqrt(tail) if tail_noise > 0 else 0.0
-            offset_is_noise = abs(offset) <= 3.0 * noise_scale
+            # A strictly positive, monotonically decaying tail is a deterministic
+            # decay, not noise: its spread must not be read as a noise floor.
+            tail_is_decay = bool(
+                np.all(tail_vals > 0) and np.all(np.diff(tail_vals) <= 0)
+            )
+            offset_is_noise = (not tail_is_decay) and abs(offset) <= 3.0 * noise_scale
             if offset_is_noise:
                 y_np = y_np - offset
                 self._relaxation_offset = offset
@@ -176,7 +181,9 @@ class Maxwell(BaseModel):
                     offset=offset,
                     tail_points=tail,
                 )
-            else:
+            elif not tail_is_decay or abs(offset) > 1e-2 * float(np.max(np.abs(y_np))):
+                # A clean monotone tail is not subtracted, but it still means
+                # "not relaxed" unless it has decayed to <1% of the peak.
                 logger.warning(
                     "Relaxation data tail has not decayed to zero within "
                     "noise; fitting G0*exp(-t/tau) without baseline "

@@ -143,6 +143,7 @@ class BayesianWorker(QRunnable):
         dataset_id: str = "",
         target_accept: float = 0.8,
         max_tree_depth: int | None = None,
+        model_config: dict[str, Any] | None = None,
     ):
         """Initialize Bayesian worker.
 
@@ -192,6 +193,7 @@ class BayesianWorker(QRunnable):
         self._dataset_id = dataset_id
         self._target_accept = target_accept
         self._max_tree_depth = max_tree_depth
+        self._model_config = model_config
 
         # Track progress
         self._current_stage = "warmup"
@@ -350,6 +352,8 @@ class BayesianWorker(QRunnable):
             }
             if self._max_tree_depth is not None:
                 mcmc_kwargs["max_tree_depth"] = self._max_tree_depth
+            if self._model_config:
+                mcmc_kwargs["model_config"] = self._model_config
 
             # F-HL-005 fix: Pass fitted model state for stateful models
             if self._fitted_model_state:

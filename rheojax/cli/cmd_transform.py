@@ -120,7 +120,10 @@ def _parse_params(param_list: list[str]) -> dict:
         key, _, raw_val = item.partition("=")
         key = key.strip()
         raw_val = raw_val.strip()
-        # Attempt numeric coercion: int → float → str
+        # Coercion: bool (true/false, case-insensitive) → int → float → str
+        if raw_val.lower() in ("true", "false"):
+            params[key] = raw_val.lower() == "true"
+            continue
         try:
             params[key] = int(raw_val)
         except ValueError:
@@ -133,16 +136,14 @@ def _parse_params(param_list: list[str]) -> dict:
 
 def _load_from_envelope(text: str):
     """Reconstruct a RheoData object from a JSON envelope."""
-    from rheojax.cli._envelope import decode_data_payload
-    from rheojax.core.data import RheoData
+    from rheojax.cli._envelope import decode_rheodata
 
     try:
         envelope = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid envelope JSON: {exc}") from exc
 
-    x, y, metadata = decode_data_payload(envelope)
-    return RheoData(x=x, y=y, metadata=metadata)
+    return decode_rheodata(envelope)
 
 
 def main(args: list[str] | None = None) -> int:
@@ -243,7 +244,14 @@ def main(args: list[str] | None = None) -> int:
         metadata = dict(result.metadata) if hasattr(result, "metadata") else {}
         metadata["transform"] = parsed.transform_name
         metadata["source"] = parsed.input or "stdin"
-        envelope = create_data_envelope(result_x, result_y, metadata=metadata)
+        envelope = create_data_envelope(
+            result_x,
+            result_y,
+            metadata=metadata,
+            domain=getattr(result, "domain", None),
+            x_units=getattr(result, "x_units", None),
+            y_units=getattr(result, "y_units", None),
+        )
 
         if parsed.output and parsed.output != "-":
             try:

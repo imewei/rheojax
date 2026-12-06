@@ -42,6 +42,11 @@ _GRID_ALPHA = 0.3
 _GRID_LINESTYLE = "--"
 
 
+def _freq_label(result: RheoData) -> str:
+    """Frequency axis label using the result's units (Hz when unspecified)."""
+    return f"Frequency ({result.x_units or 'Hz'})"
+
+
 class TransformPlotter:
     """Protocol-aware transform result plotting.
 
@@ -140,13 +145,20 @@ class TransformPlotter:
             )
 
         method = getattr(self, method_name)
-        return method(
-            result,
-            input_data=input_data,
-            show_intermediate=show_intermediate,
-            style=style,
-            **kwargs,
-        )
+        # Close any figure created by a plot method that fails midway.
+        _before = set(plt.get_fignums())
+        try:
+            return method(
+                result,
+                input_data=input_data,
+                show_intermediate=show_intermediate,
+                style=style,
+                **kwargs,
+            )
+        except Exception:
+            for _num in set(plt.get_fignums()) - _before:
+                plt.close(_num)
+            raise
 
     # ------------------------------------------------------------------
     # Per-transform plot methods
@@ -228,7 +240,7 @@ class TransformPlotter:
         meta = result.metadata or {}
         is_psd = meta.get("psd", False)
         y_label = "PSD" if is_psd else "Magnitude"
-        ax.set_xlabel("Frequency (Hz)")
+        ax.set_xlabel(_freq_label(result))
         ax.set_ylabel(y_label)
         ax.set_title("FFT Spectrum")
         ax.grid(True, which="both", alpha=_GRID_ALPHA, linestyle=_GRID_LINESTYLE)
@@ -481,7 +493,9 @@ class TransformPlotter:
             x_in = _ensure_numpy(input_data.x)
             y_in = _ensure_numpy(input_data.y)
             axes[0].plot(x_in, y_in, linewidth=style_params["lines.linewidth"])
-            axes[0].set_xlabel("Time (s)")
+            axes[0].set_xlabel(
+                f"Time ({input_data.x_units})" if input_data.x_units else "Time (s)"
+            )
             axes[0].set_ylabel("Signal")
             axes[0].set_title("Input Chirp")
             axes[0].grid(True, alpha=_GRID_ALPHA, linestyle=_GRID_LINESTYLE)
@@ -498,7 +512,7 @@ class TransformPlotter:
                 )
             else:
                 axes[1].plot(x_out, y_out, linewidth=style_params["lines.linewidth"])
-            axes[1].set_xlabel("Frequency (Hz)")
+            axes[1].set_xlabel(_freq_label(result))
             axes[1].set_ylabel("Coefficient Magnitude")
             axes[1].set_title("OWChirp Spectrum")
             axes[1].grid(
@@ -518,7 +532,7 @@ class TransformPlotter:
                 )
             else:
                 ax.plot(x_out, y_out, linewidth=style_params["lines.linewidth"])
-            ax.set_xlabel("Frequency (Hz)")
+            ax.set_xlabel(_freq_label(result))
             ax.set_ylabel("Coefficient Magnitude")
             ax.set_title("OWChirp Spectrum")
             ax.grid(True, which="both", alpha=_GRID_ALPHA, linestyle=_GRID_LINESTYLE)
@@ -609,6 +623,9 @@ class TransformPlotter:
         style_params = _apply_style(style)
         meta = result.metadata or {}
         spp = meta.get("spp_results", meta.get("core", {}))
+        # SPPDecomposer nests Gp_t/Gpp_t/time_new under spp_results["core"];
+        # flatten so both nested and top-level layouts are supported.
+        spp = {**(spp.get("core") or {}), **spp}
 
         fig, axes = plt.subplots(
             1,
@@ -623,6 +640,8 @@ class TransformPlotter:
         strain = spp.get("strain")
         if strain is None:
             strain = spp.get("gamma")
+        if strain is None:
+            strain = spp.get("strain_recon")
         stress_recon = spp.get("stress_reconstructed")
         if stress_recon is None:
             stress_recon = spp.get("stress")
@@ -797,8 +816,10 @@ class TransformPlotter:
                 if tau_i is not None and G_i is not None:
                     tau_i = _ensure_numpy(np.asarray(tau_i))
                     G_i = _ensure_numpy(np.asarray(G_i))
+                    # On a frequency axis, place each mode at omega = 1/tau_i.
+                    mode_x = 1.0 / tau_i if data.domain == "frequency" else tau_i
                     ax.stem(
-                        tau_i,
+                        mode_x,
                         G_i,
                         linefmt="C3-",
                         markerfmt="C3o",
@@ -858,9 +879,18 @@ class TransformPlotter:
                         markerfacecolor="none",
                     )
                 axes[0].legend()
-            axes[0].set_xlabel("ω (rad/s)")
+                axes[0].set_xlabel("ω (rad/s)")
+                axes[0].set_title("Dynamic Moduli")
+            else:
+                # Relaxation input G(t): real y vs time
+                x_f, g_t = _filter_positive(x_in, y_in, warn=False)
+                if len(x_f) > 0:
+                    axes[0].loglog(x_f, g_t, "o", markersize=4, markerfacecolor="none")
+                axes[0].set_xlabel(
+                    f"Time ({input_data.x_units})" if input_data.x_units else "t (s)"
+                )
+                axes[0].set_title("Relaxation Modulus")
             axes[0].set_ylabel(gn_lbl)
-            axes[0].set_title("Dynamic Moduli")
             axes[0].grid(
                 True, which="both", alpha=_GRID_ALPHA, linestyle=_GRID_LINESTYLE
             )

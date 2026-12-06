@@ -1,5 +1,7 @@
 import queue
+import threading
 import time
+import types
 
 import numpy as np
 import pytest
@@ -254,3 +256,46 @@ def test_export_step_unlocked_once_visualize_reached(qtbot):
     assert 5 in ctl.reached  # Export unlocked because Visualize is trivially ready
     assert ctl.goto(5) is True
     assert ctl.current == 5
+
+
+def test_fit_progress_queue_is_in_process_queue(monkeypatch, qtbot):
+    # Regression: a multiprocessing.Queue's feeder thread made the drain's
+    # get_nowait() race the fit's put() (flaky status-bar progress). The fit
+    # runs in a thread, so the queue handed to run_fit_isolated must be a
+    # plain queue.Queue whose put() is immediately visible.
+    from rheojax.gui.workspace.fit.fit_controller import _fit_fn_body
+
+    seen = {}
+
+    def fake_run_fit_isolated(*args, progress_queue, **kwargs):
+        seen["queue"] = progress_queue
+        progress_queue.put({"type": "progress", "percent": 7, "message": "m"})
+        return {"params": {"a": 1.0}, "r_squared": 0.9, "success": True}
+
+    monkeypatch.setattr(
+        "rheojax.gui.workspace.fit.fit_controller.run_fit_isolated",
+        fake_run_fit_isolated,
+    )
+
+    class _Lib:
+        def load_payload(self, ref):
+            return _RheoData([1.0, 2.0], [1.0, 2.0])
+
+    got = []
+    monkeypatch.setattr(
+        "rheojax.gui.workspace.fit.fit_controller._make_progress_reporter",
+        lambda *a, **k: got.append,
+    )
+    _fit_fn_body(
+        _Lib(),
+        types.SimpleNamespace(protocol="flow_curve"),
+        "power_law",
+        {},
+        "d1",
+        None,
+        None,
+        {},
+        threading.Event(),
+    )
+    assert type(seen["queue"]) is queue.Queue
+    assert [m["percent"] for m in got] == [7]

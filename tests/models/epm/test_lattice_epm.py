@@ -475,3 +475,91 @@ def test_tensorial_epm_scaffold():
     y_2d = jnp.zeros((2, 1))
     with pytest.raises(NotImplementedError, match="shear-only"):
         model._fit(jnp.zeros((1,)), y_2d, test_mode="flow_curve")
+
+
+@pytest.mark.unit
+def test_lattice_epm_predict_array_honors_protocol_kwargs():
+    """Array-input predict() must use gamma_dot kwarg (was silently ignored)."""
+    model = LatticeEPM(L=8, dt=0.01, mu=1.0, tau_pl=1.0, sigma_c_mean=1.0)
+    t = np.linspace(0.1, 5.0, 20)
+    lo = model.predict(t, test_mode="startup", smooth=True, seed=0, gamma_dot=0.1).y
+    hi = model.predict(t, test_mode="startup", smooth=True, seed=0, gamma_dot=5.0).y
+    assert not np.allclose(np.asarray(lo), np.asarray(hi))
+
+
+@pytest.mark.unit
+def test_lattice_epm_score_works():
+    """BaseModel.score used to raise TypeError (float - RheoData)."""
+    model = LatticeEPM(L=8, dt=0.01, mu=1.0, tau_pl=1.0, sigma_c_mean=1.0)
+    t = np.linspace(0.1, 5.0, 20)
+    y = np.asarray(
+        model.predict(t, test_mode="startup", smooth=True, seed=0, gamma_dot=1.0).y
+    )
+    model._test_mode = "startup"
+    model._cached_gamma_dot = 1.0
+    # score() predicts with smooth=False, so only approximately 1
+    assert model.score(t, y) > 0.9
+
+
+@pytest.mark.parametrize("cls", [LatticeEPM, TensorialEPM])
+@pytest.mark.parametrize("n_pts", [11, 1001])
+@pytest.mark.parametrize("sigma", [0.1, 0.3, -0.3])
+def test_epm_creep_below_yield_strain_is_sigma_over_mu(cls, n_pts, sigma):
+    """Exact stress control: below yield gamma(t) = sigma*/mu (no 2x overshoot)."""
+    t = np.linspace(0, 10 if n_pts == 11 else 100, n_pts)
+    y = np.asarray(cls(L=16).predict(t, test_mode="creep", sigma_applied=sigma).y)
+    mu = 1.0
+    np.testing.assert_allclose(y, sigma / mu, rtol=2e-2)
+
+
+def test_epm_creep_stress_aliases_agree():
+    t = np.linspace(0, 5, 11)
+    ref = np.asarray(LatticeEPM(L=16).predict(t, test_mode="creep", stress=0.2).y)
+    for kw in ("sigma_applied", "sigma", "stress_target"):
+        y = np.asarray(LatticeEPM(L=16).predict(t, test_mode="creep", **{kw: 0.2}).y)
+        np.testing.assert_allclose(y, ref)
+
+
+def test_epm_creep_above_yield_flows_and_unloads():
+    """Above yield strain keeps growing; the controller is not one-sided."""
+    t = np.linspace(0, 20, 41)
+    y = np.asarray(LatticeEPM(L=16).predict(t, test_mode="creep", stress=2.0).y)
+    assert y[-1] > 3 * y[0]
+    assert np.all(np.diff(y) >= -1e-9)
+
+
+def test_epm_creep_jit_kernel_matches_predict_below_yield():
+    """The fit-path JIT kernel also holds sigma* (strain = sigma*/mu)."""
+    import jax
+
+    m = LatticeEPM(L=16)
+    t = np.linspace(0, 10, 11)
+    mu = 1.0
+    pa = np.array([mu, 1.0, 1.0, 0.1, 1.0, 0.1])
+    out = np.asarray(
+        m._run_creep_kernel(
+            t,
+            jax.random.PRNGKey(0),
+            m._propagator_q_norm * mu,
+            pa,
+            0.3,
+            m.dt,
+            10,
+            16,
+            100,
+        )
+    )
+    np.testing.assert_allclose(out, 0.3, rtol=2e-2)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "alias", ["stress", "sigma_applied", "sigma", "stress_target", "stress_0"]
+)
+def test_fit_creep_stress_aliases_cached(alias):
+    """fit(..., test_mode='creep', <alias>=s) must cache s, not the 1.0 default."""
+    t = np.linspace(0, 5, 11)
+    y = np.asarray(LatticeEPM(L=8, dt=0.05).predict(t, test_mode="creep", stress=2.0).y)
+    m = LatticeEPM(L=8, dt=0.05)
+    m.fit(t, y, test_mode="creep", max_iter=3, **{alias: 2.0})
+    assert m._cached_stress == 2.0

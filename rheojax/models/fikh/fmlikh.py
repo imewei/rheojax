@@ -49,7 +49,6 @@ logger = get_logger(__name__)
         Protocol.FLOW_CURVE,
         Protocol.STARTUP,
         Protocol.RELAXATION,
-        Protocol.CREEP,
         Protocol.OSCILLATION,
         Protocol.LAOS,
     ],
@@ -316,9 +315,7 @@ class FMLIKH(FIKHBase):
 
             total_stress = total_stress + stress_i
 
-        if n_sub > 1:
-            return total_stress[::n_sub]
-        return total_stress
+        return self._resample_dense(total_stress, n_sub, times)
 
     def _fit(self, X: ArrayLike, y: ArrayLike, **kwargs) -> FMLIKH:
         """Fit multi-layer model."""
@@ -410,8 +407,13 @@ class FMLIKH(FIKHBase):
 
         # Cache protocol kwargs so model_function() can retrieve them during NUTS
         self._fit_gamma_dot = kwargs.get("gamma_dot", 0.0)
-        self._fit_sigma_applied = kwargs.get("sigma_applied", 100.0)
-        self._fit_sigma_0 = kwargs.get("sigma_0", 60.0)
+        self._fit_sigma_applied = kwargs.get("sigma_applied")
+        self._fit_sigma_0 = kwargs.get("sigma_0")
+        # Fail early (not inside the traced objective) on a missing protocol input
+        if mode == TestMode.CREEP:
+            self._raise_creep_unsupported()
+        if self._fit_sigma_0 is None:
+            raise ValueError("relaxation fit requires `sigma_0=...`.")
 
         def model_fn(x_data, params):
             p_names = list(self.parameters.keys())
@@ -436,7 +438,7 @@ class FMLIKH(FIKHBase):
 
         # Pre-compute and cache the return-mapping substep count so NLSQ and
         # NUTS share the same integration grid (see FIKHBase docstring).
-        self._n_sub_cached = self._compute_n_sub(times)
+        self._prime_dense_cache(times)
 
         def model_fn(x_data, params):
             p_names = list(self.parameters.keys())
@@ -675,6 +677,16 @@ class FMLIKH(FIKHBase):
             times, strains = self._extract_time_strain(X, **kwargs)
             return self._predict_from_params(times, strains, params)
 
+    @staticmethod
+    def _raise_creep_unsupported() -> None:
+        raise NotImplementedError(
+            "FMLIKH creep is not supported: the modes are parallel (shared "
+            "strain, stresses add), so creep needs a coupled solve with "
+            "sum(sigma_i) = sigma_applied. Summing per-mode strains (series) "
+            "is physically wrong. Use FIKH for creep, or fit the other "
+            "FMLIKH protocols."
+        )
+
     def _predict_transient_multimode(
         self,
         X: ArrayLike,
@@ -686,10 +698,14 @@ class FMLIKH(FIKHBase):
 
         Runs _simulate_transient per mode and sums the result.
         For relaxation, initial stress is distributed proportional to G_i.
+        Creep is not supported (see ``_raise_creep_unsupported``).
         """
+        if mode == TestMode.CREEP:
+            self._raise_creep_unsupported()
         t = jnp.asarray(X)
-        sigma_0 = kwargs.get("sigma_0", 60.0)
-        sigma_applied = kwargs.get("sigma_applied", 100.0)
+        sigma_0 = kwargs.get("sigma_0", getattr(self, "_fit_sigma_0", None))
+        if sigma_0 is None:
+            raise ValueError("relaxation requires an explicit `sigma_0=...`.")
         T_init = kwargs.get("T_init", None)
 
         total_result = jnp.zeros_like(t)
@@ -706,26 +722,17 @@ class FMLIKH(FIKHBase):
             if i < self._n_modes - 1:
                 mode_params["eta_inf"] = 0.0
 
-            if mode == TestMode.RELAXATION:
-                # Distribute sigma_0 proportional to mode stiffness
-                G_i = mode_params.get("G", 1e3)
-                mode_sigma_0 = sigma_0 * G_i / jnp.maximum(G_total, 1e-10)
-                result_i = self._simulate_transient(
-                    t,
-                    mode_params,
-                    mode.value,
-                    gamma_dot=0.0,
-                    sigma_0=mode_sigma_0,
-                    T_init=T_init,
-                )
-            else:  # CREEP
-                result_i = self._simulate_transient(
-                    t,
-                    mode_params,
-                    mode.value,
-                    sigma_applied=sigma_applied,
-                    T_init=T_init,
-                )
+            # Distribute sigma_0 proportional to mode stiffness
+            G_i = mode_params.get("G", 1e3)
+            mode_sigma_0 = sigma_0 * G_i / jnp.maximum(G_total, 1e-10)
+            result_i = self._simulate_transient(
+                t,
+                mode_params,
+                mode.value,
+                gamma_dot=0.0,
+                sigma_0=mode_sigma_0,
+                T_init=T_init,
+            )
 
             total_result = total_result + result_i
 

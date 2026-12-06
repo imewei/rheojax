@@ -45,3 +45,41 @@ class TestPercusYevickSk:
         Sk = percus_yevick_sk(k, phi, sigma=2.0)
         assert np.all(np.isfinite(Sk))
         assert np.all(Sk > 0)
+
+
+def _sk_quadrature(q: float, eta: float) -> float:
+    """S(q) from numerical quadrature of the PY direct correlation function."""
+    from scipy.integrate import quad
+
+    a = (1 + 2 * eta) ** 2 / (1 - eta) ** 4
+    b = -6 * eta * (1 + eta / 2) ** 2 / (1 - eta) ** 4
+    c = eta * a / 2
+
+    def f(x):
+        # sin(qx)/(qx) = sinc(qx/pi); np.sinc is safe at q -> 0
+        return x * x * (a + b * x + c * x**3) * np.sinc(q * x / np.pi)
+
+    return 1.0 / (1.0 + 24 * eta * quad(f, 0, 1, epsabs=1e-14, epsrel=1e-13)[0])
+
+
+class TestPercusYevickSmallQ:
+    """Regression: the closed form cancelled catastrophically as q -> 0."""
+
+    @pytest.mark.parametrize("phi", [0.05, 0.2, 0.5])
+    def test_compressibility_limit(self, phi):
+        s0 = (1 - phi) ** 4 / (1 + 2 * phi) ** 2
+        q = np.array([0.0, 1e-12, 1e-8, 1e-5, 1e-3, 1e-2])
+        np.testing.assert_allclose(percus_yevick_sk(q, phi), s0, rtol=1e-5)
+        # exact at q=0 and at q=1e-5 (was 1e10 for phi=0.5)
+        np.testing.assert_allclose(percus_yevick_sk(q[:4], phi), s0, rtol=1e-9)
+
+    @pytest.mark.parametrize("phi", [0.05, 0.3, 0.5])
+    def test_matches_quadrature_across_switch(self, phi):
+        q = np.array([1e-6, 1e-3, 0.1, 0.5, 0.99, 1.0, 1.01, 2.0, 10.0, 50.0])
+        ref = np.array([_sk_quadrature(float(x), phi) for x in q])
+        np.testing.assert_allclose(percus_yevick_sk(q, phi), ref, rtol=1e-8)
+
+    def test_shapes_and_finite(self):
+        out = percus_yevick_sk(np.array([[1e-6, 0.5], [2.0, 1e4]]), 0.4)
+        assert out.shape == (2, 2) and np.all(np.isfinite(out))
+        assert np.ndim(percus_yevick_sk(1e-5, 0.4)) == 0

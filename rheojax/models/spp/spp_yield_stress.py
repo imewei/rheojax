@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     "spp_yield_stress",
     protocols=[
         Protocol.FLOW_CURVE,
+        Protocol.OSCILLATION,  # amplitude sweep (default mode)
         Protocol.LAOS,
     ],
 )

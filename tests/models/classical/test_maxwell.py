@@ -675,3 +675,37 @@ class TestMaxwellJAXCompatibility:
 
         # Gradients should be finite
         assert jnp.isfinite(grads).all()
+
+
+@pytest.mark.parametrize("tmax", [1.0, 5.0, 10.0])
+def test_relaxation_fit_noiseless_decay_is_not_baseline_subtracted(tmax):
+    t = np.logspace(-2, np.log10(tmax), 50)
+    m = Maxwell()
+    m.fit(t, 1e3 * np.exp(-t / 0.5), test_mode="relaxation")
+    G0, eta = m.parameters.get_values()
+    assert abs(G0 - 1e3) / 1e3 < 5e-3
+    assert abs(eta - 500.0) / 500.0 < 5e-3
+
+
+def _tail_warnings(monkeypatch, t, y):
+    import rheojax.models.classical.maxwell as mx
+
+    msgs: list[str] = []
+    monkeypatch.setattr(
+        mx.logger, "warning", lambda msg, *a, **k: msgs.append(str(msg))
+    )
+    Maxwell().fit(t, y, test_mode="relaxation")
+    return [s for s in msgs if "not decayed" in s]
+
+
+@pytest.mark.parametrize(
+    "label,y_fn,expect_warning",
+    [
+        ("plateau", lambda t: 1e3 * np.exp(-t) + 100.0, True),
+        ("slow_decay", lambda t: 1e3 * np.exp(-t / 20.0), True),
+        ("fully_decayed", lambda t: 1e3 * np.exp(-t / 0.5), False),
+    ],
+)
+def test_relaxation_tail_not_decayed_warning(monkeypatch, label, y_fn, expect_warning):
+    t = np.linspace(0.0, 10.0, 60)
+    assert bool(_tail_warnings(monkeypatch, t, y_fn(t))) is expect_warning, label

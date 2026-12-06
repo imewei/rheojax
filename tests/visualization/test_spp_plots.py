@@ -697,3 +697,26 @@ class TestModuliEvolutionSingleAxes:
         )
         assert result_fig is not None
         plt.close("all")
+
+
+class TestSppPlotsRegressions:
+    def test_lissajous_accepts_ndarray_axes(self):
+        g = np.sin(np.linspace(0, 2 * np.pi, 100))
+        fig, axs = plt.subplots(1, 2)
+        plot_lissajous(g, g, g, ax=axs)
+        assert all(len(a.get_lines()) > 0 for a in axs)
+        plt.close(fig)
+
+    def test_report_time_axis_spans_all_cycles(self):
+        from rheojax.utils.spp_kernels import spp_numerical_analysis
+
+        om, k, n = 2.0, 3, 900
+        t = np.linspace(0, k * 2 * np.pi / om, n, endpoint=False)
+        g = np.sin(om * t)
+        r = spp_numerical_analysis(
+            g, 100 * g + 20 * np.sin(3 * om * t), om, t[1] - t[0]
+        )
+        fig = create_spp_report(r, g, 100 * g, om, 1.0)
+        x = fig.axes[3].get_lines()[0].get_xdata()
+        assert x[-1] == pytest.approx(t[-1], rel=0.01)
+        plt.close(fig)

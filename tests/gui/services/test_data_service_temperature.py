@@ -80,3 +80,47 @@ class TestExtractTemperatureFromFilename:
         f = tmp_path / "sample_20240115.csv"
         f.write_text("x,y\n1,2\n")
         assert DataService._extract_temperature_from_filename(f) is None
+
+    @pytest.mark.parametrize("name", ["freq_sweep_10k", "relax_run_2c", "run_5cycles"])
+    def test_lowercase_or_unbounded_unit_letters_are_not_temperatures(
+        self, tmp_path: Path, name: str
+    ):
+        f = tmp_path / f"{name}.csv"
+        f.write_text("x,y\n1,2\n")
+        assert DataService._extract_temperature_from_filename(f) is None
+
+    def test_unit_followed_by_delimiter_still_matches(self, tmp_path: Path):
+        f = tmp_path / "foam_25.5C_rep1.csv"
+        f.write_text("x,y\n1,2\n")
+        assert DataService._extract_temperature_from_filename(f) == pytest.approx(
+            298.65
+        )
+
+    @pytest.mark.parametrize(
+        "name", ["PS_25C(1)", "PS_25C,rep", "PS_25C copy", "PS_25C-2"]
+    )
+    def test_unit_followed_by_non_alnum_still_matches(self, tmp_path: Path, name: str):
+        f = tmp_path / f"{name}.csv"
+        f.write_text("x,y\n1,2\n")
+        assert DataService._extract_temperature_from_filename(f) == pytest.approx(
+            298.15
+        )
+
+    def test_unit_followed_by_letters_rejected(self, tmp_path: Path):
+        f = tmp_path / "PS_25Cmax.csv"
+        f.write_text("x,y\n1,2\n")
+        assert DataService._extract_temperature_from_filename(f) is None
+
+
+class TestLowercaseCelsius:
+    def test_two_digit_lowercase_c_matches(self, tmp_path: Path):
+        f = tmp_path / "cnf_0-3_mc1-2_zn1-2_40c.csv"
+        f.write_text("x,y\n1,2\n")
+        assert DataService._extract_temperature_from_filename(f) == pytest.approx(
+            313.15
+        )
+
+    def test_single_digit_lowercase_c_rejected(self, tmp_path: Path):
+        f = tmp_path / "relax_run_2c.csv"
+        f.write_text("x,y\n1,2\n")
+        assert DataService._extract_temperature_from_filename(f) is None

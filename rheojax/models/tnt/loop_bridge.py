@@ -72,6 +72,7 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.tnt._base import TNTBase
 from rheojax.models.tnt._kernels import (
+    protocol_origin,
     tnt_saos_moduli_vec,
     upper_convected_2d,
 )
@@ -1182,7 +1183,7 @@ class TNTLoopBridge(TNTBase):
         solver = diffrax.Dopri5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1248,7 +1249,7 @@ class TNTLoopBridge(TNTBase):
         solver = diffrax.Dopri5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1326,7 +1327,7 @@ class TNTLoopBridge(TNTBase):
         solver = diffrax.Dopri5()
         stepsize_controller = diffrax.PIDController(rtol=1e-4, atol=1e-6)
 
-        t0 = t[0]
+        t0 = protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 10000)  # Smaller dt for creep
 
@@ -1398,7 +1399,7 @@ class TNTLoopBridge(TNTBase):
         solver = diffrax.Dopri5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1606,7 +1607,7 @@ class TNTLoopBridge(TNTBase):
         solver = diffrax.Dopri5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t_jax[0]
+        t0 = protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1721,7 +1722,7 @@ class TNTLoopBridge(TNTBase):
         solver = diffrax.Dopri5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t_jax[0]
+        t0 = protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1837,7 +1838,7 @@ class TNTLoopBridge(TNTBase):
         solver = diffrax.Dopri5()
         stepsize_controller = diffrax.PIDController(rtol=1e-4, atol=1e-6)
 
-        t0 = t_jax[0]
+        t0 = protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 10000)
 
@@ -1965,7 +1966,7 @@ class TNTLoopBridge(TNTBase):
         solver = diffrax.Dopri5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t_jax[0]
+        t0 = protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 

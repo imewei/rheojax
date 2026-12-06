@@ -8,6 +8,7 @@ and the likelihood specification for both complex (oscillation) and real data.
 from __future__ import annotations
 
 import functools
+import math
 from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
@@ -309,6 +310,9 @@ def build_numpyro_model(
         params_dict = {}
         for name in param_names:
             lower, upper = param_bounds[name]
+            # ``None`` means unbounded on that side (same as Parameter.bounds).
+            lower = -float("inf") if lower is None else float(lower)
+            upper = float("inf") if upper is None else float(upper)
             custom_dist = None
             if callable(prior_factory):
                 custom_dist = prior_factory(name, lower, upper)
@@ -322,12 +326,7 @@ def build_numpyro_model(
 
             if custom_dist is not None:
                 params_dict[name] = numpyro.sample(name, custom_dist)
-            elif (
-                name.lower().endswith("alpha")
-                and lower is not None
-                and upper is not None
-                and 0.0 <= lower < upper <= 1.0
-            ):
+            elif name.lower().endswith("alpha") and 0.0 <= lower < upper <= 1.0:
                 # Weakly-informative Beta prior for fractional orders
                 beta_base = dist.Beta(concentration1=2.0, concentration0=2.0)
                 if lower == 0.0 and upper == 1.0:
@@ -340,10 +339,9 @@ def build_numpyro_model(
                         dist.TransformedDistribution(beta_base, beta_trans),
                     )
             elif (
-                lower is not None
-                and upper is not None
-                and abs(float(upper) - float(lower))
-                < 1e-10 * max(abs(float(lower)), 1.0)
+                math.isfinite(lower)
+                and math.isfinite(upper)
+                and abs(upper - lower) < 1e-10 * max(abs(lower), 1.0)
             ):
                 # PARAMS-001: fixed parameter — use deterministic instead of Uniform.
                 # Tolerance matches BayesianMixin._validate_parameter_bounds()
@@ -351,9 +349,27 @@ def build_numpyro_model(
                 # instead of disagreeing in a narrow bound-width gap.
                 param_val = numpyro.deterministic(name, lower)
                 params_dict[name] = param_val
-            else:
+            elif math.isfinite(lower) and math.isfinite(upper):
                 params_dict[name] = numpyro.sample(
                     name, dist.Uniform(low=lower, high=upper)
+                )
+            else:
+                # Half-infinite / fully infinite bounds: Uniform(lo, inf) has
+                # log_prob = -inf everywhere (zero density), so NUTS cannot
+                # initialise. Use the flat (improper) prior on the declared
+                # support instead; numpyro samples it on the unconstrained
+                # (log-shifted) scale, and the likelihood makes the posterior
+                # proper. shortcut: ImproperUniform has no .sample(), so
+                # prior-predictive sampling of such sites is unsupported.
+                _c = dist.constraints
+                if math.isfinite(lower):
+                    support = _c.greater_than(lower)
+                elif math.isfinite(upper):
+                    support = _c.less_than(upper)
+                else:
+                    support = _c.real
+                params_dict[name] = numpyro.sample(
+                    name, dist.ImproperUniform(support, (), ())
                 )
 
         # BAY-01: use jnp.stack instead of jnp.array(list-comp) so this

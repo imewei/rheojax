@@ -391,34 +391,26 @@ the model's description of the data:
 FrequencyToTimePipeline
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-``run(frequency_data, time_range=None, n_points=100)`` evaluates
-
-.. math::
-
-   G(t)-G_e=\frac{2}{\pi}\int_0^\infty \frac{G''(\omega)}{\omega}
-   \cos(\omega t)\,d\omega
-
-by the trapezoid rule in :math:`\ln\omega` over the measured window. Requirements
-and limits:
+``run(frequency_data, time_range=None, n_points=100)`` converts :math:`G^*(\omega)`
+to the relaxation modulus :math:`G(t)` through
+``PronyConversion(direction="freq_to_time")``: a non-negative Prony series plus an
+equilibrium modulus :math:`G_e` is fitted to :math:`G'` and :math:`G''` and
+evaluated as :math:`G(t)=G_e+\sum_i G_i e^{-t/\tau_i}`. The direct integral
+:math:`(2/\pi)\int G'(\omega)\cos(\omega t)\,d\omega` diverges for a plateau or
+:math:`\omega^2` growth, so a convergent kernel is required. Requirements and
+limits:
 
 - The x axis is angular frequency. Data tagged ``Hz`` are converted with
   :math:`\omega=2\pi f`; an untagged axis is taken as rad/s; any other tag, a
   non-finite axis or a non-finite modulus raises ``ValueError``.
-- The implementation needs the loss modulus (complex :math:`G^*` or an
-  ``(N, 2)`` array of :math:`G'` and :math:`G''`) and positive frequencies.
-- The output is :math:`G(t)-G_e`: the equilibrium modulus of a solid is not
-  included, and a Newtonian instantaneous term is not resolved. Add a known
-  :math:`G_e` yourself. The returned ``RheoData`` is tagged
-  ``test_mode='relaxation'`` with ``equilibrium_modulus_omitted=True``; the
-  input protocol is kept as ``source_test_mode``.
-- Contributions outside the measured frequency window are neglected, and the
-  quadrature must resolve :math:`\cos(\omega t)`: control
-  :math:`t\,\Delta\omega` where the integrand contributes, not only the
-  density in :math:`\ln\omega`. The default time range
-  :math:`[1/\omega_{max},\,1/\omega_{min}]` is a starting scale, not an
-  accuracy promise. Check convergence by widening the frequency window and
-  refining the grid; a negative transient for a passive material signals
-  truncation or undersampling.
+- Both :math:`G'` and :math:`G''` are required (complex :math:`G^*` or an
+  ``(N, 2)`` array); storage-only input raises ``ValueError``.
+- The returned ``RheoData`` is tagged ``test_mode='relaxation'`` with
+  ``quantity='G(t)'``; the input protocol is kept as ``source_test_mode``.
+- The reliable range is roughly :math:`1/\omega_{max}\le t\le 1/\omega_{min}`
+  (the default time range); outside it the series is extrapolated. The fit is
+  approximate: the example below agrees with the analytic Maxwell modulus to
+  about 3 % of :math:`G_0`.
 
 .. code-block:: python
 
@@ -434,7 +426,7 @@ and limits:
    f2t.run(freq_data, time_range=(1e-2, 5.0), n_points=12)
    relax = f2t.get_result()
    print(relax.metadata["test_mode"], relax.metadata["quantity"])
-   print(np.max(np.abs(relax.y - 1e5 * np.exp(-relax.x))) / 1e5)   # < 1e-3
+   print(np.max(np.abs(relax.y - 1e5 * np.exp(-relax.x))) / 1e5)   # about 0.03
 
    # The same sweep in Hz gives the same transient
    f_hz = RheoData(x=w / (2 * np.pi), y=maxwell(w), x_units="Hz", y_units="Pa",

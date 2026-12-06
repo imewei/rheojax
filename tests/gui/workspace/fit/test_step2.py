@@ -240,3 +240,69 @@ def test_data_step_apply_quantity_conversion_zero_gamma_dot_surfaces_error(qtbot
 )
 def test_classify_y_unit(unit, expected):
     assert _classify_y_unit(unit) == expected
+
+
+def test_hz_conversion_retags_payload_x_units_and_is_noop_downstream(qtbot):
+    # Regression: x was scaled by 2*pi but payload.x_units stayed "Hz", so a
+    # later normalize_units() pass converted Hz->rad/s a second time.
+    from rheojax.io.readers._utils import normalize_units
+
+    st = FitState(protocol="oscillation", model_key="generalized_maxwell")
+    lib = DatasetLibrary()
+    lib.add(_ref("osc1", "oscillation", units={"x": "Hz", "y": "Pa"}))
+    f = np.array([0.1, 1.0, 10.0])
+    lib.store_payload(
+        "osc1",
+        RheoData(
+            x=f.copy(),
+            y=np.array([1 + 1j, 2 + 2j, 3 + 3j]),
+            x_units="Hz",
+            y_units="Pa",
+            metadata={"test_mode": "oscillation"},
+        ),
+    )
+    step = DataStep(st, lib)
+    qtbot.addWidget(step)
+    step.select_dataset("osc1")
+    step.apply_unit_conversion()
+
+    p = lib.load_payload("osc1")
+    assert p.x_units == "rad/s"
+    assert lib.get("osc1").units["x"] == "rad/s"
+    again, _ = normalize_units(np.asarray(p.x), p.x_units)
+    np.testing.assert_allclose(again, 2 * np.pi * f, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("model", "unit0", "unit1", "tag0", "tag1"),
+    [
+        ("mikh", "Pa.s", "Pa", "viscosity", "stress"),
+        ("power_law", "Pa", "Pa.s", "stress", "viscosity"),
+    ],
+)
+def test_quantity_conversion_retags_payload_y_units(
+    qtbot, model, unit0, unit1, tag0, tag1
+):
+    st = FitState(protocol="flow_curve", model_key=model)
+    lib = DatasetLibrary()
+    lib.add(_ref("flow1", "flow_curve", units={"y": unit0}))
+    lib.store_payload(
+        "flow1",
+        RheoData(
+            x=np.array([0.1, 1.0, 10.0]),
+            y=np.array([5.0, 6.0, 7.0]),
+            x_units="1/s",
+            y_units=unit0,
+            metadata={"quantity": tag0, "is_viscosity": tag0 == "viscosity"},
+        ),
+    )
+    step = DataStep(st, lib)
+    qtbot.addWidget(step)
+    step.select_dataset("flow1")
+    step.apply_quantity_conversion()
+
+    p = lib.load_payload("flow1")
+    assert p.y_units == unit1
+    assert p.metadata["quantity"] == tag1
+    assert p.metadata["is_viscosity"] is (tag1 == "viscosity")
+    assert lib.get("flow1").units["y"] == unit1

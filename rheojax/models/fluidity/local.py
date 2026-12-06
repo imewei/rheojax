@@ -18,6 +18,7 @@ from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger, log_fit
 from rheojax.models.fluidity._base import FluidityBase
 from rheojax.models.fluidity._kernels import (
+    _protocol_origin,
     fluidity_local_creep_ode_rhs,
     fluidity_local_ode_rhs,
     fluidity_local_steady_state,
@@ -358,7 +359,7 @@ class FluidityLocal(FluidityBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
-        t0 = t[0]
+        t0 = _protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -671,7 +672,7 @@ class FluidityLocal(FluidityBase):
         # error accumulating over oscillation cycles (P1-3 fix).
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
-        t0 = t[0]
+        t0 = _protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 

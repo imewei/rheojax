@@ -289,16 +289,24 @@ def test_compute_safe_interval_branches():
     # Degenerate (equal) bounds -> returns original (safe_lower >= safe_upper).
     assert fn(5.0, 5.0) == (5.0, 5.0)
 
-    # Lower finite only -> guesses an upper.
+    # Lower finite only -> open above (warm start is never clamped).
     lo, hi = fn(2.0, None)
-    assert lo > 2.0 and hi > lo
+    assert lo > 2.0 and hi == np.inf
 
-    # Upper finite only -> guesses a lower.
+    # Upper finite only -> open below.
     lo, hi = fn(None, -4.0)
-    assert hi < -4.0 + 1e-6 and lo < hi
+    assert hi < -4.0 and lo == -np.inf
 
-    # Neither finite -> unit interval.
-    assert fn(None, None) == (-1.0, 1.0)
+    # Neither finite -> fully open.
+    assert fn(None, None) == (-np.inf, np.inf)
+
+    # Large bounds: pad is relative, so the interval still excludes the bound.
+    lo, _ = fn(1e12, np.inf)
+    assert lo > 1e12
+    _, hi = fn(-np.inf, 1e15)
+    assert hi < 1e15
+    lo, hi = fn(1e12, 1e12 + 1e3)
+    assert 1e12 < lo < hi < 1e12 + 1e3
 
 
 # ---------------------------------------------------------------------------
@@ -560,6 +568,29 @@ def test_sample_prior_missing_bounds_raises():
     model.parameters.add("a", value=1.0, bounds=None, overwrite=True)
     with pytest.raises(ValueError, match="must have bounds"):
         model.sample_prior(num_samples=10)
+
+
+@pytest.mark.parametrize("bounds", [(1e3, np.inf), (-np.inf, 1e7), (None, None)])
+def test_sample_prior_infinite_bounds_raises_clear_error(bounds):
+    """NUTS uses an improper flat prior for infinite bounds, which cannot be
+    sampled; sample_prior must say so instead of faking +-1e10 / inf Uniform.
+    """
+    model = LinearModel()
+    model.parameters.get("a").bounds = bounds
+    with pytest.raises(ValueError, match="infinite bounds"):
+        model.sample_prior(num_samples=10)
+
+
+def test_sample_prior_infinite_bounds_with_custom_prior_ok():
+    import numpyro.distributions as dist
+
+    model = LinearModel()
+    model.parameters.get("a").bounds = (1e3, np.inf)
+    model.bayesian_prior_factory = lambda name, lower, upper: (
+        dist.Normal(loc=3.0, scale=0.001) if name == "a" else None
+    )
+    samples = model.sample_prior(num_samples=100, seed=0)["a"]
+    assert samples.mean() == pytest.approx(3.0, abs=0.01)
 
 
 def test_sample_prior_unsupported_prior_dict_falls_back_to_uniform():
@@ -1012,3 +1043,42 @@ def test_fit_bayesian_protocol_kwargs_and_overrides_roundtrip():
     assert isinstance(result, BayesianResult)
     assert model._last_fit_kwargs.get("strain") == 1.0
     assert len(result.posterior_samples["a"]) == 40 * 2
+
+
+# ---------------------------------------------------------------------------
+# Infinite parameter bounds: NLSQ warm start must survive (no clamping)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bounds", [(1e3, np.inf), (-np.inf, 1e7), (None, None)], ids=str
+)
+def test_maxwell_nuts_infinite_bounds_preserves_nlsq_warm_start(bounds):
+    from rheojax.models import Maxwell
+
+    t = np.logspace(-2, 2, 40)
+    noise = np.random.default_rng(0).normal(size=t.size)
+    y = 1e5 * np.exp(-t / 1.0) * (1 + 0.01 * noise)
+
+    model = Maxwell()
+    model.parameters.get("G0").bounds = bounds
+    model.fit(t, y, test_mode="relaxation")
+    nlsq_g0 = model.parameters.get_value("G0")
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        warm = model._build_warm_start_values(
+            ["G0"],
+            {"G0": bounds},
+            None,
+            {"data_scale": float(np.std(y))},
+            False,
+        )
+        result = model.fit_bayesian(
+            t, y, test_mode="relaxation", num_warmup=100, num_samples=100, seed=0
+        )
+    assert not [w for w in caught if "clamp" in str(w.message)]
+    assert warm["G0"] == nlsq_g0
+    assert model._nuts_init_strategy == "warm_start"
+    post = float(np.mean(result.posterior_samples["G0"]))
+    assert post == pytest.approx(nlsq_g0, rel=0.05)

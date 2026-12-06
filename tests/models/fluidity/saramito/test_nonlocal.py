@@ -173,3 +173,20 @@ class TestNonlocalModelFunction:
 
         assert result.shape == t.shape
         assert np.all(np.isfinite(result))
+
+
+class TestNonlocalUnsupportedModes:
+    """Unsupported protocols must raise, not silently return zeros."""
+
+    @pytest.mark.parametrize("mode", ["relaxation", "oscillation", "laos"])
+    def test_predict_raises(self, model, mode):
+        t = np.linspace(0.1, 5, 8)
+        with pytest.raises(ValueError, match="Unsupported test_mode"):
+            model._predict(t, test_mode=mode)
+
+    @pytest.mark.parametrize("mode", ["relaxation", "oscillation", "laos"])
+    def test_model_function_raises(self, model, mode):
+        t = np.linspace(0.1, 5, 8)
+        params = [model.parameters.get_value(k) for k in model.parameters.keys()]
+        with pytest.raises(ValueError, match="Unsupported test_mode"):
+            model.model_function(t, params, test_mode=mode)

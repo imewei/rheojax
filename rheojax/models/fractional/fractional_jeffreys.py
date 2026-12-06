@@ -108,7 +108,8 @@ class FractionalJeffreysModel(BaseModel):
     >>> G_t = model.predict(t)
     """
 
-    flow_quantity = "stress"
+    # flow_curve predict() returns the constant viscosity eta1 (Pa.s), not stress.
+    flow_quantity = "viscosity"
 
     def __init__(self):
         """Initialize Fractional Jeffreys model."""

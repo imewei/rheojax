@@ -62,6 +62,8 @@ Brader et al. 2008) and provide good qualitative predictions with ~5 parameters.
 
 from functools import partial
 
+import numpy as np
+
 from rheojax.core.jax_config import safe_import_jax
 
 jax, jnp = safe_import_jax()
@@ -400,20 +402,27 @@ def compute_complex_modulus_from_correlator(
         Loss modulus G''(ω)
     """
 
-    # Fourier transform of G(t) = G_∞ Φ_eq(t)²  (Fuchs & Cates 2002)
-    # G*(ω) = iω ∫₀^∞ G(t) e^{-iωt} dt = iω G_∞ ∫₀^∞ Φ_eq² e^{-iωt} dt
-    phi_eq_sq = phi_eq * phi_eq
+    # G(t) = G_∞ Φ_eq(t)²  (Fuchs & Cates 2002), piecewise-linear between
+    # nodes with G(0) = G_∞ (Φ(0) = 1) prepended and G(t_end) held constant.
+    # Each segment is integrated against e^{-iωt} exactly (trapezoid on the
+    # log grid aliases once ω Δt ~ 1, which gave G'' < 0 at ω ~ 1e3), via
+    # G*(ω) = G_∞ [f_0 + Σ_j s_j e^{-iωt_j}(1 - e^{-iωΔ_j})/(iω)],
+    # s_j = Δf_j/Δ_j; expm1 keeps ωΔ_j << 1 free of cancellation.
+    tt = jnp.concatenate([jnp.zeros(1), t])
+    ff = jnp.concatenate([jnp.ones(1), phi_eq * phi_eq])
+    dt = jnp.diff(tt)
+    slope = jnp.diff(ff) / jnp.where(dt > 0, dt, 1.0)
 
-    def fourier_transform_single_omega(omega_val):
-        exp_factor = jnp.exp(-1j * omega_val * t)
-        integral = jnp.trapezoid(phi_eq_sq * exp_factor, t)
-        return integral
+    def modulus_single_omega(omega_val):
+        seg = (
+            slope
+            * jnp.exp(-1j * omega_val * tt[:-1])
+            * (-jnp.expm1(-1j * omega_val * dt))
+            / (1j * omega_val)
+        )
+        return G_inf * (ff[0] + jnp.sum(seg))
 
-    # Vectorize over omega
-    integrals = jax.vmap(fourier_transform_single_omega)(omega)
-
-    # G*(ω) = iω × G_∞ × ∫ Φ² e^{-iωt} dt
-    G_star = 1j * omega * G_inf * integrals
+    G_star = jax.vmap(modulus_single_omega)(omega)
 
     G_prime = jnp.real(G_star)
     G_double_prime = jnp.imag(G_star)
@@ -591,78 +600,97 @@ def f12_volterra_relaxation_rhs(
 # =============================================================================
 
 
-@partial(jax.jit, static_argnames=("n_modes", "use_lorentzian", "memory_form"))
+def fit_laos_stress_modes(
+    t: np.ndarray,
+    phi_eq: np.ndarray,
+    G_inf: float,
+    Gamma: float,
+    omega: float,
+    modes_per_decade: int = 6,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Prony-decompose the linear relaxation modulus G(s) = G_inf Φ_eq(s)².
+
+    Non-negative least squares of G(s) onto exponentials exp(-s/λ_k) plus
+    one non-decaying (rate 0) mode that carries a glass plateau Φ_eq(∞)².
+    λ_k are log-spaced in [max(0.05/Γ, t[1]), 3 t_max] (Φ² cannot vary
+    faster than ~exp(-2Γ s)). Host-side (NumPy/SciPy); callers pass concrete arrays.
+
+    Parameters
+    ----------
+    t : array, shape (N,)
+        Lag-time grid, t[0] == 0.
+    phi_eq : array, shape (N,)
+        Equilibrium correlator on ``t``.
+
+    omega : float
+        Drive frequency (unused; kept for API compatibility -- fast modes
+        carry viscous stress at every ω so no ω-dependent mode floor applies).
+
+    Returns
+    -------
+    G_modes, rates : arrays, shape (M,)
+        Mode moduli (Pa) and decay rates 1/λ_k (rate 0 = elastic mode).
+    """
+    from scipy.optimize import lsq_linear
+
+    t = np.asarray(t, dtype=float)
+    G = float(G_inf) * np.asarray(phi_eq, dtype=float) ** 2
+    # Fast modes still carry viscous stress G_k λ_k γ̇ (dropping them under-
+    # predicts G'' at low ω), so there is no ω-dependent floor. Only Φ²'s own
+    # decay scale (Γ can wander to ~1e5 in fits) and the grid resolution
+    # (no data below t[1]) bound the fastest mode.
+    lam_min = max(0.05 / max(float(Gamma), 1e-12), float(t[1]) if len(t) > 1 else 0.0)
+    lam_max = max(3.0 * t[-1], 10.0 * lam_min)
+    n = max(int(np.ceil(modes_per_decade * np.log10(lam_max / lam_min))) + 1, 2)
+    rates = np.concatenate(
+        [[0.0], 1.0 / np.logspace(np.log10(lam_min), np.log10(lam_max), n)]
+    )
+    A = np.exp(-t[:, None] * rates[None, :])
+    # Relative weighting keeps the late-time tail (small G) resolved.
+    w = 1.0 / np.maximum(G, 1e-3 * G_inf)
+    G_modes = lsq_linear(A * w[:, None], G * w, bounds=(0.0, np.inf), method="bvls").x
+    return G_modes, rates
+
+
+def laos_max_step(gamma_0, omega, gamma_c):
+    """Step cap that resolves the h(gamma)^2 windows of the LAOS stress ODE.
+
+    h^2 is nonzero only for |gamma| <~ gamma_c, i.e. in windows of width
+    ~gamma_c/(gamma_0 omega) around the strain zero crossings; an adaptive
+    integrator can otherwise step clean over them. At small amplitude the
+    cap is one drive period (inactive). Traceable (jnp only).
+    """
+    window = 0.2 * gamma_c / (jnp.abs(gamma_0) * omega)
+    return jnp.minimum(2.0 * jnp.pi / omega, window)
+
+
+@partial(jax.jit, static_argnames=("use_lorentzian",))
 def f12_volterra_laos_rhs(
     state: jnp.ndarray,
     t: float,
     gamma_0: float,
     omega: float,
-    v1: float,
-    v2: float,
-    Gamma: float,
     gamma_c: float,
-    G_inf: float,
-    g: jnp.ndarray,
-    tau: jnp.ndarray,
-    n_modes: int,
+    G_modes: jnp.ndarray,
+    rates: jnp.ndarray,
     use_lorentzian: bool = False,
-    memory_form: str = "simplified",
 ) -> jnp.ndarray:
     """ODE right-hand side for LAOS.
 
-    State: [Φ, K₁, ..., K_n, γ, σ]
+    State: [σ_1, ..., σ_M] (Prony-mode stresses; total σ = Σ σ_k).
 
-    Applied strain: γ(t) = γ₀ sin(ωt)
-    Strain rate: γ̇(t) = γ₀ ω cos(ωt)
-
-    Parameters
-    ----------
-    memory_form : str, default "simplified"
-        Memory kernel form: "simplified" or "full"
+    Applied strain γ(t) = γ₀ sin(ωt). The stress is the Volterra integral
+    σ(t) = ∫₀^t γ̇(t') h(γ(t'))² G(t - t') dt' with the *lag-time* relaxation
+    modulus G(s) = G_∞ Φ_eq(s)² (Prony form G_k, rate_k from
+    :func:`fit_laos_stress_modes`), i.e. dσ_k/dt = G_k h² γ̇ - rate_k σ_k.
+    The correlator is never evaluated at absolute time (that froze the stress
+    once Φ(t) → 0). h² is the same decorrelation factor as Φ_adv² in the
+    startup kernel, here evaluated at the instantaneous strain |γ(t)|.
     """
-    # Unpack state
-    phi = state[0]
-    K = state[1 : 1 + n_modes]
-    # state[1 + n_modes] is gamma_inst (unused in ODE, tracked for output)
-    # state[2 + n_modes] is sigma (stress) - computed separately
-
-    # Current oscillatory strain and strain rate
     gamma_current = gamma_0 * jnp.sin(omega * t)
     gamma_dot_current = gamma_0 * omega * jnp.cos(omega * t)
-
-    # Strain decorrelation based on INSTANTANEOUS strain magnitude
-    # (not accumulated strain, which would grow monotonically and
-    # drive h → 0 over many cycles regardless of physics)
-    gamma_inst = jnp.abs(gamma_current)
-    h_gamma = strain_decorrelation(gamma_inst, gamma_c, use_lorentzian)
-    phi_advected = phi * h_gamma
-
-    # Memory integral: g, tau are Prony-fit to the m(t) time series itself
-    # (prony_decompose_memory), so the standard/fixed-kernel Prony form
-    # applies below (no extra m(Φ) factor).
-    memory_integral = jnp.sum(K)
-
-    # Correlator evolution with oscillatory driving
-    dphi_dt = -Gamma * (phi + memory_integral)
-
-    # Prony modes with memory form selection
-    if memory_form == "full":
-        # Use absolute value since LAOS has oscillating γ̇
-        gamma_mode = jnp.abs(gamma_dot_current) * tau
-        h_mode = strain_decorrelation(gamma_mode, gamma_c, use_lorentzian)
-        dK_dt = -K / tau + g * h_mode * dphi_dt
-    else:
-        dK_dt = -K / tau + g * dphi_dt
-
-    # Track instantaneous strain magnitude (for diagnostics/output)
-    dgamma_inst_dt = gamma_0 * omega * jnp.cos(omega * t)
-
-    # Stress evolution: dσ/dt = G_∞ Φ_adv(t)² γ̇(t)  (Fuchs & Cates 2002)
-    dsigma_dt = G_inf * phi_advected * phi_advected * gamma_dot_current
-
-    return jnp.concatenate(
-        [jnp.array([dphi_dt]), dK_dt, jnp.array([dgamma_inst_dt, dsigma_dt])]
-    )
+    h_gamma = strain_decorrelation(jnp.abs(gamma_current), gamma_c, use_lorentzian)
+    return G_modes * h_gamma * h_gamma * gamma_dot_current - rates * state
 
 
 # =============================================================================

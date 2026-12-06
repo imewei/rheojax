@@ -49,3 +49,30 @@ class TestPhysicsChecks:
         assert v.value == -100.0
         assert v.check == "positive_moduli"
         assert v.severity == "error"
+
+
+@pytest.mark.parametrize(
+    "name", ["hvnm", "hvnm_local", "giesekus", "tnt", "vlb_variant"]
+)
+def test_default_parameters_have_no_error_violations(name):
+    """Valid model defaults (beta_I=3, beta_cc=1, eta_s=0) must not be errors."""
+    from rheojax.core.registry import ModelRegistry
+    from rheojax.models import _ensure_all_registered
+
+    _ensure_all_registered()
+    model = ModelRegistry.create(name)
+    errors = [v for v in check_fit_physics(model) if v.severity == "error"]
+    assert errors == []  # nosec B101
+
+
+def test_negative_eta_s_still_flagged_and_fractional_out_of_range_flagged():
+    from rheojax.utils.physics_checks import (
+        _check_fractional_orders,
+        _check_positive_viscosity,
+    )
+
+    assert _check_positive_viscosity({"eta_s": (-1.0, None)})
+    assert not _check_positive_viscosity({"eta_s": (0.0, None)})
+    assert _check_positive_viscosity({"eta_0": (0.0, None)})
+    assert _check_fractional_orders({"alpha": (1.5, None)})
+    assert not _check_fractional_orders({"beta_I": (3.0, None)})

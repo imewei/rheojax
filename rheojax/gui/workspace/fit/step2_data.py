@@ -263,7 +263,10 @@ class DataStep(QWidget):
             return
         rheo_data = self._library.load_payload(self._state.data_ref)
         rheo_data.x = np.asarray(rheo_data.x) * (2 * np.pi)
-        rheo_data.x_units = "rad/s"  # core also converts any remaining Hz tag
+        # Keep the payload's own unit tag in step with the scaled values:
+        # normalize_units()/Cox-Merz/angular_frequency_x read payload.x_units,
+        # not DatasetRef.units, and would otherwise convert Hz->rad/s twice.
+        rheo_data.x_units = "rad/s"
         # Persist the conversion in the library's authoritative units
         # metadata, not just this widget's transient _unit_converted flag --
         # _on_select() unconditionally resets that flag to False on every
@@ -339,6 +342,16 @@ class DataStep(QWidget):
             # loaded straight from a file.
             rheo_data.y = y / gamma_dot
             new_unit = "Pa.s"
+        # Cox-Merz classifies viscosity vs stress from payload.y_units (then
+        # metadata); a stale tag would be re-interpreted/re-converted downstream.
+        rheo_data.y_units = new_unit
+        meta = getattr(rheo_data, "metadata", None)
+        if isinstance(meta, dict):
+            is_visc = new_unit == "Pa.s"
+            if "quantity" in meta:
+                meta["quantity"] = "viscosity" if is_visc else "stress"
+            if "is_viscosity" in meta:
+                meta["is_viscosity"] = is_visc
         # Same persistence ordering as apply_unit_conversion(): update the
         # library's authoritative units metadata before re-storing the
         # converted payload, so needs_quantity_conversion() doesn't flag a

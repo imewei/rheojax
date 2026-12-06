@@ -314,6 +314,7 @@ def _batch_ns(**overrides) -> argparse.Namespace:
     defaults = dict(
         input_dir=None,
         omega=1.0,
+        gamma_0=1.0,
         output_dir=None,
         pattern="*.csv",
         n_harmonics=5,
@@ -388,3 +389,30 @@ class TestRunBatch:
         )
         assert rc == 0
         assert "Found 1 files to process" in capsys.readouterr().out
+
+    @pytest.mark.unit
+    def test_missing_gamma_0_fails_instead_of_defaulting(self, tmp_path, capsys):
+        """The strain amplitude must not silently default to 1.0."""
+        in_dir = tmp_path / "data"
+        in_dir.mkdir()
+        _write_laos_csv(in_dir / "a.csv")
+        rc = run_batch(
+            _batch_ns(input_dir=in_dir, output_dir=tmp_path / "out", gamma_0=None)
+        )
+        assert rc == 1
+        assert "--gamma-0" in capsys.readouterr().out
+        assert not (tmp_path / "out" / "a_spp.csv").exists()
+
+    @pytest.mark.unit
+    def test_nonpositive_gamma_0_returns_1(self, tmp_path):
+        in_dir = tmp_path / "data"
+        in_dir.mkdir()
+        _write_laos_csv(in_dir / "a.csv")
+        assert run_batch(_batch_ns(input_dir=in_dir, gamma_0=-1.0)) == 1
+
+    @pytest.mark.unit
+    def test_parser_accepts_gamma_0(self):
+        ns = create_parser().parse_args(
+            ["batch", "d", "--omega", "2.0", "--gamma-0", "0.5"]
+        )
+        assert ns.gamma_0 == 0.5

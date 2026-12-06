@@ -30,6 +30,7 @@ logger = get_logger(__name__)
 def create_parser() -> argparse.ArgumentParser:
     """Create argument parser for load subcommand."""
     from rheojax.cli._globals import create_global_parser
+    from rheojax.cli._test_mode import parse_test_mode
 
     parser = argparse.ArgumentParser(
         prog="rheojax load",
@@ -89,7 +90,7 @@ Examples:
     parser.add_argument(
         "--test-mode",
         "-t",
-        type=str,
+        type=parse_test_mode,
         default=None,
         help="Test mode override (oscillation, relaxation, creep, flow_curve, startup, laos)",
     )
@@ -177,7 +178,14 @@ def main(args: list[str] | None = None) -> int:
         metadata["source"] = str(parsed.input_file)
         if test_mode is not None:
             metadata["test_mode"] = test_mode
-        envelope = create_data_envelope(x_arr, y_arr, metadata=metadata)
+        envelope = create_data_envelope(
+            x_arr,
+            y_arr,
+            metadata=metadata,
+            domain=getattr(data, "domain", None),
+            x_units=getattr(data, "x_units", None),
+            y_units=getattr(data, "y_units", None),
+        )
         envelope.write_stdout()
     else:
         # Human-readable summary

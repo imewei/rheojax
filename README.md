@@ -515,7 +515,7 @@ compat = check_model_compatibility(
 print(format_compatibility_message(compat))
 # Output:
 # ⚠ Model may not be appropriate for this data
-#   Confidence: 90%
+#   Confidence: 90% (heuristic score)
 #   Detected decay: exponential
 #   Material type: viscoelastic_liquid
 #
@@ -617,8 +617,8 @@ sgr.fit(omega, G_star, test_mode='oscillation')
 # Parameters: x (noise temp 0.5-3), G0 (modulus), tau0 (attempt time)
 # Canonical model: x < 1 glass, 1 < x < 2 power-law low-frequency response,
 # x > 2 finite zero-shear viscosity; x = 1 and x = 2 are marginal cases.
-# The shipped oscillation kernel is terminal at low frequency for every
-# x > 1 (it does not reproduce the omega^(x-1) law of equilibrium theory).
+# The oscillation kernel follows G' ~ G'' ~ omega^(x-1) at low frequency for
+# 1 < x < 2 and is terminal (G' ~ omega^2, G'' ~ omega) for x >= 2.
 # The steady-flow prediction is a clipped power-law surrogate: viscosity ~
 # rate^(x-2) for 1 < x < 2 and constant for x >= 2. For x < 1 (glass) the
 # surrogate returns a nearly constant, weakly rising stress (an apparent yield

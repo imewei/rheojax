@@ -27,6 +27,7 @@ diffrax = lazy_import("diffrax")
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.ikh._base import IKHBase
 from rheojax.models.ikh._kernels import (
+    creep_maxwell_branch_stress,
     ikh_creep_ode_rhs,
     ikh_flow_curve_steady_state,
     ikh_maxwell_ode_rhs,
@@ -417,7 +418,18 @@ class MIKH(IKHBase):
             # the plastic+viscous strain rate (the elastic part is constant
             # since sigma is fixed), so the jump must be the initial state.
             G_val = jnp.maximum(params.get("G", 1e3), 1e-30)
-            gamma_elastic0 = args["sigma_applied"] / G_val
+            # The spring carries the Maxwell-branch stress (eta_inf is in
+            # parallel, so sigma_M = sigma_applied only when eta_inf = 0).
+            sigma_y_init = params["sigma_y0"] + params.get("delta_sigma_y", 0.0)
+            sigma_M0 = creep_maxwell_branch_stress(
+                args["sigma_applied"],
+                0.0,
+                sigma_y_init,
+                params.get("eta", 1e12),
+                params.get("eta_inf", 0.0),
+                params.get("mu_p", 1e-6),
+            )
+            gamma_elastic0 = sigma_M0 / G_val
             # State: [strain, alpha, lambda]
             y0 = jnp.array([gamma_elastic0, 0.0, lambda_init])
         elif mode == "startup":
@@ -446,9 +458,23 @@ class MIKH(IKHBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
-        t0 = t[0]
+        # protocol starts at t = 0, not at the first sample
+        t0 = jnp.where(t[0] > 0, 0.0, t[0])
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
+        # m > 1: cap the first trial step at the Perzyna time scale mu_p/G. A
+        # coarser trial overflows the recovery term |alpha|^(m-1) alpha, and the
+        # NaN error norm leaves Tsit5 stuck until max_steps (all-NaN output).
+        # m <= 1 keeps the original step bit-for-bit.
+        dt0 = jnp.where(
+            args.get("m", 1.0) > 1.0,
+            jnp.minimum(
+                dt0,
+                jnp.maximum(args.get("mu_p", 1e-3), 1e-12)
+                / jnp.maximum(args.get("G", 1e3), 1e-12),
+            ),
+            dt0,
+        )
 
         saveat = diffrax.SaveAt(ts=t)
 

@@ -6,6 +6,7 @@ for yield-stress fluids with spatial diffusion, supporting shear banding analysi
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, cast
 
 import numpy as np
@@ -18,6 +19,7 @@ from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger, log_fit
 from rheojax.models.fluidity._base import FluidityBase
 from rheojax.models.fluidity._kernels import (
+    _protocol_origin,
     banding_ratio,
     fluidity_nonlocal_creep_pde_rhs,
     fluidity_nonlocal_pde_rhs,
@@ -30,6 +32,26 @@ jax, jnp = safe_import_jax()
 
 # Logger
 logger = get_logger(__name__)
+
+
+def _warn_if_solver_failed(sol: Any, protocol: str) -> None:
+    """Surface diffrax failure (e.g. max_steps) instead of silent all-NaN output.
+
+    No-op under JAX tracing (jit/NUTS), where the result is not concrete.
+    """
+    try:
+        failed = not bool(sol.result == diffrax.RESULTS.successful)
+    except jax.errors.TracerBoolConversionError:
+        return
+    if failed:
+        warnings.warn(
+            f"FluidityNonlocal {protocol}: PDE solver did not succeed "
+            f"({sol.result}); the entire output is returned as NaN. "
+            "The system may be too stiff for the requested time span/rate.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+
 
 # Sentinel for distinguishing "not provided" from falsy values (FL-009)
 _MISSING = object()
@@ -526,7 +548,7 @@ class FluidityNonlocal(FluidityBase):
         solver = diffrax.Dopri5()
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
-        t0 = t[0]
+        t0 = _protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -558,6 +580,7 @@ class FluidityNonlocal(FluidityBase):
         result = sol.ys[:, 0]
 
         # Handle solver failure by returning NaN (optimization will avoid this)
+        _warn_if_solver_failed(sol, mode)
         result = jnp.where(sol.result == diffrax.RESULTS.successful, result, jnp.nan)
 
         return result
@@ -908,7 +931,7 @@ class FluidityNonlocal(FluidityBase):
         solver = diffrax.Dopri5()
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
-        t0 = t[0]
+        t0 = _protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -932,6 +955,7 @@ class FluidityNonlocal(FluidityBase):
         strain = gamma_0 * jnp.sin(omega * t)
 
         # Handle solver failure by returning NaN
+        _warn_if_solver_failed(sol, "laos")
         stress = jnp.where(sol.result == diffrax.RESULTS.successful, stress, jnp.nan)
 
         # Store trajectory only when not in JIT context (concrete arrays)

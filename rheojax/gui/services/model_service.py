@@ -57,6 +57,53 @@ FAMILY_LABELS: dict[str, str] = {
 }
 
 
+# Data-metadata keys forwarded as protocol kwargs to model.fit()/fit_bayesian().
+# Single source of truth shared by ModelService (NLSQ) and BayesianService (NUTS).
+PROTOCOL_KWARGS = (
+    "strain",
+    "gamma_dot",
+    "sigma_applied",
+    "sigma_0",
+    "gamma_0",
+    "omega_laos",
+    "omega",
+    "T_init",
+    "T",
+    "n_cycles",
+    "t_wait",
+    "return_components",
+    "return_full",
+    # HL-specific kwargs (non-standard names)
+    "gdot",
+    "stress_target",
+    "gamma0",
+    # ITT-MCT-specific kwargs
+    "gamma_pre",
+    "use_diffrax",
+    "t_max",
+    "n_harmonics",
+)
+
+# Keys core BayesianMixin.fit_bayesian() does not recognise as protocol kwargs:
+# they would fall through to NUTS.__init__ and raise TypeError. NLSQ-only.
+_NLSQ_ONLY_KWARGS = frozenset(
+    {
+        "T",
+        "T_init",
+        "return_components",
+        "return_full",
+        "use_diffrax",
+        "t_max",
+        "n_harmonics",
+        # core/bayesian.py protocol_keys_all does not route gamma_pre
+        "gamma_pre",
+    }
+)
+SAMPLING_PROTOCOL_KWARGS = tuple(
+    k for k in PROTOCOL_KWARGS if k not in _NLSQ_ONLY_KWARGS
+)
+
+
 def infer_model_kwargs(model_name: str, param_names: list[str]) -> dict[str, Any]:
     """Infer model constructor kwargs from parameter names.
 
@@ -791,13 +838,16 @@ class ModelService:
                                 "value",
                                 value.get("default", model.parameters[name].value),
                             )
-                            # Use set_value() to enforce bounds validation (F-007 fix)
-                            model.parameters.set_value(name, param_val)
+                            # Bounds first: set_value() validates against the
+                            # CURRENT bounds, so a value legal under the user's
+                            # widened bounds was rejected by the model defaults.
                             if value.get("fixed"):
                                 # Lock parameter by setting bounds to (value, value)
                                 model.parameters[name].bounds = (param_val, param_val)
                             elif "bounds" in value:
                                 model.parameters[name].bounds = value["bounds"]
+                            # Use set_value() to enforce bounds validation (F-007 fix)
+                            model.parameters.set_value(name, param_val)
                         else:
                             # Handle direct value — use set_value() for validation
                             model.parameters.set_value(name, value)
@@ -851,31 +901,7 @@ class ModelService:
 
             # F-002: Extract protocol-specific kwargs from data metadata
             # Models like FIKH/FMLIKH need strain, gamma_dot, sigma_applied, etc.
-            _PROTOCOL_KWARGS = (
-                "strain",
-                "gamma_dot",
-                "sigma_applied",
-                "sigma_0",
-                "gamma_0",
-                "omega_laos",
-                "omega",
-                "T_init",
-                "T",
-                "n_cycles",
-                "t_wait",
-                "return_components",
-                "return_full",
-                # HL-specific kwargs (non-standard names)
-                "gdot",
-                "stress_target",
-                "gamma0",
-                # ITT-MCT-specific kwargs
-                "gamma_pre",
-                "use_diffrax",
-                "t_max",
-                "n_harmonics",
-            )
-            for key in _PROTOCOL_KWARGS:
+            for key in PROTOCOL_KWARGS:
                 if key not in fit_kwargs and key in data.metadata:
                     fit_kwargs[key] = data.metadata[key]
 

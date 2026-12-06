@@ -145,8 +145,13 @@ class LogConfig:
         except ValueError:
             log_format = LogFormat.STANDARD
 
+        # Unknown level strings must not crash every CLI/GUI start-up.
+        level = os.environ.get("RHEOJAX_LOG_LEVEL", "INFO").strip().upper()
+        if level not in _VALID_LEVELS:
+            level = "INFO"
+
         return cls(
-            level=os.environ.get("RHEOJAX_LOG_LEVEL", "INFO").upper(),
+            level=level,
             format=log_format,
             file=file,
             subsystem_levels=subsystem_levels,
@@ -201,10 +206,10 @@ def get_config() -> LogConfig:
 
 
 def configure_logging(
-    level: str = "INFO",
-    format: str = "standard",
+    level: str | None = None,
+    format: str | LogFormat | None = None,
     file: str | None = None,
-    colorize: bool = True,
+    colorize: bool | None = None,
     **kwargs,
 ) -> LogConfig:
     """Configure the RheoJAX logging system.
@@ -212,10 +217,14 @@ def configure_logging(
     This function should be called once at application startup.
     Subsequent calls will reconfigure the logging system.
 
+    Arguments left as ``None`` fall back to the ``RHEOJAX_LOG_*`` environment
+    variables (see :meth:`LogConfig.from_env`), then to the built-in defaults;
+    explicit arguments win over the environment.
+
     Args:
         level: Global log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
         format: Output format (standard, detailed, json, scientific)
-        file: Path to log file (None disables file logging)
+        file: Path to log file (None: ``RHEOJAX_LOG_FILE`` or no file logging)
         colorize: Enable colored console output
         **kwargs: Additional LogConfig parameters
 
@@ -228,12 +237,16 @@ def configure_logging(
     """
     global _config, _configured
 
+    env = LogConfig.from_env()
+    kwargs.setdefault("subsystem_levels", env.subsystem_levels)
+
     # Create configuration (don't assign to _config yet — _apply_config may raise)
+    _fmt = format if format is not None else env.format
     new_config = LogConfig(
-        level=level,
-        format=LogFormat(format.lower()) if isinstance(format, str) else format,
-        file=Path(file) if file else None,
-        colorize=colorize,
+        level=level if level is not None else env.level,
+        format=LogFormat(_fmt.lower()) if isinstance(_fmt, str) else _fmt,
+        file=Path(file) if file else env.file,
+        colorize=colorize if colorize is not None else env.colorize,
         **kwargs,
     )
 
@@ -284,9 +297,17 @@ def _apply_config(config: LogConfig) -> None:
         h.close()
 
     # Configure subsystem loggers
+    # Built-in subsystem defaults (e.g. INFO/WARNING) must not silence an
+    # explicit global DEBUG request; user-specified overrides still win.
+    global_level = getattr(logging, config.level.upper(), logging.INFO)
     for subsystem, level in config.subsystem_levels.items():
         logger = logging.getLogger(subsystem)
-        logger.setLevel(getattr(logging, level.upper(), logging.INFO))
+        sub_level = getattr(logging, level.upper(), logging.INFO)
+        if global_level < logging.INFO and level == DEFAULT_SUBSYSTEM_LEVELS.get(
+            subsystem
+        ):
+            sub_level = global_level
+        logger.setLevel(sub_level)
 
     # Prevent propagation to root logger
     root_logger.propagate = False
@@ -325,3 +346,7 @@ def reset_config() -> None:
             root_logger.removeHandler(h)
             h.close()
         root_logger.setLevel(logging.WARNING)
+        # Subsystem levels set by _apply_config would otherwise leak into the
+        # next configuration (or test).
+        for subsystem in DEFAULT_SUBSYSTEM_LEVELS:
+            logging.getLogger(subsystem).setLevel(logging.NOTSET)

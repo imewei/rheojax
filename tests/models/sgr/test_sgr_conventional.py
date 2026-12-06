@@ -322,6 +322,41 @@ class TestSGRConventionalPredictions:
             "eta_plus should saturate to a finite zero-shear viscosity for x>2"
         )
 
+    @pytest.mark.parametrize("x_val", [1.5, 2.5])
+    def test_startup_equals_integral_of_relaxation_modulus(self, x_val):
+        """Linear-regime eta_plus(t) = INT_0^t G(s) ds with the model's own G(t)."""
+        from scipy.integrate import quad
+
+        tau0, G0s = 1e-3, 2.0e3
+        model = SGRConventional()
+        model.parameters.set_value("x", x_val)
+        model.parameters.set_value("G0", G0s)
+        model.parameters.set_value("tau0", tau0)
+        t = np.array([1e-3, 1e-2, 1e-1, 1.0])
+        eta = np.asarray(SGRConventional._predict_startup_jit(t, x_val, G0s, tau0, 0.5))
+        G = lambda u: (
+            float(  # noqa: E731
+                np.asarray(
+                    SGRConventional._predict_relaxation_jit(
+                        np.array([np.exp(u)]), x_val, G0s, tau0
+                    )
+                )[0]
+            )
+            * np.exp(u)
+        )
+        ref = np.array(
+            [quad(G, np.log(1e-14), np.log(ti), epsabs=0, epsrel=1e-10)[0] for ti in t]
+        )
+        np.testing.assert_allclose(eta, ref, rtol=1e-6)
+        # x > 2 plateau eta_0 = G0*tau0*(x-1)/(x-2)
+        if x_val > 2:
+            far = SGRConventional._predict_startup_jit(
+                np.array([1e12]), x_val, G0s, tau0, 0.5
+            )
+            np.testing.assert_allclose(
+                float(far[0]), G0s * tau0 * (x_val - 1) / (x_val - 2), rtol=1e-4
+            )
+
     def test_creep_mode_compliance_prediction(self):
         """Test J(t) creep compliance is positive and monotonically increasing."""
         model = SGRConventional()
@@ -1598,12 +1633,28 @@ class TestSGRConventionalModelFunction:
         )
         assert out.shape == (15,)
 
-    def test_model_function_laos_uses_oscillation(self):
-        """LAOS mode falls back to oscillation response (lines 1720-1722)."""
+    def test_model_function_laos_matches_predict(self):
+        """LAOS model_function returns sigma(t), identical to predict()."""
         model = SGRConventional()
-        omega = np.logspace(-2, 2, 12)
-        out = np.asarray(model.model_function(omega, self.PARAMS, test_mode="laos"))
-        assert out.shape == (12, 2)
+        for g0 in (0.05, 0.5):
+            t = np.linspace(0, 6.0, 25)
+            model.parameters.set_value("x", float(self.PARAMS[0]))
+            model.parameters.set_value("G0", float(self.PARAMS[1]))
+            model.parameters.set_value("tau0", float(self.PARAMS[2]))
+            model.simulate_laos(gamma_0=g0, omega=2.0)
+            out = np.asarray(
+                model.model_function(
+                    t, self.PARAMS, test_mode="laos", gamma_0=g0, omega=2.0
+                )
+            )
+            assert out.shape == (25,)
+            ref = model._predict(t, test_mode="laos")
+            np.testing.assert_allclose(out, ref, rtol=1e-8)
+
+    def test_model_function_laos_requires_amplitude(self):
+        model = SGRConventional()
+        with pytest.raises(ValueError, match="gamma_0"):
+            model.model_function(np.ones(3), self.PARAMS, test_mode="laos")
 
     def test_model_function_startup_with_kwarg_gamma_dot(self):
         """Startup mode uses explicit gamma_dot kwarg (lines 1723-1736)."""

@@ -38,6 +38,19 @@ _jax, _jnp = safe_import_jax()
 logger = get_logger(__name__)
 
 
+def _bayesian_counts(br: Any) -> dict[str, int]:
+    """Sampler counts of a BayesianResult (num_warmup/divergences live elsewhere)."""
+    diag = getattr(br, "diagnostics", None) or {}
+    mcmc = getattr(br, "mcmc", None)
+    candidates = {
+        "num_samples": getattr(br, "num_samples", None),
+        "num_warmup": getattr(mcmc, "num_warmup", None),
+        "num_chains": getattr(br, "num_chains", None),
+        "num_divergences": diag.get("divergences"),
+    }
+    return {k: int(v) for k, v in candidates.items() if v is not None}
+
+
 class AnalysisExporter:
     """Export pipeline analysis results to structured output.
 
@@ -99,6 +112,7 @@ class AnalysisExporter:
             └── results/
                 ├── fit_result.json    # FitResult serialization
                 ├── fit_result.npz     # FitResult binary
+                ├── posterior_samples.npz  # Bayesian posterior draws
                 └── transforms/       # Transform result caches
 
         Args:
@@ -132,6 +146,7 @@ class AnalysisExporter:
 
         # 3. Fit result
         self._write_fit_results(state, output_dir)
+        self._write_bayesian_results(state, output_dir)
 
         # 4. Transform results
         self._write_transform_results(state, output_dir)
@@ -379,20 +394,11 @@ class AnalysisExporter:
         # Add Bayesian summary
         br = state["bayesian_result"]
         if br is not None:
-            bayes_summary: dict[str, Any] = {}
-            for attr in ("num_samples", "num_warmup", "num_chains", "num_divergences"):
-                val = getattr(br, attr, None)
-                if val is not None:
-                    bayes_summary[attr] = (
-                        int(val) if isinstance(val, (int, np.integer)) else val
-                    )
-            if hasattr(br, "diagnostics") and br.diagnostics:
-                diag = br.diagnostics
-                bayes_summary["diagnostics"] = {
-                    k: float(v) if isinstance(v, (float, np.floating)) else v
-                    for k, v in diag.items()
-                    if isinstance(v, (int, float, str, bool, np.integer, np.floating))
-                }
+            bayes_summary: dict[str, Any] = _bayesian_counts(br)
+            if getattr(br, "diagnostics", None):
+                # Keep dict-valued entries (per-parameter r_hat / ess); the JSON
+                # encoder handles numpy scalars.
+                bayes_summary["diagnostics"] = dict(br.diagnostics)
             summary["bayesian"] = bayes_summary
 
         # Add transform list
@@ -543,6 +549,19 @@ class AnalysisExporter:
 
         # NPZ (binary, fast reload)
         fr.save(str(results_dir / "fit_result.npz"))
+
+    def _write_bayesian_results(self, state: dict[str, Any], output_dir: Path) -> None:
+        """Write posterior samples to results/posterior_samples.npz."""
+        br = state["bayesian_result"]
+        posterior = getattr(br, "posterior_samples", None)
+        if not posterior:
+            return
+        results_dir = output_dir / "results"
+        results_dir.mkdir(exist_ok=True)
+        np.savez(
+            results_dir / "posterior_samples.npz",
+            **{k: np.asarray(v) for k, v in posterior.items()},
+        )
 
     def _write_transform_results(self, state: dict[str, Any], output_dir: Path) -> None:
         """Write cached transform results to results/transforms/."""
@@ -873,11 +892,7 @@ class AnalysisExporter:
         import pandas as pd
 
         br = state["bayesian_result"]
-        rows = []
-        for attr in ("num_samples", "num_warmup", "num_chains", "num_divergences"):
-            val = getattr(br, attr, None)
-            if val is not None:
-                rows.append({"Field": attr, "Value": val})
+        rows = [{"Field": k, "Value": v} for k, v in _bayesian_counts(br).items()]
 
         # Model parameter names, so we only drop the observation-noise term
         # (named "sigma"/"sigma_real"/"sigma_imag") and not a genuine fitted

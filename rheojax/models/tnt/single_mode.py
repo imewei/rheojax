@@ -70,6 +70,8 @@ from rheojax.models.tnt._kernels import (
     build_tnt_laos_ode_rhs,
     build_tnt_ode_rhs,
     build_tnt_relaxation_ode_rhs,
+    protocol_origin,
+    stiff_creep_solver,
     tnt_base_relaxation_vec,
     tnt_base_steady_conformation,
     tnt_base_steady_n1_vec,
@@ -421,8 +423,9 @@ class TNTSingleMode(TNTBase):
         Uses Dopri5 (5th-order Dormand-Prince) for non-basic variants
         which may be mildly stiff, Tsit5 for basic (constant breakage).
 
-        Note: Implicit solvers (Kvaerno5) are incompatible with current
-        diffrax/lineax versions due to TracerBoolConversionError in LU.
+        Note: this explicit solver is used for startup/relaxation/LAOS only.
+        Creep (``_simulate_creep_internal``) uses the implicit Kvaerno5
+        because eta_s -> 0 makes the stress constraint stiff.
         """
         if self._is_basic:
             return diffrax.Tsit5()
@@ -1019,7 +1022,7 @@ class TNTSingleMode(TNTBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1107,7 +1110,7 @@ class TNTSingleMode(TNTBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1188,10 +1191,10 @@ class TNTSingleMode(TNTBase):
 
         term = diffrax.ODETerm(ode_fn)
         # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
-        solver = diffrax.Kvaerno5()
+        solver = stiff_creep_solver()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1266,7 +1269,7 @@ class TNTSingleMode(TNTBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1362,7 +1365,7 @@ class TNTSingleMode(TNTBase):
         solver = self._get_ode_solver()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t_jax[0]
+        t0 = protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1519,7 +1522,7 @@ class TNTSingleMode(TNTBase):
         solver = self._get_ode_solver()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t_jax[0]
+        t0 = protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1641,7 +1644,7 @@ class TNTSingleMode(TNTBase):
 
         term = diffrax.ODETerm(ode_fn)
         # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
-        solver = diffrax.Kvaerno5()
+        solver = stiff_creep_solver()
 
         # Creep with nonlinear breakage/stress is stiff — use relaxed
         # tolerances and very small initial dt for non-basic variants.
@@ -1651,7 +1654,7 @@ class TNTSingleMode(TNTBase):
             rtol, atol = 1e-4, 1e-6
         stepsize_controller = diffrax.PIDController(rtol=rtol, atol=atol)
 
-        t0 = t_jax[0]
+        t0 = protocol_origin(t_jax)
         t1 = t_jax[-1]
         n_steps_hint = max(len(t), 1000)
         if not self._is_basic:

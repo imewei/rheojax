@@ -18,7 +18,10 @@ from rheojax.core.data import RheoData
 from rheojax.core.registry import Registry
 from rheojax.gui.foundation.state import BayesianResult, DatasetState
 from rheojax.gui.jobs.cancellation import CancellationError
-from rheojax.gui.services.model_service import normalize_model_name
+from rheojax.gui.services.model_service import (
+    SAMPLING_PROTOCOL_KWARGS,
+    normalize_model_name,
+)
 from rheojax.gui.utils.rheodata import rheodata_from_dataset_state
 from rheojax.logging import get_logger
 
@@ -143,7 +146,9 @@ class BayesianService:
         try:
             model_name = normalize_model_name(model_name)
             # F-GMM-001: Infer model kwargs (e.g., n_modes) from warm-start
-            from rheojax.gui.services.model_service import infer_model_kwargs
+            from rheojax.gui.services.model_service import (
+                infer_model_kwargs,
+            )
 
             model_kwargs = (
                 infer_model_kwargs(model_name, list(warm_start.keys()))
@@ -172,6 +177,14 @@ class BayesianService:
                     test_mode if test_mode is not None else metadata.get("test_mode")
                 )
 
+            # User-edited NLSQ bounds (fixed params arrive as (v, v)) must reach
+            # NUTS, and be applied BEFORE warm-start values so a value legal
+            # under widened bounds is not rejected by the model defaults.
+            param_bounds = kwargs.pop("param_bounds", None) or {}
+            for name, bnds in param_bounds.items():
+                if name in model.parameters:
+                    model.parameters[name].bounds = (float(bnds[0]), float(bnds[1]))
+
             # Set initial values if provided
             if warm_start:
                 for name, value in warm_start.items():
@@ -184,6 +197,13 @@ class BayesianService:
             custom_priors = kwargs.pop("custom_priors", None)
             if custom_priors and isinstance(custom_priors, dict):
                 for name, prior_spec in custom_priors.items():
+                    # A fixed parameter (equal bounds) is a constant; a prior
+                    # would override the deterministic branch and sample it.
+                    if (
+                        name in param_bounds
+                        and param_bounds[name][0] == (param_bounds[name][1])
+                    ):
+                        continue
                     if name in model.parameters:
                         model.parameters[name].prior = prior_spec
                 logger.info(
@@ -248,23 +268,9 @@ class BayesianService:
                 test_mode = (data.metadata or {}).get("test_mode", "oscillation")
 
             # F-GMM-003: Extract protocol kwargs from data metadata
-            # (mirrors model_service.fit() lines 753-766)
-            _PROTOCOL_KWARGS = (
-                "gamma_dot",
-                "sigma_applied",
-                "sigma_0",
-                "gamma_0",
-                "omega",
-                "omega_laos",
-                "strain",
-                "gdot",
-                "t_wait",
-                "stress_target",
-                "gamma_pre",
-                "n_cycles",
-            )
+            # (same shared list as ModelService.fit())
             if hasattr(data, "metadata") and data.metadata:
-                for key in _PROTOCOL_KWARGS:
+                for key in SAMPLING_PROTOCOL_KWARGS:
                     if key not in kwargs and key in data.metadata:
                         kwargs[key] = data.metadata[key]
 

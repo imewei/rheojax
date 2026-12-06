@@ -41,6 +41,28 @@ from rheojax.core.jax_config import safe_import_jax
 jax, jnp = safe_import_jax()
 
 
+def protocol_origin(t):
+    """Protocol start time: 0 (or t[0] if negative), never the first sample."""
+    return jnp.minimum(t[0], 0.0)
+
+
+def stiff_creep_solver():
+    """Kvaerno5 with an exact-Jacobian Newton root finder.
+
+    The default chord (VeryChord) root finder reuses a stale Jacobian; its
+    implicit-function backward pass then hits a singular linear solve (hard
+    ``_EquinoxRuntimeError`` under ``jax.grad``) for the stiff creep constraint
+    with nonlinear (Bell) breakage. Newton keeps forward values (|dy| ~ 1e-10)
+    and gives finite, FD-consistent gradients.
+    """
+    import diffrax
+    import optimistix as optx
+
+    return diffrax.Kvaerno5(
+        root_finder=diffrax.with_stepsize_controller_tols(optx.Newton)()
+    )
+
+
 # =============================================================================
 # Breakage Rate Functions
 # =============================================================================

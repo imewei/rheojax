@@ -36,6 +36,22 @@ class TestParallelConfig:
         with _no_xdist_env(RHEOJAX_PARALLEL_WORKERS="8"):
             assert get_default_workers() == 8
 
+    @pytest.mark.parametrize("val", ["1", "true", "TRUE", "yes", "on"])
+    def test_boolean_env_truthy_spellings(self, val):
+        from rheojax.parallel.config import get_parallel_config, is_sequential_mode
+
+        with _no_xdist_env(RHEOJAX_SEQUENTIAL=val):
+            assert is_sequential_mode()
+        with _no_xdist_env(RHEOJAX_WARM_POOL=val):
+            assert get_parallel_config()["warm_pool"] is True
+
+    @pytest.mark.parametrize("val", ["0", "false", "no", ""])
+    def test_boolean_env_falsy_spellings(self, val):
+        from rheojax.parallel.config import is_sequential_mode
+
+        with _no_xdist_env(RHEOJAX_SEQUENTIAL=val):
+            assert not is_sequential_mode()
+
     def test_sequential_mode(self):
         from rheojax.parallel.config import is_sequential_mode
 

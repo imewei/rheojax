@@ -705,7 +705,7 @@ class ModelRegistry:
         )
 
     @classmethod
-    def declared_protocols(cls, model_class: type) -> frozenset[str] | None:
+    def declared_protocols(cls, model_class: type) -> frozenset[Protocol] | None:
         """Protocols declared by the current registrations of ``model_class``.
 
         Returns the union over every name the class is registered under, read
@@ -713,12 +713,12 @@ class ModelRegistry:
         and unregistering take effect). Returns None when the class is not
         registered or declares no protocols. Does not import model modules.
         """
-        declared: set[str] = set()
+        declared: set[Protocol] = set()
         # Iterate a snapshot: a concurrent register()/unregister() would
         # otherwise resize the live dict mid-iteration (RuntimeError).
         for info in cls._get_registry()._models.copy().values():
             if info.plugin_class is model_class:
-                declared.update(str(p) for p in info.protocols)
+                declared.update(info.protocols)
         return frozenset(declared) if declared else None
 
     @classmethod
@@ -791,7 +791,16 @@ class ModelRegistry:
             if test_mode is None:
                 test_mode = metadata.get("detected_test_mode")
 
-        protocol = test_mode if test_mode else None
+        # Map test-mode aliases ("rotation", "unknown", ...) onto inventory
+        # protocols; unmapped modes (None) apply no protocol filter.
+        protocol = None
+        if test_mode:
+            from rheojax.core.test_modes import TestModeEnum
+
+            try:
+                protocol = TestModeEnum(test_mode).to_protocol()
+            except ValueError:
+                protocol = test_mode
 
         names = registry.find_compatible(
             protocol=protocol,

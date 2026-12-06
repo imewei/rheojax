@@ -273,8 +273,24 @@ class TestModelRegistryDiscovery:
         class FakeData:
             test_mode = "unknown"
 
-        result = ModelRegistry.compatible_models(FakeData())
-        assert result == []
+        class FakeRotation:
+            test_mode = "rotation"
+
+        class FakeFlow:
+            test_mode = "flow_curve"
+
+        class FakeBogus:
+            test_mode = "not_a_mode"
+
+        # "unknown" maps to no protocol -> unfiltered; must not raise
+        unknown = ModelRegistry.compatible_models(FakeData())
+        assert len(unknown) >= len(ModelRegistry.compatible_models(FakeFlow()))
+        # "rotation" is the legacy alias of flow_curve (used to return [])
+        rotation = {i.name for i in ModelRegistry.compatible_models(FakeRotation())}
+        flow = {i.name for i in ModelRegistry.compatible_models(FakeFlow())}
+        assert rotation == flow
+        # A truly unrecognized mode still matches nothing
+        assert ModelRegistry.compatible_models(FakeBogus()) == []
 
 
 class TestTransformRegistryDecorator:

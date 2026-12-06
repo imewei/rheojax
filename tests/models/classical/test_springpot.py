@@ -439,7 +439,9 @@ class TestSpringPotRotation:
             metadata={"test_mode": "rotation"},
         )
 
-        with pytest.raises(ValueError, match="does not support steady shear"):
+        with pytest.raises(
+            ValueError, match="SpringPot does not support test_mode='rotation'"
+        ):
             model.predict(data)
 
     def test_fit_rotation_not_supported(self):
@@ -449,7 +451,9 @@ class TestSpringPotRotation:
         gamma_dot = jnp.array([1.0])
         y = jnp.array([1.0])
 
-        with pytest.raises(ValueError, match="does not support steady shear"):
+        with pytest.raises(
+            ValueError, match="SpringPot does not support test_mode='rotation'"
+        ):
             model.fit(gamma_dot, y, test_mode=TestMode.ROTATION)
 
 

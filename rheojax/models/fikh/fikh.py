@@ -230,9 +230,15 @@ class FIKH(FIKHBase):
         y_target = jnp.asarray(y, dtype=jnp.float64)
         test_mode = kwargs.get("test_mode", "relaxation")
         gamma_dot = kwargs.get("gamma_dot", 0.0)
-        sigma_applied = kwargs.get("sigma_applied", 100.0)
-        sigma_0 = kwargs.get("sigma_0", 100.0)
+        sigma_applied = kwargs.get("sigma_applied")
+        sigma_0 = kwargs.get("sigma_0")
         T_init = kwargs.get("T_init", None)
+        # Fail early (not inside the traced objective) on a missing protocol input
+        if str(getattr(test_mode, "value", test_mode)).lower() == "creep":
+            if sigma_applied is None:
+                raise ValueError("creep fit requires `sigma_applied=...`.")
+        elif sigma_0 is None:
+            raise ValueError("relaxation fit requires `sigma_0=...`.")
 
         # Cache protocol kwargs so model_function() can retrieve them during NUTS
         self._fit_gamma_dot = gamma_dot
@@ -269,7 +275,7 @@ class FIKH(FIKHBase):
         # See FIKHBase._compute_n_sub / _densify_grid_for_return_mapping for
         # why this is necessary (explicit return mapping is only stable when
         # G·Δγ per step is small relative to the yield stress).
-        self._n_sub_cached = self._compute_n_sub(times)
+        self._prime_dense_cache(times)
 
         def model_fn(x_data, params):
             p_names = list(self.parameters.keys())
@@ -515,9 +521,7 @@ class FIKH(FIKHBase):
                 **params,
             )
 
-        if n_sub > 1:
-            return sigma_dense[::n_sub]
-        return sigma_dense
+        return self._resample_dense(sigma_dense, n_sub, times)
 
     def _predict(self, X: ArrayLike, **kwargs) -> np.ndarray:
         """Predict based on test_mode.
@@ -553,8 +557,12 @@ class FIKH(FIKHBase):
         elif mode in (TestMode.CREEP, TestMode.RELAXATION):
             t = jnp.asarray(X)
             gamma_dot = kwargs.get("gamma_dot", 0.0)
-            sigma_applied = kwargs.get("sigma_applied", 100.0)
-            sigma_0 = kwargs.get("sigma_0", 60.0)
+            # Fall back to the stress used in fit() so predict()/score() work
+            # after a successful fit (explicit kwargs still win).
+            sigma_applied = kwargs.get(
+                "sigma_applied", getattr(self, "_fit_sigma_applied", None)
+            )
+            sigma_0 = kwargs.get("sigma_0", getattr(self, "_fit_sigma_0", None))
             T_init = kwargs.get("T_init", None)
             return self._simulate_transient(
                 t, params, mode.value, gamma_dot, sigma_applied, sigma_0, T_init
@@ -621,14 +629,14 @@ class FIKH(FIKHBase):
     def predict_relaxation(
         self,
         t: ArrayLike,
-        sigma_0: float = 100.0,
+        sigma_0: float | None = None,
         T_init: float | None = None,
     ) -> ArrayLike:
         """Predict stress relaxation.
 
         Args:
             t: Time array.
-            sigma_0: Initial stress.
+            sigma_0: Initial stress (required).
             T_init: Initial temperature.
 
         Returns:
@@ -642,14 +650,14 @@ class FIKH(FIKHBase):
     def predict_creep(
         self,
         t: ArrayLike,
-        sigma_applied: float = 50.0,
+        sigma_applied: float | None = None,
         T_init: float | None = None,
     ) -> ArrayLike:
         """Predict creep response.
 
         Args:
             t: Time array.
-            sigma_applied: Applied constant stress.
+            sigma_applied: Applied constant stress (required).
             T_init: Initial temperature.
 
         Returns:
@@ -753,12 +761,8 @@ class FIKH(FIKHBase):
             T_init=T_0,
             **params,
         )
-        if n_sub > 1:
-            stress = stress_dense[::n_sub]
-            temperature = temperature_dense[::n_sub]
-        else:
-            stress = stress_dense
-            temperature = temperature_dense
+        stress = self._resample_dense(stress_dense, n_sub, t_arr)
+        temperature = self._resample_dense(temperature_dense, n_sub, t_arr)
         return {
             "time": t_arr,
             "strain": strain_arr,
@@ -823,9 +827,9 @@ class FIKH(FIKHBase):
             t = jnp.asarray(X)
             gamma_dot = kwargs.get("gamma_dot", getattr(self, "_fit_gamma_dot", 0.0))
             sigma_applied = kwargs.get(
-                "sigma_applied", getattr(self, "_fit_sigma_applied", 100.0)
+                "sigma_applied", getattr(self, "_fit_sigma_applied", None)
             )
-            sigma_0 = kwargs.get("sigma_0", getattr(self, "_fit_sigma_0", 60.0))
+            sigma_0 = kwargs.get("sigma_0", getattr(self, "_fit_sigma_0", None))
             return self._simulate_transient(
                 t, param_dict, mode_enum.value, gamma_dot, sigma_applied, sigma_0
             )

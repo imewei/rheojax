@@ -1078,3 +1078,16 @@ class TestCreepElasticJump:
 
         J = np.asarray(model._predict_creep(np.array([1e-12])), dtype=float)
         assert J[0] == pytest.approx(1.0 / (E_inf + sum(Es)), rel=1e-6)
+
+
+class TestGMMPenaltyNotInResiduals:
+    def test_softmax_penalty_not_in_residuals(self):
+        """The step-1 penalty entry must not leak into stored residuals/jac/n_data."""
+        t = np.logspace(-2, 2, 25)
+        G = 500.0 * np.exp(-t / 0.5) + 100.0
+        m = GeneralizedMaxwell(n_modes=2)
+        m.fit(t, G, test_mode="relaxation", optimization_factor=None)
+        res = m._nlsq_result
+        assert len(res.residuals) == len(t)
+        assert res.n_data == len(t)
+        assert res.jac is None or res.jac.shape[0] == len(t)

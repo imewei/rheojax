@@ -22,6 +22,8 @@ Solver Selection
 
 from __future__ import annotations
 
+import numpy as np
+
 from rheojax.core.jax_config import lazy_import, safe_import_jax
 
 diffrax = lazy_import("diffrax")
@@ -35,6 +37,18 @@ from rheojax.models.hvm._kernels import (
 from rheojax.models.vlb._kernels import vlb_mu_rhs_shear
 
 jax, jnp = safe_import_jax()
+
+
+def _protocol_origin(t):
+    """Protocol start time: 0 (or t[0] if negative), never the first sample.
+
+    Raises ValueError for concrete (non-traced) unsorted ``t``.
+    """
+    if not isinstance(t, jax.core.Tracer):
+        t_np = np.asarray(t)
+        if t_np.size > 1 and np.any(np.diff(t_np) < 0):
+            raise ValueError("time array must be sorted in ascending order")
+    return jnp.minimum(t[0], 0.0)
 
 
 # =============================================================================
@@ -612,7 +626,7 @@ def _solve_hvm_ode(
     else:
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-    t0 = t[0]
+    t0 = _protocol_origin(t)
     t1 = t[-1]
     dt0 = (t1 - t0) / max(t.shape[0], 1000)
 

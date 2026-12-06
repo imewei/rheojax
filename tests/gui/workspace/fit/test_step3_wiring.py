@@ -173,6 +173,7 @@ def test_nlsq_and_nuts_jobs_use_distinct_active_jobs_keys(monkeypatch, qtbot):
         target_accept=0.8,
         model_config=None,
         max_tree_depth=None,
+        param_bounds=None,
     ):
         seen_keys_during_sample.extend(app.active_jobs.by_id.keys())
         return {"posterior_samples": {"a": [1.0, 1.1]}, "r_hat": {"a": 1.0}}

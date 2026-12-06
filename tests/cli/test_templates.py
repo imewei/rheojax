@@ -56,6 +56,32 @@ class TestGetTemplate:
             assert "steps" in parsed
 
 
+class TestTemplateTransformKwargs:
+    @pytest.mark.unit
+    def test_template_transform_params_instantiate(self):
+        """Every built-in template's transform step must be constructible."""
+        from rheojax.core.registry import TransformRegistry
+        from rheojax.transforms import _ensure_all_registered
+
+        _ensure_all_registered()
+        n_checked = 0
+        for entry in list_templates():
+            parsed = yaml.safe_load(get_template(entry["name"]))
+            for step in parsed["steps"]:
+                if step["type"] != "transform":
+                    continue
+                params = {k: v for k, v in step.items() if k not in ("type", "name")}
+                TransformRegistry.create(step["name"], **params)
+                n_checked += 1
+        assert n_checked > 0
+
+    @pytest.mark.unit
+    def test_mastercurve_template_reference_temp_is_kelvin(self):
+        parsed = yaml.safe_load(get_template("mastercurve"))
+        step = next(s for s in parsed["steps"] if s["type"] == "transform")
+        assert step["reference_temp"] > 200.0
+
+
 class TestWriteTemplate:
     @pytest.mark.smoke
     def test_write_template_creates_file(self, tmp_path):

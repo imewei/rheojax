@@ -515,6 +515,31 @@ def bootstrap_ci(
 
     residuals_base = y_arr - y_pred_base  # shape (N,), possibly complex
 
+    # Data spanning decades has heteroscedastic (multiplicative) errors: resampling
+    # additive residuals across it yields negative/garbage points and wrong CIs.
+    # Resample relative residuals (y - y_pred)/y_pred instead in that case
+    # (complex-valued for complex data; |y_pred| is used only for positivity/span).
+    _pred_abs = np.abs(y_pred_base)
+    # FitOrchestrator strips use_log_residuals from _last_fit_kwargs, so read the
+    # flag it recorded; fall back to _last_fit_kwargs, then to a span heuristic.
+    _flag = getattr(model, "_last_fit_use_log_residuals", None)
+    if _flag is None:
+        _lfk0 = getattr(model, "_last_fit_kwargs", None)
+        _flag = _lfk0.get("use_log_residuals") if isinstance(_lfk0, dict) else None
+    if _flag is None:
+        _flag = bool(
+            np.all(_pred_abs > 0) and _pred_abs.max() / _pred_abs.min() >= 10.0
+        )
+    use_relative = bool(_flag) and bool(np.all(_pred_abs > 0))
+    if use_relative:
+        _rel = residuals_base / y_pred_base
+        # shortcut: >=50 % relative misfit anywhere means the multiplicative-error
+        # model is invalid (e.g. noise-floor tail); keep additive residuals instead.
+        if np.max(np.abs(_rel)) < 0.5:
+            residuals_base = _rel
+        else:
+            use_relative = False
+
     n_r = len(residuals_base)  # same as n_obs for complex arrays
 
     logger.debug(
@@ -565,13 +590,18 @@ def bootstrap_ci(
         for k_name, v in _lfk.items():
             if k_name not in _SKIP:
                 base_fit_kwargs.setdefault(k_name, v)
+    # Refit with the residual mode the original fit used (stripped from
+    # _last_fit_kwargs), otherwise the refits re-auto-detect a different estimator.
+    _fit_mode = getattr(model, "_last_fit_use_log_residuals", None)
+    if _fit_mode is not None:
+        base_fit_kwargs["use_log_residuals"] = bool(_fit_mode)
 
     for i in range(n_bootstrap):
         idx = idx_all[i]
 
         # Build synthetic dataset by resampling residuals (same idx for Re/Im)
         r_boot = residuals_base[idx]
-        y_boot = y_pred_base + r_boot
+        y_boot = y_pred_base * (1.0 + r_boot) if use_relative else y_pred_base + r_boot
 
         # Deep-copy model — preserves parameters, _test_mode, _last_fit_kwargs,
         # and all protocol caches without touching the original model.

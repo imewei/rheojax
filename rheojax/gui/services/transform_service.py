@@ -293,23 +293,6 @@ class TransformService:
                     "label": "Method",
                     "description": "Differentiation method",
                 },
-                # ponytail: `mode` and `validate_window` are declared here (and
-                # `mode`'s presence is pinned by test_derivative_has_mode) but
-                # apply_transform()'s derivative branch never reads either, and
-                # SmoothDerivative.__init__ accepts neither -- so both render as
-                # no-op controls now that get_transform_params() resolves
-                # `smooth_derivative`. Two ways out: (a) give SmoothDerivative a
-                # real mode/validate_window signature and wire apply_transform()
-                # to pass them through, or (b) delete both param specs and update
-                # test_derivative_has_mode to assert their absence instead. Pick
-                # one the next time SmoothDerivative's behavior is touched.
-                "mode": {
-                    "type": "choice",
-                    "choices": ["mirror", "nearest", "constant", "wrap"],
-                    "default": "mirror",
-                    "label": "Padding Mode",
-                    "description": "Boundary extension mode for Savitzky-Golay filter",
-                },
                 "smooth_before": {
                     "type": "bool",
                     "default": False,
@@ -321,12 +304,6 @@ class TransformService:
                     "default": False,
                     "label": "Smooth After",
                     "description": "Apply smoothing after differentiation",
-                },
-                "validate_window": {
-                    "type": "bool",
-                    "default": True,
-                    "label": "Validate Window",
-                    "description": "Force odd window length",
                 },
             },
             "mutation_number": {

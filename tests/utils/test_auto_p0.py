@@ -346,3 +346,19 @@ class TestAutoP0RealTwoColumn:
         y = np.column_stack([G_prime, G_dbl])
         p0 = auto_p0(omega, y, model, test_mode="oscillation")
         _assert_p0_valid(p0, model)
+
+
+class TestInferTestModeRelaxation:
+    def test_exponential_decay_over_decades_is_relaxation(self):
+        from rheojax.utils.initialization.auto_p0 import _infer_test_mode
+
+        t = np.logspace(-3, 2, 50)
+        G = 1e5 * np.exp(-t / 1.0)
+        assert _infer_test_mode(t, G, None) == "relaxation"
+
+    def test_shear_thinning_viscosity_stays_flow(self):
+        from rheojax.utils.initialization.auto_p0 import _infer_test_mode
+
+        gd = np.logspace(-3, 3, 50)
+        eta = 10.0 * gd**-0.7
+        assert _infer_test_mode(gd, eta, None) == "flow"

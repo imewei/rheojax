@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import dataclasses
+import math
 import time
 from collections.abc import Callable
 
@@ -17,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from rheojax.core.registry import ModelRegistry
-from rheojax.gui.foundation.state import FitState, ParameterState
+from rheojax.gui.foundation.state import FitState, ParameterConfig, ParameterState
 from rheojax.gui.jobs.cancellation import CancellationError
 from rheojax.gui.utils.layout_helpers import set_panel_margins
 from rheojax.gui.widgets.parameter_table import ParameterTable
@@ -40,6 +42,7 @@ def _default_fit_fn(
     # 2. Use real signature: ModelService().fit(model_key, rheodata, {}, model_config=model_config)
     # 3. Run via subprocess worker (non-blocking) — see build_fit_controller in Task 7.
     # Tests inject fake_fit instead of this default; wire the real default in build_fit_controller.
+    del options
     raise NotImplementedError(
         "Wire _default_fit_fn via build_fit_controller; inject fake for tests"
     )
@@ -139,6 +142,12 @@ class NlsqStep(QWidget):
         self._ms_enabled.toggled.connect(self._on_multistart_changed)
         self._ms_count.valueChanged.connect(self._on_multistart_changed)
         self._run_btn.clicked.connect(self.run)
+        # Persist table edits into FitState.nlsq_config.parameters (which
+        # project_codec saves) and rebuild the table from it after Open.
+        self._restore_parameters_from_state()
+        self._table.parameter_changed.connect(self._on_table_edited)
+        self._table.bounds_changed.connect(self._on_table_edited)
+        self._table.fixed_toggled.connect(self._on_table_edited)
 
     def _on_elapsed_tick(self) -> None:
         elapsed = time.monotonic() - self._run_start_time
@@ -187,8 +196,58 @@ class NlsqStep(QWidget):
         return self._table
 
     def load_parameters_from_model(self) -> None:
-        if not self._state.model_key:
+        """Reset the table to the current model's defaults (Step 1 edit path)."""
+        params = self._default_parameter_states()
+        if params is None:
             return
+        self._table.set_parameters(params)
+        self._sync_parameters_to_state()
+
+    def _restore_parameters_from_state(self) -> None:
+        """Fill the table from the persisted FitState.nlsq_config.parameters
+        (project Open / workspace rebuild), falling back per parameter to the
+        model default when it has no (finite-bounded) saved entry."""
+        params = self._default_parameter_states()
+        if params is None:
+            return
+        saved = {c.name: c for c in self._state.nlsq_config.parameters}
+        for name, default in params.items():
+            c = saved.get(name)
+            # The table rejects non-finite bounds/values, so such an entry
+            # cannot be shown; keep the model default for it.
+            if c is not None and all(
+                math.isfinite(v) for v in (c.value, c.lower, c.upper)
+            ):
+                params[name] = dataclasses.replace(
+                    default,
+                    value=c.value,
+                    min_bound=c.lower,
+                    max_bound=c.upper,
+                    fixed=bool(c.fixed),
+                )
+        self._table.set_parameters(params)
+
+    def _sync_parameters_to_state(self) -> None:
+        self._state.nlsq_config.parameters = [
+            ParameterConfig(
+                name=n,
+                value=p.value,
+                lower=p.min_bound,
+                upper=p.max_bound,
+                fixed=p.fixed,
+            )
+            for n, p in self._table.get_parameters().items()
+        ]
+
+    def _on_table_edited(self, *_args: object) -> None:
+        self._sync_parameters_to_state()
+        # config_edited, not edited: marks the project dirty without
+        # cascading/invalidating the NLSQ result (see class-level comment).
+        self.config_edited.emit()
+
+    def _default_parameter_states(self) -> dict[str, ParameterState] | None:
+        if not self._state.model_key:
+            return None
         # Same fallible call as step1_protocol_model.py's _refresh_preview()
         # (an out-of-range constructor-config value, e.g. N_y=1, can raise) --
         # this method is wired directly to Step 1's edited/config_edited
@@ -202,7 +261,7 @@ class NlsqStep(QWidget):
                 self._state.model_key, **self._state.model_config
             )
         except Exception:
-            return
+            return None
         # instance.parameters is a ParameterSet of core.parameters.Parameter
         # (`.bounds` tuple, no `.fixed`) -- ParameterTable needs foundation.state
         # .ParameterState (`.min_bound`/`.max_bound`/`.fixed`). Convert here,
@@ -219,7 +278,7 @@ class NlsqStep(QWidget):
             )
             for name, p in dict(instance.parameters).items()
         }
-        self._table.set_parameters(params)
+        return params
 
     def set_multistart(self, enabled: bool, count: int) -> None:
         self._ms_enabled.setChecked(enabled)

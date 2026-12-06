@@ -352,7 +352,7 @@ FrequencyToTimePipeline
    :undoc-members:
    :show-inheritance:
 
-**Description**: Convert frequency-domain data to time-domain via inverse FFT.
+**Description**: Convert frequency-domain data G*(omega) to the relaxation modulus G(t) via a Prony-series fit to G' and G''.
 
 **Example**:
 
@@ -360,15 +360,15 @@ FrequencyToTimePipeline
 
    from rheojax.pipeline import FrequencyToTimePipeline
 
-   ft_pipeline = FrequencyToTimePipeline(
-       method='inverse_fft',     # 'inverse_fft' or 'analytical'
-       time_range=(1e-3, 1e3),   # Time range (s)
-       n_points=200              # Number of time points
+   # G*(omega) -> G(t) via a Prony-series fit to G' and G''
+   # (input needs both G' and G'': complex y or an (N, 2) array)
+   ft_pipeline = FrequencyToTimePipeline()
+   ft_pipeline.run(
+       frequency_data,           # RheoData, domain="frequency"
+       time_range=(1e-3, 1e3),   # Time range for output (s); default 1/w_max..1/w_min
+       n_points=200,             # Number of time points
    )
-
-   ft_pipeline.load('frequency_sweep.txt')
-   time_data = ft_pipeline.convert()
-   ft_pipeline.plot(show=True)
+   time_data = ft_pipeline.get_result()
 
 BayesianPipeline
 ~~~~~~~~~~~~~~~~

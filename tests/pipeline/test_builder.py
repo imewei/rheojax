@@ -320,3 +320,12 @@ class TestBuilderErrorHandling:
 
         with pytest.raises(ValueError, match="must start with a load"):
             builder.build()
+
+
+class TestBuilderModelInstanceStep:
+    """A fit step given a model instance (not a registry name) must validate."""
+
+    def test_instance_model_passes_component_validation(self):
+        builder = PipelineBuilder()
+        builder.add_load_step("x.csv").add_fit_step(BuilderTestModel())
+        builder._validate_components()  # must not raise

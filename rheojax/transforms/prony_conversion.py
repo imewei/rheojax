@@ -89,7 +89,9 @@ class PronyConversion(BaseTransform):
         if data.y_units:
             scale, units = normalize_units(np.ones(1), data.y_units.strip())
             if units.lower() != "pa":
-                raise ValueError(f"PronyConversion expects a modulus in Pa, got {data.y_units!r}")
+                raise ValueError(
+                    f"PronyConversion expects a modulus in Pa, got {data.y_units!r}"
+                )
             modulus = modulus * scale[0]
 
         if self.direction == "time_to_freq":
