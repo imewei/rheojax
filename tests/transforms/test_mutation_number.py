@@ -336,3 +336,48 @@ class TestMutationNumber:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestMutationNumberTailExtrapolation:
+    """extrapolate=True must act on a truncated, still-decaying curve."""
+
+    @staticmethod
+    def _two_exp(t_end, n=400):
+        t = np.linspace(0.0, t_end, n)
+        G = np.exp(-t) + np.exp(-t / 10.0)
+        return RheoData(x=t, y=G, domain="time", metadata={"test_mode": "relaxation"})
+
+    # G = e^-t + e^(-t/10): int G = 11, int tG = 101, G(0) = 2
+    EXACT = 11.0**2 / (2.0 * 101.0)
+
+    def test_extrapolation_recovers_analytic_value(self):
+        data = self._two_exp(20.0)
+        d_off = MutationNumber(extrapolate=False).calculate(data)
+        d_on = MutationNumber(extrapolate=True).calculate(data)
+        assert d_on == pytest.approx(self.EXACT, rel=2e-2)
+        assert abs(d_on - self.EXACT) < 0.25 * abs(d_off - self.EXACT)
+
+    def test_tail_terms_share_one_fit(self):
+        mn = MutationNumber(extrapolate=True)
+        t = np.linspace(0.0, 20.0, 400)
+        G = np.exp(-t) + np.exp(-t / 10.0)
+        # exact tails for the slow mode: tau * e^(-tmax/tau) and
+        # tau * (tau + tmax) * e^(-tmax/tau)
+        tail_G = 10.0 * np.exp(-2.0)
+        tail_tG = 10.0 * 30.0 * np.exp(-2.0)
+        assert mn._extrapolate_tail(t, G) == pytest.approx(tail_G, rel=1e-3)
+        assert mn._extrapolate_tG_integral(t, G) == pytest.approx(tail_tG, rel=1e-3)
+
+    def test_plateau_solid_is_unchanged_by_extrapolation(self):
+        t = np.linspace(0.0, 50.0, 500)
+        G = 200.0 + 800.0 * np.exp(-t / 2.0)
+        data = RheoData(x=t, y=G, domain="time", metadata={"test_mode": "relaxation"})
+        assert MutationNumber(extrapolate=True).calculate(data) == pytest.approx(
+            MutationNumber(extrapolate=False).calculate(data), rel=1e-9
+        )
+
+    def test_still_decaying_tail_is_not_a_plateau(self):
+        mn = MutationNumber(extrapolate=True)
+        data = self._two_exp(20.0)
+        t, G, _ = mn._validate_and_prepare_data(data)
+        assert not mn._tail_has_plateau(t, G)

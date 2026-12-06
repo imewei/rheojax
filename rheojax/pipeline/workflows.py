@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from rheojax.core._validation import reject_removed_options
-from rheojax.core.data import RheoData, is_hz_unit
+from rheojax.core.data import RheoData, angular_frequency_x, is_hz_unit
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger
@@ -532,7 +532,7 @@ class ModelComparisonPipeline(Pipeline):
         reject_removed_options(fit_kwargs)
 
         self.data = data
-        X = np.array(data.x)
+        X = angular_frequency_x(data)
         y = np.array(data.y)
 
         # Auto-propagate test_mode from data.metadata into fit_kwargs

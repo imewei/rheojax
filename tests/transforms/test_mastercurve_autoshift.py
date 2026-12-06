@@ -333,3 +333,47 @@ class TestShiftDirectionFromTestMode:
         for s in shifted:
             # collapsed curves must coincide with the reference law at s.x
             np.testing.assert_allclose(1e3 * np.asarray(s.x) ** 0.5, s.y, rtol=1e-6)
+
+
+class TestAutoShiftTimeDomainConvention:
+    """auto_shift reports the same physical a_T as WLF on a time axis."""
+
+    @staticmethod
+    def _aT(T):
+        return 10 ** (-8.86 * (T - 298.15) / (101.6 + T - 298.15))
+
+    def _datasets(self):
+        t = np.logspace(-1, 1, 20)
+        return [
+            RheoData(
+                x=t,
+                y=1e3 * (t / self._aT(T)) ** -0.5,
+                domain="time",
+                metadata={"temperature": T, "test_mode": "relaxation"},
+            )
+            for T in (290.0, 298.15, 306.0)
+        ]
+
+    @staticmethod
+    def _spread(mc):
+        x, y = np.log10(np.asarray(mc.x)), np.log10(np.asarray(mc.y))
+        return float(np.std(y - np.polyval(np.polyfit(x, y, 1), x)))
+
+    def test_matches_wlf_and_round_trips_through_manual(self):
+        ds = self._datasets()
+        auto = Mastercurve(auto_shift=True)
+        mc_auto, sf = auto.transform(ds)
+        for T, a in sf.items():
+            assert np.log10(a) == pytest.approx(np.log10(self._aT(T)), abs=0.02)
+            assert auto.get_shift_factor(T) == pytest.approx(a)
+        temps, log_aT = auto.get_auto_shift_factors()
+        np.testing.assert_allclose(10.0**log_aT, [sf[T] for T in temps], rtol=1e-12)
+        assert self._spread(mc_auto) < 1e-6
+
+        manual = Mastercurve(method="manual")
+        manual.set_manual_shifts(dict(sf))
+        mc_manual, _ = manual.transform(ds)
+        np.testing.assert_allclose(
+            np.asarray(mc_manual.x), np.asarray(mc_auto.x), rtol=1e-12
+        )
+        assert self._spread(mc_manual) < 1e-6

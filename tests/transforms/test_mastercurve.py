@@ -256,13 +256,12 @@ class TestMastercurve:
         assert ratio_single == pytest.approx(1.0 / a_T, rel=1e-8)
         assert ratio_single == pytest.approx(ratio_multi, rel=1e-8)
 
-    def test_auto_shift_time_domain_multiplies_not_divides(self):
-        """auto_shift on time-domain data must apply aT as a direct x
-        multiplier (matching what _compute_auto_shift_factors recovers),
-        not divide by it as the physically-defined-method convention does."""
+    def test_auto_shift_time_domain_reports_physical_aT(self):
+        """auto_shift on time-domain data reports the physical a_T (reduced
+        time = t / a_T), the same meaning as the WLF/Arrhenius/manual methods."""
         x_ref = np.logspace(-1, 1, 30)
         true_shift = 3.0
-        x_i = x_ref / true_shift  # so that x_ref = x_i * true_shift
+        x_i = x_ref / true_shift  # so that x_ref = x_i * true_shift = x_i / a_T
 
         y = 1e4 * x_ref ** (-0.5)
 
@@ -278,8 +277,11 @@ class TestMastercurve:
         aT_i = shifted_i.metadata["horizontal_shift"]
         ratio = float(np.asarray(shifted_i.x)[0] / np.asarray(data_i.x)[0])
 
-        # Must multiply by aT (collapsing onto the reference curve), not divide.
-        assert ratio == pytest.approx(aT_i, rel=1e-6)
+        assert aT_i == pytest.approx(1.0 / true_shift, rel=1e-6)
+        assert ratio == pytest.approx(1.0 / aT_i, rel=1e-6)
+        assert mc.get_shift_factor(273.15) == pytest.approx(aT_i)
+        _, log_aT = mc.get_auto_shift_factors()
+        assert 10.0 ** log_aT[0] == pytest.approx(aT_i)
 
     def test_missing_temperature_error(self):
         """Test error when temperature is missing."""

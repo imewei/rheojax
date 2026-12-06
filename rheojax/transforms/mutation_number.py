@@ -165,91 +165,60 @@ class MutationNumber(BaseTransform):
             )
             raise ValueError(f"Unknown integration method: {self.integration_method}")
 
-    def _extrapolate_tail(self, t, G_t) -> float:
-        """Extrapolate tail contribution to infinite time.
+    def _fit_tail(self, t, G_t) -> tuple[float, float]:
+        """Fit the configured decay model to the last samples of G(t).
 
-        Parameters
-        ----------
-        t : jnp.ndarray
-            Time data
-        G_t : jnp.ndarray
-            Relaxation modulus data
-
-        Returns
-        -------
-        float
-            Extrapolated tail integral contribution
+        Both tail integrals use this single fit so they describe the same
+        extrapolated curve. Returns ``(A, k)`` where ``G(t) = A exp(-t / k)``
+        for the exponential model (``k`` = tau) and ``G(t) = A t**(-k)`` for
+        the power-law model (``k`` = n).
         """
-        # Use last few points to fit extrapolation model.
-        # Ensure n_fit >= 1 — when len(t) < 4, len(t)//4 == 0 and t[-0:] returns
-        # the FULL array (Python negative-index wrapping), which fits the entire
-        # signal instead of just the tail.
+        # n_fit >= 1: for len(t) < 4, len(t)//4 == 0 and t[-0:] would return
+        # the FULL array (negative-index wrapping) instead of the tail.
         n_fit = max(1, min(10, len(t) // 4))
         t_fit = t[-n_fit:]
         G_fit = G_t[-n_fit:]
+        log_G = jnp.log(jnp.maximum(G_fit, 1e-10))
+        log_G_mean = jnp.mean(log_G)
 
         if self.extrapolation_model == "exponential":
-            # Fit G(t) = A * exp(-t/tau)
             # ln(G) = ln(A) - t/tau
-            log_G = jnp.log(jnp.maximum(G_fit, 1e-10))  # Clamp positive before log
-
-            # Linear regression
             t_mean = jnp.mean(t_fit)
-            log_G_mean = jnp.mean(log_G)
-
             denom = jnp.sum((t_fit - t_mean) ** 2)
             slope = jnp.where(
                 denom > 1e-30,
                 jnp.sum((t_fit - t_mean) * (log_G - log_G_mean)) / denom,
                 0.0,
             )
-            intercept = log_G_mean - slope * t_mean
+            A = jnp.exp(log_G_mean - slope * t_mean)
+            # A non-decaying tail (slope >= 0) cannot be extrapolated.
+            tau = jnp.where(slope < -1e-20, -1.0 / slope, jnp.inf)
+            return float(A), float(tau)
 
-            # Extract parameters (guard slope near zero)
-            tau = -1.0 / jnp.where(slope < -1e-20, slope, -1e-20)
-            A = jnp.exp(intercept)
-
-            # Integrate from t_max to infinity
-            t_max = t[-1]
-            tail_integral = A * tau * jnp.exp(-t_max / tau)
-            # A non-decaying tail (slope >= 0) has a divergent integral and
-            # cannot be extrapolated — contribute zero rather than a fabricated
-            # huge relaxation time that would dominate the mutation number.
-            tail_integral = jnp.where(slope < -1e-20, tail_integral, 0.0)
-
-            return float(tail_integral)
-
-        elif self.extrapolation_model == "powerlaw":
-            # Fit G(t) = A * t^(-n)
-            # ln(G) = ln(A) - n*ln(t)
+        if self.extrapolation_model == "powerlaw":
+            # ln(G) = ln(A) - n ln(t)
             log_t = jnp.log(jnp.maximum(t_fit, 1e-30))
-            log_G = jnp.log(jnp.maximum(G_fit, 1e-10))
-
-            # Linear regression
             log_t_mean = jnp.mean(log_t)
-            log_G_mean = jnp.mean(log_G)
-
             denom = jnp.sum((log_t - log_t_mean) ** 2)
             n = jnp.where(
                 denom > 1e-30,
                 -jnp.sum((log_t - log_t_mean) * (log_G - log_G_mean)) / denom,
                 0.0,
             )
-            A = jnp.exp(log_G_mean + n * log_t_mean)
+            return float(jnp.exp(log_G_mean + n * log_t_mean)), float(n)
 
-            # Integrate from t_max to infinity
-            t_max = t[-1]
-            if n > 1:
-                # Converges: ∫[t_max to ∞] A*t^(-n) dt = A/(n-1) * t_max^(1-n)
-                tail_integral = A / (n - 1) * jnp.power(t_max, 1 - n)
-            else:
-                # Diverges, use finite cutoff
-                tail_integral = 0.0
+        raise ValueError(f"Unknown extrapolation model: {self.extrapolation_model}")
 
-            return float(tail_integral)
-
-        else:
-            raise ValueError(f"Unknown extrapolation model: {self.extrapolation_model}")
+    def _extrapolate_tail(self, t, G_t) -> float:
+        """Extrapolated ``integral_{t_max}^{inf} G dt`` (0 if not extrapolable)."""
+        A, k = self._fit_tail(t, G_t)
+        t_max = float(t[-1])
+        if self.extrapolation_model == "exponential":
+            if not np.isfinite(k):
+                return 0.0
+            return float(A * k * np.exp(-t_max / k))
+        # Power law converges only for n > 1.
+        return float(A / (k - 1) * t_max ** (1 - k)) if k > 1 else 0.0
 
     def _validate_and_prepare_data(self, rheo_data: RheoData) -> tuple:
         """Validate relaxation data and prepare arrays.
@@ -337,6 +306,30 @@ class MutationNumber(BaseTransform):
         n_tail = min(max(1, len(G_t) // 10), len(G_t))
         return float(jnp.mean(G_t[-n_tail:]))
 
+    def _tail_has_plateau(self, t: Array, G_t: Array) -> bool:
+        """Return True when the tail of G(t) has levelled off.
+
+        The tail window (last 10 % of samples, at least 2) is regressed
+        linearly. The curve is treated as still decaying when the fitted drop
+        across the window exceeds 2 % of the window mean. A tail below 0.1 %
+        of G(0) is treated as plateaued: it is negligible either way.
+        """
+        n = len(G_t)
+        n_tail = min(max(2, n // 10), n)
+        if n_tail < 2:
+            return True
+        tw = jnp.asarray(t[-n_tail:])
+        Gw = jnp.asarray(G_t[-n_tail:])
+        level = float(jnp.mean(Gw))
+        if level <= 1e-3 * float(G_t[0]):
+            return True
+        span = float(tw[-1] - tw[0])
+        denom = float(jnp.sum((tw - jnp.mean(tw)) ** 2))
+        if span <= 0 or denom <= 0:
+            return True
+        slope = float(jnp.sum((tw - jnp.mean(tw)) * (Gw - level)) / denom)
+        return -slope * span <= 0.02 * level
+
     def _should_extrapolate(self, G_relax: Array, G_0_relax: float) -> bool:
         """Check if extrapolation should be applied.
 
@@ -366,88 +359,20 @@ class MutationNumber(BaseTransform):
         return tail_positive and tail_mean > 0.01 * G_0_relax
 
     def _extrapolate_tG_integral(self, t: Array, G_relax: Array) -> float:
-        """Extrapolate the ∫t×G_relax(t)dt integral contribution.
+        """Extrapolated ``integral_{t_max}^{inf} t G dt`` (0 if not extrapolable).
 
-        Parameters
-        ----------
-        t : jnp.ndarray
-            Time data
-        G_relax : jnp.ndarray
-            Relaxing modulus component
-
-        Returns
-        -------
-        float
-            Extrapolated tail contribution (0 if extrapolation fails)
+        Uses the same fitted tail as :meth:`_extrapolate_tail`.
         """
-        t_max = t[-1]
-        G_relax_tail = G_relax[-1]
-
-        # R7-MUT-003: Ensure n_fit >= 1, consistent with _extrapolate_tail.
-        # min(10, len(t)//4) gives 0 for len(t) < 4, causing t[-0:] to return
-        # the full array instead of the tail.
-        n_fit = max(1, min(10, len(t) // 4))
-        if len(t) < n_fit or G_relax_tail <= 0:
-            return 0.0
-
-        t_fit = t[-n_fit:]
-        G_relax_fit = G_relax[-n_fit:]
-
-        # Use the model configured via self.extrapolation_model so the ∫t×G dt
-        # tail correction is consistent with the ∫G dt tail correction computed
-        # by _extrapolate_tail (previously this always fit an exponential,
-        # producing a mismatched tail estimate when extrapolation_model was
-        # 'powerlaw').
+        A, k = self._fit_tail(t, G_relax)
+        t_max = float(t[-1])
         if self.extrapolation_model == "exponential":
-            # Fit exponential decay to estimate tau
-            log_G = jnp.log(G_relax_fit + 1e-10)
-
-            t_mean = jnp.mean(t_fit)
-            log_G_mean = jnp.mean(log_G)
-            slope = jnp.sum((t_fit - t_mean) * (log_G - log_G_mean)) / (
-                jnp.sum((t_fit - t_mean) ** 2) + 1e-10
-            )
-            safe_slope = slope if abs(float(slope)) > 1e-20 else -1e-20
-            tau = -1.0 / safe_slope
-
-            # Reasonable tau bounds
-            if tau <= 0 or tau >= 1e6:
+            if not np.isfinite(k):
                 return 0.0
-
-            # Compute tail integral: ∫[t_max to ∞] t×A×exp(-t/tau)dt
-            A = G_relax_tail * jnp.exp(t_max / tau)
-            tail_tG = A * tau * (tau + t_max) * jnp.exp(-t_max / tau)
-
-        elif self.extrapolation_model == "powerlaw":
-            # Fit G(t) = A * t^(-n), identical regression to _extrapolate_tail
-            # so both tail corrections share the same functional assumption.
-            log_t = jnp.log(jnp.maximum(t_fit, 1e-30))
-            log_G = jnp.log(jnp.maximum(G_relax_fit, 1e-10))
-
-            log_t_mean = jnp.mean(log_t)
-            log_G_mean = jnp.mean(log_G)
-            denom = jnp.sum((log_t - log_t_mean) ** 2)
-            n = jnp.where(
-                denom > 1e-30,
-                -jnp.sum((log_t - log_t_mean) * (log_G - log_G_mean)) / denom,
-                0.0,
-            )
-            A = jnp.exp(log_G_mean + n * log_t_mean)
-
-            if n <= 2:
-                # ∫[t_max to ∞] t×A×t^(-n) dt diverges for n <= 2
-                return 0.0
-
-            # ∫[t_max to ∞] t×A×t^(-n) dt = A/(n-2) × t_max^(2-n)
-            tail_tG = A / (n - 2) * jnp.power(t_max, 2 - n)
-
+            tail = A * k * (k + t_max) * np.exp(-t_max / k)
         else:
-            raise ValueError(f"Unknown extrapolation model: {self.extrapolation_model}")
-
-        if jnp.isnan(tail_tG) or jnp.isinf(tail_tG) or tail_tG <= 0:
-            return 0.0
-
-        return float(tail_tG)
+            # Power law converges only for n > 2.
+            tail = A / (k - 2) * t_max ** (2 - k) if k > 2 else 0.0
+        return float(tail) if np.isfinite(tail) and tail > 0 else 0.0
 
     def _apply_extrapolation(
         self,
@@ -478,7 +403,11 @@ class MutationNumber(BaseTransform):
             Updated (integral_G, integral_tG) with extrapolation
         """
         if integral_tG <= 0 or not self._should_extrapolate(G_relax, G_0_relax):
-            logger.debug("Extrapolation not applied (conditions not met)")
+            if self.extrapolate:
+                logger.warning(
+                    "extrapolate=True but tail extrapolation was skipped "
+                    "(tail not positive or negligible)"
+                )
             return integral_G, integral_tG
 
         try:
@@ -572,6 +501,15 @@ class MutationNumber(BaseTransform):
         # Phase 2: Estimate equilibrium modulus
         logger.debug("Phase 2: Estimating equilibrium modulus")
         G_eq = self._estimate_equilibrium_modulus(G_t)
+        if self.extrapolate and not self._tail_has_plateau(t, G_t):
+            # Still decaying at t_max: the tail mean is not an equilibrium
+            # modulus. Treat the material as relaxing to zero and let the
+            # tail extrapolation account for the remaining decay.
+            logger.info(
+                "Tail has not plateaued; assuming G_eq = 0 and extrapolating",
+                tail_mean=G_eq,
+            )
+            G_eq = 0.0
         logger.debug("Equilibrium modulus estimated", G_eq=G_eq)
 
         # Phase 3: Calculate relaxing component

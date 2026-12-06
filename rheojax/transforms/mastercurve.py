@@ -557,7 +557,9 @@ class Mastercurve(BaseTransform):
         Returns
         -------
         log_aT_array : ndarray
-            Cumulative log10 shift factors for all temperatures
+            Cumulative log10 x-axis multipliers for all temperatures
+            (multiplier = a_T on a frequency axis, 1/a_T on a time axis;
+            :meth:`create_mastercurve` converts to physical a_T)
         """
         n_temps = len(datasets)
         logger.debug(
@@ -1048,6 +1050,16 @@ class Mastercurve(BaseTransform):
         if self._auto_shift:
             # Use automatic shift factor calculation
             log_aT_array = self._compute_auto_shift_factors(datasets, int(ref_temp_idx))
+            # The fit returns an x-axis multiplier. a_T is defined physically
+            # (reduced frequency = omega*a_T, reduced time = t/a_T), so on a
+            # time axis the multiplier is 1/a_T.
+            log_aT_array = np.array(
+                [
+                    -v if self._is_time_axis(d) else v
+                    for v, d in zip(log_aT_array, datasets, strict=True)
+                ]
+            )
+            self._auto_shift_factors = log_aT_array
             shift_factors = {
                 T: 10.0**log_aT
                 for T, log_aT in zip(temperatures, log_aT_array, strict=False)
@@ -1059,6 +1071,9 @@ class Mastercurve(BaseTransform):
                 a_T = self.get_shift_factor(T)
                 shift_factors[T] = float(a_T)
 
+        # Store shift factors for later retrieval (also for merge=False)
+        self.shift_factors_ = shift_factors
+
         # Shift all datasets
         shifted_datasets = []
 
@@ -1067,14 +1082,9 @@ class Mastercurve(BaseTransform):
             a_T = shift_factors[T]
 
             # Apply horizontal shift. Frequency and time are reciprocal domains:
-            # reduced frequency is ω·a_T, but reduced time is t/a_T — but that
-            # reciprocal convention only holds for physically-defined shift
-            # factors (WLF/Arrhenius/manual). auto_shift computes a_T directly
-            # as an x-axis multiplier via curve-intersection fitting on the raw
-            # x data (whatever domain it's in), so it must always multiply.
-            if self._auto_shift:
-                x_shifted = data.x * a_T
-            elif self._is_time_axis(data):
+            # reduced frequency is ω·a_T, reduced time is t/a_T. This holds for
+            # every method, auto_shift included (see above).
+            if self._is_time_axis(data):
                 x_shifted = data.x / a_T
             else:
                 x_shifted = data.x * a_T
@@ -1162,9 +1172,6 @@ class Mastercurve(BaseTransform):
             metadata=merged_metadata,
             validate=False,
         )
-
-        # Store shift factors for later retrieval
-        self.shift_factors_ = shift_factors
 
         if return_shifts:
             return mastercurve, shift_factors

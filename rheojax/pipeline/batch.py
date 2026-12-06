@@ -25,7 +25,7 @@ import pandas as pd
 
 from rheojax.core._validation import reject_removed_options
 from rheojax.core.base import _as_complex_if_two_column
-from rheojax.core.data import RheoData
+from rheojax.core.data import RheoData, angular_frequency_x
 from rheojax.io.writers.excel_writer import sanitize_excel_cell
 from rheojax.logging import get_logger, log_fit, log_pipeline_stage
 from rheojax.pipeline.base import Pipeline
@@ -454,7 +454,7 @@ class BatchPipeline:
                     continue
                 model_cls = type(step_obj)
                 new_model = model_cls()
-                X = np.asarray(pipeline.data.x)
+                X = angular_frequency_x(pipeline.data)
                 y = np.asarray(pipeline.data.y)
                 _lfk = getattr(step_obj, "_last_fit_kwargs", None)
                 fit_kwargs_replay = dict(_lfk) if _lfk is not None else {}
@@ -561,7 +561,7 @@ class BatchPipeline:
                 if _template_bayes is not None:
                     reject_removed_options(dict(_template_bayes))
                 try:
-                    X = np.asarray(pipeline.data.x)
+                    X = angular_frequency_x(pipeline.data)
                     if pipeline.data.y is None:
                         raise ValueError(
                             f"Cannot replay fit_bayesian: data.y is None for {path}"
@@ -671,7 +671,7 @@ class BatchPipeline:
                 X = _fit_X
                 y = _fit_y
             else:
-                X = np.asarray(result.x)
+                X = angular_frequency_x(result)
                 y = np.asarray(result.y)
 
             with log_fit(

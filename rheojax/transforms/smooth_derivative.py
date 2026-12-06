@@ -457,6 +457,19 @@ class SmoothDerivative(BaseTransform):
                 logger.debug("Taking real part of complex signal")
                 y = jnp.real(y)
 
+            # Smoothing and every derivative method act on neighbouring
+            # samples, so work in x order and restore the caller's order once.
+            sort_idx = jnp.argsort(x)
+            x_in = x
+            x = x[sort_idx]
+            y = y[sort_idx]
+            if x.shape[0] > 1 and np.any(np.abs(np.diff(np.asarray(x))) < 1e-30):
+                raise ValueError(
+                    "SmoothDerivative requires distinct x values; data contains "
+                    "duplicate/near-duplicate x. Remove duplicates before "
+                    "computing derivatives."
+                )
+
             # Pre-smoothing if requested
             if self.smooth_before:
                 logger.debug("Applying pre-smoothing", window=self.smooth_window)
@@ -480,6 +493,10 @@ class SmoothDerivative(BaseTransform):
             if self.smooth_after:
                 logger.debug("Applying post-smoothing", window=self.smooth_window)
                 dy_dx = self._smooth_data(dy_dx, self.smooth_window)
+
+            # Restore the caller's sample order.
+            x = x_in
+            dy_dx = jnp.asarray(dy_dx)[jnp.argsort(sort_idx)]
 
             # Create new y_units
             if data.y_units and data.x_units:

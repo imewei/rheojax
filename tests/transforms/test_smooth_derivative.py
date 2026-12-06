@@ -1,5 +1,7 @@
 """Tests for Smooth Derivative transform."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -418,3 +420,42 @@ class TestSmoothDerivative:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestSmoothDerivativeUnsortedX:
+    """Smoothing must follow x order, not array index order."""
+
+    @staticmethod
+    def _run(kw, perm=None):
+        x0 = np.linspace(1.0, 3.0, 61)
+        y0 = x0**3
+        x, y = (x0, y0) if perm is None else (x0[perm], y0[perm])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = SmoothDerivative(**kw).transform(RheoData(x=x, y=y, domain="time"))
+        xo, yo = np.asarray(r.x), np.asarray(r.y)
+        # output stays aligned with the caller's input order
+        np.testing.assert_array_equal(xo, x)
+        return yo[np.argsort(xo)]
+
+    @pytest.mark.parametrize(
+        "kw",
+        [
+            {"method": "spline", "smooth_after": True},
+            {"method": "spline", "smooth_before": True},
+            {"method": "finite_diff", "smooth_after": True},
+            {"method": "total_variation"},
+        ],
+    )
+    def test_shuffled_input_matches_sorted_input(self, kw):
+        perm = np.random.default_rng(0).permutation(61)
+        np.testing.assert_allclose(
+            self._run(kw, perm), self._run(kw), rtol=1e-10, atol=1e-10
+        )
+
+    def test_duplicate_x_is_rejected(self):
+        x = np.array([0.0, 1.0, 1.0, 2.0, 3.0])
+        with pytest.raises(ValueError, match="distinct x"):
+            SmoothDerivative(method="spline", smooth_after=True).transform(
+                RheoData(x=x, y=x**2, domain="time")
+            )

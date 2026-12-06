@@ -119,3 +119,40 @@ class TestLVEEnvelopeTransform:
         )
         with pytest.raises(ValueError, match="same length"):
             transform.transform(None)
+
+
+class TestLVEEnvelopeTimeUnits:
+    """data.x is converted to seconds before it meets tau_i (seconds)."""
+
+    def test_minutes_axis_matches_seconds_axis(self):
+        kw = dict(shear_rate=1.0, G_i=[1000.0], tau_i=[60.0])
+        res_min, _ = LVEEnvelope(**kw)._transform(
+            RheoData(x=np.array([1.0, 2.0]), y=np.ones(2), x_units="min")
+        )
+        res_s, _ = LVEEnvelope(**kw)._transform(
+            RheoData(x=np.array([60.0, 120.0]), y=np.ones(2), x_units="s")
+        )
+        exact = 1000.0 * 60.0 * (1.0 - np.exp(-np.array([1.0, 2.0])))
+        np.testing.assert_allclose(np.asarray(res_min.y), exact, rtol=1e-10)
+        np.testing.assert_allclose(np.asarray(res_min.y), np.asarray(res_s.y))
+        np.testing.assert_allclose(np.asarray(res_min.x), [60.0, 120.0])
+        assert res_min.x_units == "s"
+
+    @pytest.mark.parametrize("units", ["Hz", "rad/s", "Pa"])
+    def test_non_time_axis_is_rejected(self, units):
+        with pytest.raises(ValueError, match="time"):
+            LVEEnvelope(shear_rate=1.0, G_i=[1000.0], tau_i=[1.0])._transform(
+                RheoData(x=np.array([1.0, 2.0]), y=np.ones(2), x_units=units)
+            )
+
+    def test_explicit_t_out_is_seconds_and_ignores_data_units(self):
+        res, _ = LVEEnvelope(
+            shear_rate=1.0,
+            G_i=[1000.0],
+            tau_i=[60.0],
+            t_out=np.array([60.0, 120.0]),
+        )._transform(RheoData(x=np.array([1.0, 2.0]), y=np.ones(2), x_units="min"))
+        np.testing.assert_allclose(np.asarray(res.x), [60.0, 120.0])
+        np.testing.assert_allclose(
+            np.asarray(res.y), 1000.0 * 60.0 * (1.0 - np.exp(-np.array([1.0, 2.0])))
+        )
