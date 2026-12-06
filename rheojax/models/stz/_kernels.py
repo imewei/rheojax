@@ -22,6 +22,24 @@ from rheojax.core.jax_config import safe_import_jax
 jax, jnp = safe_import_jax()
 
 
+# shortcut: |sigma|/sigma_y > 100 saturates (no steady state beyond it); raising it
+# breaks implicit-solver stability/gradients, so extreme (G0/sigma_y, Lambda~e^-100)
+# parameter sets are not supported.
+_C_X_MAX = 100.0
+
+
+def _bound_lambda(Lambda):
+    # Physical STZ density lies in [0, 1] (Lambda_eq = exp(-ez/chi)); bounding the
+    # state seen by the rate law keeps rejected implicit-solver trial steps finite.
+    return jnp.clip(Lambda, 0.0, 1.0)
+
+
+def _bound_m(m, m_inf):
+    # m saturates toward +/-m_inf; bound trial-step values (same reason as Lambda).
+    mb = jnp.maximum(1.0, jnp.abs(m_inf))
+    return jnp.clip(m, -mb, mb)
+
+
 @jax.jit
 def rate_factor_C(stress: float, sigma_y: float) -> float:
     """Compute rate factor C(sigma) using overflow-safe log-cosh.
@@ -43,7 +61,10 @@ def rate_factor_C(stress: float, sigma_y: float) -> float:
 
     # Safe computation of cosh(x)
     # log(cosh(x)) = |x| - log(2) + log(1 + exp(-2|x|))
-    abs_x = jnp.abs(x)
+    # Saturate at |x| = _C_X_MAX (cosh ~ 1e43): rejected implicit-solver trial
+    # steps can reach |x| > 710, where exp overflows and the reverse-mode
+    # cotangent becomes NaN, which aborts implicit-adjoint solves with an error.
+    abs_x = jnp.minimum(jnp.abs(x), _C_X_MAX)
     log_cosh = abs_x - jnp.log(2.0) + jnp.log1p(jnp.exp(-2.0 * abs_x))
 
     return jnp.exp(log_cosh)
@@ -281,10 +302,10 @@ def stz_ode_rhs(
     if n_states == 2:  # Minimal
         Lambda = stz_density(chi, ez)
     elif n_states == 3:  # Standard
-        Lambda = y[2]
+        Lambda = _bound_lambda(y[2])
     elif n_states == 4:  # Full
-        Lambda = y[2]
-        m = y[3]
+        Lambda = _bound_lambda(y[2])
+        m = _bound_m(y[3], args.get("m_inf", 0.1))
     else:
         # Fallback for scalar/other shapes
         Lambda = stz_density(chi, ez)
@@ -300,14 +321,18 @@ def stz_ode_rhs(
     # Get forcing
     gamma_dot_tot = args.get("gamma_dot", 0.0)
 
+    # Bound the stress seen by the rate laws (see rate_factor_C); the stress
+    # state itself is unbounded.
+    stress_b = jnp.clip(stress, -_C_X_MAX * sigma_y, _C_X_MAX * sigma_y)
+
     # Compute plastic rate (m biases T(sigma); 0.0 for Minimal/Standard)
-    d_gamma_pl = plastic_rate(stress, Lambda, chi, sigma_y, tau0, epsilon0, m)
+    d_gamma_pl = plastic_rate(stress_b, Lambda, chi, sigma_y, tau0, epsilon0, m)
 
     # 1. Stress evolution: d_sigma/dt = G0 * (gamma_dot_tot - gamma_dot_pl)
     d_sigma = G0 * (gamma_dot_tot - d_gamma_pl)
 
     # 2. Chi evolution
-    d_chi = chi_evolution_langer2008(chi, chi_inf, d_gamma_pl, stress, sigma_y, c0)
+    d_chi = chi_evolution_langer2008(chi, chi_inf, d_gamma_pl, stress_b, sigma_y, c0)
 
     # 3. Lambda evolution (O(1) — computed unconditionally, sliced away if unused)
     tau_beta = args.get("tau_beta", tau0 * 100.0)
@@ -316,7 +341,7 @@ def stz_ode_rhs(
     # 4. m evolution (O(1) — computed unconditionally, sliced away if unused)
     m_inf = args.get("m_inf", 0.1)
     rate_m = args.get("rate_m", 1.0)
-    d_m = m_evolution(m, stress, d_gamma_pl, sigma_y, m_inf, rate_m)
+    d_m = m_evolution(m, stress_b, d_gamma_pl, sigma_y, m_inf, rate_m)
 
     # Fixed-size array, statically sliced to n_states (shape known at trace time)
     return jnp.array([d_sigma, d_chi, d_lambda, d_m])[:n_states]
@@ -365,10 +390,10 @@ def stz_creep_ode_rhs(
     if n_states == 2:  # Minimal
         Lambda = stz_density(chi, ez)
     elif n_states == 3:  # Standard
-        Lambda = y[2]
+        Lambda = _bound_lambda(y[2])
     elif n_states == 4:  # Full
-        Lambda = y[2]
-        m = y[3]
+        Lambda = _bound_lambda(y[2])
+        m = _bound_m(y[3], args.get("m_inf", 0.1))
     else:
         Lambda = stz_density(chi, ez)
 

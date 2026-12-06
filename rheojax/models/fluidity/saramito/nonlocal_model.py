@@ -37,6 +37,7 @@ from rheojax.core.jax_config import lazy_import, safe_import_jax
 diffrax = lazy_import("diffrax")
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import log_fit
+from rheojax.models.fluidity._kernels import _protocol_origin
 from rheojax.models.fluidity.saramito._base import FluiditySaramitoBase
 from rheojax.models.fluidity.saramito._kernels import (
     banding_ratio,
@@ -504,7 +505,7 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
-        t0, t1 = t[0], t[-1]
+        t0, t1 = _protocol_origin(t), t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
         sol = diffrax.diffeqsolve(
@@ -583,7 +584,7 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
-        t0, t1 = t[0], t[-1]
+        t0, t1 = _protocol_origin(t), t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
         sol = diffrax.diffeqsolve(
@@ -640,7 +641,7 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
 
         # Integrate viscous strain: γ_v = ∫ α * f_avg * σ dt
         gamma_dot_t = alpha * f_avg * sigma_applied
-        dt_array = jnp.diff(t, prepend=t[0])
+        dt_array = jnp.diff(t, prepend=_protocol_origin(t))
         gamma = gamma_elastic_0 + jnp.cumsum(gamma_dot_t * dt_array)
 
         f_field_final = sol_ys[-1, 1:]
@@ -875,7 +876,7 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
             gamma, _ = self._simulate_creep_internal(X_jax, p_values, sigma_applied)
             return gamma
 
-        return jnp.zeros_like(X_jax)
+        raise ValueError(f"Unsupported test_mode for nonlocal model: {mode}")
 
     def _predict(self, X: np.ndarray, **kwargs) -> np.ndarray:
         """Predict based on fitted state.
@@ -929,7 +930,7 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
             gamma, _ = self.simulate_creep(X, float(sigma_val))
             return gamma
 
-        return np.zeros_like(X)
+        raise ValueError(f"Unsupported test_mode for nonlocal model: {test_mode}")
 
     @property
     def y_grid(self) -> np.ndarray:

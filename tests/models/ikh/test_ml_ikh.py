@@ -14,6 +14,7 @@ tolerances, and finite/physicality checks.
 """
 
 import numpy as np
+import pytest
 
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.models.ikh.ml_ikh import MLIKH
@@ -32,6 +33,28 @@ def _param_dict(model):
 # weighted-sum ODE transients (covers _build_ode_args weighted_sum branch,
 # _simulate_transient weighted_sum creep/relaxation, weighted_sum stress extract)
 # ============================================================================
+
+
+class TestMLIKHCreepRegressions:
+    """Creep regressions (stiffness NaN, eta_inf topology)."""
+
+    def test_per_mode_creep_above_yield_default_mu_p_finite(self):
+        """Stiff per_mode creep (default mu_p=1e-3) used to be all-NaN."""
+        model = MLIKH(n_modes=2, yield_mode="per_mode")
+        t = np.linspace(0.01, 10.0, 6)
+        strain = np.asarray(model.predict_creep(t, sigma_applied=600.0))
+        assert np.all(np.isfinite(strain))
+        assert strain[-1] > strain[0]
+
+    def test_weighted_sum_creep_below_yield_does_not_flow(self):
+        """eta_inf is parallel: sigma=1 << yield must not flow at sigma/eta_inf."""
+        model = MLIKH(n_modes=2, yield_mode="weighted_sum")
+        t = np.linspace(0.01, 10.0, 6)
+        strain = np.asarray(model.predict_creep(t, sigma_applied=1.0))
+        assert np.all(np.isfinite(strain))
+        # Elastic jump sigma/G (G default 1e3 -> 1e-3) only; viscous flow at
+        # sigma/eta_inf would give ~0.2 over this window.
+        assert strain[-1] < 1.5e-3
 
 
 class TestMLIKHWeightedSumTransients:
@@ -312,14 +335,55 @@ class TestMLIKHInitialisation:
 # ============================================================================
 
 
-def test_fit_default_protocol_falls_back_to_return_mapping():
-    """An unrecognised test_mode routes to the return-mapping fitter."""
+def test_fit_unrecognised_protocol_is_rejected():
+    """An undeclared test_mode is rejected rather than silently routed to the
+    return-mapping fitter."""
     model = MLIKH(n_modes=2, yield_mode="per_mode")
     t = np.linspace(0.0, 2.0, 40)
-    strain = 1.0 * t
-    X = np.stack([t, strain])
+    X = np.stack([t, 1.0 * t])
     y = np.asarray(model.predict(X, test_mode="startup"))
 
-    model.fit(X, y, test_mode="strain_controlled", max_iter=5)
-    assert model.fitted_
-    assert model._test_mode == "strain_controlled"
+    with pytest.raises(ValueError, match="strain_controlled"):
+        model.fit(X, y, test_mode="strain_controlled", max_iter=5)
+    assert not model.fitted_
+
+
+class TestWeightedSumCreepElasticJump:
+    """weighted_sum creep must include the instantaneous elastic strain."""
+
+    def test_matches_mikh_for_single_mode(self):
+        from rheojax.models.ikh.mikh import MIKH
+        from rheojax.models.ikh.ml_ikh import MLIKH
+
+        common = {
+            "G": 1e3,
+            "C": 50.0,
+            "gamma_dyn": 1.0,
+            "m": 1.0,
+            "sigma_y0": 20.0,
+            "tau_thix": 1.0,
+            "Gamma": 0.5,
+            "eta_inf": 5.0,
+            "mu_p": 0.1,
+            "k3": 10.0,
+            "delta_sigma_y": 10.0,
+            "eta": 1e12,
+        }
+        mk = MIKH()
+        for k, v in common.items():
+            if k in mk.parameters.keys():
+                mk.parameters.set_value(k, v)
+        mw = MLIKH(n_modes=1, yield_mode="weighted_sum")
+        for k in mw.parameters.keys():
+            base = k.rsplit("_", 1)[0] if k.endswith("_1") else k
+            if k == "w_1":
+                mw.parameters.set_value(k, 1.0)
+            elif base in common:
+                mw.parameters.set_value(k, common[base])
+
+        t = np.linspace(0, 5, 51)
+        for sigma in (10.0, 100.0):
+            ref = np.asarray(mk.predict(t, test_mode="creep", sigma_applied=sigma))
+            got = np.asarray(mw.predict(t, test_mode="creep", sigma_applied=sigma))
+            assert got[0] > 0.0
+            np.testing.assert_allclose(got, ref, rtol=1e-6, atol=1e-9)

@@ -40,6 +40,18 @@ jax, jnp = safe_import_jax()
 logger = logging.getLogger(__name__)
 
 
+def _protocol_origin(t):
+    """Protocol start time: 0 (or t[0] if negative), never the first sample.
+
+    Raises ValueError for concrete (non-traced) unsorted ``t``.
+    """
+    if not isinstance(t, jax.core.Tracer):
+        t_np = np.asarray(t)
+        if t_np.size > 1 and np.any(np.diff(t_np) < 0):
+            raise ValueError("time array must be sorted in ascending order")
+    return jnp.minimum(t[0], 0.0)
+
+
 class VLBBase(BaseModel):
     """Base class for VLB transient network models.
 
@@ -485,11 +497,13 @@ class VLBBase(BaseModel):
     @abstractmethod
     def _fit(self, X, y, **kwargs):
         """Fit model to data. Must be implemented by subclasses."""
+        del X, y, kwargs
         raise NotImplementedError
 
     @abstractmethod
     def _predict(self, X, **kwargs):
         """Predict response. Must be implemented by subclasses."""
+        del X, kwargs
         raise NotImplementedError
 
     # =========================================================================

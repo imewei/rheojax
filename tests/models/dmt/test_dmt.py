@@ -682,8 +682,10 @@ class TestDMTBayesian:
 
         assert stress.shape == (100,)
         assert jnp.all(jnp.isfinite(stress))
-        # Stress should be positive for positive shear rate
-        assert jnp.all(stress > 0)
+        # Startup begins at rest: state at t=0 is zero stress, then positive.
+        # (Previously stress[0] was the state after one step, mislabelled t=0.)
+        assert stress[0] == 0.0
+        assert jnp.all(stress[1:] > 0)
 
     # --- model_function: relaxation ---
 

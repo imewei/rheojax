@@ -156,7 +156,23 @@ def test_creep_roundtrip_synthetic_high_R2():
             gen.variant,
         )
     )
-    assert np.isclose(strain_true[0], sigma_applied / true_params["G0"], rtol=1e-6)
+    # Creep starts at t = 0 with the instantaneous elastic strain sigma/G0; the
+    # first sample (t=0.1) has already flowed. (This assertion previously pinned
+    # the t0 = t[0] bug, which made strain at t=0.1 equal the t=0 elastic offset.)
+    strain_t0 = np.asarray(
+        gen._simulate_transient_jit(
+            jnp.asarray([0.0, 0.1]),
+            p_values,
+            "creep",
+            None,
+            sigma_applied,
+            None,
+            gen.variant,
+        )
+    )
+    assert np.isclose(strain_t0[0], sigma_applied / true_params["G0"], rtol=1e-6)
+    assert np.isclose(strain_t0[1], strain_true[0], rtol=1e-6)
+    assert strain_true[0] >= sigma_applied / true_params["G0"] * (1 - 1e-6)
     assert strain_true[-1] > strain_true[0], "synthetic creep must increase"
 
     # --- Inverse: fit to the synthetic data starting from perturbed init ---

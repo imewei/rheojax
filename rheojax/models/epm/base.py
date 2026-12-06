@@ -439,7 +439,7 @@ def _jit_creep_kernel(
     n_sub: int,
     fluidity_form: str = "overstress",
 ) -> jax.Array:
-    """JIT-compiled creep simulation with a substepped P-controller.
+    """JIT-compiled creep simulation with exact (deadbeat) stress control.
 
     The controller/integrator run at ``dt_sub`` (≤ ``self.dt``). Between
     adjacent data points the kernel takes ``n_sub`` substeps so the ODE step
@@ -479,33 +479,18 @@ def _jit_creep_kernel(
 
     fluidity = 1.0 / tau_pl
 
-    # P-controller parameters
-    Kp_base = 0.01
-    alpha = 10.0
-
-    # Initialize state
+    # Initial state: elastic jump to the target stress (strain = sigma*/mu),
+    # then exact stress control inside sub_step.
     k1, k2 = jax.random.split(key)
-    stress = jnp.zeros((L, L))
     thresholds = sigma_c_mean + sigma_c_std * jax.random.normal(k2, (L, L))
     thresholds = jnp.maximum(thresholds, 1e-4)
-    strain = 0.0
+    stress = jnp.full((L, L), target_stress, dtype=thresholds.dtype)
+    strain = target_stress / mu
 
     initial_strain = strain
 
     def sub_step(carrier, _):
         stress_curr, thresholds_curr, strain_curr, key_curr, gdot = carrier
-
-        # P-controller: adjust shear rate to maintain target stress
-        curr_stress = jnp.mean(stress_curr)
-        error = target_stress - curr_stress
-        rel_error = jnp.abs(error) / (jnp.abs(target_stress) + 1e-6)
-        Kp = Kp_base * (1.0 + alpha * rel_error)
-        gdot_raw = gdot + Kp * error
-        # Clamp by sign of target_stress (not unconditionally >= 0) so creep at
-        # a negative target stress can still drive a negative shear rate toward
-        # it, mirroring the positive-target case instead of freezing at gdot=0.
-        target_sign = jnp.sign(target_stress)
-        gdot_new = target_sign * jnp.maximum(target_sign * gdot_raw, 0.0)
 
         # Smooth activation (matches epm_kernels.plastic_strain_rate)
         stress_mag = jnp.abs(stress_curr)
@@ -541,6 +526,12 @@ def _jit_creep_kernel(
 
         # Stress evolution at dt_sub
         plastic_strain_rate = plastic_strain_rate / mu
+        # Exact stress control: the redistribution term has zero spatial mean
+        # (G(q=0)=0), so <sigma>_dot = mu*(gdot - <pdot>).  Choosing
+        # gdot = <pdot> + (sigma* - <sigma>)/(mu dt) holds <sigma> = sigma*.
+        gdot_new = jnp.mean(plastic_strain_rate) + (
+            target_stress - jnp.mean(stress_curr)
+        ) / (mu * dt_sub)
         loading_rate = mu * gdot_new
         relaxation_rate = -mu * plastic_strain_rate
         plastic_strain_q = jnp.fft.rfft2(plastic_strain_rate)
@@ -681,6 +672,17 @@ def _jit_oscillation_kernel(
     )
 
     return jnp.concatenate([jnp.array([initial_stress]), stresses_scan])
+
+
+_STRESS_ALIASES = ("stress", "sigma_applied", "sigma", "stress_target", "stress_0")
+
+
+def _resolve_stress(kwargs: dict, default=None):
+    """Return the applied creep stress from kwargs, accepting aliases ("stress" wins)."""
+    for k in _STRESS_ALIASES:
+        if kwargs.get(k) is not None:
+            return kwargs[k]
+    return default
 
 
 class EPMBase(BaseModel):
@@ -874,7 +876,7 @@ class EPMBase(BaseModel):
         self,
         state: tuple,
         propagator_q: jax.Array,
-        shear_rate: float,
+        _shear_rate: float,
         dt: float,
         params: dict,
         smooth: bool,
@@ -884,7 +886,7 @@ class EPMBase(BaseModel):
         Args:
             state: Current state tuple (stress, thresholds, strain, key).
             propagator_q: Precomputed Fourier-space propagator.
-            shear_rate: Imposed macroscopic shear rate.
+            _shear_rate: Imposed macroscopic shear rate.
             dt: Time step size.
             params: Dictionary of model parameters.
             smooth: Whether to use smooth yielding (True) or hard threshold (False).
@@ -1110,7 +1112,7 @@ class EPMBase(BaseModel):
         params: dict,
         smooth: bool,
     ) -> RheoData:
-        """Creep: Strain(t) at constant stress using Adaptive P-Controller.
+        """Creep: Strain(t) at constant stress (exact stress control).
 
         The controller is substepped at ``self.dt`` between adjacent data
         points so the explicit-Euler integration stays stable at coarse data
@@ -1150,41 +1152,20 @@ class EPMBase(BaseModel):
                 target_stress = 1.0
         target_stress = float(target_stress)
 
-        # Controller Params
-        Kp_base = 0.01
-        alpha = 10.0
-
-        state = self._init_state(key)
-        # Augmented state: (EPM_State, current_gdot)
+        state = self._creep_init_state(key, target_stress, params["mu"])
         aug_state = (state, 0.0)
 
-        # Initial strain (0.0)
+        # Initial strain (elastic jump sigma*/mu)
         initial_strain = state[2]
 
         n_steps = max(0, len(time) - 1)
 
         def sub_body(carrier, _):
             curr_epm, gdot = carrier
-            stress_grid = curr_epm[0]
-            curr_stress = jnp.mean(stress_grid)
-
-            # Adaptive Control
-            error = target_stress - curr_stress
-            rel_error = jnp.abs(error) / (jnp.abs(target_stress) + 1e-6)
-            Kp = Kp_base * (1.0 + alpha * rel_error)
-
-            gdot_new = gdot + Kp * error
-            # Clamp by sign of target_stress so a negative target creep stress
-            # can still drive a negative shear rate toward it (mirroring the
-            # positive-target case) instead of freezing at gdot=0 forever.
-            target_sign = jnp.sign(target_stress)
-            gdot_new = target_sign * jnp.maximum(target_sign * gdot_new, 0.0)
-
-            # Step EPM at the stable substep
-            new_epm = self._epm_step(
-                curr_epm, propagator_q, gdot_new, dt_sub, params, smooth
+            new_epm = self._creep_substep(
+                curr_epm, propagator_q, target_stress, dt_sub, params, smooth
             )
-            return (new_epm, gdot_new), None
+            return (new_epm, gdot), None
 
         def outer_body(carrier, _):
             carrier_next, _ = jax.lax.scan(sub_body, carrier, None, length=n_sub)
@@ -1259,6 +1240,22 @@ class EPMBase(BaseModel):
 
         return RheoData(x=time, y=stresses, initial_test_mode="oscillation")
 
+    def score(self, X, y) -> float:
+        """R² of the simulated response vs ``y``.
+
+        ``predict()`` returns a RheoData for EPM (pinned public contract), so
+        BaseModel.score cannot subtract it from ``y`` directly; unwrap ``.y``.
+        """
+        import numpy as np
+
+        pred = self.predict(X)
+        pred = np.asarray(getattr(pred, "y", pred), dtype=float)
+        y = np.asarray(y, dtype=float)
+        ss_tot = float(np.sum((y - np.mean(y)) ** 2))
+        if ss_tot == 0.0:
+            return float("nan")
+        return 1.0 - float(np.sum((y - pred) ** 2)) / ss_tot
+
     def _fit(self, X, y, **kwargs):
         """Fit EPM parameters to data using NLSQ with smooth yielding.
 
@@ -1306,7 +1303,7 @@ class EPMBase(BaseModel):
         self._cached_seed = kwargs.get("seed", 42)
         self._cached_gamma_dot = kwargs.get("gamma_dot", 0.1)
         self._cached_gamma = kwargs.get("gamma", 0.1)
-        self._cached_stress = kwargs.get("stress", 1.0)
+        self._cached_stress = _resolve_stress(kwargs, 1.0)
         self._cached_gamma0 = kwargs.get("gamma0", 0.01)
         self._cached_omega = kwargs.get("omega", 1.0)
 
@@ -1514,8 +1511,8 @@ class EPMBase(BaseModel):
                 "gamma_dot", getattr(self, "_cached_gamma_dot", 0.1)
             ),
             "gamma": protocol_kwargs.get("gamma", getattr(self, "_cached_gamma", 0.1)),
-            "stress": protocol_kwargs.get(
-                "stress", getattr(self, "_cached_stress", 1.0)
+            "stress": _resolve_stress(
+                protocol_kwargs, getattr(self, "_cached_stress", 1.0)
             ),
             "gamma0": protocol_kwargs.get(
                 "gamma0", getattr(self, "_cached_gamma0", 0.01)
@@ -1972,6 +1969,30 @@ class EPMBase(BaseModel):
 
         return jax.vmap(scan_fn)(shear_rates)
 
+    def _creep_init_state(self, key: jax.Array, target_stress, mu):
+        """Initial EPM state after the instantaneous elastic jump to sigma*."""
+        stress, thresh, strain, k = self._init_state(key)
+        jump = target_stress - self._mean_shear_stress(stress)
+        stress = stress + jump if stress.ndim == 2 else stress.at[2].add(jump)
+        return (stress, thresh, strain + jump / mu, k)
+
+    def _creep_substep(
+        self, curr_epm, propagator_q, target_stress, dt_sub, params, smooth
+    ):
+        """One EPM step holding the mean shear stress exactly at sigma*.
+
+        The step is explicit Euler and the plastic/redistribution/renewal terms
+        depend only on the pre-step state, so the mean stress is affine in
+        gdot with slope mu*dt.  A trial step at gdot=0 gives the free-evolution
+        mean, and gdot = (sigma* - <sigma>_trial)/(mu*dt) closes it exactly
+        (<sigma> = sigma* for all t; strain = sigma*/mu + int <gamma_dot_p>).
+        """
+        trial = self._epm_step(curr_epm, propagator_q, 0.0, dt_sub, params, smooth)
+        gdot = (target_stress - self._mean_shear_stress(trial[0])) / (
+            params["mu"] * dt_sub
+        )
+        return self._epm_step(curr_epm, propagator_q, gdot, dt_sub, params, smooth)
+
     @staticmethod
     def _mean_shear_stress(stress_field: jax.Array) -> jax.Array:
         """Extract the mean shear stress from a stress field.
@@ -2069,7 +2090,7 @@ class EPMBase(BaseModel):
         params: dict,
         target_stress: float,
     ) -> jax.Array:
-        """JAX-pure creep simulation with P-controller.
+        """JAX-pure creep simulation with exact stress control.
 
         Called only from ``_model_function_general`` (the non-JIT path used
         by TensorialEPM), so ``time`` here is a concrete array and it is safe
@@ -2081,33 +2102,17 @@ class EPMBase(BaseModel):
         dt_sub = min(self.dt, dt_data) if dt_data > 0 else self.dt
         n_sub = max(1, int(round(dt_data / dt_sub))) if dt_sub > 0 else 1
 
-        Kp_base = 0.01
-        alpha = 10.0
-
-        state = self._init_state(key)
+        state = self._creep_init_state(key, target_stress, params["mu"])
         aug_state = (state, 0.0)
         initial_strain = state[2]
         n_steps = max(0, len(time) - 1)  # static int for lax.scan length
 
         def sub_body(carrier, _):
             curr_epm, gdot = carrier
-            curr_stress = self._mean_shear_stress(curr_epm[0])
-
-            error = target_stress - curr_stress
-            rel_error = jnp.abs(error) / (jnp.abs(target_stress) + 1e-6)
-            Kp = Kp_base * (1.0 + alpha * rel_error)
-
-            gdot_new = gdot + Kp * error
-            # Clamp by sign of target_stress (see EPMBase._run_creep for the
-            # matching predict-path fix) so negative-target creep can drive a
-            # negative shear rate instead of freezing at gdot=0.
-            target_sign = jnp.sign(target_stress)
-            gdot_new = target_sign * jnp.maximum(target_sign * gdot_new, 0.0)
-
-            new_epm = self._epm_step(
-                curr_epm, propagator_q, gdot_new, dt_sub, params, smooth=True
+            new_epm = self._creep_substep(
+                curr_epm, propagator_q, target_stress, dt_sub, params, True
             )
-            return (new_epm, gdot_new), None
+            return (new_epm, gdot), None
 
         def outer_body(carrier, _):
             carrier_next, _ = jax.lax.scan(sub_body, carrier, None, length=n_sub)

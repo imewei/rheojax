@@ -4,7 +4,7 @@ from rheojax.core.data import RheoData
 from rheojax.core.inventory import Protocol
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
-from rheojax.models.epm.base import EPMBase
+from rheojax.models.epm.base import EPMBase, _resolve_stress
 from rheojax.utils.epm_kernels import (
     epm_step,
     make_propagator_q,
@@ -159,6 +159,14 @@ class LatticeEPM(EPMBase):
                 metadata["gamma0"] = self._cached_gamma0
             if hasattr(self, "_cached_omega"):
                 metadata["omega"] = self._cached_omega
+            # Explicit protocol kwargs override fit-time caches.
+            for _k in ("gamma_dot", "gamma", "gamma0", "omega"):
+                if kwargs.get(_k) is not None:
+                    metadata[_k] = kwargs[_k]
+            # Creep stress aliases (docs use sigma_applied=...); "stress" wins.
+            _stress = _resolve_stress(kwargs)
+            if _stress is not None:
+                metadata["stress"] = _stress
             # BaseModel.predict unwraps RheoData before dispatch.  Request
             # metadata is forwarded separately and must override fit-time
             # caches so each prediction uses the caller's protocol inputs.

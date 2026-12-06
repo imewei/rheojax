@@ -286,6 +286,27 @@ def structure_evolution(
     return buildup - breakdown
 
 
+def structure_exact_step(
+    lam: jnp.ndarray,
+    gamma_dot: jnp.ndarray,
+    t_eq: float,
+    a: float,
+    c: float,
+    dt: jnp.ndarray,
+) -> jnp.ndarray:
+    """Exact update of :func:`structure_evolution` over ``dt`` at frozen γ̇.
+
+    The kinetics are linear in λ: dλ/dt = (λ_eq - λ)·r with
+    k_b = a·(|γ̇|+ε)^c, r = (1 + k_b)/t_eq, λ_eq = 1/(1 + k_b), so
+    λ+ = λ_eq + (λ - λ_eq)·exp(-r·dt). Unlike explicit Euler this stays in
+    [0, 1] and is stable for any dt (non-uniform / coarse time grids).
+    """
+    k_b = a * jnp.power(jnp.abs(gamma_dot) + 1e-12, c)
+    lam_eq = 1.0 / (1.0 + k_b)
+    rate = (1.0 + k_b) / t_eq
+    return jnp.clip(lam_eq + (lam - lam_eq) * jnp.exp(-rate * dt), 0.0, 1.0)
+
+
 # =============================================================================
 # Maxwell Stress Evolution
 # =============================================================================

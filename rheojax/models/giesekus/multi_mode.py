@@ -54,6 +54,7 @@ from rheojax.core.jax_config import lazy_import, safe_import_jax
 diffrax = lazy_import("diffrax")
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
+from rheojax.models.giesekus._base import _protocol_origin
 from rheojax.models.giesekus._kernels import (
     giesekus_multimode_ode_rhs,
     giesekus_multimode_saos_moduli,
@@ -519,7 +520,7 @@ class GiesekusMultiMode(BaseModel):
         else:
             raise ValueError(
                 f"Unknown test_mode '{mode}'. Supported modes: flow, flow_curve, "
-                "steady_shear, rotation, oscillation, startup, relaxation, creep, laos."
+                "steady_shear, rotation, oscillation, startup."
             )
 
     # =========================================================================
@@ -676,7 +677,7 @@ class GiesekusMultiMode(BaseModel):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = _protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -762,7 +763,7 @@ class GiesekusMultiMode(BaseModel):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t_jax[0]
+        t0 = _protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 

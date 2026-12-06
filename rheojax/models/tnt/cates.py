@@ -77,6 +77,8 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.tnt._base import TNTBase
 from rheojax.models.tnt._kernels import (
+    protocol_origin,
+    stiff_creep_solver,
     tnt_base_relaxation_vec,
     tnt_saos_moduli_vec,
     tnt_single_mode_creep_ode_rhs,
@@ -740,7 +742,7 @@ class TNTCates(TNTBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -817,10 +819,11 @@ class TNTCates(TNTBase):
         y0 = jnp.array([1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
 
         term = diffrax.ODETerm(ode_fn)
-        solver = diffrax.Tsit5()
+        # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
+        solver = stiff_creep_solver()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -884,7 +887,7 @@ class TNTCates(TNTBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -956,7 +959,7 @@ class TNTCates(TNTBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t_jax[0]
+        t0 = protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1093,10 +1096,11 @@ class TNTCates(TNTBase):
         y0 = jnp.array([1.0, 1.0, 1.0, 0.0, 0.0], dtype=jnp.float64)
 
         term = diffrax.ODETerm(ode_fn)
-        solver = diffrax.Tsit5()
+        # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
+        solver = stiff_creep_solver()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t_jax[0]
+        t0 = protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 

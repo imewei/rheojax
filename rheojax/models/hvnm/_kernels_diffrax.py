@@ -35,6 +35,7 @@ from rheojax.models.hvm._kernels import (
     hvm_damage_rhs,
     hvm_exchangeable_rhs_shear,
 )
+from rheojax.models.hvm._kernels_diffrax import _protocol_origin
 from rheojax.models.hvnm._kernels import (
     hvnm_ber_rate_interphase_stress,
     hvnm_ber_rate_interphase_stretch,
@@ -1016,7 +1017,7 @@ def _solve_hvnm_ode(
     solver = diffrax.Tsit5()
     stepsize_controller = diffrax.PIDController(rtol=1e-8, atol=1e-10)
 
-    t0 = t[0]
+    t0 = _protocol_origin(t)
     t1 = t[-1]
     dt0 = (t1 - t0) / jnp.maximum(jnp.float64(t.shape[0]), 1000.0)
 

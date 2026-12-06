@@ -823,3 +823,39 @@ class TestSGRGenericLAOSAnalysisEdgeCases:
         assert cheb["e_5_e_1"] == 0.0
         assert cheb["v_3_v_1"] == 0.0
         assert cheb["v_5_v_1"] == 0.0
+
+
+class TestSGRLAOSMCFitMoves:
+    """_fit_laos_mc must move off the start (was stuck at nit=0, PGTOL)."""
+
+    @pytest.mark.parametrize("cls_name", ["SGRConventional", "SGRGeneric"])
+    def test_laos_mc_fit_recovers_parameters(self, cls_name):
+        import jax
+
+        from rheojax.models import SGRConventional
+        from rheojax.utils.sgr_monte_carlo import simulate_oscillatory
+
+        cls = {"SGRConventional": SGRConventional, "SGRGeneric": SGRGeneric}[cls_name]
+        P = 2 * np.pi
+        tt, _, s = simulate_oscillatory(
+            key=jax.random.PRNGKey(42),  # fit default seed -> truth exactly reachable
+            gamma_0=1.0,
+            omega=1.0,
+            n_cycles=6,
+            points_per_cycle=100,
+            x=1.5,
+            n_particles=500,
+            k=100.0,
+            Gamma0=10.0,
+            xg=1.0,
+        )
+        tt = np.asarray(tt) + P / 100
+        t, y = tt[225:525], np.asarray(s)[225:525]  # t0 = 2.25P, span < 3P
+        m = cls()
+        m.parameters.set_value("x", 1.2)
+        m.parameters.set_value("tau0", 0.3)
+        m._fit_laos_mc(t, y, 1.0, 1.0, 500, max_iter=30)
+        assert m.fitted_
+        assert abs(m.parameters.get_value("x") - 1.5) / 1.5 < 0.10
+        assert abs(m.parameters.get_value("G0") - 100.0) / 100.0 < 0.10
+        assert abs(m.parameters.get_value("tau0") - 0.1) / 0.1 < 0.10

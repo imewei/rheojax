@@ -1101,6 +1101,43 @@ class TestRelaxationDiffrax:
         assert np.all(np.isfinite(sigma))
 
 
+class TestSAOSHighFrequency:
+    """G*(omega) = i omega FT[G_inf Phi_eq^2] must stay physical at high omega.
+
+    Regression: t_max = 100/omega truncated G(t) long before it decayed and the
+    trapezoid aliased, giving G'' < 0 (270657-524787j at omega = 1e3).
+    """
+
+    @pytest.mark.parametrize("epsilon", [-0.05, 0.05])
+    def test_loss_modulus_nonnegative(self, epsilon):
+        model = ITTMCTSchematic(epsilon=epsilon)
+        omega = np.logspace(-3, 4, 15)
+        G = np.asarray(model.predict(omega, test_mode="oscillation"))
+        assert np.all(G.imag > 0.0)
+
+    def test_matches_dense_fourier_laplace_oracle(self):
+        import jax.numpy as jnp
+
+        model = ITTMCTSchematic(epsilon=-0.05)
+        omega, T = 1e3, 10.0
+        G_star = complex(
+            np.asarray(model.predict(np.array([omega]), test_mode="oscillation"))[0]
+        )
+        # Independent oracle: trapezoid on a grid with omega*dt = 0.05, plus
+        # the slowly-varying tail f(T) e^{-i omega T} / (i omega).
+        t = np.arange(0, int(T * omega / 0.05) + 1) * (0.05 / omega)
+        phi = np.asarray(
+            model._compute_equilibrium_correlator(jnp.asarray(t), use_diffrax=False)
+        )
+        f = model.parameters.get_value("G_inf") * phi**2
+        e = np.exp(-1j * omega * t)
+        integral = np.sum(0.5 * (f[1:] * e[1:] + f[:-1] * e[:-1]) * np.diff(t))
+        integral += f[-1] * e[-1] / (1j * omega)
+        oracle = 1j * omega * integral
+        assert abs(G_star - oracle) < 0.02 * abs(oracle)
+        assert G_star.imag > 0.0 and oracle.imag > 0.0
+
+
 class TestLAOSDetailed:
     """LAOS response and harmonic extraction."""
 
@@ -1123,6 +1160,89 @@ class TestLAOSDetailed:
         assert np.all(np.isfinite(sp)) and np.all(np.isfinite(sdp))
         # Fundamental harmonic dominates the higher odd harmonics.
         assert np.abs(sp[0]) >= np.abs(sp[1])
+
+
+class TestLAOSLagKernel:
+    """LAOS uses the lag-time modulus G(t-t') = G_inf Phi_eq(t-t')^2.
+
+    Regression: the stress was integrated with Phi at ABSOLUTE time, so in the
+    liquid state (Phi(t) -> 0) it froze at a constant after a few cycles
+    (cycles 5-19 sat at max = min = gamma_0 * G''(omega)).
+    """
+
+    @pytest.mark.parametrize("use_diffrax", [True, False])
+    def test_small_amplitude_matches_saos_and_does_not_freeze(self, use_diffrax):
+        model = ITTMCTSchematic()  # default liquid state (epsilon < 0)
+        omega, gamma_0 = 1.0, 1e-3
+        T = 2 * np.pi / omega
+        t = np.linspace(0.0, 12 * T, 4001)
+        sigma = model.predict(
+            t, test_mode="laos", gamma_0=gamma_0, omega=omega, use_diffrax=use_diffrax
+        )
+        Gs = complex(
+            np.asarray(model.predict(np.array([omega]), test_mode="oscillation"))[0]
+        )
+
+        # No freezing: late cycles keep the full oscillation and repeat.
+        ranges = []
+        for c in (8, 9, 10, 11):
+            m = (t >= c * T) & (t < (c + 1) * T)
+            ranges.append(sigma[m].max() - sigma[m].min())
+        assert min(ranges) > 0.5 * gamma_0 * abs(Gs) * 2
+        np.testing.assert_allclose(ranges, ranges[-1], rtol=1e-3)
+
+        # Fundamental amplitude/phase vs the model's own SAOS G', G''.
+        m = t >= 8 * T
+        A = np.column_stack([np.sin(omega * t[m]), np.cos(omega * t[m])])
+        sp, spp = np.linalg.lstsq(A, sigma[m], rcond=None)[0] / gamma_0
+        np.testing.assert_allclose(sp, Gs.real, rtol=0.02)
+        np.testing.assert_allclose(spp, Gs.imag, rtol=0.02)
+
+    @pytest.mark.parametrize("omega", [1e-3, 1e-2, 1.0, 1e3])
+    def test_small_amplitude_matches_saos_across_frequency(self, omega):
+        """Fast Prony modes carry viscous stress G_k lambda_k gammadot, so an
+        omega-dependent mode floor under-predicted G'' (ratio 0.026 at
+        omega = 1e-3). Harmonics at gamma_0 -> 0 must equal SAOS G', G''."""
+        model = ITTMCTSchematic()
+        gamma_0, n_cycles = 1e-6, 12
+        T = 2 * np.pi / omega
+        t = np.linspace(0.0, n_cycles * T, n_cycles * 64 + 1)[1:]
+        sigma = model.predict(
+            t, test_mode="laos", gamma_0=gamma_0, omega=omega, use_diffrax=False
+        )
+        Gs = complex(
+            np.asarray(model.predict(np.array([omega]), test_mode="oscillation"))[0]
+        )
+        m = t > (n_cycles - 1) * T
+        A = np.column_stack([np.sin(omega * t[m]), np.cos(omega * t[m])])
+        sp, spp = np.linalg.lstsq(A, sigma[m], rcond=None)[0] / gamma_0
+        np.testing.assert_allclose(sp, Gs.real, rtol=0.02)
+        np.testing.assert_allclose(spp, Gs.imag, rtol=0.02)
+
+    def test_large_amplitude_finite_with_higher_harmonics(self):
+        model = ITTMCTSchematic()
+        T = 2 * np.pi
+        t = np.linspace(0.0, 12 * T, 4001)
+        sigma = model.predict(t, test_mode="laos", gamma_0=1.0, omega=1.0)
+        assert np.all(np.isfinite(sigma))
+        m = t >= 8 * T
+        amp = {}
+        for k in (1, 3):
+            B = np.column_stack([np.sin(k * t[m]), np.cos(k * t[m])])
+            amp[k] = np.hypot(*np.linalg.lstsq(B, sigma[m], rcond=None)[0])
+        assert amp[3] > 0.05 * amp[1]
+
+    def test_diffrax_matches_scipy_at_very_large_amplitude(self):
+        """h(gamma)^2 is nonzero only in windows ~gamma_c/(gamma_0 omega) wide
+        around the strain zero crossings. Uncapped adaptive Tsit5 stepped over
+        them (rel. error 1.13 at gamma_0 = 10)."""
+        model = ITTMCTSchematic(epsilon=0.05)
+        model.initialize_prony_modes(use_diffrax=False)
+        t = np.linspace(0.0, 6 * 2 * np.pi, 600)
+        kw = dict(test_mode="laos", gamma_0=10.0, omega=1.0)
+        a = model.predict(t, use_diffrax=True, **kw)
+        b = model.predict(t, use_diffrax=False, **kw)
+        assert np.max(np.abs(a - b)) / np.max(np.abs(b)) < 1e-3
 
 
 @pytest.mark.slow
@@ -1215,7 +1335,7 @@ class TestVectorFieldFactoryCacheIdentity:
         assert make_startup_vector_field(5) is make_startup_vector_field(5)
         assert make_relaxation_vector_field(5) is make_relaxation_vector_field(5)
         assert make_creep_vector_field(5) is make_creep_vector_field(5)
-        assert make_laos_vector_field(5) is make_laos_vector_field(5)
+        assert make_laos_vector_field() is make_laos_vector_field()
 
 
 @pytest.mark.slow

@@ -39,6 +39,7 @@ from rheojax.core.jax_config import lazy_import, safe_import_jax
 diffrax = lazy_import("diffrax")
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import log_fit
+from rheojax.models.fluidity._kernels import _protocol_origin
 from rheojax.models.fluidity.saramito._base import FluiditySaramitoBase
 from rheojax.models.fluidity.saramito._kernels import (
     saramito_flow_curve_steady,
@@ -507,7 +508,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
-        t0 = t[0]
+        t0 = _protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -619,7 +620,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
-        t0, t1 = t[0], t[-1]
+        t0, t1 = _protocol_origin(t), t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
         return diffrax.diffeqsolve(
@@ -1057,7 +1058,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
-        t0, t1 = t[0], t[-1]
+        t0, t1 = _protocol_origin(t), t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
         sol = diffrax.diffeqsolve(
@@ -1346,11 +1347,11 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             )
 
         elif test_mode == "laos":
-            if self._gamma_0 is None or self._omega_laos is None:
+            gamma_0 = kwargs.get("gamma_0", getattr(self, "_gamma_0", None))
+            omega = kwargs.get("omega", getattr(self, "_omega_laos", None))
+            if gamma_0 is None or omega is None:
                 raise ValueError("LAOS prediction requires gamma_0 and omega")
-            _, stress = self._simulate_laos_internal(
-                X_jax, p, self._gamma_0, self._omega_laos
-            )
+            _, stress = self._simulate_laos_internal(X_jax, p, gamma_0, omega)
             return np.array(stress)
 
         return np.zeros_like(X)

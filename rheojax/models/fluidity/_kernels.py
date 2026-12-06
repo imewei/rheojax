@@ -18,10 +18,26 @@ References:
 
 from __future__ import annotations
 
+import numpy as np
+
 from rheojax.core.jax_config import safe_import_jax
 
 # Safe import ensures float64
 jax, jnp = safe_import_jax()
+
+
+def _protocol_origin(t):
+    """Protocol start time: 0 (or t[0] if negative), never the first sample.
+
+    Time-domain protocols start at t = 0 regardless of where the sampling
+    grid begins; ``SaveAt(ts=t)`` then reports the state at each sample.
+    Raises ValueError for concrete (non-traced) unsorted ``t``.
+    """
+    if not isinstance(t, jax.core.Tracer):
+        t_np = np.asarray(t)
+        if t_np.size > 1 and np.any(np.diff(t_np) < 0):
+            raise ValueError("time array must be sorted in ascending order")
+    return jnp.minimum(t[0], 0.0)
 
 
 # ============================================================================
@@ -136,7 +152,7 @@ def laplacian_1d_neumann(f: jnp.ndarray, dy: float) -> jnp.ndarray:
 
 
 def fluidity_local_ode_rhs(
-    t: float,
+    _t: float,
     y: jnp.ndarray,
     args: dict,
 ) -> jnp.ndarray:
@@ -222,7 +238,7 @@ def fluidity_local_ode_rhs(
 
 
 def fluidity_local_creep_ode_rhs(
-    t: float,
+    _t: float,
     y: jnp.ndarray,
     args: dict,
 ) -> jnp.ndarray:
@@ -287,7 +303,7 @@ def fluidity_local_creep_ode_rhs(
 
 
 def fluidity_nonlocal_pde_rhs(
-    t: float,
+    _t: float,
     y: jnp.ndarray,
     args: dict,
 ) -> jnp.ndarray:
@@ -387,7 +403,7 @@ def fluidity_nonlocal_pde_rhs(
 
 
 def fluidity_nonlocal_creep_pde_rhs(
-    t: float,
+    _t: float,
     y: jnp.ndarray,
     args: dict,
 ) -> jnp.ndarray:
@@ -476,13 +492,14 @@ def fluidity_local_steady_state(
 ) -> jnp.ndarray:
     """Compute steady-state flow curve for Local Fluidity model.
 
-    At steady state:
-    f_ss = (f_eq/θ + a|γ̇|^n * f_inf) / (1/θ + a|γ̇|^n)
-    σ_ss = γ̇ / f_ss
+    Returns the Herschel-Bulkley flow curve σ = τ_y + K|γ̇|^n (empirical,
+    parametrized by tau_y, K, n_flow only).
 
-    This is derived from df/dt = 0:
-    0 = (f_eq - f)/θ + a|γ̇|^n(f_inf - f)
-    Solving for f gives f_ss.
+    NOTE: this is NOT the steady state of ``fluidity_local_ode_rhs``. The ODE
+    gives f_ss = (f_eq/θ + a|γ̇|^n f_inf)/(1/θ + a|γ̇|^n) (from df/dt = 0) and
+    σ_ss = γ̇/f_ss, so the startup plateau generally differs from this curve
+    (the HB and dynamic parameter sets are decoupled by design; see the
+    identifiability tests). Reconciling them is a model-design decision.
 
     Args:
         gamma_dot: Shear rate array (1/s)

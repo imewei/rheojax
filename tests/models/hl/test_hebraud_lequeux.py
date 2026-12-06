@@ -153,7 +153,7 @@ class TestHLValidation:
     def test_fit_unsupported_test_mode(self, model):
         """Unknown test_mode is rejected by the dispatcher."""
         X = np.linspace(0, 1, 5)
-        with pytest.raises(ValueError, match="Unsupported test mode"):
+        with pytest.raises(ValueError, match="Unsupported test.mode"):
             model.fit(X, X, test_mode="not_a_real_mode", max_iter=1)
 
     def test_creep_requires_stress_target(self, model):
@@ -577,3 +577,166 @@ class TestHLFlowCurveNormalization:
         assert stress_scale == pytest.approx(0.05)
         # Without the fix stress_scale would collapse to 1e-12.
         assert stress_scale > 1e-6
+
+
+class TestHLPredictKwargs:
+    """Protocol kwargs passed to predict() must override fit kwargs/defaults."""
+
+    t = np.linspace(0.01, 20, 100)
+
+    @staticmethod
+    def _pred(**kw):
+        return np.asarray(HebraudLequeux().predict(TestHLPredictKwargs.t, **kw))
+
+    def test_startup_gamma_dot(self):
+        lo = self._pred(test_mode="startup", gamma_dot=0.1)
+        hi = self._pred(test_mode="startup", gamma_dot=10.0)
+        assert not np.allclose(lo, hi)
+        np.testing.assert_allclose(lo, self._pred(test_mode="startup", gdot=0.1))
+        # Early-time stress ~ gdot * t (elastic)
+        assert hi[0] == pytest.approx(10.0 * self.t[0], rel=0.05)
+
+    def test_creep_sigma_applied(self):
+        a = self._pred(test_mode="creep", sigma_applied=0.2)
+        b = self._pred(test_mode="creep", sigma_applied=5.0)
+        assert not np.allclose(a, b)
+        np.testing.assert_allclose(a, self._pred(test_mode="creep", stress_target=0.2))
+
+    def test_laos_gamma0_omega(self):
+        a = self._pred(test_mode="laos", gamma_0=0.01, omega=1.0)
+        np.testing.assert_allclose(
+            a, self._pred(test_mode="laos", gamma0=0.01, omega=1.0)
+        )
+        assert not np.allclose(a, self._pred(test_mode="laos", gamma_0=0.01, omega=5.0))
+        assert not np.allclose(a, self._pred(test_mode="laos", gamma_0=0.05, omega=1.0))
+
+    def test_relaxation_gamma0(self):
+        a = self._pred(test_mode="relaxation", gamma_0=0.01)
+        b = self._pred(test_mode="relaxation", gamma_0=0.5)
+        assert not np.allclose(a / 0.01, b / 0.5)
+
+
+class TestHLModelFunctionAliases:
+    """model_function must resolve the same protocol aliases as _predict."""
+
+    t = np.linspace(0.01, 3, 10)
+    p = np.array([0.5, 1.0, 1.0])
+
+    @pytest.mark.parametrize(
+        "mode,names,val",
+        [
+            ("creep", ("stress_target", "sigma_applied", "stress"), 3.0),
+            ("startup", ("gdot", "gamma_dot"), 3.0),
+            ("relaxation", ("gamma0", "gamma_0"), 0.3),
+        ],
+    )
+    def test_alias_equality(self, mode, names, val):
+        m = HebraudLequeux()
+        m._last_fit_kwargs = {}
+        outs = [
+            np.asarray(m.model_function(self.t, self.p, test_mode=mode, **{n: val}))
+            for n in names
+        ]
+        for o in outs[1:]:
+            np.testing.assert_allclose(o, outs[0])
+        # Non-default value actually changes the output (alias not ignored).
+        default = np.asarray(m.model_function(self.t, self.p, test_mode=mode))
+        assert not np.allclose(outs[0], default)
+
+
+class TestHLCanonicalAliasPrecedence:
+    """Canonical name wins over alias in fit, predict and model_function."""
+
+    def test_fit_predict_model_function_agree_when_both_names_given(self):
+        t = np.linspace(0.05, 5, 20)
+        m = HebraudLequeux()
+        p0 = np.array([m.parameters.get_value(k) for k in m.parameters.keys()])
+        y = np.asarray(
+            m.model_function(t, p0, test_mode="startup", gdot=1.0), dtype=float
+        )
+        m.fit(t, y, test_mode="startup", gdot=1.0, gamma_dot=5.0, max_iter=2)
+        assert m._last_fit_kwargs["gdot"] == 1.0
+        p = np.array([m.parameters.get_value(k) for k in m.parameters.keys()])
+
+        # Both names at call time: canonical (gdot=1) must win over alias.
+        both = np.asarray(m.predict(t, gdot=1.0, gamma_dot=5.0))
+        np.testing.assert_allclose(both, np.asarray(m.predict(t, gdot=1.0)))
+        # Fit-time protocol value is used when no call kwargs are given.
+        np.testing.assert_allclose(np.asarray(m.predict(t)), both)
+        mf_both = np.asarray(
+            m.model_function(t, p, test_mode="startup", gdot=1.0, gamma_dot=5.0)
+        )
+        mf_none = np.asarray(m.model_function(t, p, test_mode="startup"))
+        np.testing.assert_allclose(mf_both, mf_none)
+        np.testing.assert_allclose(
+            mf_both,
+            np.asarray(m.model_function(t, p, test_mode="startup", gdot=1.0)),
+        )
+
+
+class TestHLAliasLastGivenWins:
+    """fit_bayesian canonicalizes alias kwargs so call-time values win."""
+
+    @pytest.mark.parametrize(
+        "alias,canonical",
+        [
+            ("gamma_dot", "gdot"),
+            ("gamma_0", "gamma0"),
+            ("sigma_applied", "stress_target"),
+            ("stress", "stress_target"),
+        ],
+    )
+    def test_fit_bayesian_alias_overrides_stale_canonical(
+        self, monkeypatch, alias, canonical
+    ):
+        from unittest.mock import MagicMock
+
+        from rheojax.core.bayesian import BayesianMixin
+
+        seen: dict = {}
+
+        def fake(self, X, y=None, *a, **kw):
+            seen.update(kw)
+            return MagicMock()
+
+        monkeypatch.setattr(BayesianMixin, "fit_bayesian", fake)
+        m = HebraudLequeux()
+        m.fit_bayesian(np.ones(3), np.ones(3), **{alias: 5.0})
+        assert seen[canonical] == 5.0
+        assert alias not in seen or alias == canonical
+
+    def test_startup_predict_and_model_function_agree_after_nuts(self):
+        t = np.linspace(0.05, 2, 15)
+        m = HebraudLequeux()
+        m._test_mode = "startup"
+        m._last_fit_kwargs = {"gdot": 1.0}
+        y = np.asarray(m._predict(t))
+        m.fit(t, y, test_mode="startup", gdot=1.0, max_iter=2)
+        m.fit_bayesian(
+            t,
+            y,
+            test_mode="startup",
+            gamma_dot=5.0,
+            num_warmup=2,
+            num_samples=2,
+            num_chains=1,
+        )
+        assert m._last_fit_kwargs["gdot"] == 5.0
+        assert "gamma_dot" not in m._last_fit_kwargs
+        p = np.array([m.parameters.get_value(k) for k in m.parameters.keys()])
+        mf = np.asarray(m.model_function(t, p, test_mode="startup", gdot=5.0))
+        pr = np.asarray(m.predict(t))
+        # Same protocol value; residual gap is only NUTS-grid coarseness.
+        np.testing.assert_allclose(pr, np.asarray(m.predict(t, gdot=5.0)))
+        assert abs(pr[-1] - mf[-1]) / mf[-1] < 0.25
+        assert abs(pr[-1] - y[-1]) > 0.5 * abs(mf[-1] - y[-1])
+
+    def test_fit_alias_stored_canonical(self):
+        t = np.linspace(0.05, 2, 15)
+        m = HebraudLequeux()
+        m._test_mode = "startup"
+        m._last_fit_kwargs = {"gdot": 1.0}
+        y = np.asarray(m._predict(t))
+        m.fit(t, y, test_mode="startup", gamma_dot=1.0, max_iter=2)
+        assert m._last_fit_kwargs["gdot"] == 1.0
+        assert "gamma_dot" not in m._last_fit_kwargs

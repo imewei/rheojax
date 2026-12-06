@@ -116,7 +116,9 @@ class GeneralizedMaxwell(BaseModel):
         >>> print(f"Optimal modes: {model._n_modes}")  # Auto-reduced from 3
     """
 
-    flow_quantity = "stress"
+    # flow_curve predict() returns the constant zero-shear viscosity eta_0 = sum(G_i tau_i)
+    # (Pa.s), not stress, so declare "viscosity" (the GUI converts stress data).
+    flow_quantity = "viscosity"
 
     def __init__(self, n_modes: int = 3):
         """Initialize Generalized Maxwell Model.
@@ -333,11 +335,23 @@ class GeneralizedMaxwell(BaseModel):
         except Exception:  # pragma: no cover - defensive
             _final_res = None
 
+        # The step-1 softmax penalty is appended as one extra residual entry.
+        # It is a regulariser, not an observation: drop it from the stored
+        # residuals/Jacobian/cost so RSS, AIC/BIC and pcov see data only.
+        _jac = np.asarray(nlsq_result.jac) if nlsq_result.jac is not None else None
+        _cost = nlsq_result.cost
+        if getattr(objective, "__name__", "") == "objective_step1":
+            if _final_res is not None:
+                _final_res = _final_res[:-1]
+                _cost = 0.5 * float(np.sum(_final_res**2))
+            if _jac is not None:
+                _jac = _jac[:-1]
+
         # Convert to OptimizationResult
         result = OptimizationResult(
             x=np.asarray(nlsq_result.x),
-            fun=nlsq_result.cost,
-            jac=np.asarray(nlsq_result.jac) if nlsq_result.jac is not None else None,
+            fun=_cost,
+            jac=_jac,
             success=nlsq_result.success,
             message=nlsq_result.message,
             nit=nlsq_result.nfev,
@@ -349,7 +363,7 @@ class GeneralizedMaxwell(BaseModel):
             active_mask=(
                 nlsq_result.active_mask if hasattr(nlsq_result, "active_mask") else None
             ),
-            cost=nlsq_result.cost,
+            cost=_cost,
             grad=(
                 np.asarray(nlsq_result.grad)
                 if hasattr(nlsq_result, "grad") and nlsq_result.grad is not None
@@ -375,6 +389,11 @@ class GeneralizedMaxwell(BaseModel):
         if _y is None:
             _y = getattr(self, "_current_y_data", None)
         attach_y_data_to_result(result, _y)
+        # Observation count = number of real residual entries (2M for the
+        # stacked [G', G''] oscillation residual), the same n that RSS sums
+        # over; len(y_data) is M, (M, 2) or 2M depending on the caller.
+        if result.residuals is not None:
+            result.n_data = int(len(result.residuals))
 
         logger.debug(
             "NLSQ optimization completed",
@@ -1435,7 +1454,7 @@ class GeneralizedMaxwell(BaseModel):
         elif test_mode == "startup":
             return self._predict_startup(X)
         elif test_mode == "laos":
-            return self._predict_laos(X)
+            return self._predict_laos(X, **kwargs)
         else:
             raise ValueError(f"Unknown test_mode: {test_mode}")
 
@@ -1995,7 +2014,10 @@ class GeneralizedMaxwell(BaseModel):
                 jnp.asarray(X), E_inf, E_i, tau_i, sigma_0=1.0
             )
         elif test_mode in ("steady_shear", "rotation", "flow_curve"):
-            return self._predict_steady_shear_jit(E_inf, E_i, tau_i)
+            if not isinstance(E_inf, jax.core.Tracer):
+                self._warn_if_solid_flow(float(E_inf))
+            eta = self._predict_steady_shear_jit(E_inf, E_i, tau_i)
+            return jnp.broadcast_to(eta, jnp.shape(X))
         elif test_mode == "startup":
             gamma_dot = kwargs.get(
                 "gamma_dot", getattr(self, "_startup_gamma_dot", 1.0)
@@ -2144,21 +2166,21 @@ class GeneralizedMaxwell(BaseModel):
             [self.parameters.get_value(f"tau_{i + 1}") for i in range(self._n_modes)]
         )
 
-        if float(E_inf) > 0.0:
+        self._warn_if_solid_flow(float(E_inf))
+        eta_0 = self._predict_steady_shear_jit(E_inf, E_i, tau_i)
+        return jnp.broadcast_to(eta_0, np.shape(gamma_dot))
+
+    @staticmethod
+    def _warn_if_solid_flow(E_inf: float) -> None:
+        if E_inf > 0.0:
             warnings.warn(
                 "GeneralizedMaxwell: steady-shear/flow-curve prediction requested "
                 f"with G_inf={float(E_inf):.6g} > 0. A viscoelastic solid has no "
                 "finite steady-state viscosity under constant shear rate; the "
                 "returned η₀ = ΣGᵢτᵢ omits the divergent G_inf contribution.",
                 UserWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
-
-        eta_0 = self._predict_steady_shear_jit(E_inf, E_i, tau_i)
-
-        # Return constant viscosity for all shear rates
-        # Use jnp.full_like to avoid explicit float() conversion (JIT blocker)
-        return jnp.full_like(jnp.asarray(gamma_dot), eta_0)
 
     # =========================================================================
     # Startup Flow Protocol
@@ -2403,7 +2425,7 @@ class GeneralizedMaxwell(BaseModel):
         ) + G_double_prime * gamma_0 * jnp.cos(omega * t)
         return stress
 
-    def _predict_laos(self, t: np.ndarray) -> np.ndarray:
+    def _predict_laos(self, t: np.ndarray, **kwargs) -> np.ndarray:
         """Predict LAOS stress response.
 
         For linear model, returns sinusoidal stress (no higher harmonics).
@@ -2415,8 +2437,13 @@ class GeneralizedMaxwell(BaseModel):
             Stress response σ(t) (Pa)
         """
         symbol = "G"
-        omega = getattr(self, "_laos_omega", 1.0)
-        gamma_0 = getattr(self, "_laos_gamma_0", 0.01)
+        # kwargs take priority over stored values (matches model_function)
+        omega = kwargs.get("omega")
+        if omega is None:
+            omega = getattr(self, "_laos_omega", 1.0)
+        gamma_0 = kwargs.get("gamma_0")
+        if gamma_0 is None:
+            gamma_0 = getattr(self, "_laos_gamma_0", 0.01)
 
         E_inf = self.parameters.get_value(f"{symbol}_inf")
         E_i = jnp.array(

@@ -110,6 +110,7 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.tnt._base import TNTBase
 from rheojax.models.tnt._kernels import (
+    protocol_origin,
     tnt_multimode_ode_rhs,
     tnt_multimode_relaxation_vec,
     tnt_multimode_saos_moduli_vec,
@@ -749,7 +750,7 @@ class TNTStickyRouse(TNTBase):
         solution = diffrax.diffeqsolve(
             term,
             solver,
-            t0=t[0],
+            t0=protocol_origin(t),
             t1=t[-1],
             dt0=None,
             y0=y0,
@@ -863,7 +864,7 @@ class TNTStickyRouse(TNTBase):
         solution = diffrax.diffeqsolve(
             term,
             solver,
-            t0=t[0],
+            t0=protocol_origin(t),
             t1=t[-1],
             dt0=None,
             y0=y0,
@@ -950,7 +951,7 @@ class TNTStickyRouse(TNTBase):
         solution = diffrax.diffeqsolve(
             term,
             solver,
-            t0=t[0],
+            t0=protocol_origin(t),
             t1=t[-1],
             dt0=None,
             y0=y0,

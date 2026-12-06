@@ -345,20 +345,65 @@ class FIKHBase(BaseModel, FractionalModelMixin):
             times: 1D array of user time points (concrete, not traced).
 
         Returns:
-            Number of internal substeps per user interval (>= 1).
+            Number of internal substeps per user interval (>= 1), or 0 when
+            ``times`` is a tracer (count undeterminable under jit/vmap).
         """
         if self.stable_dt <= 0:
             return 1
-        if times.shape[0] < 2:
-            return 1
         try:
-            dt_data_max = float(np.max(np.diff(np.asarray(times))))
+            ts = np.asarray(times)
+            if ts.shape[0] and ts[0] > 0:
+                ts = np.concatenate([[0.0], ts])  # protocol starts at t = 0
+            if ts.shape[0] < 2:
+                return 1
+            dt_data_max = float(np.max(np.diff(ts)))
         except (TypeError, ValueError):
-            # Tracer or otherwise non-concrete — fall back to no substepping
-            return 1
+            # Tracer or otherwise non-concrete: caller must fall back to the cache
+            return 0
         if dt_data_max <= self.stable_dt:
             return 1
         return max(1, int(np.ceil(dt_data_max / self.stable_dt)))
+
+    def _prepare_jax_data(self, X_array, y_array):  # type: ignore[no-untyped-def]
+        """Prime the substep cache from concrete X before NUTS traces the model.
+
+        Under tracing ``_compute_n_sub`` cannot see the time grid, so
+        ``fit_bayesian`` without a prior ``fit`` on the same grid would
+        otherwise integrate on the raw (un-substepped) grid.
+        """
+        out = super()._prepare_jax_data(X_array, y_array)
+        try:
+            mode = self._validate_test_mode(self._test_mode)
+        except ValueError:
+            return out
+        if mode == TestMode.STARTUP:
+            X = np.asarray(X_array)
+            times = X[0] if X.ndim == 2 and X.shape[0] == 2 else X
+            self._prime_dense_cache(times)
+        return out
+
+    def _prime_dense_cache(self, times) -> None:  # type: ignore[no-untyped-def]
+        """Cache substep count and late-start flag from concrete ``times``."""
+        self._n_sub_cached = self._compute_n_sub(times)
+        self._late_cached = self._is_late_start(times)
+
+    def _is_late_start(self, times) -> bool:  # type: ignore[no-untyped-def]
+        """True when the protocol grid starts after t = 0 (t[0] > 0).
+
+        Traced ``times`` fall back to the flag cached at fit time.
+        """
+        try:
+            return bool(times[0] > 0)
+        except jax.errors.ConcretizationTypeError:
+            return bool(getattr(self, "_late_cached", False))
+
+    def _resample_dense(self, dense, n_sub: int, times):  # type: ignore[no-untyped-def]
+        """Map scan output on the densified grid back to the user's points."""
+        if n_sub <= 1:
+            return dense
+        out = dense[::n_sub]
+        # a late-start grid was extended with the t = 0 origin (see densify)
+        return out[1:] if self._is_late_start(times) else out
 
     def _densify_grid_for_return_mapping(
         self,
@@ -396,13 +441,20 @@ class FIKHBase(BaseModel, FractionalModelMixin):
             exactly at the user's time points regardless of grid uniformity.
         """
         cached = getattr(self, "_n_sub_cached", None)
-        if cached is not None and cached >= 1:
-            n_sub = int(cached)
-        else:
-            n_sub = self._compute_n_sub(times)
+        cached = int(cached) if cached is not None and cached >= 1 else 1
+        # Concrete times: never go coarser than this grid needs (a cache from
+        # an earlier, coarser/finer fit grid must not under-resolve it).
+        # Traced times (jit/vmap): the cache is the only information we have.
+        n_sub = max(cached, self._compute_n_sub(times))
 
         if n_sub <= 1:
             return times, strains, 1
+
+        # Protocol starts at t = 0: extend a late grid (t[0] > 0) with the origin
+        # so the 0 -> t[0] ramp is substepped too; _resample_dense drops it.
+        if self._is_late_start(times):
+            times = jnp.concatenate([jnp.zeros(1, times.dtype), times])
+            strains = jnp.concatenate([jnp.zeros(1, strains.dtype), strains])
 
         # Interval-by-interval dense grid: for each [t[i], t[i+1]] emit
         # n_sub equally-spaced points starting at t[i] (exclusive upper end),
@@ -531,20 +583,24 @@ class FIKHBase(BaseModel, FractionalModelMixin):
         # Select ODE function (factory creates checkpointed RHS)
         if mode == "creep":
             ode_fn = _make_fikh_creep_ode_rhs(self.include_thermal)
-            args["sigma_applied"] = (
-                sigma_applied if sigma_applied is not None else 100.0
-            )
+            if sigma_applied is None:
+                raise ValueError(
+                    "creep requires an explicit `sigma_applied` (applied stress)."
+                )
+            args["sigma_applied"] = sigma_applied
             y0 = self._get_initial_state(mode, params, T_init, lambda_0=1.0)
+            # Instantaneous elastic strain sigma/G (exact for constant G); the
+            # ODE only integrates the viscous/plastic strain on top of it.
+            y0 = y0.at[0].set(sigma_applied / jnp.maximum(params["G"], 1e-12))
         elif mode == "relaxation":
             ode_fn = _make_fikh_maxwell_ode_rhs(self.include_thermal)
             args["gamma_dot"] = 0.0
-            sigma_init = (
-                sigma_0
-                if sigma_0 is not None
-                else params.get("sigma_y0", 10.0) + params.get("delta_sigma_y", 50.0)
-            )
+            if sigma_0 is None:
+                raise ValueError(
+                    "relaxation requires an explicit `sigma_0` (initial stress)."
+                )
             y0 = self._get_initial_state(
-                mode, params, T_init, sigma_0=sigma_init, lambda_0=0.5
+                mode, params, T_init, sigma_0=sigma_0, lambda_0=0.5
             )
         else:  # startup
             ode_fn = _make_fikh_maxwell_ode_rhs(self.include_thermal)
@@ -556,8 +612,23 @@ class FIKHBase(BaseModel, FractionalModelMixin):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
-        t0, t1 = t[0], t[-1]
+        # protocol starts at t = 0, not at the first sample
+        t0 = jnp.where(t[0] > 0, 0.0, t[0])
+        t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
+        # m > 1: cap the first trial step at the Perzyna time scale mu_p/G. A
+        # coarser trial overflows the recovery term |alpha|^(m-1) alpha, and the
+        # NaN error norm leaves Tsit5 stuck until max_steps (all-NaN output).
+        # m <= 1 keeps the original step bit-for-bit.
+        dt0 = jnp.where(
+            args.get("m", 1.0) > 1.0,
+            jnp.minimum(
+                dt0,
+                jnp.maximum(args.get("mu_p", 1e-3), 1e-12)
+                / jnp.maximum(args.get("G", 1e3), 1e-12),
+            ),
+            dt0,
+        )
 
         saveat = diffrax.SaveAt(ts=t)
 

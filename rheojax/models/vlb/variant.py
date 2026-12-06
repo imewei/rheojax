@@ -62,7 +62,7 @@ from rheojax.core.jax_config import lazy_import, safe_import_jax
 diffrax = lazy_import("diffrax")
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
-from rheojax.models.vlb._base import VLBBase
+from rheojax.models.vlb._base import VLBBase, _protocol_origin
 from rheojax.models.vlb._kernels import (
     build_vlb_creep_ode_rhs,
     build_vlb_laos_ode_rhs,
@@ -641,7 +641,10 @@ class VLBVariant(VLBBase):
 
             term = diffrax.ODETerm(ode_fn)
             solver = diffrax.Tsit5()
-            controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
+            # mu_xy ~ Wi = gdot/k_d_0, so a fixed absolute atol swamps it at low Wi
+            wi = jnp.clip(jnp.abs(gdot) / k_d_0, 1e-14, 1.0)
+            atol = jnp.array([1e-7, 1e-7, 1e-7, 1e-7]).at[3].multiply(wi)
+            controller = diffrax.PIDController(rtol=1e-5, atol=atol)
             saveat = diffrax.SaveAt(ts=jnp.array([t_end]))
 
             sol = diffrax.diffeqsolve(
@@ -934,8 +937,8 @@ class VLBVariant(VLBBase):
         term = diffrax.ODETerm(ode_fn)
         solver, controller = self._get_ode_solver()
 
-        # Start from t[0] to match VLBLocal behavior (IC at equilibrium)
-        t0, t1 = t[0], t[-1]
+        # IC at equilibrium at the protocol origin t=0 (not the first sample)
+        t0, t1 = _protocol_origin(t), t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
         saveat = diffrax.SaveAt(ts=t)
 

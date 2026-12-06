@@ -112,6 +112,13 @@ class TestBinghamPredictions:
         np.testing.assert_allclose(stress, expected, rtol=1e-6)
 
 
+def test_bingham_viscosity_matches_stress_near_yield_cutoff():
+    rate = np.array([-2e-9, 2e-9])
+    stress = Bingham._predict_stress(rate, 10.0, 1.0)
+    viscosity = Bingham._predict_viscosity(rate, 10.0, 1.0)
+    np.testing.assert_allclose(viscosity, stress / np.abs(rate))
+
+
 class TestBinghamRheoData:
     """Test with RheoData."""
 

@@ -52,6 +52,8 @@ from rheojax.models.itt_mct._kernels import (
     f12_volterra_laos_rhs,
     f12_volterra_relaxation_rhs,
     f12_volterra_startup_rhs,
+    fit_laos_stress_modes,
+    laos_max_step,
 )
 from rheojax.utils.mct_kernels import (
     glass_transition_criterion,
@@ -951,8 +953,11 @@ class ITTMCTSchematic(ITTMCTBase):
             self.initialize_prony_modes(use_diffrax=use_diffrax)
 
         # Need equilibrium correlator over sufficient time range
+        # Cover several periods of the slowest frequency AND the structural
+        # relaxation: truncating G(t) before it has decayed leaves a spurious
+        # boundary term (G'' < 0 at high omega when t_max = 100/omega << tau_alpha).
         omega_min = omega.min()
-        t_max = 100.0 / omega_min  # Cover several periods of slowest frequency
+        t_max = max(100.0 / omega_min, 1.0e3)
         t = np.logspace(-4, np.log10(t_max), 2000)
 
         # Compute equilibrium correlator (uses refined Prony modes)
@@ -1578,51 +1583,45 @@ class ITTMCTSchematic(ITTMCTBase):
         if self._prony_amplitudes is None:
             self.initialize_prony_modes(use_diffrax=False)
 
-        assert self._prony_amplitudes is not None
-        assert self._prony_times is not None
-        g = jnp.array(self._prony_amplitudes)
-        tau = jnp.array(self._prony_times)
-
-        # Initial state: [Φ, K₁..K_n, γ_acc, σ]
-        state0 = np.zeros(3 + self.n_prony_modes)
-        state0[0] = 1.0  # Φ(0) = 1
-        state0[-2] = 0.0  # γ_acc(0) = 0
-        state0[-1] = 0.0  # σ(0) = 0
+        # Lag-time relaxation modulus G(s) = G_inf Φ_eq(s)² as Prony modes
+        # (same equilibrium G(t) that SAOS uses); σ = Σ σ_k.
+        t_grid = np.concatenate(
+            [[0.0], np.logspace(-4, np.log10(max(t.max(), 1e-3)), 600)]
+        )
+        phi_eq = np.asarray(
+            self._compute_equilibrium_correlator_scipy(jnp.asarray(t_grid))
+        )
+        G_modes, rates = fit_laos_stress_modes(t_grid, phi_eq, G_inf, Gamma, omega)
+        G_modes_j = jnp.asarray(G_modes)
+        rates_j = jnp.asarray(rates)
 
         def rhs_numpy(t_val, state):
-            state_jax = jnp.array(state)
-            deriv = f12_volterra_laos_rhs(
-                state_jax,
-                t_val,
-                gamma_0,
-                omega,
-                v1,
-                v2,
-                Gamma,
-                gamma_c,
-                G_inf,
-                g,
-                tau,
-                self.n_prony_modes,
-                self._use_lorentzian,
-                memory_form=self._memory_form,
+            return np.array(
+                f12_volterra_laos_rhs(
+                    jnp.asarray(state),
+                    t_val,
+                    gamma_0,
+                    omega,
+                    gamma_c,
+                    G_modes_j,
+                    rates_j,
+                    self._use_lorentzian,
+                )
             )
-            return np.array(deriv)
 
         sol = solve_ivp(
             rhs_numpy,
             [0, t.max()],
-            state0,
+            np.zeros(len(rates)),
             t_eval=t,
             method="LSODA",
             rtol=1e-6,
             atol=1e-8,
+            # Resolve the narrow h(gamma)^2 windows at strain zero crossings.
+            max_step=float(laos_max_step(gamma_0, omega, gamma_c)),
         )
 
-        # Extract stress
-        sigma = sol.y[-1, :]
-
-        return sigma
+        return sol.y.sum(axis=0)
 
     def get_laos_harmonics(
         self,

@@ -27,6 +27,7 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.ikh._base import IKHBase
 from rheojax.models.ikh._kernels import (
+    creep_maxwell_branch_stress,
     make_ml_ikh_creep_ode_rhs_per_mode,
     make_ml_ikh_creep_ode_rhs_weighted_sum,
     make_ml_ikh_maxwell_ode_rhs_per_mode,
@@ -442,12 +443,17 @@ class MLIKH(IKHBase):
         solve = cache.get(key)
         if solve is None:
             term = diffrax.ODETerm(ode_fn)
-            solver = diffrax.Tsit5()
+            # per_mode creep couples sigma_i through the shared strain rate
+            # (G_i/mu_p ~ 1e6 stiffness): explicit Tsit5 exhausts max_steps and
+            # the throw=False path NaN-masks the whole array above yield.
+            stiff = key == ("per_mode", "creep")
+            solver = diffrax.Kvaerno5() if stiff else diffrax.Tsit5()
             controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
             @jax.jit
             def _solve(t, y0, args):
-                t0 = t[0]
+                # protocol starts at t = 0, not at the first sample
+                t0 = jnp.where(t[0] > 0, 0.0, t[0])
                 t1 = t[-1]
                 dt0 = (t1 - t0) / max(t.shape[0], 1000)
                 return diffrax.diffeqsolve(
@@ -558,9 +564,25 @@ class MLIKH(IKHBase):
                 args["sigma_applied"] = (
                     sigma_applied if sigma_applied is not None else 100.0
                 )
+                # Instantaneous elastic jump gamma(0+) = sigma_M(0)/G, as in
+                # MIKH: the creep RHS has no elastic term, so the spring
+                # strain must enter through the initial condition.
+                w_arr = args.get("w", jnp.ones(n) / n)
+                sigma_y_init = args["sigma_y0"] + args["k3"] * jnp.sum(
+                    w_arr * lambda_init
+                )
+                sigma_M0 = creep_maxwell_branch_stress(
+                    args["sigma_applied"],
+                    0.0,
+                    sigma_y_init,
+                    args["eta"],
+                    args["eta_inf"],
+                    args["mu_p"],
+                )
+                gamma0 = sigma_M0 / jnp.maximum(args["G"], 1e-30)
                 y0 = jnp.concatenate(
                     [
-                        jnp.array([0.0, 0.0]),  # gamma, alpha
+                        jnp.array([gamma0, 0.0]),  # gamma, alpha
                         jnp.full(n, lambda_init),  # lambdas
                     ]
                 )

@@ -65,6 +65,8 @@ StressType = Literal["linear", "fene"]
 
 @ModelRegistry.register(
     "vlb_nonlocal",
+    # Declared protocols are served by the dedicated simulate_* methods;
+    # fit()/predict() raise NotImplementedError.
     protocols=[
         Protocol.FLOW_CURVE,
         Protocol.STARTUP,

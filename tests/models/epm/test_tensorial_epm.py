@@ -833,3 +833,13 @@ def test_tensorial_epm_overstress_oscillation_runs_and_is_bounded():
     assert _np.max(_np.abs(stress_t)) < 5.0, (
         f"Oscillation stress should remain bounded: max|σ|={_np.max(_np.abs(stress_t)):.2f}"
     )
+
+
+@pytest.mark.unit
+def test_tensorial_epm_predict_array_honors_protocol_kwargs():
+    """Array-input predict() must use gamma_dot kwarg (was silently ignored)."""
+    model = TensorialEPM(L=8, dt=0.01, mu=1.0, tau_pl=1.0, sigma_c_mean=1.0)
+    t = np.linspace(0.1, 5.0, 20)
+    lo = model.predict(t, test_mode="startup", smooth=True, seed=0, gamma_dot=0.1).y
+    hi = model.predict(t, test_mode="startup", smooth=True, seed=0, gamma_dot=5.0).y
+    assert not np.allclose(np.asarray(lo), np.asarray(hi))

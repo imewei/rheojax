@@ -154,6 +154,31 @@ def ikh_maxwell_ode_rhs(t, y, args):
 
 
 @jax.jit
+def creep_maxwell_branch_stress(sigma_applied, alpha, sigma_y, eta, eta_inf, mu_p):
+    """Stress carried by the Maxwell/plastic branch during creep.
+
+    The solvent dashpot ``eta_inf`` is in PARALLEL with the Maxwell/plastic
+    branch (``sigma_total = sigma + eta_inf * gamma_dot``, same topology as
+    flow curve / startup / SAOS), so under constant applied stress::
+
+        sigma_applied = sigma_M + eta_inf * gamma_dot
+        gamma_dot     = gamma_dot_p(sigma_M) + sigma_M / eta
+
+    This is linear in ``sigma_M`` on each side of the Perzyna yield
+    threshold, so it is solved in closed form (no stiff ODE state). For
+    ``eta_inf = 0`` it reduces to ``sigma_M = sigma_applied``.
+    """
+    mu = jnp.maximum(mu_p, 1e-12)
+    k = eta_inf / jnp.maximum(eta, 1e-12)
+    x_el = sigma_applied / (1.0 + k)
+    sgn = jnp.sign(x_el - alpha + 1e-20)
+    x_pl = (sigma_applied + eta_inf * (alpha + sgn * sigma_y) / mu) / (
+        1.0 + eta_inf / mu + k
+    )
+    return jnp.where(jnp.abs(x_el - alpha) > sigma_y, x_pl, x_el)
+
+
+@jax.jit
 def ikh_creep_ode_rhs(t, y, args):
     """ODE RHS for stress-controlled creep.
 
@@ -164,14 +189,11 @@ def ikh_creep_ode_rhs(t, y, args):
 
     For creep, stress is constant (σ = σ_applied), so we track strain.
 
-    Equations:
-        dγ/dt = γ̇ = (σ - G·γ_e)/η + γ̇ᵖ   (simplified, quasi-static)
+    Equations (quasi-static; the elastic part carries no rate at fixed σ):
+        σ_applied = σ_M + η_inf·γ̇        (η_inf parallel, as in flow curve)
+        dγ/dt = γ̇ = σ_M/η + γ̇ᵖ(σ_M - α)
 
-        More precisely, we use:
-        dγ/dt = σ·f + γ̇ᵖ    where f = 1/η (fluidity-like)
-
-        Or for EVP materials:
-        γ̇ = (1/η)·σ + γ̇ᵖ   (viscous + plastic)
+    ``σ_M`` is obtained in closed form by ``creep_maxwell_branch_stress``.
 
     Args:
         t: Time
@@ -204,8 +226,13 @@ def ikh_creep_ode_rhs(t, y, args):
     # In quasi-static: σ ≈ G·γ_e where γ = γ_e + γ_p
     # But σ is fixed, so elastic strain is: γ_e = σ/G
 
+    # Stress in the Maxwell/plastic branch (eta_inf is parallel; see helper)
+    sigma_M = creep_maxwell_branch_stress(
+        sigma_applied, alpha, sigma_y, eta, eta_inf, mu_p
+    )
+
     # Relative stress for yield check
-    xi = sigma_applied - alpha
+    xi = sigma_M - alpha
     xi_abs = jnp.abs(xi)
     sign_xi = jnp.sign(xi + 1e-20)
 
@@ -216,16 +243,10 @@ def ikh_creep_ode_rhs(t, y, args):
     gamma_dot_p = macaulay(f_yield) / jnp.maximum(mu_p, 1e-12) * sign_xi
     gamma_dot_p_abs = jnp.abs(gamma_dot_p)
 
-    # Total strain rate
-    # In creep: γ̇ = γ̇ᵖ + (σ/η) + (σ/η_∞)  (viscous + plastic + high-shear contributions)
-    # The elastic part doesn't contribute rate since σ is constant
-    gamma_dot_viscous = sigma_applied / jnp.maximum(eta, 1e-12)
-    # eta_inf=0 is a valid "no solvent" choice (bounds allow 0); guard the
-    # divide so it yields zero contribution instead of ~1/1e-30 blowup.
-    gamma_dot_viscous_inf = jnp.where(
-        eta_inf > 0, sigma_applied / jnp.maximum(eta_inf, 1e-30), 0.0
-    )
-    d_gamma = gamma_dot_p + gamma_dot_viscous + gamma_dot_viscous_inf
+    # Total strain rate: plastic + Maxwell dashpot. The elastic part does not
+    # contribute a rate since sigma is constant. (== (sigma_a - sigma_M)/eta_inf
+    # when eta_inf > 0.)
+    d_gamma = gamma_dot_p + sigma_M / jnp.maximum(eta, 1e-12)
 
     # Backstress evolution
     alpha_abs = jnp.abs(alpha)
@@ -668,8 +689,13 @@ def make_ml_ikh_creep_ode_rhs_weighted_sum(n_modes):
         # Global yield stress
         sigma_y = sigma_y0 + k3 * jnp.sum(w_arr * lambdas)
 
+        # Stress in the Maxwell/plastic branch (eta_inf is parallel)
+        sigma_M = creep_maxwell_branch_stress(
+            sigma_applied, alpha, sigma_y, eta, eta_inf, mu_p
+        )
+
         # Relative stress
-        xi = sigma_applied - alpha
+        xi = sigma_M - alpha
         xi_abs = jnp.abs(xi)
         sign_xi = jnp.sign(xi + 1e-20)
 
@@ -678,13 +704,8 @@ def make_ml_ikh_creep_ode_rhs_weighted_sum(n_modes):
         gamma_dot_p = macaulay(f_yield) / jnp.maximum(mu_p, 1e-12) * sign_xi
         gamma_dot_p_abs = jnp.abs(gamma_dot_p)
 
-        # Strain rate
-        gamma_dot_viscous = sigma_applied / jnp.maximum(eta, 1e-12)
-        d_gamma = gamma_dot_p + gamma_dot_viscous
-        # Add global viscous contribution (eta_inf=0 => no solvent, zero rate)
-        d_gamma = d_gamma + jnp.where(
-            eta_inf > 0, sigma_applied / jnp.maximum(eta_inf, 1e-30), 0.0
-        )
+        # Strain rate: plastic + Maxwell dashpot
+        d_gamma = gamma_dot_p + sigma_M / jnp.maximum(eta, 1e-12)
 
         # Backstress evolution
         alpha_abs = jnp.abs(alpha)
@@ -735,6 +756,55 @@ def ml_ikh_creep_ode_rhs_weighted_sum(t, y, args):
 # =============================================================================
 # Radial Return Mapping (for startup/LAOS)
 # =============================================================================
+
+
+_AF_G_ITERS = 2  # converged: 2, 3 and 4 agree to <0.01% (LAOS, startup)
+
+
+@jax.jit
+def _af_return_map(sigma_trial, alpha_n, sigma_y, G, C, gamma_dyn, m):
+    """Implicit Armstrong-Frederick radial return (unconditionally stable).
+
+    With backstress ``alpha_{n+1} = (alpha_n + C s dp) / (1 + g dp)`` (backward
+    Euler on the dynamic-recovery term, ``g = gamma_dyn |alpha|^(m-1)``
+    iterated at the step-mean |alpha|, exact for m = 1) and ``sigma_{n+1} = sigma_trial - G s dp``, the consistency
+    condition ``|sigma_{n+1} - alpha_{n+1}| = sigma_y`` becomes the quadratic
+
+        G g dp^2 + (G + C - g a - g F) dp - F = 0,   a = s alpha_n,
+
+    ``F = <|sigma_trial - alpha_n| - sigma_y>``, which has exactly one positive
+    root. The explicit update it replaces diverged once ``g dp > 2``.
+
+    Returns:
+        (d_gamma_p, sigma_next, alpha_next, sign_xi)
+    """
+    xi_trial = sigma_trial - alpha_n
+    sign_xi = jnp.sign(xi_trial + 1e-20)
+    F = macaulay(jnp.abs(xi_trial) - sigma_y)
+
+    def solve(g):
+        Gg = G * g
+        b = G + C - g * sign_xi * alpha_n - g * F
+        # 1e-100 keeps sqrt differentiable at b = F = 0 (unselected where-branch)
+        disc = jnp.sqrt(b * b + 4.0 * Gg * F + 1e-100)
+        # Cancellation-free positive root for either sign of b
+        d_p = jnp.where(
+            b >= 0,
+            2.0 * F / jnp.maximum(b + disc, 1e-30),
+            (disc - b) / (2.0 * jnp.maximum(Gg, 1e-30)),
+        )
+        return d_p, (alpha_n + C * sign_xi * d_p) / (1.0 + g * d_p)
+
+    abs_n = jnp.abs(alpha_n)
+    d_p, alpha_next = solve(gamma_dyn * jnp.power(abs_n + 1e-6, m - 1))
+    # For m < 1, g ~ |alpha|^(m-1) blows up at alpha ~ 0 (yield onset, LAOS
+    # reversal): re-evaluate it at the mean |alpha| over the step (fixed point,
+    # fixed count => jit/grad safe). For m = 1, g is constant: no-op.
+    for _ in range(_AF_G_ITERS):
+        a_mid = 0.5 * (abs_n + jnp.abs(alpha_next))
+        d_p, alpha_next = solve(gamma_dyn * jnp.power(a_mid + 1e-6, m - 1))
+    sigma_next = sigma_trial - G * d_p * sign_xi
+    return d_p, sigma_next, alpha_next, sign_xi
 
 
 @jax.jit
@@ -792,50 +862,25 @@ def radial_return_step_corrected(state, inputs, params):
     f_yield = xi_abs - sigma_y_current
     is_plastic = f_yield > 0
 
-    # 3. Plastic Corrector with AF correction in denominator
-    sign_xi = jnp.sign(xi_trial + 1e-20)
-
-    # Effective tangent modulus (includes AF dynamic recovery contribution)
-    # For AF: dα = C·dγ_p·sign(ξ) - γ_dyn·|α|^(m-1)·α·|dγ_p|
-    # The second term modifies the effective hardening
-    alpha_abs = jnp.abs(alpha_n)
-    af_correction = gamma_dyn * jnp.power(alpha_abs + 1e-6, m - 1) * sign_xi * alpha_n
-
-    # Denominator with regularization to prevent singularity
-    # denom = G + C - γ_dyn·|α|^(m-1)·sign(ξ)·α
-    denom_full = G + C - af_correction
-    denom = jnp.maximum(denom_full, G / 10.0)  # Regularization
-
-    # Plastic multiplier
-    d_gamma_p = macaulay(f_yield) / denom
-
-    # Stress update
-    sigma_next = sigma_trial - G * d_gamma_p * sign_xi
-
-    # Backstress update (Armstrong-Frederick)
-    d_alpha = (
-        C * d_gamma_p * sign_xi
-        - gamma_dyn * jnp.power(alpha_abs + 1e-6, m - 1) * alpha_n * d_gamma_p
+    # 3. Plastic corrector + AF backstress: implicit (stable on coarse steps)
+    d_gamma_p, sigma_next, alpha_next, _ = _af_return_map(
+        sigma_trial, alpha_n, sigma_y_current, G, C, gamma_dyn, m
     )
-    alpha_next = alpha_n + d_alpha
 
-    # 4. Lambda update AFTER stress (timing fix)
-    # Use plastic strain rate for lambda evolution
-    gamma_dot_p_abs = d_gamma_p / jnp.maximum(dt, 1e-12)
-    d_lambda = evolution_lambda(lambda_n, gamma_dot_p_abs, params) * dt
-    lambda_next = jnp.clip(lambda_n + d_lambda, 0.0, 1.0)
+    # 4. Lambda update AFTER stress (timing fix). Applied below as backward
+    # Euler (breakdown uses the plastic increment): stays in [0, 1] and does
+    # not overshoot on coarse steps where k2*d_gamma_p > 1.
+    tau_thix = params.get("tau_thix", 1.0 / params["k1"] if "k1" in params else 1.0)
+    k1 = 1.0 / jnp.maximum(tau_thix, 1e-12)
+    k2 = params.get("Gamma", params.get("k2", 0.0))
 
     # Select elastic or plastic values
     sigma_final = jnp.where(is_plastic, sigma_next, sigma_trial)
     alpha_final = jnp.where(is_plastic, alpha_next, alpha_n)
     d_gamma_p_final = jnp.where(is_plastic, d_gamma_p, 0.0)
 
-    # Lambda always evolves (even elastically, just with zero plastic rate in that case)
-    # Actually, if elastic, plastic rate = 0, so lambda evolves only via buildup
-    d_lambda_elastic = evolution_lambda(lambda_n, 0.0, params) * dt
-    lambda_final = jnp.where(
-        is_plastic, lambda_next, jnp.clip(lambda_n + d_lambda_elastic, 0.0, 1.0)
-    )
+    # Lambda always evolves; elastic steps have d_gamma_p_final = 0 (build-up only)
+    lambda_final = (lambda_n + k1 * dt) / (1.0 + k1 * dt + k2 * d_gamma_p_final)
 
     # 5. Total stress (with viscous background)
     sigma_total = sigma_final + eta_inf * gamma_dot
@@ -856,6 +901,19 @@ def radial_return_step(state, inputs, params):
 # =============================================================================
 
 
+def _protocol_increments(times, strains):
+    """Per-step (dt, d_gamma) with the protocol starting at t = 0.
+
+    For ``times[0] > 0`` the first step is the ramp 0 -> times[0] from
+    ``strain = 0``; for ``times[0] <= 0`` the first increment is zero
+    (legacy behaviour, bit-identical).
+    """
+    late = times[0] > 0
+    t_prev = jnp.where(late, 0.0, times[0])
+    g_prev = jnp.where(late, 0.0, strains[0])
+    return jnp.diff(times, prepend=t_prev), jnp.diff(strains, prepend=g_prev)
+
+
 @partial(jax.jit, static_argnums=(2,))
 def ikh_scan_kernel(times, strains, use_viscosity=True, **params):
     """Scan kernel for IKH model processing a full time series.
@@ -870,8 +928,7 @@ def ikh_scan_kernel(times, strains, use_viscosity=True, **params):
         sigma_total_series: Array of stress values.
     """
     # Calculate increments
-    dts = jnp.diff(times, prepend=times[0])
-    d_gammas = jnp.diff(strains, prepend=strains[0])
+    dts, d_gammas = _protocol_increments(times, strains)
 
     # Initial state: (sigma=0, alpha=0, lambda=1)
     init_state = (0.0, 0.0, 1.0)
@@ -921,8 +978,7 @@ def ml_ikh_scan_kernel(
     Returns:
         sigma_total_series: Sum of stresses from all modes.
     """
-    dts = jnp.diff(times, prepend=times[0])
-    d_gammas = jnp.diff(strains, prepend=strains[0])
+    dts, d_gammas = _protocol_increments(times, strains)
 
     # Vectorize step over modes
     # State shape: (num_modes,) for each variable
@@ -1014,8 +1070,7 @@ def ml_ikh_weighted_sum_kernel(times, strains, num_modes, use_viscosity=True, **
     Returns:
         sigma_total_series: Stress time series.
     """
-    dts = jnp.diff(times, prepend=times[0])
-    d_gammas = jnp.diff(strains, prepend=strains[0])
+    dts, d_gammas = _protocol_increments(times, strains)
 
     # Extract global parameters
     G = jnp.maximum(params["G"], 1e-30)
@@ -1049,49 +1104,27 @@ def ml_ikh_weighted_sum_kernel(times, strains, num_modes, use_viscosity=True, **
         sigma_trial = sigma_n + G * d_gamma
         xi_trial = sigma_trial - alpha_n
         xi_abs = jnp.abs(xi_trial)
-        sign_xi = jnp.sign(xi_trial + 1e-20)
 
         # Yield condition
         f_yield = xi_abs - sigma_y
         is_plastic = f_yield > 0
 
-        # Plastic corrector with AF
-        alpha_abs = jnp.abs(alpha_n)
-        af_correction = (
-            gamma_dyn * jnp.power(alpha_abs + 1e-6, m - 1) * sign_xi * alpha_n
+        # Plastic corrector with implicit AF update
+        d_gamma_p, sigma_next, alpha_next, _ = _af_return_map(
+            sigma_trial, alpha_n, sigma_y, G, C, gamma_dyn, m
         )
-        denom = jnp.maximum(G + C - af_correction, G / 10.0)
-        d_gamma_p = macaulay(f_yield) / denom
 
-        # Updates
-        sigma_next = sigma_trial - G * d_gamma_p * sign_xi
-        d_alpha = (
-            C * d_gamma_p * sign_xi
-            - gamma_dyn * jnp.power(alpha_abs + 1e-6, m - 1) * alpha_n * d_gamma_p
+        # Lambda evolution per mode: backward Euler (stable on coarse steps);
+        # elastic steps have zero plastic increment (build-up only).
+        d_gamma_p_eff = jnp.where(is_plastic, d_gamma_p, 0.0)
+        k1_arr = 1.0 / jnp.maximum(tau_thix_arr, 1e-12)
+        lambdas_final = (lambdas_n + k1_arr * dt) / (
+            1.0 + k1_arr * dt + Gamma_arr * d_gamma_p_eff
         )
-        alpha_next = alpha_n + d_alpha
-
-        # Lambda evolution for each mode
-        gamma_dot_p_abs = d_gamma_p / jnp.maximum(dt, 1e-12)
-
-        def evolve_lambda_i(lam_i, tau_i, Gamma_i):
-            k1_i = 1.0 / jnp.maximum(tau_i, 1e-12)
-            k2_i = Gamma_i
-            d_lam = (k1_i * (1.0 - lam_i) - k2_i * lam_i * gamma_dot_p_abs) * dt
-            return jnp.clip(lam_i + d_lam, 0.0, 1.0)
-
-        lambdas_next = jax.vmap(evolve_lambda_i)(lambdas_n, tau_thix_arr, Gamma_arr)
-
-        # Elastic path
-        d_lambda_elastic = jax.vmap(
-            lambda lam, tau: (1.0 / jnp.maximum(tau, 1e-12)) * (1.0 - lam) * dt
-        )(lambdas_n, tau_thix_arr)
-        lambdas_elastic = jnp.clip(lambdas_n + d_lambda_elastic, 0.0, 1.0)
 
         # Select
         sigma_final = jnp.where(is_plastic, sigma_next, sigma_trial)
         alpha_final = jnp.where(is_plastic, alpha_next, alpha_n)
-        lambdas_final = jnp.where(is_plastic, lambdas_next, lambdas_elastic)
 
         # Total stress
         sigma_total = sigma_final + eta_inf * gamma_dot

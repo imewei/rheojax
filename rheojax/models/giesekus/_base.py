@@ -50,6 +50,31 @@ jax, jnp = safe_import_jax()
 
 logger = logging.getLogger(__name__)
 
+
+def _protocol_origin(t):
+    """Protocol start time: 0 (or t[0] if negative), never the first sample.
+
+    Raises ValueError for concrete (non-traced) unsorted ``t``.
+    """
+    if not isinstance(t, jax.core.Tracer):
+        t_np = np.asarray(t)
+        if t_np.size > 1 and np.any(np.diff(t_np) < 0):
+            raise ValueError("time array must be sorted in ascending order")
+    return jnp.minimum(t[0], 0.0)
+
+
+def _stiff_creep_solver():
+    """Kvaerno5 + exact-Jacobian Newton: creep with eta_s ~ 0 is stiff
+    (Tsit5 exhausts max_steps beyond ~30*lambda) and the default chord root
+    finder breaks reverse-mode gradients."""
+    import diffrax
+    import optimistix as optx
+
+    return diffrax.Kvaerno5(
+        root_finder=diffrax.with_stepsize_controller_tols(optx.Newton)()
+    )
+
+
 # Protocol type alias
 GiesekusProtocol = Literal[
     "flow_curve",

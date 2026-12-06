@@ -31,7 +31,7 @@ logger = get_logger(__name__)
 _MISSING = object()
 
 # diffrax.diffeqsolve max_steps ceiling shared by all protocols in this model.
-_MAX_STEPS = 10_000_000
+_MAX_STEPS = 100_000
 
 # kwargs to filter before passing to nlsq_optimize
 _STZ_RESERVED = {
@@ -402,10 +402,14 @@ class STZConventional(STZBase):
             return ode_fn(cast(float, ti), yi, args_i)
 
         term = diffrax.ODETerm(jax.checkpoint(_rhs))
-        solver = diffrax.Tsit5()
+        # Implicit solver: tau0 ~ 1e-12 makes the ODE extremely stiff, explicit
+        # Tsit5 exhausts max_steps and yields all-NaN.
+        solver = diffrax.Kvaerno5()
         stepsize_controller = diffrax.PIDController(rtol=1e-4, atol=1e-6)
 
-        t0 = t[0]
+        # The protocol starts at t = 0 (rest / cessation); integrate from 0 and
+        # save at t so a grid starting at t[0] > 0 sees the evolved state.
+        t0 = jnp.minimum(t[0], 0.0)  # origin 0 unless the grid starts earlier
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -438,8 +442,18 @@ class STZConventional(STZBase):
 
         return result
 
-    def _predict_transient(self, t: np.ndarray, mode: str | None = None) -> np.ndarray:
-        """Predict transient response."""
+    def _predict_transient(
+        self,
+        t: np.ndarray,
+        mode: str | None = None,
+        gamma_dot: float | None = None,
+        sigma_applied: float | None = None,
+        sigma_0: float | None = None,
+    ) -> np.ndarray:
+        """Predict transient response.
+
+        Protocol inputs given here override the values cached at fit time.
+        """
         t_jax = jnp.asarray(t, dtype=jnp.float64)
         p_values = {k: self.parameters.get_value(k) for k in self.parameters.keys()}
 
@@ -451,12 +465,19 @@ class STZConventional(STZBase):
             t_jax,
             p_values,
             mode,
-            self._gamma_dot_applied,
-            self._sigma_applied,
-            self._sigma_0,
+            gamma_dot if gamma_dot is not None else self._gamma_dot_applied,
+            sigma_applied if sigma_applied is not None else self._sigma_applied,
+            sigma_0 if sigma_0 is not None else self._sigma_0,
             self.variant,
         )
-        return np.array(result)
+        out = np.array(result)
+        if np.isnan(out).any():
+            logger.warning(
+                "STZ transient integration failed (solver step budget exhausted); "
+                "returning NaN",
+                mode=mode,
+            )
+        return out
 
     # =========================================================================
     # SAOS / LAOS (ODE + FFT)
@@ -725,10 +746,14 @@ class STZConventional(STZBase):
 
         # Wrap with checkpoint to reduce VJP memory during NUTS reverse-mode AD
         term = diffrax.ODETerm(jax.checkpoint(laos_ode))
-        solver = diffrax.Tsit5()
+        # Implicit solver: tau0 ~ 1e-12 makes the ODE extremely stiff, explicit
+        # Tsit5 exhausts max_steps and yields all-NaN.
+        solver = diffrax.Kvaerno5()
         stepsize_controller = diffrax.PIDController(rtol=1e-4, atol=1e-6)
 
-        t0 = t[0]
+        # The protocol starts at t = 0 (rest / cessation); integrate from 0 and
+        # save at t so a grid starting at t[0] > 0 sees the evolved state.
+        t0 = jnp.minimum(t[0], 0.0)  # origin 0 unless the grid starts earlier
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -781,9 +806,6 @@ class STZConventional(STZBase):
         Returns:
             (strain, stress) arrays
         """
-        self._gamma_0 = gamma_0
-        self._omega_laos = omega
-
         period = 2.0 * np.pi / omega
         t_max = n_cycles * period
         n_points = n_cycles * n_points_per_cycle
@@ -796,7 +818,13 @@ class STZConventional(STZBase):
             t_jax, p_values, gamma_0, omega, self.variant
         )
 
-        return np.array(strain), np.array(stress)
+        stress_np = np.array(stress)
+        if np.isnan(stress_np).any():
+            logger.warning(
+                "STZ LAOS integration failed (solver step budget exhausted); "
+                "returning NaN"
+            )
+        return np.array(strain), stress_np
 
     def extract_harmonics(
         self,
@@ -943,15 +971,6 @@ class STZConventional(STZBase):
         X_jax = jnp.asarray(X, dtype=jnp.float64)
         p_values = {k: self.parameters.get_value(k) for k in self.parameters.keys()}
 
-        # Extract transient parameters from kwargs if provided (for direct predict without fit)
-        if self._test_mode in ["startup", "relaxation", "creep"]:
-            if self._gamma_dot_applied is None:
-                self._gamma_dot_applied = kwargs.get("gamma_dot")
-            if self._sigma_applied is None:
-                self._sigma_applied = kwargs.get("sigma_applied")
-            if self._sigma_0 is None:
-                self._sigma_0 = kwargs.get("sigma_0")
-
         if self._test_mode in ["steady_shear", "rotation", "flow_curve"]:
             result = self._predict_steady_shear(
                 X_jax,
@@ -978,19 +997,26 @@ class STZConventional(STZBase):
             return result[:, 0] + 1j * result[:, 1]
 
         elif self._test_mode in ["startup", "relaxation", "creep"]:
-            return self._predict_transient(X)
+            # Call kwargs override the fit-time values (which remain the
+            # defaults for calls without kwargs); fitted state is not mutated.
+            return self._predict_transient(
+                X,
+                gamma_dot=kwargs.get("gamma_dot"),
+                sigma_applied=kwargs.get("sigma_applied"),
+                sigma_0=kwargs.get("sigma_0"),
+            )
 
         elif self._test_mode == "laos":
-            # Extract LAOS parameters from kwargs if provided
-            if self._gamma_0 is None:
-                self._gamma_0 = kwargs.get("gamma_0")
-            if self._omega_laos is None:
-                self._omega_laos = kwargs.get("omega")
+            # Call kwargs override the fit-time values (fitted state not mutated)
+            gamma_0 = kwargs.get("gamma_0")
+            gamma_0 = gamma_0 if gamma_0 is not None else self._gamma_0
+            omega = kwargs.get("omega", kwargs.get("omega_laos"))
+            omega = omega if omega is not None else self._omega_laos
 
-            if self._gamma_0 is None or self._omega_laos is None:
+            if gamma_0 is None or omega is None:
                 raise ValueError("LAOS prediction requires gamma_0 and omega")
             _, stress = self._simulate_laos_internal(
-                X_jax, p_values, self._gamma_0, self._omega_laos, self.variant
+                X_jax, p_values, gamma_0, omega, self.variant
             )
             return np.array(stress)
 

@@ -25,6 +25,14 @@ jax, jnp = safe_import_jax()
 class TestGMMBayesianInference:
     """Test GMM Bayesian inference capabilities."""
 
+    def test_steady_flow_returns_branch_viscosity_with_warning(self):
+        model = GeneralizedMaxwell(n_modes=1)
+        with pytest.warns(UserWarning, match="no finite steady-state viscosity"):
+            viscosity = model.model_function(
+                np.array([1, 2]), np.array([1.0, 2.0, 0.25]), test_mode="flow_curve"
+            )
+        np.testing.assert_allclose(viscosity, [0.5, 0.5])
+
     def test_model_function_relaxation_mode(self):
         """Test model_function works in relaxation mode."""
         # Create model
@@ -305,6 +313,22 @@ class TestGMMBayesianPipelineBugs:
 
         # Predictions must differ (stress ∝ gamma_0 for linear LAOS)
         assert not jnp.allclose(pred_default, pred_custom, rtol=0.01)
+
+    def test_predict_laos_honors_kwargs(self):
+        """predict() forwards gamma_0/omega kwargs, matching model_function."""
+        model = GeneralizedMaxwell(n_modes=1)
+        model.parameters.set_value("G_inf", 1e5)
+        model.parameters.set_value("G_1", 5e5)
+        model.parameters.set_value("tau_1", 1.0)
+        model._test_mode = "laos"
+        t = np.linspace(0, 2 * np.pi, 50)
+        params = jnp.array([1e5, 5e5, 1.0])
+        kw = {"gamma_0": 0.1, "omega": 2.0}
+        pred = np.asarray(model._predict(t, test_mode="laos", **kw))
+        mf = np.asarray(model.model_function(t, params, test_mode="laos", **kw))
+        np.testing.assert_allclose(pred, mf, rtol=1e-8)
+        stored = np.asarray(model._predict(t, test_mode="laos"))
+        assert not np.allclose(pred, stored, rtol=0.01)
 
     @pytest.mark.smoke
     def test_bayesian_after_element_minimization(self):

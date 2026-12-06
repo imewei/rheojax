@@ -67,7 +67,7 @@ from rheojax.core.jax_config import lazy_import, safe_import_jax
 diffrax = lazy_import("diffrax")
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
-from rheojax.models.vlb._base import VLBBase
+from rheojax.models.vlb._base import VLBBase, _protocol_origin
 from rheojax.models.vlb._kernels import (
     vlb_creep_compliance_single_vec,
     vlb_relaxation_modulus_vec,
@@ -514,7 +514,7 @@ class VLBLocal(VLBBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = _protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -745,13 +745,14 @@ class VLBLocal(VLBBase):
         term = diffrax.ODETerm(jax.checkpoint(ode_fn))
         solver = diffrax.Tsit5()
         controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
-        dt0 = (t_jax[-1] - t_jax[0]) / max(len(t_jax), 1000)
+        t0 = _protocol_origin(t_jax)
+        dt0 = (t_jax[-1] - t0) / max(len(t_jax), 1000)
         saveat = diffrax.SaveAt(ts=t_jax)
 
         sol = diffrax.diffeqsolve(
             term,
             solver,
-            t_jax[0],
+            t0,
             t_jax[-1],
             dt0,
             y0,

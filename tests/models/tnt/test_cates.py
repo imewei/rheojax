@@ -474,6 +474,14 @@ class TestCreepSimulation:
         assert gamma.shape == t.shape
         assert gamma_dot.shape == t.shape
 
+    def test_creep_default_eta_s_not_nan(self):
+        """Regression: default eta_s=0 made the creep ODE stiff -> all-NaN."""
+        model = TNTCates()
+        t = np.linspace(0.01, 10.0, 20)
+        gamma = np.asarray(model.predict(t, test_mode="creep", sigma_applied=1.0))
+        assert np.all(np.isfinite(gamma))
+        assert gamma[-1] > gamma[1] > 0.0
+
     def test_creep_steady_rate(self):
         """Test creep reaches steady shear rate γ̇ → σ/η₀."""
         model = TNTCates()

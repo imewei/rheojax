@@ -367,3 +367,43 @@ class TestFMLIKHModelFunction:
 
         result = model.model_function(gamma_dot, params)
         assert result.shape == gamma_dot.shape
+
+
+class TestFMLIKHAuditFixes:
+    """Regression tests for the FMLIKH audit findings."""
+
+    def test_flow_curve_matches_startup_plateau(self):
+        """Single-mode FMLIKH, near-integer order: analytic flow curve == plateau.
+
+        (At alpha_structure=0.5 the truncated-history scan kernel plateau of
+        soft modes drifts with stable_dt/n_history; the alpha->1 limit isolates
+        the steady-state formula, including the C/gamma_dyn backstress.)
+        """
+        model = FMLIKH(n_modes=1, include_thermal=False, alpha_structure=0.99)
+        gd = 0.1
+        t = np.linspace(0, 300, 3001)
+        plateau = float(
+            np.asarray(model.predict(t, test_mode="startup", strain=gd * t))[-1]
+        )
+        flow = float(
+            np.asarray(model.predict(np.array([gd]), test_mode="flow_curve"))[0]
+        )
+        assert flow > 500.0  # C_0/gamma_dyn_0 = 500 Pa backstress included
+        assert flow == pytest.approx(plateau, rel=1e-3)
+
+    def test_creep_not_supported(self):
+        model = FMLIKH(n_modes=2, include_thermal=False)
+        with pytest.raises(ValueError, match="creep"):
+            model.predict(np.array([0.0, 1.0]), test_mode="creep", sigma_applied=10.0)
+        with pytest.raises(ValueError, match="creep"):
+            model.fit(
+                np.array([0.0, 1.0]),
+                np.array([0.0, 1.0]),
+                test_mode="creep",
+                sigma_applied=10.0,
+            )
+
+    def test_relaxation_requires_sigma_0(self):
+        model = FMLIKH(n_modes=2, include_thermal=False)
+        with pytest.raises(ValueError, match="sigma_0"):
+            model.predict(np.array([0.0, 1.0]), test_mode="relaxation")

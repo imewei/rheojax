@@ -33,6 +33,8 @@ import functools
 from collections.abc import Callable
 from typing import NamedTuple
 
+import numpy as np
+
 from rheojax.core.jax_config import lazy_import, safe_import_jax
 
 diffrax = lazy_import("diffrax")
@@ -43,6 +45,8 @@ from rheojax.models.itt_mct._kernels import (
     f12_volterra_laos_rhs,
     f12_volterra_relaxation_rhs,
     f12_volterra_startup_rhs,
+    fit_laos_stress_modes,
+    laos_max_step,
     strain_decorrelation,
 )
 
@@ -84,6 +88,7 @@ def _solve_trajectory(
     rtol: float,
     atol: float,
     max_steps: int,
+    dtmax: float | None = None,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Shared diffrax trajectory-solve helper for SaveAt(ts=...) sites.
 
@@ -110,7 +115,7 @@ def _solve_trajectory(
     t_array = jnp.asarray(t_array)
     term = diffrax.ODETerm(vector_field)
     solver = diffrax.Tsit5()
-    stepsize_controller = diffrax.PIDController(rtol=rtol, atol=atol)
+    stepsize_controller = diffrax.PIDController(rtol=rtol, atol=atol, dtmax=dtmax)
 
     solution = diffrax.diffeqsolve(
         term,
@@ -1033,25 +1038,17 @@ class LaosParams(NamedTuple):
 
     gamma_0: float
     omega: float
-    v1: float
-    v2: float
-    Gamma: float
     gamma_c: float
-    G_inf: float
-    g: jnp.ndarray
-    tau: jnp.ndarray
+    G_modes: jnp.ndarray  # Prony moduli of G(s) = G_inf Phi_eq(s)^2
+    rates: jnp.ndarray  # Prony decay rates 1/lambda_k (0 = elastic mode)
 
 
 @functools.cache
-def make_laos_vector_field(
-    n_modes: int,
-    use_lorentzian: bool = False,
-    memory_form: str = "simplified",
-) -> Callable:
-    """Diffrax-compatible vector field for LAOS, reusing
-    f12_volterra_laos_rhs unchanged. The oscillatory driving
-    (gamma_0 * sin(omega * t)) is already explicit in the RHS's t
-    argument -- diffrax handles it natively, no special-casing needed.
+def make_laos_vector_field(use_lorentzian: bool = False) -> Callable:
+    """Diffrax-compatible vector field for LAOS (f12_volterra_laos_rhs).
+
+    The oscillatory driving (gamma_0 * sin(omega * t)) is explicit in the
+    RHS's t argument -- diffrax handles it natively.
 
     @functools.cache is load-bearing: _solve_trajectory's @jax.jit
     treats this closure as a static arg, so repeat calls must return
@@ -1064,16 +1061,10 @@ def make_laos_vector_field(
             t,
             args.gamma_0,
             args.omega,
-            args.v1,
-            args.v2,
-            args.Gamma,
             args.gamma_c,
-            args.G_inf,
-            args.g,
-            args.tau,
-            n_modes,
+            args.G_modes,
+            args.rates,
             use_lorentzian,
-            memory_form=memory_form,
         )
 
     return vector_field
@@ -1099,30 +1090,55 @@ def solve_laos_trajectory(
 ) -> jnp.ndarray:
     """Solve LAOS stress response sigma(t) using diffrax.
 
-    State: [Phi, K_1..K_n, gamma_acc, sigma]. Returns sigma(t_array),
-    NaN-filled on failure.
+    sigma(t) = int gamma_dot(t') h(gamma(t'))^2 G(t - t') dt' with the
+    lag-time modulus G(s) = G_inf Phi_eq(s)^2: Phi_eq is solved here with
+    the (g, tau) memory Prony modes, Prony-decomposed
+    (fit_laos_stress_modes), and the per-mode stresses are integrated.
+    ``memory_form`` is accepted for API compatibility but has no effect
+    (the linear-memory correlator is strain-independent).
+    Returns sigma(t_array), NaN-filled on failure.
     """
-    vector_field = make_laos_vector_field(n_modes, use_lorentzian, memory_form)
+    t_np = np.asarray(t_array, dtype=float)
+    t_grid = np.concatenate(
+        [[0.0], np.logspace(-4, np.log10(max(t_np.max(), 1e-3)), 600)]
+    )
+    phi = np.asarray(
+        solve_equilibrium_correlator_trajectory(
+            jnp.asarray(t_grid), v1, v2, Gamma, g, tau, n_modes
+        )
+    )
+    if np.any(np.isnan(phi)):
+        return jnp.full(t_np.shape, jnp.nan)
+    G_modes, rates = fit_laos_stress_modes(t_grid, phi, G_inf, Gamma, omega)
+
+    vector_field = make_laos_vector_field(use_lorentzian)
     params = LaosParams(
         gamma_0=gamma_0,
         omega=omega,
-        v1=v1,
-        v2=v2,
-        Gamma=Gamma,
         gamma_c=gamma_c,
-        G_inf=G_inf,
-        g=g,
-        tau=tau,
+        G_modes=jnp.asarray(G_modes),
+        rates=jnp.asarray(rates),
     )
 
-    state0 = jnp.zeros(3 + n_modes)
-    state0 = state0.at[0].set(1.0)  # Phi(0) = 1
+    # Step cap so Tsit5 cannot jump over the narrow h(gamma)^2 windows at the
+    # strain zero crossings (rel. error ~1 at gamma_0 = 10 without it).
+    dtmax = jax.lax.stop_gradient(laos_max_step(gamma_0, omega, gamma_c))
+    # Budget >= 8 capped steps per span, rounded to a power of two (static arg).
+    n_capped = int(np.ceil(8.0 * t_np.max() / float(dtmax)))
+    max_steps = max(max_steps, 1 << max(n_capped - 1, 1).bit_length())
 
     ys, failed = _solve_trajectory(
-        vector_field, state0, params, jnp.asarray(t_array), rtol, atol, max_steps
+        vector_field,
+        jnp.zeros(len(rates)),
+        params,
+        jnp.asarray(t_array),
+        rtol,
+        atol,
+        max_steps,
+        dtmax,
     )
 
-    sigma = ys[:, -1]
+    sigma = jnp.sum(ys, axis=1)
     return jnp.where(failed, jnp.nan, sigma)
 
 

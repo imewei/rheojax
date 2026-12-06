@@ -49,7 +49,11 @@ from rheojax.core.jax_config import lazy_import, safe_import_jax
 
 diffrax = lazy_import("diffrax")
 from rheojax.core.registry import ModelRegistry
-from rheojax.models.giesekus._base import GiesekusBase
+from rheojax.models.giesekus._base import (
+    GiesekusBase,
+    _protocol_origin,
+    _stiff_creep_solver,
+)
 from rheojax.models.giesekus._kernels import (
     giesekus_creep_ode_rhs,
     giesekus_ode_rhs,
@@ -601,7 +605,7 @@ class GiesekusSingleMode(GiesekusBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = _protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -681,7 +685,7 @@ class GiesekusSingleMode(GiesekusBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t_jax[0]
+        t0 = _protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -774,7 +778,7 @@ class GiesekusSingleMode(GiesekusBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = _protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -849,7 +853,7 @@ class GiesekusSingleMode(GiesekusBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t_jax[0]
+        t0 = _protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -942,10 +946,10 @@ class GiesekusSingleMode(GiesekusBase):
         }
 
         term = diffrax.ODETerm(jax.checkpoint(ode_fn))
-        solver = diffrax.Tsit5()
+        solver = _stiff_creep_solver()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = _protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1021,10 +1025,10 @@ class GiesekusSingleMode(GiesekusBase):
         }
 
         term = diffrax.ODETerm(jax.checkpoint(ode_fn))
-        solver = diffrax.Tsit5()
+        solver = _stiff_creep_solver()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t_jax[0]
+        t0 = _protocol_origin(t_jax)
         t1 = t_jax[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 
@@ -1111,7 +1115,7 @@ class GiesekusSingleMode(GiesekusBase):
         solver = diffrax.Tsit5()
         stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
-        t0 = t[0]
+        t0 = _protocol_origin(t)
         t1 = t[-1]
         dt0 = (t1 - t0) / max(len(t), 1000)
 

@@ -19,7 +19,13 @@ Constitutive Equations:
 
     Frequency-dependent complex modulus:
         G*(omega) = G_scale * Gp(x, omega*tau0)
-        where Gp(x, z) = integral_0^inf rho(E) * E * [i*z] / [i*z + exp(E/x)] dE
+        where Gp(x, z) = integral_0^inf P_eq(E) * [i*z*exp(E/x)] / [1 + i*z*exp(E/x)] dE
+        and P_eq(E) = (1 - 1/x) exp(-(1 - 1/x) E) is the Sollich (1998)
+        equilibrium trap distribution (x > 1; no extra factor E).
+
+    Relaxation / creep (same spectrum):
+        G(t) = G_scale * integral_0^inf P_eq(E) exp(-t / (tau0 exp(E/x))) dE
+        J(t) = Volterra inverse of G(t)  (integral_0^t G(t-s) J(s) ds = t)
 
 Model Parameters:
     x (dimensionless): Effective noise temperature, range (0.5, 3.0), default 1.5
@@ -45,8 +51,6 @@ References:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import numpy as np
 
 from rheojax.core.base import BaseModel
@@ -58,15 +62,10 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.core.test_modes import TestMode
 from rheojax.logging import get_logger, log_fit
-from rheojax.utils.sgr_kernels import G0, Gp
+from rheojax.utils.sgr_kernels import G0, G_relax, G_relax_integral, Gp, J_creep
 
 # Safe JAX import (enforces float64)
 jax, jnp = safe_import_jax()
-
-if TYPE_CHECKING:  # pragma: no cover
-    import jax.numpy as jnp_typing
-else:
-    jnp_typing = np
 
 # Module logger
 logger = get_logger(__name__)
@@ -770,110 +769,53 @@ class SGRConventional(BaseModel):
             **kwargs: Optimizer arguments
 
         Note:
-            Uses scipy.optimize.minimize (L-BFGS-B) because the objective function
-            calls Monte Carlo simulations which are stochastic and not JAX-traceable.
-            This is acceptable per Technical Guidelines as it's used only for large-
-            amplitude LAOS fitting, not the primary oscillation/relaxation modes.
+            Uses a coarse scan + derivative-free bounded Nelder-Mead search
+            (:func:`rheojax.utils.sgr_monte_carlo.fit_laos_mc`): with a fixed seed
+            the MC objective is piecewise constant, so a finite-difference
+            gradient (L-BFGS-B) is identically zero. Data times are absolute
+            (strain is ``gamma_0 sin(omega t)``), need not start at 0 or span
+            whole periods.
         """
-        from scipy.optimize import minimize
-
-        from rheojax.utils.sgr_monte_carlo import simulate_oscillatory
+        from rheojax.utils.sgr_monte_carlo import fit_laos_mc
 
         logger.info(
             f"Full MC-based LAOS fitting: {n_particles} particles, "
             f"gamma_0={gamma_0}, omega={omega:.3f} rad/s"
         )
 
-        # Determine simulation parameters from data
-        period = 2.0 * np.pi / omega
-        t_total = t[-1] - t[0]
-        n_cycles = max(1, int(t_total / period))
-        points_per_cycle = max(10, len(t) // n_cycles)
-
-        # Warm-start: estimate parameters from stress amplitude
-        sigma_max = np.max(np.abs(sigma))
-        G0_init = sigma_max / gamma_0
         x_init = self.parameters.get_value("x")
         tau0_init = self.parameters.get_value("tau0")
         assert x_init is not None
         assert tau0_init is not None
 
-        # Normalize target stress for residual calculation
-        sigma_norm = sigma / (sigma_max + 1e-12)
-
-        # Fixed random seed for reproducibility
-        seed = kwargs.get("seed", 42)
-
-        def objective(params):
-            """Compute residual between MC stress and measured stress."""
-            x_val, log_G0, log_tau0 = params
-            G0_val = np.exp(log_G0)
-            tau0_val = np.exp(log_tau0)
-
-            x_val = np.clip(x_val, 0.5, 2.5)
-
-            try:
-                key = jax.random.PRNGKey(seed)
-                _, _, sigma_mc = simulate_oscillatory(
-                    key=key,
-                    gamma_0=gamma_0,
-                    omega=omega,
-                    n_cycles=n_cycles,
-                    points_per_cycle=points_per_cycle,
-                    x=x_val,
-                    n_particles=n_particles,
-                    k=G0_val,
-                    Gamma0=1.0 / tau0_val,
-                    xg=1.0,
-                )
-
-                t_mc = np.linspace(0, t_total, len(sigma_mc))
-                sigma_mc_interp = np.interp(t - t[0], t_mc, np.array(sigma_mc))
-
-                sigma_mc_max = np.max(np.abs(sigma_mc_interp)) + 1e-12
-                sigma_mc_norm = sigma_mc_interp / sigma_mc_max
-
-                residual = np.sum((sigma_mc_norm - sigma_norm) ** 2)
-                return residual
-
-            except Exception as e:
-                logger.warning(f"MC simulation failed: {e}")
-                return 1e10
-
-        x0 = np.array([x_init, np.log(G0_init), np.log(tau0_init)])
-
-        bounds = [
-            (0.5, 2.5),
-            (np.log(1e-3), np.log(1e9)),
-            (np.log(1e-9), np.log(1e3)),
-        ]
-
-        max_iter = kwargs.get("max_iter", 50)
-        logger.info(f"Starting MC-LAOS optimization (max {max_iter} iterations)...")
-
-        result = minimize(
-            objective,
-            x0,
-            method="L-BFGS-B",
-            bounds=bounds,
-            options={"maxiter": max_iter, "disp": False},
+        result = fit_laos_mc(
+            t,
+            sigma,
+            gamma_0,
+            omega,
+            n_particles,
+            x0=x_init,
+            tau0_0=tau0_init,
+            seed=kwargs.get("seed", 42),
+            max_iter=kwargs.get("max_iter", 50),
         )
 
-        x_opt, log_G0_opt, log_tau0_opt = result.x
-        self.parameters.set_value("x", float(x_opt))
-        self.parameters.set_value("G0", float(np.exp(log_G0_opt)))
-        self.parameters.set_value("tau0", float(np.exp(log_tau0_opt)))
+        x_opt, G0_opt, tau0_opt = (float(v) for v in result.x)
+        self.parameters.set_value("x", x_opt)
+        self.parameters.set_value("G0", G0_opt)
+        self.parameters.set_value("tau0", tau0_opt)
 
         if result.success:
             logger.info(
-                f"MC-LAOS fit converged: x={x_opt:.4f}, "
-                f"G0={np.exp(log_G0_opt):.2e}, tau0={np.exp(log_tau0_opt):.2e}, "
-                f"cost={result.fun:.3e}"
+                f"MC-LAOS fit converged: x={x_opt:.4f}, G0={G0_opt:.2e}, "
+                f"tau0={tau0_opt:.2e}, rel. residual {result.fun0:.3e} -> "
+                f"{result.fun:.3e} ({result.nit} iterations)"
             )
         else:
             logger.warning(
-                f"MC-LAOS fit did not fully converge: {result.message}. "
-                f"Best: x={x_opt:.4f}, G0={np.exp(log_G0_opt):.2e}"
+                f"MC-LAOS fit did not improve on the starting point "
+                f"(rel. residual {result.fun0:.3e} -> {result.fun:.3e}, "
+                f"{result.nit} iterations): {result.message}"
             )
 
         self.fitted_ = True
@@ -1019,16 +961,12 @@ class SGRConventional(BaseModel):
     ) -> jnp.ndarray:
         """JIT-compiled relaxation prediction: G(t).
 
-        Computes relaxation modulus with power-law decay:
-            G(t) ~ G0 at short times (t << tau0)
-            G(t) ~ t^(1-x) at long times (t >> tau0) for 1 < x < 2
-
-        The relaxation modulus is related to the frequency-domain response
-        via Fourier transform. For SGR, we use the inverse relationship:
-            G(t) = G0 * integral of G_prime(omega) * cos(omega*t) d(omega)
-
-        For computational efficiency, we use an analytical approximation
-        based on the power-law scaling.
+        Exact SGR linear relaxation modulus for the Sollich equilibrium trap
+        spectrum (see ``rheojax.utils.sgr_kernels.G_relax``):
+            G(t) = G0_scale * integral P_eq(l) exp(-t / (tau0 e^l)) dl
+                 = G0_scale * Gamma(x) (t/tau0)^(1-x) P(x-1, t/tau0)
+        which is the same spectrum that defines G'(omega), G''(omega) in
+        ``_predict_oscillation_jit`` (G(0) = G0_scale = G'(omega -> inf)).
 
         Args:
             t: Time array (s)
@@ -1040,38 +978,10 @@ class SGRConventional(BaseModel):
             Relaxation modulus G(t) with shape (M,)
 
         Notes:
-            - Power-law decay G(t) ~ t^(1-x) for large t
-            - Plateau G(t) = G0 at short times
+            - G(t) ~ (t/tau0)^(1-x) for t >> tau0, 1 < x < 2
+            - x <= 1 (no equilibrium): non-relaxing plateau G(t) = G0_scale
         """
-        # Dimensionless time
-        t_scaled = t / tau0
-
-        # Compute equilibrium modulus factor (dimensionless)
-        G0_dim = G0(x)
-
-        # Relaxation modulus using power-law form.
-        # Decay exponent (1-x): G(t) ~ t^(1-x) for 1 < x < 2 — the theoretical
-        # SGR result (negative of the creep exponent x-1; Fourier-consistent
-        # with SAOS G', G'' ~ omega^(x-1)). Earlier versions used x-2, which
-        # only coincides with 1-x at x=1.5.
-        #   At short times (t << tau0): G(t) -> G0_dim * G0_scale (plateau)
-        #   At long times  (t >> tau0): G(t) ~ (t/tau0)^(1-x) * G0_scale
-
-        epsilon = 1e-12  # Prevent division by zero
-        t_safe = jnp.maximum(t_scaled, epsilon)
-
-        # Decay exponent (1-x), clamped to be non-positive so G(t) is always
-        # non-increasing (causal/thermodynamic monotonicity). For 1 < x < 2
-        # this is the unclamped theoretical decay t^(1-x). For the glass
-        # phase x < 1, 1-x > 0 would make G(t) grow with time, which is
-        # unphysical -- clamp to 0 so G(t) plateaus instead (non-ergodic
-        # glass: the modulus does not relax away).
-        decay_exp = jnp.minimum(1.0 - x, 0.0)
-
-        # Smooth crossover: (1 + t_scaled)^decay_exp
-        G_t = G0_scale * G0_dim * jnp.power(1.0 + t_safe, decay_exp)
-
-        return G_t
+        return G0_scale * G_relax(x, t / tau0)
 
     @staticmethod
     @jax.jit
@@ -1083,11 +993,11 @@ class SGRConventional(BaseModel):
     ) -> jnp.ndarray:
         """JIT-compiled creep prediction: J(t).
 
-        Computes creep compliance as approximate inverse of G(t):
-            J(t) = 1 / G(t)
-
-        For more accurate results, uses proper compliance formula:
-            J(t) ~ t^(x-1) / G0 for large t (1 < x < 2)
+        J is the Volterra inverse of the relaxation modulus,
+            integral_0^t G(t-s) dJ(s) + G(t) J(0) = 1
+        (equivalently integral_0^t G(t-s) J(s) ds = t), solved on a fixed
+        internal log grid (``rheojax.utils.sgr_kernels.J_creep``) and
+        interpolated in log-log. Not 1/G(t), which violates this identity.
 
         Args:
             t: Time array (s)
@@ -1099,37 +1009,11 @@ class SGRConventional(BaseModel):
             Creep compliance J(t) with shape (M,)
 
         Notes:
-            - Monotonicity enforced by clamping the growth exponent to >= 0
-            - Power-law growth J(t) ~ t^(x-1) for large t
+            - J(0) = 1/G0_scale; J ~ t^(x-1) for 1 < x < 2 at long times
+            - x >= 2: J grows linearly (finite zero-shear viscosity)
+            - x <= 1: non-relaxing plateau J = 1/G0_scale
         """
-        # Dimensionless time
-        t_scaled = t / tau0
-
-        # Compute equilibrium modulus factor
-        G0_dim = G0(x)
-
-        # Creep compliance power-law exponent: J(t) ~ t^(x-1) for 1 < x < 2.
-        # This is the theoretical SGR creep exponent — complementary to the
-        # relaxation decay t^(1-x) (exponents sum to zero) and Fourier-
-        # consistent with the canonical SAOS scaling G', G'' ~ omega^(x-1).
-        # See utils.sgr_kernels.power_law_exponent(x) = x - 1.
-        # (Earlier versions used 2-x, which only coincides with x-1 at x=1.5.)
-        # Clamp to be non-negative so J(t) is always non-decreasing
-        # (causal/thermodynamic monotonicity). For 1 < x < 2 this is the
-        # unclamped theoretical growth t^(x-1). For the glass phase x < 1,
-        # x-1 < 0 would make J(t) shrink with time, which is unphysical --
-        # clamp to 0 so J(t) plateaus instead, mirroring the relaxation-side
-        # clamp in _predict_relaxation_jit.
-        growth_exp = jnp.maximum(x - 1.0, 0.0)
-
-        epsilon = 1e-12
-        t_safe = jnp.maximum(t_scaled, epsilon)
-
-        # Creep compliance with power-law growth
-        # J(t) = (1 / (G0_scale * G0_dim)) * (1 + t_scaled)^(x-1)
-        J_t = jnp.power(1.0 + t_safe, growth_exp) / (G0_scale * G0_dim)
-
-        return J_t
+        return J_creep(x, t / tau0) / G0_scale
 
     # NOTE: SGR FLOW_CURVE returns steady-state viscosity eta(gamma_dot), not stress sigma.
     # This is the physically meaningful SGR quantity. For stress, multiply by gamma_dot.
@@ -1380,11 +1264,9 @@ class SGRConventional(BaseModel):
 
         Computes stress growth coefficient η⁺(t) = σ(t)/γ̇ = ∫₀ᵗ G(s) ds.
 
-        For SGR's power-law relaxation G(t) ~ G₀ · (1 + t/τ₀)^(1-x):
-            η⁺(t) = ∫₀ᵗ G(s) ds = G₀ · τ₀ · G₀(x) · [(1+t/τ₀)^(2-x) - 1] / (2-x)
-
-        Special case for x=2:
-            η⁺(t) = G₀ · τ₀ · G₀(x) · ln(1 + t/τ₀)
+        With the exact relaxation modulus G(t) of :func:`rheojax.utils.sgr_kernels.G_relax`, the integral is closed-form
+        (:func:`rheojax.utils.sgr_kernels.G_relax_integral`):
+            η⁺(t) = G₀ · τ₀ · ∫₀^{t/τ₀} G_relax(u) du
 
         Args:
             t: Time array (s)
@@ -1399,49 +1281,16 @@ class SGRConventional(BaseModel):
 
         Notes:
             - At short times: η⁺(t) → G₀ · t (elastic response)
-            - At long times: η⁺(t) → η₀ (zero-shear viscosity)
-            - For x < 1 (glass): η⁺ → ∞ as t → ∞ (no steady state)
+            - x > 2: η⁺ → η₀ = G₀ τ₀ (x-1)/(x-2) (plateau)
+            - 1 < x <= 2: no plateau, η⁺ ~ t^(2-x) (ln t at x = 2)
+            - x <= 1 (glass, floored exponent): η⁺ = G₀ t (no steady state)
+            - gamma_dot is unused (linear-regime envelope).
         """
-        from rheojax.utils.sgr_kernels import G0 as G0_func
-
-        # Dimensionless time
-        t_scaled = t / tau0
-
-        # Compute equilibrium modulus factor (dimensionless)
-        G0_dim = G0_func(x)
-
-        epsilon = 1e-12
-        t_safe = jnp.maximum(t_scaled, epsilon)
-
-        # Stress growth exponent. With G(s) ~ (1+s/tau0)^(1-x), the integral
-        # eta_plus = INT_0^t G ds ~ (1+t/tau0)^(2-x), so the exponent is (2-x):
-        # for 1<x<2 it grows (no finite zero-shear viscosity); for x>2 it
-        # saturates to eta_0 = G0*G0(x)*tau0/(x-2). (Earlier versions used x-1.)
-        exp = 2.0 - x
-
-        # Integral of G(t) from 0 to t
-        # INT G0*G0(x)*(1+s/tau0)^(1-x) ds = G0*G0(x)*tau0 * [(1+t/tau0)^(2-x) - 1]/(2-x)
-
-        # Handle the singular case exp ~ 0 (x ~ 2) separately
-        def exp_near_zero(_):
-            # INT (1+s/tau0)^(-1) ds = tau0 * ln(1 + t/tau0)   (x = 2)
-            return G0_scale * G0_dim * tau0 * jnp.log(1.0 + t_safe)
-
-        def exp_nonzero(_):
-            # [(1+t/tau0)^(2-x) - 1] / (2-x)
-            return (
-                G0_scale * G0_dim * tau0 * ((jnp.power(1.0 + t_safe, exp) - 1.0) / exp)
-            )
-
-        # Use lax.cond for JIT-compatible branching
-        eta_plus = jax.lax.cond(
-            jnp.abs(exp) < 1e-6,
-            exp_near_zero,
-            exp_nonzero,
-            operand=None,
-        )
-
-        return eta_plus
+        # Exact linear-regime envelope eta+(t) = INT_0^t G_relax ds, the closed-form
+        # integral of the same G(t) used for relaxation/SAOS/creep. gamma_dot only
+        # sets the stress scale (sigma = gamma_dot * eta+); the model has no
+        # rate-dependent startup overshoot, so it is intentionally not used here.
+        return G0_scale * tau0 * G_relax_integral(x, t / tau0)
 
     def _predict_startup(
         self, t: np.ndarray, gamma_dot: float | None = None
@@ -1787,8 +1636,28 @@ class SGRConventional(BaseModel):
         elif mode in ("steady_shear", "rotation", "flow_curve"):
             return self._predict_steady_shear_jit(X_jax, x, G0_scale, tau0)
         elif mode == "laos":
-            # For LAOS Bayesian inference, use oscillation response
-            return self._predict_oscillation_jit(X_jax, x, G0_scale, tau0)
+            # X is time; return sigma(t), consistent with _predict_laos /
+            # _laos_stress_response (kwargs take priority over stored values).
+            gamma_0 = kwargs.get("gamma_0")
+            if gamma_0 is None:
+                gamma_0 = self._gamma_0
+            omega = kwargs.get("omega")
+            if omega is None:
+                omega = self._omega_laos
+            if gamma_0 is None or omega is None:
+                raise ValueError(
+                    "LAOS model_function requires gamma_0 and omega "
+                    "(pass as kwargs or call fit()/simulate_laos() first)."
+                )
+            G_star = self._predict_oscillation_jit(
+                jnp.asarray([omega]), x, G0_scale, tau0
+            )
+            strain = gamma_0 * jnp.sin(omega * X_jax)
+            stress = G_star[0, 0] * strain + G_star[0, 1] * gamma_0 * jnp.cos(
+                omega * X_jax
+            )
+            softening = jnp.maximum(1.0 - 0.1 * strain**2, 0.0)
+            return jnp.where(gamma_0 > 0.1, stress * softening, stress)
         elif mode == "startup":
             # Get gamma_dot from kwargs or instance attribute
             # Priority: explicit kwarg > instance attr > default
