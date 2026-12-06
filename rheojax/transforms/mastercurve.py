@@ -1201,9 +1201,7 @@ class Mastercurve(BaseTransform):
             shifted = [shifted]  # type: ignore[list-item]
         xs = [np.asarray(d.x, dtype=float) for d in shifted]
         ys = [np.asarray(d.y) for d in shifted]
-        # The 3-point evidence threshold applies to strict scoring and WLF
-        # fitting only; the default metric keeps its historical behaviour.
-        pairs = _overlap_pairs(xs, ys, WLF_MIN_OVERLAP_POINTS if strict else 1)
+        pairs = _overlap_pairs(xs, ys, WLF_MIN_OVERLAP_POINTS)
         if not pairs or (strict and not _overlap_connected(len(xs), pairs)):
             return float("inf")
         return float(np.mean([p[0] for p in pairs.values()]))
@@ -1333,20 +1331,20 @@ class Mastercurve(BaseTransform):
                     "connected overlap chain in their reduced axis."
                 )
             temps = sorted(float(d.metadata["temperature"]) for d in datasets)
-            dchi2, probe = _weakest_wlf_delta_chi2(
+            dchi2 = _weakest_wlf_delta_chi2(
                 xs, ys, pairs, temps, *result.x, T_ref=self.T_ref
             )
             if not dchi2 >= WLF_MIN_DELTA_CHI2:
                 raise ValueError(
                     "WLF constants (C1, C2) are not identifiable: the data are "
                     "uninformative (a WLF-consistent relative shift of "
-                    f"{probe:.3g} decade changes the overlap chi^2 "
+                    f"{WLF_SHIFT_PROBE_DECADES} decade changes the overlap chi^2 "
                     f"by only {dchi2:.3g} < {WLF_MIN_DELTA_CHI2} relative to the "
                     "residual scatter). Supply C1 and C2 explicitly."
                 )
             # Shifts resolved; are the two constants? Propagate the weakest
             # shift standard error to (C1, C2) through the WLF Jacobian.
-            sigma_shift = probe / np.sqrt(dchi2)
+            sigma_shift = WLF_SHIFT_PROBE_DECADES / np.sqrt(dchi2)
             jac = _wlf_shift_jacobian(temps, *result.x, T_ref=self.T_ref)
             cov = sigma_shift**2 * np.linalg.pinv(jac.T @ jac)
             rel_se = np.sqrt(np.abs(np.diag(cov))) / np.abs(result.x)
@@ -1503,9 +1501,7 @@ def _wlf_shift_jacobian(temps, C1: float, C2: float, T_ref: float) -> np.ndarray
     return jac - jac.mean(axis=0)
 
 
-def _weakest_wlf_delta_chi2(
-    xs, ys, pairs, temps, C1: float, C2: float, T_ref: float
-) -> tuple[float, float]:
+def _weakest_wlf_delta_chi2(xs, ys, pairs, temps, C1: float, C2: float, T_ref: float):
     """Smallest chi^2 rise over WLF-consistent probes of the optimum.
 
     chi^2 = sum over the optimum's overlapping pairs of n_p * r_p^2 / s^2,
@@ -1534,16 +1530,6 @@ def _weakest_wlf_delta_chi2(
     var = max(ssr / max(n_tot - 2, 1), WLF_NOISE_FLOOR**2)
     weight = {k: p[3] / var for k, p in pairs.items()}
     base = sum(weight[k] * p[2] ** 2 for k, p in pairs.items())
-    # A probe larger than a pair's overlap would remove that overlap and count
-    # as no information; cap it at half the narrowest overlap (log10 x).
-    probe_dec = WLF_SHIFT_PROBE_DECADES
-    if all(np.all(x > 0) for x in xs):
-        lx = [np.log10(x) for x in xs]
-        widths = [
-            min(lx[i].max(), lx[j].max()) - max(lx[i].min(), lx[j].min())
-            for i, j in pairs
-        ]
-        probe_dec = min(probe_dec, 0.5 * min(widths))
     jac = _wlf_shift_jacobian(temps, C1, C2, T_ref)
     basis = np.linalg.svd(jac, full_matrices=False)[0]
     rises = []
@@ -1551,7 +1537,7 @@ def _weakest_wlf_delta_chi2(
         ds = basis @ np.array([np.cos(theta), np.sin(theta)])
         if np.ptp(ds) == 0:
             continue
-        ds = ds * probe_dec / np.ptp(ds)
+        ds = ds * WLF_SHIFT_PROBE_DECADES / np.ptp(ds)
         sides = []
         for sign in (1.0, -1.0):
             moved = [x * 10.0 ** (sign * d) for x, d in zip(xs, ds, strict=True)]
@@ -1560,7 +1546,7 @@ def _weakest_wlf_delta_chi2(
                 sum(w * probe.get(k, pairs[k])[2] ** 2 for k, w in weight.items())
             )
         rises.append(min(sides) - base)
-    return (float(min(rises)) if rises else 0.0), probe_dec
+    return float(min(rises)) if rises else 0.0
 
 
 def check_wlf_fit_preconditions(datasets: list[RheoData], T_ref: float) -> None:
