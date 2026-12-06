@@ -48,10 +48,10 @@ optional vertical shifts, and a separate power-law intersection mode.
      - Target temperature in Kelvin for the mastercurve.
    * - ``method`` (``'wlf'``)
      - Shift factor model: ``'wlf'``, ``'arrhenius'``, or ``'manual'``.
-   * - ``C1`` (``17.44``)
-     - WLF constant :math:`C_1`.
-   * - ``C2`` (``51.6``)
-     - WLF constant :math:`C_2` in Kelvin.
+   * - ``C1`` (``None``)
+     - WLF constant :math:`C_1`. Material-specific, no default: supply both ``C1`` and ``C2``, fit them with ``optimize_wlf_parameters``, or use ``auto_shift=True``; ``method='wlf'`` without constants raises ``ValueError``.
+   * - ``C2`` (``None``)
+     - WLF constant :math:`C_2` in Kelvin (same rules as ``C1``).
    * - ``E_a`` (``None``)
      - Activation energy in J/mol for Arrhenius shifts (required when ``method='arrhenius'``).
    * - ``vertical_shift`` (``False``)
