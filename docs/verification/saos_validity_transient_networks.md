@@ -65,10 +65,7 @@ The departure from linearity scales as (γ₀/γ_c)² — it is a smooth, gradua
 
 In medium-amplitude oscillatory shear (MAOS), the response at O(γ₀³) generates the third harmonic I₃/₁ and modifies the fundamental.
 
-For standard VLB (constant k_d), the nonlinearity comes from the upper-convected derivative term (which is quadratic in deformation gradient). The leading MAOS correction:
-
-- **Third harmonic**: |G₃*| ~ γ₀² appears at frequency 3ω
-- **Fundamental correction**: G₁*(ω, γ₀) = G*(ω) + δG*(ω)·γ₀² + O(γ₀⁴)
+For homogeneous standard VLB with constant k_d and relaxed initial conditions, μ_yy = 1. The shear equation is dμ_xy/dt + k_d μ_xy = γ̇, so shear has no third harmonic or amplitude-dependent fundamental. The upper-convected coupling produces a mean and a second harmonic in N₁ through 2γ̇ μ_xy. The N₁ second harmonic is quadratic in γ₀. Force- or stretch-dependent extensions can introduce odd harmonics in shear stress.
 
 For vitrimers with TST coupling, there is an *additional* MAOS source: the cosh nonlinearity. This produces:
 - **Rate modulation**: δk_BER ~ k₀ · (V_act·σ)²/(2R²T²) at O(γ₀²)
@@ -83,7 +80,7 @@ where f(ωτ_eff) is a transfer function peaking near ωτ_eff ~ 1.
 - **Hyun et al. (2011)** Prog. Polym. Sci. 36(12), 1697-1753 — comprehensive LAOS/MAOS review
 - **Ewoldt & Bharadwaj (2013)** Rheol. Acta 52, 201-219 — MAOS framework, asymptotic expansion
 - **Bharadwaj & Ewoldt (2015)** JNNFM 225, 36-48 — intrinsic LAOS nonlinearities for constitutive models
-- These works derive MAOS coefficients for upper-convected Maxwell and Giesekus models; the same perturbation approach applies to VLB with constant k_d.
+- These works describe MAOS perturbation methods. Apply the method to the actual stress component and constitutive variant, since the baseline UCM shear component is linear in homogeneous simple shear.
 
 
 ## 4. The Factor-of-2 in τ_eff = 1/(2k_BER): Exact or Linear-Limit Only?
