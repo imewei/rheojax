@@ -60,3 +60,21 @@ class TestMainErrors:
     def test_main_dry_run_on_nonexistent_file_returns_1(self, tmp_path):
         result = main([str(tmp_path / "nope.yaml"), "--dry-run"])
         assert result == 1
+
+
+class TestDocumentedOverrides:
+    @pytest.mark.unit
+    def test_epilog_override_examples_dry_run(self, tmp_path, capsys):
+        import re
+
+        from rheojax.cli._templates import get_template
+
+        cfg = tmp_path / "p.yaml"
+        cfg.write_text(get_template("basic"))
+        epilog = create_parser().epilog
+        examples = re.findall(r"rheojax run \S+ ((?:--override \S+ ?)+)", epilog)
+        assert examples
+        for ex in examples:
+            argv = [str(cfg), "--dry-run", *ex.split()]
+            assert main(argv) == 0, ex
+        capsys.readouterr()

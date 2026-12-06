@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import sys
 
+import numpy as np
+
 from rheojax.core.data import RheoData
 from rheojax.logging import get_logger
 
@@ -75,3 +77,47 @@ def load_and_flatten(
         data = data[0]
 
     return data
+
+
+NO_TEST_MODE_MSG = (
+    "Could not auto-detect test mode. Use --test-mode to specify "
+    "(oscillation, relaxation, creep, flow_curve, startup, laos)."
+)
+
+OSCILLATION_SHAPE_MSG = (
+    "Oscillation test mode requires complex y data (G' + iG'') or two-column "
+    "real data [G', G'']. Use --y-cols to specify storage and loss modulus "
+    "columns; a single real column is ambiguous (|G*| vs G') and is rejected."
+)
+
+
+def resolve_test_mode(explicit: str | None, data) -> tuple[str | None, bool]:
+    """Resolve the test mode for fit/batch/bayesian.
+
+    Returns ``(mode, inferred)``. ``mode`` is None when no mode was given and
+    none could be detected: ``RheoData.test_mode`` reports undetectable data as
+    ``"unknown"`` rather than None, so both count as undetected.
+    """
+    if explicit is not None:
+        return str(explicit), False
+    mode = getattr(data, "test_mode", None)
+    if mode is None and hasattr(data, "metadata"):
+        mode = data.metadata.get("test_mode")
+    if mode is None or str(mode).lower() == "unknown":
+        return None, True
+    return str(mode), True
+
+
+def oscillation_shape_error(y, test_mode: str | None) -> str | None:
+    """Return an error message when ``y`` is not a valid oscillation observable.
+
+    Accepted: complex G* or real (N, 2) [G', G'']. A real (N,) column is
+    rejected because it cannot be told apart from G' alone, and fitting G' as
+    |G*| gives a silently wrong result.
+    """
+    if test_mode != "oscillation":
+        return None
+    y_arr = np.asarray(y)
+    if np.iscomplexobj(y_arr) or (y_arr.ndim == 2 and y_arr.shape[1] == 2):
+        return None
+    return OSCILLATION_SHAPE_MSG

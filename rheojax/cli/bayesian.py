@@ -31,15 +31,18 @@ def create_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  # Bayesian inference with NLSQ warm-start (recommended)
-  rheojax bayesian data.csv --model maxwell --x-col time --y-col G_t --warm-start
+  # Bayesian inference (NLSQ warm-start is on by default)
+  rheojax bayesian data.csv --model maxwell --x-col time --y-col G_t
+
+  # Cold start from prior-derived initial values
+  rheojax bayesian data.csv --model maxwell --x-col time --y-col G_t --no-warm-start
 
   # Quick demo (1 chain, fewer samples)
   rheojax bayesian data.csv --model maxwell --x-col time --y-col G_t --chains 1 --samples 500
 
   # Full production run
   rheojax bayesian data.csv --model springpot --x-col freq --y-cols "G_prime,G_double_prime" \\
-      --test-mode oscillation --warmup 1000 --samples 2000 --chains 4 --warm-start
+      --test-mode oscillation --warmup 1000 --samples 2000 --chains 4
 
   # Output as JSON
   rheojax bayesian data.csv --model maxwell --x-col time --y-col G_t --json
@@ -109,8 +112,10 @@ Examples:
     )
     parser.add_argument(
         "--warm-start",
-        action="store_true",
-        help="Run NLSQ first and use results to warm-start NUTS",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Run NLSQ first and use results to warm-start NUTS (default: on; "
+        "use --no-warm-start for a cold start)",
     )
     parser.add_argument(
         "--json",
@@ -219,18 +224,22 @@ def main(args: list[str] | None = None) -> int:
         return 1
 
     # Determine test mode
-    test_mode = parsed.test_mode
+    from rheojax.cli._common import (
+        NO_TEST_MODE_MSG,
+        oscillation_shape_error,
+        resolve_test_mode,
+    )
+
+    test_mode, inferred = resolve_test_mode(parsed.test_mode, data)
     if test_mode is None:
-        test_mode = getattr(data, "test_mode", None)
-        if test_mode is None and hasattr(data, "metadata"):
-            test_mode = data.metadata.get("test_mode")
-    if test_mode is None:
-        print(
-            "Error: Could not auto-detect test mode. "
-            "Use --test-mode to specify (oscillation, relaxation, creep, "
-            "flow_curve, startup, laos).",
-            file=sys.stderr,
-        )
+        print(f"Error: {NO_TEST_MODE_MSG}", file=sys.stderr)
+        return 1
+    if inferred:
+        print(f"Note: test mode inferred as '{test_mode}'", file=sys.stderr)
+
+    shape_error = oscillation_shape_error(y_arr, test_mode)
+    if shape_error:
+        print(f"Error: {shape_error}", file=sys.stderr)
         return 1
 
     # Optional NLSQ warm-start
@@ -327,6 +336,32 @@ def main(args: list[str] | None = None) -> int:
         if param_name in ess_dict:
             output["diagnostics"]["ess"][param_name] = float(ess_dict[param_name])
 
+    # Convergence verdict with the same thresholds as the core warning, so a
+    # JSON consumer sees what the stderr RuntimeWarning reports.
+    from rheojax.core.bayesian import ESS_THRESHOLD, R_HAT_THRESHOLD
+
+    r_hats = [v for v in output["diagnostics"]["r_hat"].values() if np.isfinite(v)]
+    ess_vals = [v for v in output["diagnostics"]["ess"].values() if np.isfinite(v)]
+    max_r_hat = max(r_hats) if r_hats else None
+    min_ess = min(ess_vals) if ess_vals else None
+    output["diagnostics"]["max_r_hat"] = max_r_hat
+    output["diagnostics"]["min_ess"] = min_ess
+    output["diagnostics"]["converged"] = bool(
+        diagnostics.get("diagnostics_valid", True)
+        and diagnostics.get("divergences", 0) == 0
+        and (max_r_hat is None or max_r_hat <= R_HAT_THRESHOLD)
+        and (min_ess is None or min_ess >= ESS_THRESHOLD)
+    )
+    output["diagnostics"]["warm_start"] = bool(parsed.warm_start)
+    if not output["diagnostics"]["converged"]:
+        print(
+            "Warning: convergence diagnostics are questionable "
+            f"(max R-hat={max_r_hat}, min ESS={min_ess}, "
+            f"divergences={diagnostics.get('divergences', 0)}); "
+            "inspect before trusting the posterior.",
+            file=sys.stderr,
+        )
+
     # Format output
     if parsed.json_output:
         output_text = json.dumps(output, indent=2)
@@ -338,6 +373,7 @@ def main(args: list[str] | None = None) -> int:
             f"{parsed.chains} chains",
             f"Time: {sampling_time:.3f}s",
             f"Divergences: {diagnostics.get('divergences', 0)}",
+            f"Converged: {output['diagnostics']['converged']}",
             "",
             "Posterior Summary:",
             f"{'Parameter':20s} {'Mean':>12s} {'Std':>12s} "

@@ -120,8 +120,15 @@ class TestCreateParser:
         assert ns.samples == 2000
         assert ns.chains == 4
         assert ns.seed == 0
-        assert ns.warm_start is False
+        assert ns.warm_start is True
         assert ns.json_output is False
+
+    @pytest.mark.unit
+    def test_no_warm_start_opt_out(self):
+        ns = create_parser().parse_args(
+            ["data.csv", "-m", "maxwell", "--no-warm-start"]
+        )
+        assert ns.warm_start is False
 
     @pytest.mark.unit
     def test_model_required(self):
@@ -276,6 +283,39 @@ class TestModelAndTestMode:
         assert result == 1
         assert "auto-detect test mode" in capsys.readouterr().err
 
+    @pytest.mark.unit
+    def test_unknown_test_mode_returns_1(self, data_file, wired, capsys):
+        # RheoData reports undetectable data as "unknown", never None.
+        class _UnknownModeData:
+            x = np.linspace(0.1, 1.0, 5)
+            y = np.linspace(1.0, 0.5, 5)
+            test_mode = "unknown"
+
+        wired["data"] = _UnknownModeData()
+        assert main([str(data_file), "--model", "maxwell"]) == 1
+        assert "auto-detect test mode" in capsys.readouterr().err
+        assert wired["model"].bayesian_kwargs is None
+
+    @pytest.mark.unit
+    def test_inferred_mode_noted_on_stderr_only(self, data_file, wired, capsys):
+        assert main([str(data_file), "--model", "maxwell", "--json"]) == 0
+        captured = capsys.readouterr()
+        assert "inferred as 'relaxation'" in captured.err
+        json.loads(captured.out)
+
+    @pytest.mark.unit
+    def test_single_column_oscillation_rejected(self, data_file, wired, capsys):
+        wired["data"] = RheoData(
+            x=np.linspace(0.1, 10, 8),
+            y=np.linspace(1.0, 2.0, 8),
+            domain="frequency",
+            initial_test_mode="oscillation",
+            validate=False,
+        )
+        assert main([str(data_file), "--model", "maxwell"]) == 1
+        assert "two-column" in capsys.readouterr().err
+        assert wired["model"].bayesian_kwargs is None
+
 
 # --------------------------------------------------------------------------- #
 # Warm-start (lines 249-266)
@@ -283,6 +323,27 @@ class TestModelAndTestMode:
 
 
 class TestWarmStart:
+    @pytest.mark.unit
+    def test_default_runs_nlsq_warm_start(self, data_file, wired):
+        assert main([str(data_file), "--model", "maxwell", "-t", "relaxation"]) == 0
+        assert wired["model"].fit_called is True
+
+    @pytest.mark.unit
+    def test_no_warm_start_skips_nlsq(self, data_file, wired):
+        argv = [str(data_file), "--model", "maxwell", "-t", "relaxation"]
+        assert main([*argv, "--no-warm-start"]) == 0
+        assert wired["model"].fit_called is False
+
+    @pytest.mark.unit
+    def test_json_reports_convergence(self, data_file, wired, capsys):
+        main([str(data_file), "-m", "maxwell", "-t", "relaxation", "--json"])
+        diag = json.loads(capsys.readouterr().out)["diagnostics"]
+        # stub result has ESS below the core threshold
+        assert diag["converged"] is False
+        assert diag["max_r_hat"] == pytest.approx(1.002)
+        assert diag["min_ess"] == pytest.approx(88.0)
+        assert diag["warm_start"] is True
+
     @pytest.mark.unit
     def test_warm_start_calls_fit(self, data_file, wired):
         result = main(

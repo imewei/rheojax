@@ -32,9 +32,6 @@ Examples:
   # Analyze single file
   rheojax spp analyze data.csv --omega 1.0 --gamma-0 0.5
 
-  # Analyze with Bayesian inference
-  rheojax spp analyze data.csv --omega 1.0 --gamma-0 0.5 --bayesian
-
   # Batch processing
   rheojax spp batch data_dir/ --omega 1.0 --output-dir results/
 
@@ -108,20 +105,10 @@ def _add_analyze_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--bayesian",
         action="store_true",
-        help="Run Bayesian inference on SPP parameters",
+        help="Not supported for a single file (rejected with an explanation)",
     )
-    parser.add_argument(
-        "--num-warmup",
-        type=int,
-        default=1000,
-        help="NUTS warmup samples (default: 1000)",
-    )
-    parser.add_argument(
-        "--num-samples",
-        type=int,
-        default=2000,
-        help="NUTS posterior samples (default: 2000)",
-    )
+    parser.add_argument("--num-warmup", type=int, default=1000, help=argparse.SUPPRESS)
+    parser.add_argument("--num-samples", type=int, default=2000, help=argparse.SUPPRESS)
     parser.add_argument(
         "--output",
         "-o",
@@ -198,6 +185,22 @@ def _add_batch_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _cage_modulus_mean(results: dict) -> float | None:
+    """Mean of the finite samples of the time-resolved cage modulus.
+
+    SPPDecomposer stores the array ``G_cage``; there is no precomputed mean.
+    Returns None when the array is absent or has no finite samples.
+    """
+    import numpy as np
+
+    arr = results.get("G_cage")
+    if arr is None:
+        return None
+    arr = np.asarray(arr, dtype=float)
+    finite = arr[np.isfinite(arr)]
+    return float(finite.mean()) if finite.size else None
+
+
 def _check_decomposer_args(args: Namespace) -> str | None:
     """Return an error message if SPPDecomposer sizing args are degenerate.
 
@@ -228,6 +231,17 @@ def run_analyze(args: Namespace) -> int:
         return 1
     if err := _check_decomposer_args(args):
         print(err, file=sys.stderr)
+        return 1
+    # Rejected before any output is written. One amplitude gives a single
+    # (gamma_0, sigma_sy) point, which cannot identify SPPYieldStress.
+    if args.bayesian:
+        print(
+            "Error: --bayesian is not supported for a single-file SPP analysis: "
+            "one strain amplitude cannot identify the SPPYieldStress parameters. "
+            "Run an amplitude sweep (e.g. SPPAmplitudeSweepPipeline) and fit the "
+            "yield stress vs amplitude curve with 'rheojax bayesian'.",
+            file=sys.stderr,
+        )
         return 1
 
     logger.info(
@@ -307,7 +321,7 @@ def run_analyze(args: Namespace) -> int:
             "SPP analysis completed",
             sigma_sy=results.get("sigma_sy"),
             sigma_dy=results.get("sigma_dy"),
-            G_cage_mean=results.get("G_cage_mean"),
+            G_cage_mean=_cage_modulus_mean(results),
         )
     except Exception as e:
         logger.error("SPP analysis failed", exc_info=True)
@@ -318,13 +332,15 @@ def run_analyze(args: Namespace) -> int:
     print("\n=== SPP Analysis Results ===")
     sigma_sy = results.get("sigma_sy")
     sigma_dy = results.get("sigma_dy")
-    G_cage = results.get("G_cage_mean")
+    G_cage = _cage_modulus_mean(results)
     if sigma_sy is not None:
         print(f"Static yield stress (σ_sy):  {float(sigma_sy):.2f} Pa")
     if sigma_dy is not None:
         print(f"Dynamic yield stress (σ_dy): {float(sigma_dy):.2f} Pa")
     if G_cage is not None:
         print(f"Cage modulus (G_cage):       {float(G_cage):.2f} Pa")
+    else:
+        print("Cage modulus (G_cage):       n/a (no finite samples)")
     if "I3_I1_ratio" in results:
         print(f"I3/I1 ratio:                 {float(results['I3_I1_ratio']):.4f}")
 
@@ -346,7 +362,9 @@ def run_analyze(args: Namespace) -> int:
             output_path=str(output_path),
             matlab_format=args.export_matlab,
         )
-        _save_results(results, output_path, args.export_matlab, omega=args.omega)
+        written = _save_results(
+            results, output_path, args.export_matlab, omega=args.omega
+        )
         logger.info("Results saved successfully", output_path=str(output_path))
     except Exception as e:
         logger.error(
@@ -355,62 +373,9 @@ def run_analyze(args: Namespace) -> int:
         print(f"Error saving results: {e}", file=sys.stderr)
         return 1
 
-    print(f"\nResults saved to: {output_path}")
-
-    # Bayesian inference (optional)
-    if args.bayesian:
-        if args.verbose:
-            print("\nRunning Bayesian inference...")
-
-        logger.info(
-            "Starting Bayesian inference",
-            num_warmup=args.num_warmup,
-            num_samples=args.num_samples,
-        )
-
-        try:
-            from rheojax.models.spp.spp_yield_stress import SPPYieldStress
-
-            # CLI-SPP-001: Guard sigma_sy before Bayesian — results["sigma_sy"]
-            # may be absent (KeyError) or None (no yield stress detected).
-            # Using a hard key access would crash with a confusing error;
-            # instead, skip Bayesian inference and inform the user.
-            _sigma_sy = results.get("sigma_sy")
-            if _sigma_sy is None:
-                print(
-                    "Warning: sigma_sy not detected in SPP results; "
-                    "skipping Bayesian inference.",
-                    file=sys.stderr,
-                )
-                logger.warning(
-                    "sigma_sy not available from SPP analysis; Bayesian step skipped"
-                )
-                return 0
-
-            model = SPPYieldStress()
-            gamma_0_array = np.array([args.gamma_0])
-            sigma_sy_array = np.array([float(_sigma_sy)])
-
-            model.fit(gamma_0_array, sigma_sy_array, test_mode="oscillation")
-            bayes_result = model.fit_bayesian(
-                gamma_0_array,
-                sigma_sy_array,
-                test_mode="oscillation",
-                num_warmup=args.num_warmup,
-                num_samples=args.num_samples,
-            )
-
-            logger.debug("Bayesian inference completed successfully")
-
-            print("\n=== Bayesian Inference Results ===")
-            print(f"Posterior samples: {args.num_samples}")
-            if hasattr(bayes_result, "summary"):
-                print(bayes_result.summary)
-
-        except Exception as e:
-            logger.error("Bayesian inference failed", exc_info=True)
-            print(f"Bayesian inference failed: {e}", file=sys.stderr)
-            return 1
+    print()
+    for path in written:
+        print(f"Results saved to: {path}")
 
     return 0
 
@@ -516,8 +481,8 @@ def _save_results(
     output_path: Path,
     matlab_format: bool = False,
     omega: float = 1.0,
-) -> None:
-    """Save SPP results to file."""
+) -> list[Path]:
+    """Save SPP results to file; return the paths actually written."""
     import numpy as np
     import pandas as pd
 
@@ -525,7 +490,7 @@ def _save_results(
         # MATLAB-compatible spp_data_out format
         from rheojax.io.spp_export import export_spp_txt
 
-        export_spp_txt(str(output_path), results, omega)
+        return export_spp_txt(str(output_path), results, omega)
     else:
         # Standard CSV format
         # Extract scalar metrics (convert JAX arrays to Python floats)
@@ -537,7 +502,7 @@ def _save_results(
         metrics = {
             "sigma_sy": _to_float(results.get("sigma_sy")),
             "sigma_dy": _to_float(results.get("sigma_dy")),
-            "G_cage_mean": _to_float(results.get("G_cage_mean")),
+            "G_cage_mean": _to_float(_cage_modulus_mean(results)),
             "Gp_t_mean": _to_float(results.get("Gp_t_mean")),
             "Gpp_t_mean": _to_float(results.get("Gpp_t_mean")),
             "I3_I1_ratio": _to_float(results.get("I3_I1_ratio")),
@@ -547,6 +512,7 @@ def _save_results(
 
         df = pd.DataFrame([metrics])
         df.to_csv(output_path, index=False)
+        return [output_path]
 
 
 def main(args: list[str] | None = None) -> int:

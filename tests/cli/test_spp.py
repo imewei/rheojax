@@ -8,6 +8,7 @@ CSV fixtures so the suite stays fast and self-contained.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -178,6 +179,16 @@ class TestMain:
 # ---------------------------------------------------------------------------
 
 
+class TestCageModulusMean:
+    @pytest.mark.unit
+    def test_mean_ignores_non_finite_and_handles_empty(self):
+        from rheojax.cli.spp import _cage_modulus_mean
+
+        assert _cage_modulus_mean({"G_cage": np.array([1.0, 3.0, np.nan])}) == 2.0
+        assert _cage_modulus_mean({"G_cage": np.array([np.nan, np.inf])}) is None
+        assert _cage_modulus_mean({}) is None
+
+
 class TestRunAnalyze:
     @pytest.mark.smoke
     def test_success_writes_metrics_csv(self, tmp_path):
@@ -191,6 +202,13 @@ class TestRunAnalyze:
             assert col in df.columns
         assert np.isfinite(df["sigma_sy"].iloc[0])
         assert df["sigma_sy"].iloc[0] > 0
+        assert np.isfinite(df["G_cage_mean"].iloc[0])
+
+    @pytest.mark.unit
+    def test_cage_modulus_in_console_summary(self, tmp_path, capsys):
+        csv = _write_laos_csv(tmp_path / "laos.csv")
+        assert run_analyze(_analyze_ns(input_file=csv, output=tmp_path / "r.csv")) == 0
+        assert "Cage modulus (G_cage):" in capsys.readouterr().out
 
     @pytest.mark.unit
     def test_default_output_path(self, tmp_path):
@@ -288,21 +306,32 @@ class TestRunAnalyze:
         assert (tmp_path / "o_SPP_NUMERICAL.txt").exists()
 
     @pytest.mark.unit
-    def test_bayesian_reports_error(self, tmp_path):
-        # BUG: the Bayesian block builds length-1 arrays from a single analyze
-        # run and calls model.fit(), which requires >=2 data points. So
-        # --bayesian on a single file always fails and returns 1.
+    def test_bayesian_rejected_before_any_output(self, tmp_path, capsys):
+        # One amplitude cannot identify SPPYieldStress; the flag is rejected
+        # up front instead of failing after the CSV was written.
         csv = _write_laos_csv(tmp_path / "laos.csv", n=400)
-        rc = run_analyze(
-            _analyze_ns(
-                input_file=csv,
-                output=tmp_path / "o.csv",
-                bayesian=True,
-                num_warmup=2,
-                num_samples=2,
-            )
-        )
+        out = tmp_path / "o.csv"
+        rc = run_analyze(_analyze_ns(input_file=csv, output=out, bayesian=True))
         assert rc == 1
+        assert not out.exists()
+        err = capsys.readouterr().err
+        assert "--bayesian" in err and "amplitude sweep" in err
+
+    @pytest.mark.unit
+    def test_export_matlab_reports_written_paths(self, tmp_path, capsys):
+        csv = _write_laos_csv(tmp_path / "laos.csv")
+        rc = run_analyze(
+            _analyze_ns(input_file=csv, output=tmp_path / "m.txt", export_matlab=True)
+        )
+        assert rc == 0
+        printed = [
+            line.split("Results saved to: ")[1]
+            for line in capsys.readouterr().out.splitlines()
+            if "Results saved to: " in line
+        ]
+        assert printed
+        assert all(Path(p).exists() for p in printed)
+        assert str(tmp_path / "m_SPP_NUMERICAL.txt") in printed
 
 
 # ---------------------------------------------------------------------------

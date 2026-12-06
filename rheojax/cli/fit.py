@@ -185,28 +185,23 @@ def main(args: list[str] | None = None) -> int:
         return 1
 
     # Determine test mode
-    test_mode = parsed.test_mode
-    if test_mode is None:
-        test_mode = getattr(data, "test_mode", None)
-        if test_mode is None and hasattr(data, "metadata"):
-            test_mode = data.metadata.get("test_mode")
-    if test_mode is None:
-        print(
-            "Error: Could not auto-detect test mode. "
-            "Use --test-mode to specify (oscillation, relaxation, creep, "
-            "flow_curve, startup, laos).",
-            file=sys.stderr,
-        )
-        return 1
+    from rheojax.cli._common import (
+        NO_TEST_MODE_MSG,
+        oscillation_shape_error,
+        resolve_test_mode,
+    )
 
-    # Validate data shape for oscillation mode: accept complex G*, real (N,2), or real (N,)
-    if test_mode == "oscillation" and not np.iscomplexobj(y_arr) and y_arr.ndim != 2:
-        print(
-            "Error: Oscillation test mode requires complex y data (G' + iG'') or "
-            "two-column real data [G', G'']. "
-            "Use --y-cols to specify storage and loss modulus columns.",
-            file=sys.stderr,
-        )
+    test_mode, inferred = resolve_test_mode(parsed.test_mode, data)
+    if test_mode is None:
+        print(f"Error: {NO_TEST_MODE_MSG}", file=sys.stderr)
+        return 1
+    if inferred:
+        print(f"Note: test mode inferred as '{test_mode}'", file=sys.stderr)
+
+    # Oscillation observable: complex G* or real (N, 2) [G', G'']
+    shape_error = oscillation_shape_error(y_arr, test_mode)
+    if shape_error:
+        print(f"Error: {shape_error}", file=sys.stderr)
         return 1
 
     # Run fit

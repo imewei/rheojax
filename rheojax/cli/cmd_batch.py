@@ -158,14 +158,13 @@ def _load_and_validate(
             )
         data = data[0]
 
-    # Resolve test_mode
-    test_mode = test_mode_override
+    from rheojax.cli._common import NO_TEST_MODE_MSG, resolve_test_mode
+
+    test_mode, inferred = resolve_test_mode(test_mode_override, data)
     if test_mode is None:
-        test_mode = getattr(data, "test_mode", None)
-        if test_mode is None and hasattr(data, "metadata"):
-            test_mode = data.metadata.get("test_mode")
-    if test_mode is None:
-        raise ValueError("Could not auto-detect test mode. Use --test-mode to specify.")
+        raise ValueError(NO_TEST_MODE_MSG)
+    if inferred:
+        logger.info("Test mode inferred", file=str(file_path), test_mode=test_mode)
 
     # Validate
     x_arr = np.asarray(data.x)
@@ -178,16 +177,11 @@ def _load_and_validate(
     elif np.any(~np.isfinite(y_arr)):
         raise ValueError("Data contains NaN/Inf in y column")
 
-    # Validate data shape for oscillation mode: accept complex G*, single-column
-    # magnitude |G*| (N,), or two-column real [G', G''] (N,2). Reject only shapes
-    # that are genuinely unusable (3-D+, or 2-D with !=1,2 columns).
-    if test_mode == "oscillation" and not np.iscomplexobj(y_arr):
-        if y_arr.ndim > 2 or (y_arr.ndim == 2 and y_arr.shape[1] not in (1, 2)):
-            raise ValueError(
-                "Oscillation test mode accepts complex G* data, single-column "
-                "magnitude |G*|, or two-column real [G', G'']. "
-                "Use --y-cols to specify storage and loss modulus columns."
-            )
+    from rheojax.cli._common import oscillation_shape_error
+
+    shape_error = oscillation_shape_error(y_arr, test_mode)
+    if shape_error:
+        raise ValueError(shape_error)
 
     return data, test_mode
 

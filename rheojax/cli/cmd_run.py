@@ -5,7 +5,7 @@ keeping this module as a thin argument-parsing wrapper.
 
 Usage:
     rheojax run pipeline.yaml
-    rheojax run pipeline.yaml --override defaults.model=springpot --override defaults.max_iter=2000
+    rheojax run pipeline.yaml --override steps.1.model=springpot --override defaults.max_iter=2000
     rheojax run pipeline.yaml --dry-run
 """
 
@@ -38,11 +38,12 @@ Examples:
   # Execute a pipeline config
   rheojax run my_pipeline.yaml
 
-  # Override a config value at runtime
-  rheojax run my_pipeline.yaml --override defaults.model=springpot
+  # Override a config value at runtime (step indices are 0-based; in the
+  # 'basic' template the fit step is steps.1)
+  rheojax run my_pipeline.yaml --override steps.1.model=springpot
 
   # Override multiple values
-  rheojax run pipeline.yaml --override defaults.model=maxwell --override defaults.max_iter=5000
+  rheojax run pipeline.yaml --override steps.1.model=maxwell --override defaults.max_iter=5000
 
   # Preview without executing
   rheojax run pipeline.yaml --dry-run
@@ -63,9 +64,10 @@ Examples:
         default=[],
         metavar="KEY=VALUE",
         help=(
-            "Override a config key at runtime, e.g. --override defaults.model=maxwell "
+            "Override a config key at runtime, e.g. --override defaults.max_iter=2000 "
             "(repeatable; path must start with 'defaults.' or 'steps.<index>.', "
-            "e.g. steps.0.model=maxwell)"
+            "e.g. steps.1.model=maxwell; defaults only accepts keys such as "
+            "test_mode, method, max_iter)"
         ),
     )
     parser.add_argument(
