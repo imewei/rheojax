@@ -292,3 +292,41 @@ def test_optimize_rejects_non_wlf_instance(datasets, kwargs):
     with pytest.raises(ValueError, match="method='wlf'"):
         mc.optimize_wlf_parameters(datasets)
     assert mc.C1 is None and mc.C2 is None
+
+
+def _curve(x, y, T):
+    return RheoData(
+        x=np.asarray(x, float),
+        y=np.asarray(y, float),
+        domain="frequency",
+        metadata={"temperature": T},
+        validate=False,
+    )
+
+
+def test_non_strict_overlap_error_scores_bracketed_interpolation():
+    mc = Mastercurve(reference_temp=300.0, C1=0.0, C2=90.0)
+    sparse = [
+        _curve([1.0, 2.0], [1.0, 2.0], 300.0),
+        _curve([1.0, 2.0], [1.0, 2.0], 310.0),
+    ]
+    bracketed = [
+        _curve([1.0, 10.0], [2.0, 2.0], 300.0),
+        _curve([3.0, 4.0], [2.0, 2.0], 310.0),
+    ]
+    for curves in (sparse, bracketed):
+        assert mc.compute_overlap_error(curves) == 0.0
+        assert mc.compute_overlap_error(curves, strict=True) == float("inf")
+
+
+def test_narrow_band_data_is_rejected_not_guessed():
+    """Overlaps far narrower than the probe cannot resolve the shifts."""
+    w = np.geomspace(1.0, 1.08, 100)
+    curves = [
+        _curve(w / 10 ** _log_aT(T), 0.1 + 1 / (1 + np.exp(-250 * (w - 1.04))), T)
+        for T in (290.0, 300.0, 310.0)
+    ]
+    mc = Mastercurve(reference_temp=T_REF)
+    with pytest.raises(ValueError):
+        mc.optimize_wlf_parameters(curves, initial_C1=8.01, initial_C2=90.01)
+    assert mc.C1 is None and mc.C2 is None

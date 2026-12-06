@@ -1201,7 +1201,10 @@ class Mastercurve(BaseTransform):
             shifted = [shifted]  # type: ignore[list-item]
         xs = [np.asarray(d.x, dtype=float) for d in shifted]
         ys = [np.asarray(d.y) for d in shifted]
-        pairs = _overlap_pairs(xs, ys, WLF_MIN_OVERLAP_POINTS)
+        # The 3-point evidence threshold applies to strict scoring and WLF
+        # fitting only; the default metric scores any common interval (0 points
+        # needed: a curve may bracket it by interpolation alone).
+        pairs = _overlap_pairs(xs, ys, WLF_MIN_OVERLAP_POINTS if strict else 0)
         if not pairs or (strict and not _overlap_connected(len(xs), pairs)):
             return float("inf")
         return float(np.mean([p[0] for p in pairs.values()]))
@@ -1233,7 +1236,10 @@ class Mastercurve(BaseTransform):
         1. converged with a connected overlap graph;
         2. goodness of fit: every overlapping pair's relative RMS misfit is at
            most ``WLF_MAX_RELATIVE_MISFIT``;
-        3. informativeness: every perturbation of (C1, C2) that moves the
+        3. informativeness (conservative: overlaps narrower than about twice
+           ``WLF_SHIFT_PROBE_DECADES`` cannot be assessed and are rejected;
+           pass C1 and C2 explicitly for such data): every perturbation of
+           (C1, C2) that moves the
            curves relative to each other by ``WLF_SHIFT_PROBE_DECADES`` must
            raise chi^2 (pair misfits over the pooled residual variance, see
            ``_weakest_wlf_delta_chi2``) by at least
