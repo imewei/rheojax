@@ -192,6 +192,24 @@ def load_config(path: str | Path) -> PipelineConfig:
 # ------------------------------------------------------------------
 
 
+def _registered_names(step_type: str) -> list[str] | None:
+    """Registered model (``fit``) or transform names; None if unavailable."""
+    try:
+        if step_type == "fit":
+            from rheojax.core.registry import ModelRegistry
+            from rheojax.models import _ensure_all_registered
+
+            _ensure_all_registered()
+            return list(ModelRegistry.list_models())
+        from rheojax.core.registry import TransformRegistry
+        from rheojax.transforms import _ensure_all_registered as _ensure_tf
+
+        _ensure_tf()
+        return list(TransformRegistry.list_transforms())
+    except (ImportError, AttributeError):
+        return None  # Registry not available at validation time
+
+
 def validate_config(config: PipelineConfig) -> list[str]:
     """Validate a :class:`PipelineConfig`, returning error messages.
 
@@ -223,6 +241,16 @@ def validate_config(config: PipelineConfig) -> list[str]:
         reject_removed_options(config.defaults)
     except (ValueError, TypeError) as exc:
         errors.append(f"Config defaults: {exc}")
+    else:
+        # Keys no step type accepts are dropped when merging defaults into
+        # steps; surface that instead of silently ignoring e.g. defaults.model.
+        _known_defaults = set().union(*_STEP_ALLOWED_DEFAULTS.values())
+        _unknown_defaults = set(config.defaults) - _known_defaults
+        if _unknown_defaults:
+            errors.append(
+                f"Config defaults: unsupported key(s) {sorted(_unknown_defaults)} "
+                f"(supported: {sorted(_known_defaults)})."
+            )
 
     if not config.steps:
         errors.append("Pipeline must have at least one step.")
@@ -279,6 +307,18 @@ def validate_config(config: PipelineConfig) -> list[str]:
                     f"{step_label} ({step_type}): Missing required key '{req}'."
                 )
 
+        # A mistyped test_mode would silently fit under the wrong protocol.
+        _tm = effective.get("test_mode")
+        if _tm is not None:
+            from rheojax.cli._test_mode import valid_test_modes  # noqa: PLC0415
+
+            _modes = valid_test_modes()
+            if str(_tm).strip().lower() not in _modes:
+                errors.append(
+                    f"{step_label} ({step_type}): invalid test_mode {_tm!r} "
+                    f"(choose from: {', '.join(_modes)})."
+                )
+
         # For steps with fixed allowed keys, warn about unknown keys.
         # Treated as a warning (not an error) because callers legitimately pass
         # extra kwargs such as target_accept_prob, seed, custom_priors, ftol, etc.
@@ -294,25 +334,18 @@ def validate_config(config: PipelineConfig) -> list[str]:
                     allowed=sorted(allowed),
                 )
 
-        # P3-3: Log a warning if the transform name isn't in the registry.
-        # This is best-effort — custom transforms or aliases may not be
-        # registered at validation time, so we warn rather than error.
-        if step_type == "transform":
-            transform_name = step.get("name")
-            if transform_name:
-                try:
-                    from rheojax.core.registry import TransformRegistry
-
-                    registered = TransformRegistry.list_transforms()
-                    if registered and transform_name not in registered:
-                        logger.warning(
-                            "Transform name not found in registry",
-                            step=step_label,
-                            transform=transform_name,
-                            available=registered,
-                        )
-                except (ImportError, AttributeError):
-                    pass  # Registry not available at validation time
+        # Unknown model/transform names are rejected here so `pipeline validate`
+        # agrees with `run` (PipelineBuilder._validate_components rejects them).
+        if step_type in ("fit", "transform"):
+            _name = step.get("model" if step_type == "fit" else "name")
+            if isinstance(_name, str) and _name:
+                _registered = _registered_names(step_type)
+                if _registered is not None and _name not in _registered:
+                    errors.append(
+                        f"{step_label} ({step_type}): "
+                        f"{'model' if step_type == 'fit' else 'transform'} "
+                        f"'{_name}' not found in registry."
+                    )
 
         if step_type == "fit":
             has_fit = True

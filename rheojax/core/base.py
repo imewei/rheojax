@@ -18,6 +18,7 @@ from rheojax.core.bayesian import BayesianMixin, BayesianResult
 from rheojax.core.fit_orchestrator import FitOrchestrator
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.parameters import Parameter, ParameterSet
+from rheojax.core.test_modes import check_test_mode_supported
 from rheojax.logging import get_logger
 
 if TYPE_CHECKING:
@@ -25,6 +26,14 @@ if TYPE_CHECKING:
 
 # Module-level logger
 logger = get_logger(__name__)
+
+
+def _as_complex_if_two_column(y: np.ndarray) -> np.ndarray:
+    """Convert the (N, 2) ``[G', G'']`` convention to a complex (N,) array."""
+    if not np.iscomplexobj(y) and y.ndim == 2 and y.shape[1] == 2:
+        return y[:, 0] + 1j * y[:, 1]
+    return y
+
 
 # Safe JAX import (enforces float64)
 jax, jnp = safe_import_jax()
@@ -141,7 +150,7 @@ class BaseModel(BayesianMixin, ABC):
         if isinstance(X, RheoData):
             rheo_data = X
             x_np = np.asarray(rheo_data.x, dtype=float)
-            y_raw = np.asarray(rheo_data.y)
+            y_raw = _as_complex_if_two_column(np.asarray(rheo_data.y))
             if np.iscomplexobj(y_raw):
                 y_np = y_raw.astype(np.complex128)
             else:
@@ -152,7 +161,7 @@ class BaseModel(BayesianMixin, ABC):
             )
         else:
             x_np = np.asarray(X, dtype=float)
-            y_raw = np.asarray(y)
+            y_raw = _as_complex_if_two_column(np.asarray(y))
             if np.iscomplexobj(y_raw):
                 y_np = y_raw.astype(np.complex128)
             else:
@@ -218,14 +227,49 @@ class BaseModel(BayesianMixin, ABC):
                 max_iter=kwargs.get("max_iter", 1000),
             )
 
-            try:
-                result = nlsq_optimize(
-                    objective,
-                    self.parameters,
-                    use_jax=kwargs.get("use_jax", True),
-                    method=kwargs.get("method", "auto"),
-                    max_iter=kwargs.get("max_iter", 1000),
+            # Forward optimizer options the caller set explicitly; without this
+            # workflow/tolerances were silently dropped for every model that
+            # routes through _standard_nlsq_fit.
+            opt_kwargs = {
+                k: kwargs[k]
+                for k in (
+                    "ftol",
+                    "xtol",
+                    "gtol",
+                    "workflow",
+                    "auto_bounds",
+                    "stability",
+                    "fallback",
+                    "compute_diagnostics",
+                    "compute_covariance",
+                    "callback",
                 )
+                if k in kwargs
+            }
+            n_starts = int(kwargs.get("n_starts", 5))
+            try:
+                if kwargs.get("use_multi_start") and n_starts > 1:
+                    from rheojax.utils.optimization import nlsq_multistart_optimize
+
+                    result = nlsq_multistart_optimize(
+                        objective,
+                        self.parameters,
+                        n_starts=n_starts,
+                        use_jax=kwargs.get("use_jax", True),
+                        method=kwargs.get("method", "auto"),
+                        perturb_factor=kwargs.get("perturb_factor", 0.3),
+                        max_iter=kwargs.get("max_iter", 1000),
+                        **opt_kwargs,
+                    )
+                else:
+                    result = nlsq_optimize(
+                        objective,
+                        self.parameters,
+                        use_jax=kwargs.get("use_jax", True),
+                        method=kwargs.get("method", "auto"),
+                        max_iter=kwargs.get("max_iter", 1000),
+                        **opt_kwargs,
+                    )
             except Exception as e:
                 logger.error(
                     "NLSQ optimization raised exception",
@@ -516,6 +560,11 @@ class BaseModel(BayesianMixin, ABC):
             ...                    return_result=True)  # Full pipeline
         """
         reject_removed_options(kwargs)
+        _tm = kwargs.get("test_mode")
+        _explicit = _tm is not None
+        if _tm is None and hasattr(X, "metadata"):
+            _tm = X.metadata.get("test_mode")
+        check_test_mode_supported(type(self), _tm, strict=_explicit)
         return FitOrchestrator().execute(
             self,
             X,
@@ -706,6 +755,7 @@ class BaseModel(BayesianMixin, ABC):
         # --- RheoData unpacking ---
         from rheojax.core.data import RheoData
 
+        _explicit = test_mode is not None
         if isinstance(X, RheoData):
             if y is None:
                 if X.y is None:
@@ -716,6 +766,8 @@ class BaseModel(BayesianMixin, ABC):
             if X.x is None:
                 raise ValueError("RheoData.x is None; cannot use as fit input")
             X = jnp.array(X.x)
+
+        check_test_mode_supported(type(self), test_mode, strict=_explicit)
 
         # Store data for model_function access
         self.X_data = X
@@ -825,6 +877,7 @@ class BaseModel(BayesianMixin, ABC):
         # on to dispatch — without this, RheoData(metadata={'test_mode':'creep'})
         # silently fell back to self._test_mode (RELAXATION) and returned the
         # wrong response. Only fills in when the caller did not pass test_mode.
+        _explicit = test_mode is not None
         if test_mode is None:
             from rheojax.core.data import RheoData as _RheoData
 
@@ -834,6 +887,8 @@ class BaseModel(BayesianMixin, ABC):
                     _declared = X.metadata.get("test_mode")
                 if _declared is not None:
                     test_mode = _declared
+
+        check_test_mode_supported(type(self), test_mode, strict=_explicit)
 
         # Set test_mode if provided (for data generation without fitting)
         _had_test_mode = hasattr(self, "_test_mode")
@@ -1061,6 +1116,9 @@ class BaseModel(BayesianMixin, ABC):
             predictions = np.array(predictions)
         if isinstance(y, jnp.ndarray):
             y = np.array(y)
+        y = np.asarray(y)
+        if np.ndim(predictions) == 1:
+            y = _as_complex_if_two_column(y)
 
         # Compute R² score
         # For complex data (e.g., oscillatory shear), use magnitude of residuals

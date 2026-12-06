@@ -89,9 +89,9 @@ def test_sample_stats_success_path_still_populates_stats() -> None:
     assert "diverging" in idata.sample_stats.data_vars
 
 
-def test_lp_is_not_negated_potential_energy() -> None:
-    """Fix #2: the fast path must copy potential_energy into "lp" verbatim,
-    matching the real ArviZ NumPyroConverter (no sign flip)."""
+def test_lp_is_negated_potential_energy() -> None:
+    """The fast path must store lp = -potential_energy, matching arviz_base 1.x
+    io_numpyro (lp is a log-density, potential energy is its negative)."""
 
     potential = np.array([[1.0, 2.0, 3.0, 4.0, 5.0]])
 
@@ -101,7 +101,7 @@ def test_lp_is_not_negated_potential_energy() -> None:
     result = _make_result(_FakeMCMC(extra_fields))
     idata = result.to_inference_data()
 
-    np.testing.assert_array_equal(idata.sample_stats["lp"].values, potential)
+    np.testing.assert_array_equal(idata.sample_stats["lp"].values, -potential)
 
 
 def test_real_energy_field_is_not_overwritten_by_potential_energy_proxy() -> None:

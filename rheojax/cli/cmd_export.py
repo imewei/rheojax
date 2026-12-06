@@ -97,11 +97,9 @@ Examples:
 def _build_pipeline_from_envelope(envelope: dict):
     """Construct a minimal Pipeline populated with envelope data for export."""
 
-    from rheojax.cli._envelope import decode_data_payload
-    from rheojax.core.data import RheoData
+    from rheojax.cli._envelope import decode_rheodata
 
-    x, y, metadata = decode_data_payload(envelope)
-    data = RheoData(x=x, y=y, metadata=metadata)
+    data = decode_rheodata(envelope)
 
     try:
         from rheojax.pipeline import Pipeline

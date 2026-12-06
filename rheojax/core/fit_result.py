@@ -566,7 +566,13 @@ class FitResult:
                 success=d.get("success", False),
                 y_data=y_arr,
                 residuals=residuals,
-                n_data=len(y_arr),
+                # Persisted n_data wins; legacy fallback follows the 2N-real
+                # convention of build_fit_result for complex data.
+                n_data=(
+                    int(d["n_data"])
+                    if d.get("n_data") is not None
+                    else (residuals.size if _is_complex else len(y_arr))
+                ),
                 _is_complex_split=_is_complex,
                 _use_log_residuals=bool(d.get("_use_log_residuals", False)),
                 _normalization_weights=(
@@ -612,7 +618,11 @@ class FitResult:
         _n_data = (
             int(data["n_data"])
             if "n_data" in data
-            else (len(y_arr) if y_arr is not None else 0)
+            else (
+                0
+                if y_arr is None
+                else (2 * len(y_arr) if np.iscomplexobj(y_arr) else len(y_arr))
+            )
         )
         _is_complex_split = (
             bool(data["_is_complex_split"]) if "_is_complex_split" in data else False
@@ -658,10 +668,12 @@ class FitResult:
 
         # Backward-compatible: .npz files saved before params_units/metadata
         # were persisted (see _save_npz) fall back to {} rather than KeyError.
+        # "_params_units" is the key older save_fit_result_npz versions wrote.
+        _units_key = next(
+            (k for k in ("params_units", "_params_units") if k in data), None
+        )
         params_units = (
-            _json.loads(_bytes_to_str(data["params_units"]))
-            if "params_units" in data
-            else {}
+            _json.loads(_bytes_to_str(data[_units_key])) if _units_key else {}
         )
         metadata = (
             _json.loads(_bytes_to_str(data["metadata"])) if "metadata" in data else {}

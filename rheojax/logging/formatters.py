@@ -6,6 +6,7 @@ Custom formatters for human-readable, detailed, JSON, and scientific output.
 
 import json
 import logging
+import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -184,6 +185,17 @@ class DetailedFormatter(logging.Formatter):
         return str(value)
 
 
+def _finite_json(obj: Any) -> Any:
+    """Recursively replace non-finite floats with "NaN"/"Infinity" strings."""
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return "NaN" if math.isnan(obj) else ("Infinity" if obj > 0 else "-Infinity")
+    if isinstance(obj, dict):
+        return {k: _finite_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_finite_json(v) for v in obj]
+    return obj
+
+
 class JSONFormatter(logging.Formatter):
     """JSON format for machine parsing and log aggregation.
 
@@ -224,8 +236,20 @@ class JSONFormatter(logging.Formatter):
         if hasattr(record, "extra") and record.extra:
             log_data["extra"] = self._serialize_extra(record.extra)
 
+        # allow_nan=False: bare NaN/Infinity tokens are not valid JSON and break
+        # strict parsers; non-finite floats are emitted as strings instead.
         try:
-            return json.dumps(log_data, default=str, ensure_ascii=False)
+            try:
+                return json.dumps(
+                    log_data, default=str, ensure_ascii=False, allow_nan=False
+                )
+            except ValueError:
+                return json.dumps(
+                    _finite_json(log_data),
+                    default=str,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                )
         except RecursionError:
             # Circular reference in extra data — fall back to safe serialization
             log_data.pop("extra", None)

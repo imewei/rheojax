@@ -31,6 +31,7 @@ logger = get_logger(__name__)
 def create_parser() -> argparse.ArgumentParser:
     """Create argument parser for batch subcommand."""
     from rheojax.cli._globals import create_global_parser
+    from rheojax.cli._test_mode import parse_test_mode
 
     parser = argparse.ArgumentParser(
         prog="rheojax batch",
@@ -69,7 +70,7 @@ Examples:
     parser.add_argument(
         "--test-mode",
         "-t",
-        type=str,
+        type=parse_test_mode,
         default=None,
         help="Test mode override (oscillation, relaxation, creep, flow_curve, startup, laos)",
     )

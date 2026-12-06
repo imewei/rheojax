@@ -357,6 +357,56 @@ def validate_test_mode(test_mode: str | TestMode) -> TestMode:
         ) from e
 
 
+# Legacy spellings that models accept internally; map onto TestModeEnum values.
+_TEST_MODE_ALIASES = {
+    "steady_shear": "flow_curve",
+    "flow": "flow_curve",
+    "saos": "oscillation",
+    "creep_compliance": "creep",
+    "oscillation_laos": "laos",
+}
+
+
+def check_test_mode_supported(
+    model_cls: type, test_mode: object, *, strict: bool = True
+) -> None:
+    """Reject a ``test_mode`` the model did not declare at registration.
+
+    No-op when ``test_mode`` is None/"unknown" or the model declares no
+    protocols (unregistered/custom models). Aliases ("rotation",
+    "steady_shear", "saos", ...) resolve to their inventory protocol first.
+    With ``strict=False`` (values read from RheoData metadata) a spelling that
+    resolves to no known protocol is ignored so the caller's own mode
+    resolution/auto-detection applies; a recognised-but-undeclared mode still
+    raises.
+
+    Raises:
+        ValueError: naming the model, the requested mode and the supported list.
+    """
+    if test_mode is None:
+        return
+    from rheojax.core.registry import ModelRegistry
+
+    declared = ModelRegistry.declared_protocols(model_cls)
+    if not declared:
+        return
+    raw = str(getattr(test_mode, "value", test_mode)).lower()
+    try:
+        mode = TestModeEnum(_TEST_MODE_ALIASES.get(raw, raw))
+    except ValueError:
+        mode = None
+    if mode == TestModeEnum.UNKNOWN or (mode is None and not strict):
+        return
+    proto = mode.to_protocol() if mode is not None else None
+    if proto is None or proto not in declared:
+        supported = sorted(p.value for p in declared)
+        raise ValueError(
+            f"Unsupported test_mode {raw!r}: {model_cls.__name__} does not "
+            f"support test_mode={raw!r}; "
+            f"supported protocols: {supported}"
+        )
+
+
 def get_compatible_test_modes(model_name: str) -> list[TestMode]:
     """Get compatible test modes for a given model.
 

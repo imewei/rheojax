@@ -31,6 +31,10 @@ def _die_hard(x):
     os._exit(1)  # noqa: SLF001
 
 
+def _return_lock(_x):
+    return threading.Lock()  # not picklable
+
+
 class TestPinWorkerGpu:
     """Unit tests for _pin_worker_gpu -- pure function, no subprocess needed."""
 
@@ -98,6 +102,34 @@ class TestPersistentProcessPool:
         assert pool.n_workers == 2  # nosec B101
         assert pool.is_alive()  # nosec B101
         pool.shutdown()
+
+    def test_bad_payload_fails_only_that_task(self):
+        """PL-1: an unpicklable payload must not kill the worker."""
+        from rheojax.parallel.pool import PersistentProcessPool, PoolFuture
+
+        pool = PersistentProcessPool(n_workers=1)
+        try:
+            bad = PoolFuture(10_000)
+            pool._futures[10_000] = bad  # noqa: SLF001
+            pool._task_queue.put((10_000, b"not a pickle"))  # noqa: SLF001
+            with pytest.raises(RuntimeError):
+                bad.result(timeout=30)
+            # Worker survived and still serves tasks.
+            assert pool.submit(_add_one, 1).result(timeout=30) == 2  # nosec B101
+        finally:
+            pool.shutdown()
+
+    @pytest.mark.parametrize("n", [-1, 0])
+    def test_non_positive_n_workers_uses_default(self, n):
+        """PL-2: n_workers<=0 must not spawn zero workers."""
+        from rheojax.parallel.pool import PersistentProcessPool
+
+        pool = PersistentProcessPool(n_workers=n)
+        try:
+            assert pool.n_workers >= 1  # nosec B101
+            assert pool.submit(_add_one, 1).result(timeout=30) == 2  # nosec B101
+        finally:
+            pool.shutdown()
 
     def test_submit_and_get_result(self):
         from rheojax.parallel.pool import PersistentProcessPool
@@ -425,3 +457,39 @@ class TestPersistentProcessPool:
         # Future should resolve (either with result or error), not deadlock
         with pytest.raises((RuntimeError, TimeoutError)):
             future.result(timeout=5)
+
+    def test_unpicklable_result_fails_promptly(self):
+        """PARALLEL-001: an unpicklable result must surface as an error,
+        not hang the future (pickling used to happen in the queue feeder
+        thread where the failure was swallowed)."""
+        from rheojax.parallel.pool import PersistentProcessPool
+
+        pool = PersistentProcessPool(n_workers=1)
+        try:
+            with pytest.raises(RuntimeError, match="serialization failed"):
+                pool.submit(_return_lock, 0).result(timeout=20)
+            # Worker survives and the pool stays usable.
+            assert pool.submit(_add_one, 1).result(timeout=20) == 2  # nosec B101
+        finally:
+            pool.shutdown()
+
+
+def _slow_dict(x):
+    import time
+
+    time.sleep(2.0)
+    return {"x": x, "arr": [1, 2, 3]}
+
+
+def test_result_arriving_during_shutdown_is_unpickled():
+    """A result delivered while shutdown() drains must be the object, not bytes."""
+    from rheojax.parallel.pool import PersistentProcessPool
+
+    pool = PersistentProcessPool(n_workers=1)
+    try:
+        fut = pool.submit(_slow_dict, 7)
+        time.sleep(0.2)
+        pool.shutdown(timeout=10)
+        assert fut.result(timeout=10) == {"x": 7, "arr": [1, 2, 3]}  # nosec B101
+    finally:
+        pool.shutdown()

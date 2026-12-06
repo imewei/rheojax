@@ -1374,3 +1374,10 @@ class TestRheoDataDtypeAndShapeValidation:
         y = np.array([[1.0, 0.5], [2.0, 1.0], [3.0, 1.5]])
         data = RheoData(x=x, y=y)
         assert data.y.shape == (3, 2)
+
+
+def test_derived_rheodata_does_not_alias_nested_metadata():
+    rd = RheoData(x=np.arange(1.0, 4.0), y=np.ones(3), metadata={"a": {"b": 1}})
+    for derived in (rd.copy(), rd[0:2]):
+        derived.metadata["a"]["b"] = 99
+        assert rd.metadata["a"]["b"] == 1

@@ -6,6 +6,7 @@ both NumPy and JAX arrays with additional features for rheological analysis.
 
 from __future__ import annotations
 
+import copy
 import warnings
 from dataclasses import InitVar, dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -67,6 +68,16 @@ def _check_dtype(arr: np.ndarray, name: str, *, allow_complex: bool = False) -> 
     if kind not in allowed_kinds:
         kinds_desc = "floating/integer" + (" or complex" if allow_complex else "")
         raise ValueError(f"{name} data must be {kinds_desc}, got dtype {arr.dtype}")
+
+
+def _copy_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Deep-copy metadata so derived RheoData never aliases nested values."""
+    try:
+        return copy.deepcopy(metadata)
+    except Exception:  # unpicklable/uncopyable value
+        # shortcut: shallow copy; nested values stay shared, upgrade if a
+        # caller needs isolation for such objects.
+        return dict(metadata)
 
 
 @dataclass(eq=False)
@@ -351,7 +362,7 @@ class RheoData:
             y_units=self.y_units,
             domain=self.domain,
             initial_test_mode=self._explicit_test_mode,
-            metadata=self.metadata.copy(),
+            metadata=_copy_metadata(self.metadata),
             validate=False,
         )
         self._jax_cache = result
@@ -381,7 +392,7 @@ class RheoData:
             y_units=self.y_units,
             domain=self.domain,
             initial_test_mode=self._explicit_test_mode,
-            metadata=self.metadata.copy(),
+            metadata=_copy_metadata(self.metadata),
             validate=False,
         )
 
@@ -402,7 +413,7 @@ class RheoData:
             y_units=self.y_units,
             domain=self.domain,
             initial_test_mode=self._explicit_test_mode,
-            metadata=self.metadata.copy(),
+            metadata=_copy_metadata(self.metadata),
             validate=False,
         )
 
@@ -756,7 +767,7 @@ class RheoData:
                 y_units=self.y_units,
                 domain=self.domain,
                 initial_test_mode=self._explicit_test_mode,
-                metadata=self.metadata.copy(),
+                metadata=_copy_metadata(self.metadata),
                 validate=False,
             )
 
@@ -777,7 +788,7 @@ class RheoData:
                 y_units=self.y_units,
                 domain=self.domain,
                 initial_test_mode=self._explicit_test_mode,
-                metadata=self.metadata.copy(),
+                metadata=_copy_metadata(self.metadata),
                 validate=False,
             )
         else:
@@ -788,7 +799,7 @@ class RheoData:
                 y_units=self.y_units,
                 domain=self.domain,
                 initial_test_mode=self._explicit_test_mode,
-                metadata=self.metadata.copy(),
+                metadata=_copy_metadata(self.metadata),
                 validate=False,
             )
 
@@ -809,7 +820,7 @@ class RheoData:
                 y_units=self.y_units,
                 domain=self.domain,
                 initial_test_mode=self._explicit_test_mode,
-                metadata=self.metadata.copy(),
+                metadata=_copy_metadata(self.metadata),
                 validate=False,
             )
         else:
@@ -820,7 +831,7 @@ class RheoData:
                 y_units=self.y_units,
                 domain=self.domain,
                 initial_test_mode=self._explicit_test_mode,
-                metadata=self.metadata.copy(),
+                metadata=_copy_metadata(self.metadata),
                 validate=False,
             )
 
@@ -845,7 +856,7 @@ class RheoData:
             y_units=self.y_units,
             domain=self.domain,
             initial_test_mode=self._explicit_test_mode,
-            metadata=self.metadata.copy(),
+            metadata=_copy_metadata(self.metadata),
             validate=False,
         )
 
@@ -934,7 +945,7 @@ class RheoData:
             y_units=self.y_units,
             domain=self.domain,
             initial_test_mode=self._explicit_test_mode,
-            metadata=self.metadata.copy(),
+            metadata=_copy_metadata(self.metadata),
             validate=False,
         )
 
@@ -996,47 +1007,33 @@ class RheoData:
 
         logger.debug("Smoothing data", window_size=window_size)
 
-        # Simple moving average
-        kernel = np.ones(window_size) / window_size
-
         if self.y is None:
             raise ValueError("RheoData.smooth() requires non-None y data")
         y = self.y
+        if window_size > len(y):
+            raise ValueError(
+                f"window_size ({window_size}) exceeds data length ({len(y)})"
+            )
+
+        # Moving average with edge-aware normalisation: zero padding at the
+        # boundaries is divided out by the number of in-bounds samples, so a
+        # constant signal stays constant (no bias toward zero at the edges).
+        kernel = np.ones(window_size)
+
+        def _ma(a):
+            xp = jnp if isinstance(a, jnp.ndarray) else np
+            count = xp.convolve(xp.ones(a.shape[0]), kernel, mode="same")
+            return xp.convolve(a, kernel, mode="same") / count
 
         if np.iscomplexobj(y):
             # Complex data: convolve real and imaginary parts separately.
-            # jnp.convolve and np.convolve may not handle complex arrays correctly.
-            if isinstance(y, jnp.ndarray):
-                smoothed_real = jnp.convolve(jnp.real(y), kernel, mode="same")
-                smoothed_imag = jnp.convolve(jnp.imag(y), kernel, mode="same")
-            else:
-                smoothed_real = np.convolve(np.real(y), kernel, mode="same")
-                smoothed_imag = np.convolve(np.imag(y), kernel, mode="same")
-            smoothed_y = smoothed_real + 1j * smoothed_imag
+            smoothed_y = _ma(y.real) + 1j * _ma(y.imag)
         elif getattr(y, "ndim", 1) == 2 and y.shape[1] == 2:
-            # (N, 2) real/imag convention: convolve each column independently.
-            if isinstance(y, jnp.ndarray):
-                smoothed_y = jnp.stack(
-                    [
-                        jnp.convolve(y[:, 0], kernel, mode="same"),
-                        jnp.convolve(y[:, 1], kernel, mode="same"),
-                    ],
-                    axis=1,
-                )
-            else:
-                smoothed_y = np.stack(
-                    [
-                        np.convolve(y[:, 0], kernel, mode="same"),
-                        np.convolve(y[:, 1], kernel, mode="same"),
-                    ],
-                    axis=1,
-                )
-        elif isinstance(y, jnp.ndarray):
-            # Use JAX convolution
-            smoothed_y = jnp.convolve(y, kernel, mode="same")
+            # (N, 2) real/imag convention: smooth each column independently.
+            xp = jnp if isinstance(y, jnp.ndarray) else np
+            smoothed_y = xp.stack([_ma(y[:, 0]), _ma(y[:, 1])], axis=1)
         else:
-            # Use NumPy convolution
-            smoothed_y = np.convolve(y, kernel, mode="same")
+            smoothed_y = _ma(y)
 
         return RheoData(
             x=self.x,
@@ -1045,7 +1042,7 @@ class RheoData:
             y_units=self.y_units,
             domain=self.domain,
             initial_test_mode=self._explicit_test_mode,
-            metadata=self.metadata.copy(),
+            metadata=_copy_metadata(self.metadata),
             validate=False,
         )
 
@@ -1097,7 +1094,7 @@ class RheoData:
             ),
             domain=self.domain,
             initial_test_mode=self._explicit_test_mode,
-            metadata=self.metadata.copy(),
+            metadata=_copy_metadata(self.metadata),
             validate=False,
         )
 
@@ -1150,7 +1147,7 @@ class RheoData:
             ),
             domain=self.domain,
             initial_test_mode=self._explicit_test_mode,
-            metadata=self.metadata.copy(),
+            metadata=_copy_metadata(self.metadata),
             validate=False,
         )
 
@@ -1228,7 +1225,7 @@ class RheoData:
             y_units=self.y_units,
             domain=self.domain,
             initial_test_mode=self._explicit_test_mode,
-            metadata=self.metadata.copy(),
+            metadata=_copy_metadata(self.metadata),
             validate=False,
         )
 

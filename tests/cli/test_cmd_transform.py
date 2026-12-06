@@ -8,7 +8,12 @@ import json
 import numpy as np
 import pytest
 
-from rheojax.cli.cmd_transform import _load_from_envelope, create_parser, main
+from rheojax.cli.cmd_transform import (
+    _load_from_envelope,
+    _parse_params,
+    create_parser,
+    main,
+)
 
 
 class TestCreateParser:
@@ -129,3 +134,54 @@ class TestLoadFromEnvelope:
 
         np.testing.assert_array_equal(data.x, [0.1, 0.2, 0.3])
         np.testing.assert_array_equal(data.y, [10.0, 9.0, 8.0])
+
+
+class TestEnvelopeDomainRoundTrip:
+    @pytest.mark.unit
+    def test_domain_and_units_survive_envelope(self):
+        from rheojax.cli._envelope import create_data_envelope
+
+        envelope_json = create_data_envelope(
+            [0.1, 1.0],
+            [1.0, 2.0],
+            metadata={"test_mode": "oscillation"},
+            domain="frequency",
+            x_units="rad/s",
+            y_units="Pa",
+        ).to_json()
+        data = _load_from_envelope(envelope_json)
+        assert data.domain == "frequency"
+        assert data.x_units == "rad/s"
+        assert data.y_units == "Pa"
+        assert data.metadata["test_mode"] == "oscillation"
+
+    @pytest.mark.unit
+    def test_legacy_envelope_defaults_to_time_domain(self):
+        from rheojax.cli._envelope import create_data_envelope
+
+        data = _load_from_envelope(
+            create_data_envelope([0.1, 1.0], [1.0, 2.0]).to_json()
+        )
+        assert data.domain == "time"
+
+    @pytest.mark.unit
+    def test_fft_on_frequency_envelope_rejected(self, capsys, monkeypatch):
+        import io
+
+        from rheojax.cli._envelope import create_data_envelope
+
+        w = np.logspace(-1, 1, 16)
+        text = create_data_envelope(
+            w, w, domain="frequency", metadata={"test_mode": "oscillation"}
+        ).to_json()
+        monkeypatch.setattr("sys.stdin", io.StringIO(text))
+        assert main(["fft_analysis", "--input", "-"]) == 1
+        assert "time-domain" in capsys.readouterr().err
+
+
+class TestParseParams:
+    @pytest.mark.unit
+    def test_bool_int_float_str(self):
+        p = _parse_params(["a=false", "b=True", "c=3", "d=2.5", "e=hann", "f=FALSE"])
+        assert p == {"a": False, "b": True, "c": 3, "d": 2.5, "e": "hann", "f": False}
+        assert p["a"] is False and p["b"] is True

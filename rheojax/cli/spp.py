@@ -166,6 +166,13 @@ def _add_batch_args(parser: argparse.ArgumentParser) -> None:
         help="Angular frequency (rad/s)",
     )
     parser.add_argument(
+        "--gamma-0",
+        type=float,
+        default=None,
+        help="Strain amplitude (dimensionless); overrides per-file metadata. "
+        "Required unless every file carries gamma_0 metadata.",
+    )
+    parser.add_argument(
         "--output-dir",
         "-o",
         type=Path,
@@ -422,6 +429,9 @@ def run_batch(args: Namespace) -> int:
     if err := _check_decomposer_args(args):
         print(err, file=sys.stderr)
         return 1
+    if args.gamma_0 is not None and args.gamma_0 <= 0:
+        print("Error: --gamma-0 must be positive", file=sys.stderr)
+        return 1
 
     input_dir = args.input_dir
     if not input_dir.is_dir():
@@ -461,12 +471,16 @@ def run_batch(args: Namespace) -> int:
             rheo_data.metadata["omega"] = args.omega
             rheo_data.metadata["test_mode"] = "oscillation"
 
-            # Extract gamma_0 from metadata or use default
-            gamma_0 = rheo_data.metadata.get("gamma_0", 1.0)
-            if "gamma_0" not in rheo_data.metadata:
-                logger.warning(
-                    "gamma_0 not found in file metadata, using default=1.0",
-                    file=str(file_path),
+            # --gamma-0 wins; else per-file metadata. A guessed amplitude would
+            # silently mis-scale every modulus, so fail the file instead.
+            gamma_0 = (
+                args.gamma_0
+                if args.gamma_0 is not None
+                else rheo_data.metadata.get("gamma_0")
+            )
+            if gamma_0 is None:
+                raise ValueError(
+                    "strain amplitude unknown: pass --gamma-0 (no gamma_0 in file metadata)"
                 )
 
             spp = SPPDecomposer(

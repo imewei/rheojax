@@ -459,21 +459,31 @@ class BayesianMixin:
         upper = float(upper_raw) if upper_raw is not None else np.inf
 
         eps = 1e-9
+        # Relative pad (with absolute floor): an absolute 1e-9 is below the
+        # float64 ulp for bounds >~ 1e7 and would not move the value inside.
+
+        def pad_at(b: float) -> float:
+            return max(eps, 1e-12 * abs(b))
+
         if np.isfinite(lower) and np.isfinite(upper):
             span = max(upper - lower, eps * 10)
             half_span = max(span / 2.0 - eps, eps)
-            pad = min(max(span * 1e-12, eps), half_span)
+            pad = min(
+                max(span * 1e-12, pad_at(lower), pad_at(upper)),
+                half_span,
+            )
             safe_lower, safe_upper = lower + pad, upper - pad
             if safe_lower >= safe_upper:
                 return lower, upper
             return safe_lower, safe_upper
+        # Half-/fully-infinite: no finite guess for the open side, so the
+        # NLSQ warm start is never clamped on that side (sanitize_value skips
+        # non-finite limits).
         if np.isfinite(lower):
-            upper_guess = lower + max(abs(lower) * 2.0, 1.0)
-            return lower + eps, upper_guess
+            return lower + pad_at(lower), np.inf
         if np.isfinite(upper):
-            lower_guess = upper - max(abs(upper) * 2.0, 1.0)
-            return lower_guess, upper - eps
-        return -1.0, 1.0
+            return -np.inf, upper - pad_at(upper)
+        return -np.inf, np.inf
 
     @staticmethod
     def _compute_default_midpoint(
@@ -859,9 +869,22 @@ class BayesianMixin:
                 "q95": float(qs[4]),
             }
 
+        # Fixed parameters (equal bounds -> numpyro.deterministic constants, same
+        # tolerance as numpyro_model_builder) have no chain variance, so R-hat/ESS
+        # are undefined (NaN) by construction; exclude them so they do not mark
+        # every fit's diagnostics invalid.
+        fixed_names = {
+            n
+            for n in param_names
+            if (b := self.parameters[n].bounds) is not None
+            and abs(float(b[1]) - float(b[0])) < 1e-10 * max(abs(float(b[0])), 1.0)
+        }
+        diag_samples = (
+            grouped_samples if len(grouped_samples) > 0 else posterior_samples
+        )
         diagnostics = compute_diagnostics(
             mcmc,
-            grouped_samples if len(grouped_samples) > 0 else posterior_samples,
+            {k: v for k, v in diag_samples.items() if k not in fixed_names},
             num_samples=num_samples,
             num_chains=num_chains,
         )
@@ -898,6 +921,12 @@ class BayesianMixin:
         which is useful for prior predictive checks and understanding the
         prior's influence on the posterior.
 
+        Note:
+            Data-dependent ``bayesian_parameter_bounds`` overrides are NOT applied
+            (they need X/y/test_mode, which this data-free method does not have),
+            so for models that define one the prior here uses the static
+            ``Parameter.bounds`` and may differ from the one NUTS samples.
+
         Args:
             num_samples: Number of samples to draw from prior (default: 1000)
             seed: Random seed for reproducibility (default: None)
@@ -908,7 +937,8 @@ class BayesianMixin:
 
         Raises:
             AttributeError: If class doesn't have `parameters` attribute
-            ValueError: If any parameter lacks bounds
+            ValueError: If any parameter lacks bounds, or has an infinite bound
+                and no custom prior (prior dict / factory) is set
 
         Example:
             >>> model = MyModel()
@@ -939,8 +969,8 @@ class BayesianMixin:
                 )
 
             lower, upper = param.bounds
-            lower = float(lower) if lower is not None else -1e10
-            upper = float(upper) if upper is not None else 1e10
+            lower = float(lower) if lower is not None else -np.inf
+            upper = float(upper) if upper is not None else np.inf
 
             key, subkey = jax.random.split(key)
 
@@ -976,6 +1006,16 @@ class BayesianMixin:
                 # PARAMS-001: near-degenerate bounds — NUTS uses a deterministic
                 # constant rather than sampling, so mirror that here.
                 samples = np.full(num_samples, lower, dtype=np.float64)
+            elif not (np.isfinite(lower) and np.isfinite(upper)):
+                # NUTS uses a flat improper prior (ImproperUniform) on such
+                # sites, which cannot be sampled; a Uniform proxy would not
+                # match what NUTS samples.
+                raise ValueError(
+                    f"Parameter '{param_name}' has infinite bounds "
+                    f"({lower}, {upper}): its NUTS prior is improper and "
+                    "cannot be sampled. Use finite bounds or set "
+                    "Parameter.prior / bayesian_prior_factory."
+                )
             else:
                 uniform_dist = dist.Uniform(low=lower, high=upper)
                 samples = np.asarray(

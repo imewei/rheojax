@@ -343,13 +343,14 @@ class BayesianResult:
                         )
                         continue  # Skip unexpected shapes
 
-                    # Match ArviZ's real NumPyroConverter.sample_stats_to_xarray():
-                    # potential_energy -> "lp" verbatim, no sign flip. "energy" (the
-                    # true Hamiltonian = potential + kinetic) is passed through as-is
-                    # when NumPyro provided it via extra_fields; see fallback below
-                    # for older MCMC objects that only requested potential_energy.
+                    # Match arviz_base 1.x io_numpyro: potential_energy -> "lp" with
+                    # the sign flipped (lp = -potential_energy, a log-density).
+                    # "energy" (the true Hamiltonian = potential + kinetic) is
+                    # passed through as-is when NumPyro provided it via
+                    # extra_fields; see fallback below for older MCMC objects that
+                    # only requested potential_energy.
                     if stat == "potential_energy":
-                        stats_dict["lp"] = xr.DataArray(arr, dims=("chain", "draw"))
+                        stats_dict["lp"] = xr.DataArray(-arr, dims=("chain", "draw"))
                     elif stat == "energy":
                         stats_dict["energy"] = xr.DataArray(arr, dims=("chain", "draw"))
                     else:
@@ -369,8 +370,9 @@ class BayesianResult:
                         "potential_energy alone. BFMI computed from this proxy "
                         "will be approximate.",
                     )
+                    # lp = -potential_energy, so negate to recover the proxy.
                     stats_dict["energy"] = xr.DataArray(
-                        stats_dict["lp"].values, dims=("chain", "draw")
+                        -stats_dict["lp"].values, dims=("chain", "draw")
                     )
         except Exception as exc:
             # sample_stats is a best-effort group here (posterior-only callers,

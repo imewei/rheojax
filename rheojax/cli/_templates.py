@@ -124,8 +124,7 @@ steps:
 
   - type: transform
     name: mastercurve
-    reference_temperature: 25.0
-    fit_wlf: true
+    reference_temp: 298.15  # Kelvin
 
   - type: fit
     model: generalized_maxwell

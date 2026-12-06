@@ -448,3 +448,81 @@ class TestModelComparison:
         summary = comp.summary()
         assert summary.count("maxwell") == 2
         assert "#" not in summary
+
+
+def _make_result(complex_data: bool) -> FitResult:
+    """FitResult laid out like build_fit_result: complex => 2N real residuals."""
+    from rheojax.utils.optimization import OptimizationResult
+
+    rng = np.random.default_rng(0)
+    n = 20
+    fitted = np.linspace(1.0, 2.0, n) + (
+        1j * np.linspace(0.5, 1.0, n) if complex_data else 0
+    )
+    y = fitted + 0.05 * rng.standard_normal(n)
+    if complex_data:
+        y = y + 0.05j * rng.standard_normal(n)
+        res = np.concatenate([(y - fitted).real, (y - fitted).imag])
+    else:
+        res = y - fitted
+    opt = OptimizationResult(
+        x=np.array([1.0, 2.0]),
+        fun=float(np.sum(res**2)),
+        success=True,
+        residuals=res,
+        y_data=y,
+        n_data=res.size,
+        _is_complex_split=complex_data,
+    )
+    return FitResult(
+        model_name="maxwell",
+        model_class_name="Maxwell",
+        protocol="oscillation",
+        params={"G": 1.0, "eta": 2.0},
+        params_units={},
+        n_params=2,
+        optimization_result=opt,
+        fitted_curve=fitted,
+        X=np.arange(n, dtype=float),
+        y=y,
+    )
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+@pytest.mark.parametrize("ext", [".json", ".npz", ".h5"])
+class TestNDataRoundTrip:
+    def test_n_data_aic_bic_survive(self, tmp_path, ext, complex_data):
+        r = _make_result(complex_data)
+        assert r.n_data == (40 if complex_data else 20)
+        p = str(tmp_path / f"r{ext}")
+        r.save(p)
+        loaded = FitResult.load(p)
+        assert loaded.n_data == r.n_data
+        assert loaded.aic == pytest.approx(r.aic)
+        assert loaded.bic == pytest.approx(r.bic)
+        assert loaded.aicc == pytest.approx(r.aicc)
+
+    def test_legacy_file_without_n_data_or_stats(self, tmp_path, ext, complex_data):
+        """Missing n_data/stats => recompute with the 2N rule for complex y."""
+        r = _make_result(complex_data)
+        p = str(tmp_path / f"r{ext}")
+        r.save(p)
+        if ext == ".json":
+            d = json.loads(Path(p).read_text())
+            for k in ("n_data", "aic", "bic", "aicc"):
+                d.pop(k, None)
+            Path(p).write_text(json.dumps(d))
+        elif ext == ".npz":
+            z = dict(np.load(p, allow_pickle=False))
+            for k in ("n_data", "aic", "bic", "aicc"):
+                z.pop(k, None)
+            np.savez(p, **z)
+        else:
+            import h5py
+
+            with h5py.File(p, "a") as f:
+                for k in ("n_data", "aic", "bic", "aicc"):
+                    f.attrs.pop(k, None)
+        loaded = FitResult.load(p)
+        assert loaded.n_data == r.n_data
+        assert loaded.aic == pytest.approx(r.aic)

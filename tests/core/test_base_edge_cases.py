@@ -113,3 +113,31 @@ class TestBaseModelEdgeCases:
         X = np.array(5.0)
         result = model.predict(X, test_mode="relaxation")
         assert np.isfinite(float(result))
+
+
+def test_multistart_forwards_perturb_factor_and_opt_kwargs(monkeypatch):
+    """Multi-start branch must forward perturb_factor and workflow-style kwargs."""
+    import rheojax.utils.optimization as opt
+
+    seen = {}
+    real = opt.nlsq_multistart_optimize
+
+    def spy(*args, **kw):
+        seen.update(kw)
+        return real(*args, **kw)
+
+    monkeypatch.setattr(opt, "nlsq_multistart_optimize", spy)
+    t = np.logspace(-2, 2, 30)
+    G = 1000.0 * np.exp(-t / 1.0)
+    Maxwell().fit(
+        t,
+        G,
+        test_mode="relaxation",
+        use_multi_start=True,
+        n_starts=2,
+        perturb_factor=0.01,
+        method="auto_global",
+    )
+    assert seen["perturb_factor"] == 0.01
+    # orchestrator remaps method="auto_global" -> method="auto" + workflow="auto_global"
+    assert seen["workflow"] == "auto_global"

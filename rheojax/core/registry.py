@@ -729,6 +729,24 @@ class ModelRegistry:
         return info
 
     @classmethod
+    def declared_protocols(cls, model_class: type) -> frozenset[Protocol]:
+        """Protocols declared at registration for ``model_class``.
+
+        Looks up the exact class first, then its bases (so an unregistered
+        subclass inherits its parent's declaration). Returns an empty set when
+        nothing is registered or no protocols were declared.
+        """
+        models = list(cls._get_registry()._models.values())
+        for klass in model_class.__mro__:
+            found: set[Protocol] = set()
+            for info in models:
+                if info.plugin_class is klass:
+                    found.update(info.protocols)
+            if found:
+                return frozenset(found)
+        return frozenset()
+
+    @classmethod
     def for_protocol(cls, protocol: Protocol | str) -> list[PluginInfo]:
         """Get all models supporting a given protocol.
 
@@ -774,7 +792,16 @@ class ModelRegistry:
             if test_mode is None:
                 test_mode = metadata.get("detected_test_mode")
 
-        protocol = test_mode if test_mode else None
+        # Map test-mode aliases ("rotation", "unknown", ...) onto inventory
+        # protocols; unmapped modes (None) apply no protocol filter.
+        protocol = None
+        if test_mode:
+            from rheojax.core.test_modes import TestModeEnum
+
+            try:
+                protocol = TestModeEnum(test_mode).to_protocol()
+            except ValueError:
+                protocol = test_mode
 
         names = registry.find_compatible(
             protocol=protocol,

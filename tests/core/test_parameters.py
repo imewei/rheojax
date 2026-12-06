@@ -716,3 +716,83 @@ class TestParameterSetUnpack:
         assert float_val == 3.14
         assert int_val == 42
         assert bounded_val == 0.5
+
+
+class TestSetValuesJointRelativeConstraint:
+    """set_values must validate against the post-update set, atomically."""
+
+    @staticmethod
+    def _make():
+        ps = ParameterSet()
+        ps.add("tau1", value=1.0, bounds=(0.0, 100.0))
+        ps.add(
+            "tau2",
+            value=2.0,
+            bounds=(0.0, 100.0),
+            constraints=[
+                ParameterConstraint(
+                    type="relative", relation="greater_than", other_param="tau1"
+                )
+            ],
+        )
+        return ps
+
+    def test_valid_joint_update_accepted(self):
+        ps = self._make()
+        ps.set_values([5.0, 10.0])
+        assert ps.get_value("tau1") == 5.0  # nosec B101
+        assert ps.get_value("tau2") == 10.0  # nosec B101
+        ps.set_values({"tau1": 20.0, "tau2": 30.0})
+        assert ps.get_value("tau2") == 30.0  # nosec B101
+
+    def test_invalid_joint_update_rejected_atomically(self):
+        ps = self._make()
+        with pytest.raises(ValueError):
+            ps.set_values([10.0, 5.0])
+        assert ps.get_value("tau1") == 1.0  # nosec B101
+        assert ps.get_value("tau2") == 2.0  # nosec B101
+
+
+class TestNoneBoundsAsUnbounded:
+    """bounds=(lo, None) / (None, hi) mean unbounded on that side."""
+
+    def test_none_side_normalized_to_inf(self):
+        from rheojax.core.parameters import Parameter
+
+        assert Parameter("a", bounds=(1e3, None)).bounds == (1e3, float("inf"))
+        assert Parameter("b", bounds=(None, 5.0)).bounds == (float("-inf"), 5.0)
+        p = Parameter("c", value=1.0)
+        p.bounds = (None, 10.0)
+        assert p.bounds == (float("-inf"), 10.0)
+        assert p.validate(-1e30) and not p.validate(11.0)
+
+    def test_set_bounds_and_default_value(self):
+        ps = ParameterSet()
+        ps.add("x", bounds=(2.0, None))
+        ps.add("y", bounds=(None, -2.0))
+        ps.add("z", bounds=(None, None))
+        ps.set_bounds("z", (None, 3.0))
+        vals = ps.get_values()
+        assert np.all(np.isfinite(vals))  # nosec B101
+        assert vals[0] > 2.0 and vals[1] < -2.0  # nosec B101
+
+    def test_round_trip_none_and_inf(self):
+        import json
+
+        from rheojax.core.parameters import Parameter
+
+        p = Parameter("G0", value=1e5, bounds=(1e3, float("inf")))
+        d = p.to_dict()
+        assert d["bounds"] == (1e3, None)  # nosec B101
+        json.dumps(d, allow_nan=False)  # strict-JSON safe
+        q = Parameter.from_dict(d)
+        assert q.bounds == (1e3, float("inf"))  # nosec B101
+        assert q.to_dict() == d  # nosec B101
+
+    def test_invalid_bounds_still_rejected(self):
+        from rheojax.core.parameters import Parameter
+
+        with pytest.raises(ValueError):
+            Parameter("a", bounds=(5.0, None)).bounds = (5.0, 1.0)
+        with pytest.raises(ValueError):
+            Parameter("b", bounds=(float("nan"), 1.0))

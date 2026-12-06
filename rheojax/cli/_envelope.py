@@ -219,6 +219,26 @@ def decode_data_payload(
     return x, y, dict(raw.get("metadata") or {})
 
 
+def decode_rheodata(raw: dict[str, Any]) -> Any:
+    """Rebuild a :class:`~rheojax.core.data.RheoData` from a ``"data"`` envelope.
+
+    Restores ``domain``, ``x_units`` and ``y_units`` (when present) in addition
+    to x/y/metadata; envelopes without them fall back to ``domain="time"``.
+    """
+    from rheojax.core.data import RheoData
+
+    x, y, metadata = decode_data_payload(raw)
+    payload = raw["data"]
+    return RheoData(
+        x=x,
+        y=y,
+        x_units=payload.get("x_units"),
+        y_units=payload.get("y_units"),
+        domain=payload.get("domain") or "time",
+        metadata=metadata,
+    )
+
+
 # ------------------------------------------------------------------
 # Factory helpers
 # ------------------------------------------------------------------
@@ -228,6 +248,10 @@ def create_data_envelope(
     x: Any,
     y: Any,
     metadata: dict[str, Any] | None = None,
+    *,
+    domain: str | None = None,
+    x_units: str | None = None,
+    y_units: str | None = None,
 ) -> Envelope:
     """Create a ``"data"`` envelope from x/y arrays.
 
@@ -236,6 +260,9 @@ def create_data_envelope(
            :class:`~rheojax.io.json_encoder.NumpyJSONEncoder`).
         y: Dependent variable array.
         metadata: Optional annotations (e.g. ``{"test_mode": "relaxation"}``).
+        domain: Data domain (``"time"`` or ``"frequency"``); omitted when None.
+        x_units: Units of x; omitted when None.
+        y_units: Units of y; omitted when None.
 
     Returns:
         Configured :class:`Envelope` with ``envelope_type="data"``.
@@ -257,10 +284,15 @@ def create_data_envelope(
             }
         return a.tolist()
 
+    payload: dict[str, Any] = {"x": _coerce(x), "y": _coerce(y)}
+    for key, val in (("domain", domain), ("x_units", x_units), ("y_units", y_units)):
+        if val is not None:
+            payload[key] = val
+
     return Envelope(
         rheojax_version=_get_version(),
         envelope_type="data",
-        data={"x": _coerce(x), "y": _coerce(y)},
+        data=payload,
         metadata=metadata or {},
     )
 

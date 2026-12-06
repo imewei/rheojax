@@ -123,30 +123,30 @@ def _worker_loop(
         # Payload originates from this same process's PersistentProcessPool
         # (pool.py:submit()'s picklability precheck), never from an
         # external/untrusted source, so pickle.loads() here is safe.
-        fn, args, kwargs = pickle.loads(payload)  # noqa: S301  # nosec B301  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
         try:
+            # Inside the try so a bad payload fails only this task instead of
+            # killing the worker and every pending future.
+            fn, args, kwargs = pickle.loads(payload)  # noqa: S301  # nosec B301  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
             result = fn(*args, **kwargs)
             try:
-                result_queue.put((task_id, "ok", result))
+                # PARALLEL-001: mp.Queue.put() pickles in a feeder thread, so a
+                # non-picklable result (open handle, lock, lambda, ...) would be
+                # dropped silently there and the PoolFuture would hang.  Pickle
+                # here, inside the try, and ship the bytes (loaded in
+                # _collect_results).
+                result_bytes = pickle.dumps(result)
             except Exception as put_exc:
-                # PARALLEL-001: Pickling the result can fail for non-picklable
-                # objects (e.g. open file handles, lambda functions, certain JAX
-                # arrays).  Without this guard the worker dies silently and the
-                # corresponding PoolFuture blocks until its timeout.
                 tb = traceback.format_exc()
                 tb_truncated = tb[:4096] if len(tb) > 4096 else tb
-                try:
-                    result_queue.put(
-                        (
-                            task_id,
-                            "error",
-                            f"Result serialization failed: {put_exc}\n{tb_truncated}",
-                        )
+                result_queue.put(
+                    (
+                        task_id,
+                        "error",
+                        f"Result serialization failed: {put_exc}\n{tb_truncated}",
                     )
-                except Exception as queue_exc:
-                    # Queue itself is broken — log and continue the worker loop
-                    # so the process doesn't die silently.
-                    logger.debug("Result queue is broken: %s", queue_exc)
+                )
+            else:
+                result_queue.put((task_id, "ok", result_bytes))
         except Exception as exc:
             tb = traceback.format_exc()
             # Truncate traceback to prevent unbounded payload size
@@ -215,7 +215,11 @@ def _collect_results(pool_ref: weakref.ref) -> None:
             continue
 
         if status == "ok":
-            future._set_result(payload)
+            try:
+                # Bytes produced by this pool's own workers, never external.
+                future._set_result(pickle.loads(payload))  # noqa: S301  # nosec B301  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
+            except Exception as exc:
+                future._set_error(f"Result deserialization failed: {exc}")
         else:
             future._set_error(payload)
 
@@ -270,7 +274,12 @@ class PersistentProcessPool:
         n_workers: int | None = None,
         warm_pool: bool = False,
     ) -> None:
-        self._n_workers = n_workers or get_default_workers()
+        # Non-positive counts would spawn zero workers and hang forever.
+        self._n_workers = (
+            n_workers
+            if n_workers is not None and n_workers > 0
+            else get_default_workers()
+        )
         self._ctx = mp.get_context("spawn")
         # String sentinel survives pickling across spawn boundaries
         self._shutdown_sentinel = _SHUTDOWN_SENTINEL
@@ -559,7 +568,11 @@ class PersistentProcessPool:
                 future = self._futures.get(task_id)
                 if future is not None:
                     if status == "ok":
-                        future._set_result(payload)
+                        try:
+                            # Bytes produced by this pool's own workers (mirrors _collect_results).
+                            future._set_result(pickle.loads(payload))  # noqa: S301  # nosec B301  # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
+                        except Exception as exc:
+                            future._set_error(f"Result deserialization failed: {exc}")
                     else:
                         future._set_error(payload)
             except (_queue.Empty, EOFError, OSError):

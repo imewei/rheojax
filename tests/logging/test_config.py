@@ -163,3 +163,60 @@ class TestConfigureFunctions:
         assert is_configured() is True
         reset_config()
         assert is_configured() is False
+
+
+class TestConfigureLoggingEnvAndDebug:
+    """configure_logging() must honor RHEOJAX_LOG_* and global DEBUG."""
+
+    @pytest.fixture(autouse=True)
+    def _clean_env(self, monkeypatch):
+        for k in list(os.environ):
+            if k.startswith("RHEOJAX_LOG_"):
+                monkeypatch.delenv(k)
+
+    def test_env_used_when_args_omitted(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("RHEOJAX_LOG_LEVEL", "ERROR")
+        monkeypatch.setenv("RHEOJAX_LOG_FORMAT", "json")
+        monkeypatch.setenv("RHEOJAX_LOG_FILE", str(tmp_path / "x.log"))
+        monkeypatch.setenv("RHEOJAX_LOG_GUI_WIDGETS", "DEBUG")
+        config = configure_logging()
+        assert config.level == "ERROR"
+        assert config.format == LogFormat.JSON
+        assert config.file == tmp_path / "x.log"
+        assert logging.getLogger("rheojax.gui.widgets").level == logging.DEBUG
+
+    def test_explicit_args_beat_env(self, monkeypatch):
+        monkeypatch.setenv("RHEOJAX_LOG_LEVEL", "ERROR")
+        assert configure_logging(level="INFO").level == "INFO"
+
+    def test_global_debug_reaches_default_subsystems(self):
+        configure_logging(level="DEBUG")
+        assert logging.getLogger("rheojax.models").level == logging.DEBUG
+        assert logging.getLogger("rheojax.gui.widgets").level == logging.DEBUG
+
+    def test_info_keeps_quiet_subsystem_defaults(self):
+        configure_logging(level="INFO")
+        assert logging.getLogger("rheojax.gui.widgets").level == logging.WARNING
+
+    def test_explicit_subsystem_override_survives_debug(self, monkeypatch):
+        monkeypatch.setenv("RHEOJAX_LOG_MODELS", "ERROR")
+        configure_logging(level="DEBUG")
+        assert logging.getLogger("rheojax.models").level == logging.ERROR
+
+
+class TestJSONFormatterNonFinite:
+    def test_nan_and_inf_emit_valid_json(self):
+        import json
+
+        from rheojax.logging.formatters import JSONFormatter
+
+        rec = logging.LogRecord("rheojax.t", logging.INFO, __file__, 1, "m", (), None)
+        rec.extra = {"a": float("nan"), "b": [float("inf"), 1.0], "c": -float("inf")}
+        out = JSONFormatter().format(rec)
+
+        def _forbid(token):
+            raise AssertionError(f"bare {token} in JSON")
+
+        parsed = json.loads(out, parse_constant=_forbid)
+        assert parsed["extra"]["a"] == "NaN"
+        assert parsed["extra"]["c"] == "-Infinity"

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 def create_parser() -> argparse.ArgumentParser:
     """Create argument parser for bayesian subcommand."""
     from rheojax.cli._globals import create_global_parser
+    from rheojax.cli._test_mode import parse_test_mode
 
     parser = argparse.ArgumentParser(
         prog="rheojax bayesian",
@@ -60,7 +61,7 @@ Examples:
     parser.add_argument(
         "--test-mode",
         "-t",
-        type=str,
+        type=parse_test_mode,
         default=None,
         help="Test mode (oscillation, relaxation, creep, flow_curve, startup, laos)",
     )

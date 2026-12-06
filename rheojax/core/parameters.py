@@ -43,6 +43,29 @@ def _coerce_array(values: ArrayLike) -> np.ndarray:
     return np.asarray(values)
 
 
+def _normalize_bounds(
+    bounds: tuple[float | None, float | None] | None,
+) -> tuple[float, float] | None:
+    """Return ``(lower, upper)`` floats with ``None`` meaning unbounded.
+
+    ``None`` on either side becomes ``-inf``/``+inf`` so every consumer sees
+    one representation. Raises ``ValueError`` for NaN or ``lower > upper``.
+    """
+    if bounds is None:
+        return None
+    lo, hi = bounds
+    lower = -math.inf if lo is None else float(lo)
+    upper = math.inf if hi is None else float(hi)
+    if math.isnan(lower) or math.isnan(upper) or lower > upper:
+        raise ValueError(f"Invalid bounds: {bounds}")
+    return lower, upper
+
+
+def _bound_to_serializable(x: float | None) -> float | None:
+    """Infinite bound -> ``None`` (strict-JSON safe); finite unchanged."""
+    return None if x is None or math.isinf(x) else x
+
+
 @dataclass
 class ParameterConstraint:
     """Constraint on a parameter value."""
@@ -68,8 +91,8 @@ class ParameterConstraint:
             )
         d: dict[str, Any] = {"type": self.type}
         if self.type == "bounds":
-            d["min_value"] = self.min_value
-            d["max_value"] = self.max_value
+            d["min_value"] = _bound_to_serializable(self.min_value)
+            d["max_value"] = _bound_to_serializable(self.max_value)
         if self.relation is not None:
             d["relation"] = self.relation
         if self.other_param is not None:
@@ -205,13 +228,19 @@ class Parameter:
         self,
         name: str,
         value: float | None = None,
-        bounds: tuple[float, float] | None = None,
+        bounds: tuple[float | None, float | None] | None = None,
         units: str | None = None,
         description: str | None = None,
         constraints: list[ParameterConstraint] | None = None,
     ) -> None:
         self.name = name
-        self._bounds: tuple[float, float] | None = bounds
+        # ``None`` on either side means unbounded (stored as -inf/+inf).
+        try:
+            self._bounds: tuple[float, float] | None = _normalize_bounds(bounds)
+        except ValueError:
+            raise ValueError(
+                f"Invalid bounds for parameter '{name}': {bounds}"
+            ) from None
         self.units = units
         self.description = description
         self.constraints = list(constraints) if constraints else []
@@ -234,17 +263,23 @@ class Parameter:
         return self._bounds
 
     @bounds.setter
-    def bounds(self, new_bounds: tuple[float, float] | None) -> None:
-        """Set parameter bounds and sync any bounds constraint."""
-        if new_bounds is not None and new_bounds[0] > new_bounds[1]:
+    def bounds(self, new_bounds: tuple[float | None, float | None] | None) -> None:
+        """Set parameter bounds and sync any bounds constraint.
+
+        ``None`` on either side means unbounded on that side (-inf/+inf).
+        """
+        try:
+            normalized = _normalize_bounds(new_bounds)
+        except ValueError:
             logger.error(
-                "Invalid bounds: lower > upper",
+                "Invalid bounds: NaN or lower > upper",
                 parameter=self.name,
                 bounds=new_bounds,
             )
             raise ValueError(
                 f"Invalid bounds for parameter '{self.name}': {new_bounds}"
-            )
+            ) from None
+        new_bounds = normalized
         self._bounds = new_bounds
         # Sync ALL bounds constraints — iterate the full list so that every
         # "bounds" constraint is updated, not only the first one.
@@ -517,7 +552,12 @@ class Parameter:
         d: dict[str, Any] = {
             "name": self.name,
             "value": self.value,
-            "bounds": self.bounds,
+            # Infinite side -> None (unbounded); from_dict maps it back to inf.
+            "bounds": (
+                None
+                if self.bounds is None
+                else tuple(_bound_to_serializable(b) for b in self.bounds)
+            ),
             "units": self.units,
             "description": self.description,
         }
@@ -597,7 +637,7 @@ class ParameterSet:
         self,
         name: str,
         value: float | None = None,
-        bounds: tuple[float, float] | None = None,
+        bounds: tuple[float | None, float | None] | None = None,
         units: str | None = None,
         description: str | None = None,
         constraints: list[ParameterConstraint] | None = None,
@@ -718,7 +758,7 @@ class ParameterSet:
 
         param.value = value
 
-    def set_bounds(self, name: str, bounds: tuple[float, float]):
+    def set_bounds(self, name: str, bounds: tuple[float | None, float | None]):
         """Set bounds for a parameter.
 
         Args:
@@ -744,7 +784,8 @@ class ParameterSet:
             )
             raise KeyError(f"Parameter '{name}' not found")
 
-        min_val, max_val = bounds
+        min_val = -math.inf if bounds[0] is None else bounds[0]
+        max_val = math.inf if bounds[1] is None else bounds[1]
         if min_val > max_val:
             logger.error(
                 "Invalid bounds: min > max",
@@ -779,10 +820,14 @@ class ParameterSet:
                 lo, hi = param.bounds if param.bounds else (0.0, 1.0)
                 lo = lo if lo is not None else 0.0
                 hi = hi if hi is not None else 1.0
-                if lo > 0 and hi > 0:
-                    default = math.sqrt(lo * hi)
+                if math.isfinite(lo) and math.isfinite(hi):
+                    default = math.sqrt(lo * hi) if lo > 0 and hi > 0 else (lo + hi) / 2
+                elif math.isfinite(lo):  # one-sided: step inside the bound
+                    default = lo + max(abs(lo) * 0.5, 1.0)
+                elif math.isfinite(hi):
+                    default = hi - max(abs(hi) * 0.5, 1.0)
                 else:
-                    default = (lo + hi) / 2.0
+                    default = 0.0
                 logger.warning(
                     "Parameter has no value set, using bounds midpoint",
                     parameter=name,
@@ -815,7 +860,7 @@ class ParameterSet:
                 params=list(self._parameters.keys()),
             )
         if isinstance(values, dict):
-            for name, value in values.items():
+            for name in values:
                 if name not in self._parameters:
                     logger.error(
                         "Unknown parameter in dict",
@@ -823,7 +868,7 @@ class ParameterSet:
                         available_params=list(self._parameters.keys()),
                     )
                     raise ValueError(f"Unknown parameter: {name}")
-                self.set_value(name, float(value))
+            pairs = [(name, float(value)) for name, value in values.items()]
         else:
             values = np.atleast_1d(values)
             if len(values) != len(self._order):
@@ -835,8 +880,31 @@ class ParameterSet:
                 raise ValueError(
                     f"Expected {len(self._order)} values, got {len(values)}"
                 )
-            for name, value in zip(self._order, values, strict=False):
-                self.set_value(name, float(value))
+            pairs = [(n, float(v)) for n, v in zip(self._order, values, strict=False)]
+
+        # All-or-nothing: roll back already-applied values if any one is rejected
+        # (e.g. out of bounds) so a failed call never leaves a half-updated set.
+        previous = {name: self._parameters[name].value for name, _ in pairs}
+        # Validate every value against the *post-update* set so a valid joint
+        # update under a 'relative' constraint (e.g. tau1 < tau2, (1,2) -> (5,10))
+        # is not rejected by comparing against stale values of its partners.
+        context = {
+            p.name: p.value for p in self._parameters.values() if p.value is not None
+        }
+        context.update(pairs)
+        for name, value in pairs:
+            if not self._parameters[name].validate(value, context):
+                logger.error("Value violates constraints", parameter=name, value=value)
+                raise ValueError(
+                    f"Value {value} violates constraints for parameter '{name}'"
+                )
+        try:
+            for name, value in pairs:
+                self._parameters[name].value = value
+        except Exception:
+            for name, old in previous.items():
+                self._parameters[name].value = old
+            raise
 
     def update(
         self,

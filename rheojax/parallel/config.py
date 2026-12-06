@@ -138,13 +138,18 @@ def get_gpu_count() -> int:
         return _cached_gpu_count
 
 
+def _env_flag(name: str) -> bool:
+    """True for "1"/"true"/"yes"/"on" (case-insensitive)."""
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def is_sequential_mode() -> bool:
     """Check if all parallelism is disabled.
 
     Automatically enabled when running under pytest-xdist to prevent
     subprocess multiplication (xdist workers x pool workers -> OOM).
     """
-    if os.environ.get("RHEOJAX_SEQUENTIAL", "0") == "1":
+    if _env_flag("RHEOJAX_SEQUENTIAL"):
         return True
     # pytest-xdist sets PYTEST_XDIST_WORKER in each worker subprocess
     if os.environ.get("PYTEST_XDIST_WORKER"):
@@ -175,7 +180,7 @@ def get_parallel_config() -> dict[str, Any]:
             or os.environ.get("RHEOJAX_WORKER_ISOLATION", "subprocess"),
             "sequential": is_sequential_mode(),
             "warm_pool": overrides_snapshot.get("warm_pool", False)
-            or os.environ.get("RHEOJAX_WARM_POOL", "0") == "1",
+            or _env_flag("RHEOJAX_WARM_POOL"),
         }
 
 
