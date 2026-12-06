@@ -382,14 +382,14 @@ def _run_bayesian_body(
     }
 
 
-def _child_main(result_q, progress_q, args, kwargs) -> None:
+def _child_main(result_q, progress_q, kwargs) -> None:
     """Child-process entry (module-level so the spawn start method can pickle it)."""
     try:
         result_q.put(
             (
                 "ok",
                 _run_bayesian_body(
-                    *args, progress_queue=progress_q, cancel_event=None, **kwargs
+                    progress_queue=progress_q, cancel_event=None, **kwargs
                 ),
             )
         )
@@ -433,7 +433,6 @@ def run_bayesian_isolated(
     kwargs = {
         k: v for k, v in locals().items() if k not in ("progress_queue", "cancel_event")
     }
-    args = ()
     import queue as _queue
 
     from rheojax.gui.jobs.cancellation import CancellationError
@@ -441,7 +440,7 @@ def run_bayesian_isolated(
     ctx = mp.get_context("spawn")  # JAX is not fork-safe
     result_q, progress_q = ctx.Queue(), ctx.Queue()
     proc = ctx.Process(
-        target=_child_main, args=(result_q, progress_q, args, kwargs), daemon=True
+        target=_child_main, args=(result_q, progress_q, kwargs), daemon=True
     )
     proc.start()
 

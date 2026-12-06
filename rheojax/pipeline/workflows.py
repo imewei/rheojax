@@ -77,7 +77,7 @@ class MastercurvePipeline(Pipeline):
     multi-temperature rheological data using horizontal shift factors from the
     WLF equation. The WLF constants are never assumed: pass ``C1``/``C2``
     explicitly, or leave both ``None`` to fit them from the data
-    (``Mastercurve.optimize_wlf_parameters``, needs >= 2 distinct non-reference temperatures).
+    (``Mastercurve.optimize_wlf_parameters``, needs at least three distinct curve temperatures).
 
     Attributes:
         reference_temp: Reference temperature for mastercurve

@@ -1267,7 +1267,11 @@ class SGRConventional(BaseModel):
         from rheojax.utils.sgr_monte_carlo import laos_mc_stress
 
         cfg = getattr(self, "_laos_mc_cfg", None)
-        assert cfg is not None
+        if cfg is None:
+            raise RuntimeError(
+                "No Monte Carlo LAOS settings are stored on this model; "
+                "fit it with test_mode='laos' first."
+            )
         if params is None:
             params = tuple(self.parameters.get_value(k) for k in ("x", "G0", "tau0"))
         return laos_mc_stress(t, gamma_0, omega, **cfg)(*params)

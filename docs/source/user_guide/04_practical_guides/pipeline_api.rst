@@ -308,8 +308,9 @@ kelvin) and builds a time-temperature superposition master curve at
 ``reference_temp``. This workflow shifts with the WLF equation and assumes no
 universal coefficients: pass ``C1`` and ``C2`` (K) to
 ``MastercurvePipeline(reference_temp, C1=..., C2=...)``, or omit both to fit
-them from the data (needs at least two distinct temperatures other than the
-reference, i.e. three counting the reference; the fit raises otherwise). The values used are reported in
+them from the data (needs at least three distinct curve temperatures; the
+reference counts only if a curve was measured there, and the fit raises
+otherwise). The values used are reported in
 ``mc_pipeline.wlf_parameters``. Use the
 :doc:`Mastercurve transform <../../transforms/mastercurve>` for other shift laws.
 

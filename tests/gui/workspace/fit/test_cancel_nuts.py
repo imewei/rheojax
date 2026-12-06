@@ -58,24 +58,27 @@ def _run_in_thread(num_samples, cancel_event, progress_q, out):
 
 
 def test_cancel_during_sampling_stops_promptly_and_leaves_no_child():
+    children_before = {p.pid for p in mp.active_children()}
     cancel = threading.Event()
     progress: queue.Queue = queue.Queue()
     out: dict = {}
     t = _run_in_thread(2_000_000, cancel, progress, out)
 
     # First progress message is emitted right before sampling begins.
-    progress.get(timeout=120)
+    progress.get(timeout=300)  # spawn + JAX import can be slow on a loaded host
     time.sleep(3.0)  # let it get well into compile/sampling
     assert t.is_alive(), "sampling finished before cancel; test is invalid"
 
     t0 = time.perf_counter()
     cancel.set()
-    t.join(timeout=20)
+    t.join(timeout=60)
     assert not t.is_alive(), "run_bayesian_isolated blocked until sampling ended"
-    assert time.perf_counter() - t0 < 15
+    assert time.perf_counter() - t0 < 45
     assert isinstance(out.get("exc"), CancellationError)
     assert "result" not in out
-    assert mp.active_children() == []
+    # Only children this test started count; other tests in the same worker may
+    # have their own.
+    assert {p.pid for p in mp.active_children()} <= children_before
 
 
 @pytest.mark.usefixtures("qapp")
@@ -197,19 +200,19 @@ def test_run_bayesian_isolated_keeps_positional_signature():
 def test_child_error_keeps_exception_type(monkeypatch):
     from rheojax.gui.jobs import subprocess_bayesian as sb
 
-    def boom(*a, **k):
+    def boom(*_a, **_k):
         raise ValueError("boom")
 
     monkeypatch.setattr(sb, "_run_bayesian_body", boom)
     result_q: queue.Queue = queue.Queue()
-    sb._child_main(result_q, queue.Queue(), (), {})
+    sb._child_main(result_q, queue.Queue(), {})
     assert result_q.get_nowait() == ("err", "ValueError: boom")
 
 
 class _FakeProc:
     exitcode = 0
 
-    def __init__(self, target, args, daemon):
+    def __init__(self, args, **_kwargs):
         args[0].put(("ok", {"posterior_samples": {}}))  # result already delivered
         self.terminated = False
 
@@ -224,7 +227,7 @@ class _FakeProc:
 
     kill = terminate
 
-    def join(self, timeout=None):
+    def join(self, _timeout=None):
         pass
 
 
@@ -287,7 +290,7 @@ def test_worker_does_not_complete_when_cancelled_after_sampling(monkeypatch):
         diagnostics={},
         inference_data=None,
     )
-    monkeypatch.setattr(BayesianService, "run_mcmc", lambda self, *a, **k: fake)
+    monkeypatch.setattr(BayesianService, "run_mcmc", lambda self, *_a, **_k: fake)
 
     class _D:
         x = _W

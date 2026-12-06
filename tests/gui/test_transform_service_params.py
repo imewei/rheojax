@@ -190,3 +190,34 @@ def test_mastercurve_service_fit_preconditions_match_pipeline():
             TransformService().apply_transform(
                 "mastercurve", _tts_sets(temps), {"reference_temp": 300.0}
             )
+
+
+def test_mastercurve_service_fits_constants_from_data_when_unset():
+    import pytest
+
+    c1, c2, t_ref = 8.0, 90.0, 300.0
+    temps = [280.0, 290.0, 300.0, 310.0, 320.0, 340.0]
+    w = np.logspace(-1, 2, 25)
+
+    def log_a(t, k1=c1, k2=c2):
+        return -k1 * (t - t_ref) / (k2 + t - t_ref)
+
+    sets = []
+    for t in temps:
+        wr = w * 10 ** log_a(t)
+        sets.append(
+            RheoData(
+                x=w,
+                y=1e5 * wr**2 / (1 + wr**2),
+                domain="frequency",
+                metadata={"temperature": t},
+                validate=False,
+            )
+        )
+    _, info = TransformService().apply_transform(
+        "mastercurve", sets, {"reference_temp": t_ref}
+    )
+    for t, a_t in info["shift_factors"].items():
+        assert np.log10(a_t) == pytest.approx(log_a(t), abs=0.02)
+        if t != t_ref:  # clearly not the textbook 17.44 / 51.6 K result
+            assert abs(np.log10(a_t) - log_a(t, 17.44, 51.6)) > 0.5

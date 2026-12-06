@@ -166,6 +166,11 @@ class Mastercurve(BaseTransform):
                 "create_mastercurve()/transform(). Call "
                 "optimize_wlf_parameters(datasets) manually instead."
             )
+        if method == "wlf" and not auto_shift and (C1 is None) != (C2 is None):
+            raise ValueError(
+                "Provide both WLF constants C1 and C2, or neither (fit them "
+                "from the data with optimize_wlf_parameters)."
+            )
         self.T_ref = reference_temp
         self.method = method
         self.C1 = C1
