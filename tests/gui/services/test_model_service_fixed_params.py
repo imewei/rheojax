@@ -120,3 +120,37 @@ def test_pin_value_on_domain_edge_clamps_span_to_domain():
     lo, hi = p.bounds
     assert lo == 0.0 and hi > 0.0
     assert p.value == 0.0
+
+
+def test_pin_rejects_value_outside_declared_domain_without_mutating():
+    from rheojax.core.parameters import Parameter
+
+    p = Parameter("tau", value=0.5, bounds=(1e-18, 1.0))
+    with pytest.raises(ValueError, match="tau.*outside"):
+        _pin_parameter(p, -1e-12, bounds=(1e-18, 1.0))
+    assert p.bounds == (1e-18, 1.0) and p.value == 0.5
+    assert type(p) is Parameter
+
+
+def test_fit_with_out_of_range_fixed_value_reports_validation_message(qtbot):
+    from rheojax.gui.foundation.state import FitState
+    from rheojax.gui.workspace.fit.step3_nlsq import NlsqStep
+
+    name, mode, x = CASES[0]
+    truth, data, params = _setup(name, mode, x)
+    first = next(iter(params))
+    lo, hi = params[first]["bounds"]
+    params[first]["fixed"] = True
+    params[first]["value"] = hi * 10.0 if np.isfinite(hi) else lo - 1.0
+    res = ModelService().fit(name, data, params, test_mode=mode)
+    assert not res.success
+    assert first in res.message and "outside" in res.message
+
+    st = FitState(
+        protocol="relaxation", model_key=name, data_ref="d", column_map={"x": 0}
+    )
+    st.nlsq_result = {"success": False, "params": {}, "message": res.message}
+    step = NlsqStep(st)
+    qtbot.addWidget(step)
+    step.refresh_display()
+    assert "outside" in step._result.text()

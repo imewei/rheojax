@@ -309,7 +309,8 @@ def _pin_parameter(
     1e-12 relative width around the value (an absolute 1e-12 of the declared
     domain width, or 1e-12, when the value is 0), clamped into the declared
     ``bounds`` (default: the parameter's current bounds) so the solver never
-    leaves the physical domain. The stored value stays exactly ``value``.
+    leaves the physical domain. A ``value`` outside those bounds raises
+    ValueError before the parameter is touched. The stored value stays exactly ``value``.
     shortcut: not a reduced parameter vector (that needs core/NLSQ support);
     the fixed parameter still occupies a slot in the optimizer's vector.
     """
@@ -319,13 +320,18 @@ def _pin_parameter(
     if declared is not None:
         d_lo = -np.inf if declared[0] is None else float(declared[0])
         d_hi = np.inf if declared[1] is None else float(declared[1])
+    if not d_lo <= value <= d_hi:
+        raise ValueError(
+            f"Fixed value {value:g} for parameter '{param.name}' is outside "
+            f"its bounds [{d_lo:g}, {d_hi:g}]"
+        )
     if value != 0.0:
         eps = 1e-12 * abs(value)
     else:
         width = d_hi - d_lo
         eps = 1e-12 * (width if np.isfinite(width) and width > 0 else 1.0)
     lo, hi = max(value - eps, d_lo), min(value + eps, d_hi)
-    if not lo < hi:  # value outside (or degenerate) declared domain
+    if not lo < hi:  # degenerate declared domain (d_lo == d_hi == value)
         lo, hi = value - eps, value + eps
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # bounds setter clamps
