@@ -1593,10 +1593,10 @@ class GeneralizedMaxwell(BaseModel):
         tau_i: jnp_typing.ndarray,
         sigma_0: float = 1.0,
     ) -> jnp_typing.ndarray:
-        """JIT-compiled creep prediction via exact exponential integration.
+        """JIT-compiled creep compliance, exact at every query time.
 
         Args:
-            t: Time array
+            t: Time array (t >= 0, measured from the stress step)
             E_inf: Equilibrium modulus
             E_i: Prony coefficients (N,)
             tau_i: Relaxation times (N,)
@@ -1605,65 +1605,31 @@ class GeneralizedMaxwell(BaseModel):
         Returns:
             Creep compliance J(t)
         """
-        # Exact exponential (recursive/analytic Prony) update, unconditionally
-        # stable for any step size since each mode's decay is integrated
-        # analytically over the step rather than finite-differenced.
-        # GMM ODEs: dσᵢ/dt = -σᵢ/τᵢ + Eᵢ dε/dt
-        # Total stress: σ = E_∞ ε + Σᵢ σᵢ
-        # Apply step stress σ₀, solve for ε(t), compute J(t) = ε(t)/σ₀
+        # Mode i carries stress E_i (eps - q_i), with dashpot strain q_i obeying
+        # dq_i/dt = (eps - q_i)/tau_i. The stress balance
+        # sigma_0 = E_inf eps + sum_i E_i (eps - q_i) gives
+        # eps = (sigma_0 + E.q)/E_g with E_g = E_inf + sum E_i, so
+        # dq/dt = A q + b is linear with constant coefficients and q(0+) = 0
+        # (the instantaneous jump eps(0+) = sigma_0/E_g). The augmented matrix
+        # exponential expm([[A, b], [0, 0]] t) gives q(t) exactly at each query
+        # time, independent of the grid, for both solid (E_inf > 0) and fluid
+        # (E_inf = 0, A singular) branches.
+        n = E_i.shape[0]
+        E_g = E_inf + jnp.sum(E_i)
+        A = (-jnp.eye(n) + (E_i / E_g)[None, :]) / tau_i[:, None]
+        b = sigma_0 / (E_g * tau_i)
+        M = jnp.zeros((n + 1, n + 1)).at[:n, :n].set(A).at[:n, n].set(b)
 
-        n_steps = len(t)
+        def q_at(t_k):
+            # max_squarings above the default 16 keeps t*|A| ~ 1e15 finite.
+            # shortcut: scaling-and-squaring round-off grows ~ eps * t/tau_min
+            # (1e-9 at 1e8, 1e-8 at 1e10, ~1e-3 at 1e14); move to the
+            # retardation spectrum (roots of G*(s) = 0) if fits need t/tau_min
+            # beyond ~1e12.
+            return jax.scipy.linalg.expm(M * t_k, max_squarings=64)[:n, n]
 
-        # Initialize arrays
-        epsilon = jnp.zeros(n_steps)
-
-        # Time step (assume uniform spacing for now, handle variable later)
-        dt = jnp.diff(t, prepend=0.0)
-
-        # Exact exponential (recursive/analytic Prony) update loop
-        def update_step(carry, inputs):
-            """Update internal variables and strain."""
-            eps_prev, sig_i_prev = carry
-            t_curr, dt_curr = inputs
-
-            # Protect against zero dt at first step
-            dt_safe = jnp.maximum(dt_curr, 1e-12)
-
-            # Solve for new strain from total stress balance using the exact
-            # per-step exponential decay of each Maxwell mode (not a finite
-            # difference): σᵢⁿ⁺¹ = σᵢⁿ exp(-Δt/τᵢ) + Eᵢτᵢ(1-exp(-Δt/τᵢ)) Δε/Δt
-            # Substitute into σ₀ = E_∞ εⁿ⁺¹ + Σᵢ σᵢⁿ⁺¹ and solve for Δε
-
-            # Coefficients for the exact exponential update
-            alpha_i = jnp.exp(-dt_safe / tau_i)  # Exact exponential integration
-            beta_i = E_i * tau_i * (1 - alpha_i) / dt_safe
-
-            # Total effective modulus
-            E_eff = E_inf + jnp.sum(beta_i)
-
-            # Solve for strain increment
-            # (equilibrium spring's already-accumulated stress E_inf*eps_prev
-            # must be subtracted along with the Maxwell modes' stress)
-            stress_from_prev = E_inf * eps_prev + jnp.sum(alpha_i * sig_i_prev)
-            d_eps = (sigma_0 - stress_from_prev) / E_eff
-            eps_new = eps_prev + d_eps
-
-            # Update internal stresses
-            sig_i_new = alpha_i * sig_i_prev + beta_i * d_eps
-
-            return (eps_new, sig_i_new), eps_new
-
-        # Initialize with the instantaneous elastic response to the step stress.
-        # The first scan step integrates [0, t[0]] as a single interval, so
-        # starting from eps=0 spreads the t=0 strain jump across that interval
-        # as a linear ramp. On a log-spaced grid t[0] never shrinks with N, so
-        # that first-step error is frozen and does NOT vanish under refinement.
-        E_glassy = E_inf + jnp.sum(E_i)
-        eps_init = sigma_0 / E_glassy
-        sig_i_init = E_i * eps_init
-
-        # Scan over time steps
-        _, epsilon = jax.lax.scan(update_step, (eps_init, sig_i_init), (t, dt))
+        q = jax.vmap(q_at)(jnp.asarray(t, dtype=jnp.float64))
+        epsilon = (sigma_0 + q @ E_i) / E_g
 
         # Compute compliance
         J_t = epsilon / sigma_0

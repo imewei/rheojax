@@ -112,3 +112,24 @@ def test_predict_amplitude_sweep_computes_sigma_max():
         gamma_0, omega=omega * 5, yield_type="both"
     )
     assert not np.allclose(result["sigma_max"], result_other_omega["sigma_max"])
+
+
+def test_rotation_fit_recovers_exact_herschel_bulkley():
+    """The flow-curve fit must minimise residuals of sigma_dy + K*rate^n."""
+    gamma_dot = np.logspace(-2, 2, 30)
+    sigma = 10.0 + 2.0 * gamma_dot**0.5
+
+    model = SPPYieldStress()
+    G_cage0 = model.parameters.get_value("G_cage")
+    sy0 = model.parameters.get_value("sigma_sy_scale")
+    model.fit(gamma_dot, sigma, test_mode=TestMode.ROTATION)
+
+    p = model.parameters
+    np.testing.assert_allclose(p.get_value("sigma_dy_scale"), 10.0, rtol=1e-4)
+    np.testing.assert_allclose(p.get_value("K_flow"), 2.0, rtol=1e-4)
+    np.testing.assert_allclose(p.get_value("n_power_law"), 0.5, rtol=1e-4)
+    assert p.get_value("sigma_dy_exp") == 0.0
+    # Amplitude-sweep parameters are not touched by the flow-curve fit
+    assert p.get_value("G_cage") == G_cage0
+    assert p.get_value("sigma_sy_scale") == sy0
+    np.testing.assert_allclose(model.predict(gamma_dot), sigma, rtol=1e-4)

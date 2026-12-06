@@ -83,6 +83,13 @@ class TestEquilibriumModulus:
         assert 0.6 < result[1] < 0.75  # x=1.2: ~0.70
         assert 0.5 < result[2] < 0.7  # x=1.5: ~0.64
 
+    def test_G0_matches_closed_form(self):
+        """G0(x) = 1 - (x/(1+x))^2 exactly, including large x."""
+        x_vals = np.array([1e-3, 0.1, 0.5, 1.0, 1.5, 2.0, 10.0, 1e3, 1e8])
+        expected = (1.0 + 2.0 * x_vals) / (1.0 + x_vals) ** 2
+        np.testing.assert_allclose(np.asarray(G0(x_vals)), expected, rtol=1e-12)
+        assert float(G0(1.0)) == pytest.approx(0.75, rel=1e-14)
+
     def test_G0_glass_transition_range(self):
         """Test G0(x) in glass-Newtonian transition range."""
         # Test specific values from spec

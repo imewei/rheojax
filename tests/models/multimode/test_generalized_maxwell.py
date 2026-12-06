@@ -520,6 +520,95 @@ class TestGMMCreepMode:
         np.testing.assert_allclose(J_pred[-1], 1.0 / G_inf, rtol=1e-6)
 
 
+class TestGMMCreepExact:
+    """Creep J(t) is exact and independent of the query grid."""
+
+    @staticmethod
+    def _model(G_inf, G_i, tau_i):
+        model = GeneralizedMaxwell(n_modes=len(G_i))
+        model.parameters.set_value("G_inf", G_inf)
+        for k, (g, tau) in enumerate(zip(G_i, tau_i, strict=True), start=1):
+            model.parameters.set_value(f"G_{k}", g)
+            model.parameters.set_value(f"tau_{k}", tau)
+        model._test_mode = "creep"
+        return model
+
+    @staticmethod
+    def _reference(t, G_inf, G_i, tau_i):
+        """Independent oracle: integrate the dashpot-strain ODE with Radau.
+
+        Mode i carries stress G_i (eps - q_i) with dq_i/dt = (eps - q_i)/tau_i;
+        unit stress balance gives eps = (1 + sum G_i q_i) / G_g.
+        """
+        from scipy.integrate import solve_ivp
+
+        G_i, tau_i = np.asarray(G_i), np.asarray(tau_i)
+        G_g = G_inf + G_i.sum()
+
+        def rhs(_, q):
+            eps = (1.0 + G_i @ q) / G_g
+            return (eps - q) / tau_i
+
+        sol = solve_ivp(
+            rhs, (0.0, t[-1]), np.zeros(len(G_i)), method="Radau",
+            t_eval=t, rtol=1e-12, atol=1e-16,
+        )  # fmt: skip
+        return (1.0 + G_i @ sol.y) / G_g
+
+    def test_sls_sparse_grid_matches_closed_form(self):
+        G_inf, G_1, tau = 1e4, 1e5, 1.0
+        t = np.logspace(-2, 3, 8)
+        J = np.asarray(self._model(G_inf, [G_1], [tau]).predict(t))
+        tau_r = tau * (G_inf + G_1) / G_inf
+        J_exact = 1 / G_inf - (1 / G_inf - 1 / (G_inf + G_1)) * np.exp(-t / tau_r)
+        np.testing.assert_allclose(J, J_exact, rtol=1e-10)
+
+    def test_fluid_branch_sparse_grid(self):
+        G_1, tau = 1e5, 0.5
+        t = np.array([0.0, 0.01, 3.0, 400.0])
+        J = np.asarray(self._model(0.0, [G_1], [tau]).predict(t))
+        np.testing.assert_allclose(J, 1 / G_1 + t / (G_1 * tau), rtol=1e-12)
+
+    def test_instantaneous_jump(self):
+        G_i, tau_i = [1e5, 2e4, 3e3], [0.03, 0.3, 3.0]
+        J0 = np.asarray(self._model(1e3, G_i, tau_i).predict(np.array([0.0, 1.0])))
+        np.testing.assert_allclose(J0[0], 1 / (1e3 + sum(G_i)), rtol=1e-14)
+
+    @pytest.mark.parametrize("G_inf", [1e3, 0.0])
+    def test_multimode_sparse_grid_matches_reference(self, G_inf):
+        G_i, tau_i = [1e5, 1e5, 1e5], [0.0316, 0.316, 3.16]
+        model = self._model(G_inf, G_i, tau_i)
+        tq = np.array([1e-2, 1e-1, 1.0, 10.0, 100.0])
+        J_sparse = np.asarray(model.predict(tq))
+        np.testing.assert_allclose(
+            J_sparse, self._reference(tq, G_inf, G_i, tau_i), rtol=1e-7
+        )
+        # Same values whatever other times are in the query array
+        dense = np.unique(np.concatenate([np.logspace(-3, 2, 500), tq]))
+        J_dense = np.asarray(model.predict(dense))
+        np.testing.assert_allclose(
+            J_dense[np.searchsorted(dense, tq)], J_sparse, rtol=1e-10
+        )
+
+    def test_fluid_long_time_asymptote(self):
+        """E_inf = 0: J(t) -> J_e0 + t/eta0, J_e0 = sum(G tau^2) / eta0^2."""
+        G_i, tau_i = np.array([1e6, 1e3, 10.0]), np.array([1e-5, 1.0, 1e4])
+        eta0 = np.sum(G_i * tau_i)
+        Je0 = np.sum(G_i * tau_i**2) / eta0**2
+        t = np.array([1e7, 1e8])
+        J = np.asarray(self._model(0.0, G_i, tau_i).predict(t))
+        # t/tau_min ~ 1e13: expm squaring round-off measured at ~1e-7
+        np.testing.assert_allclose(J, Je0 + t / eta0, rtol=1e-6)
+
+    def test_model_function_matches_predict(self):
+        G_i, tau_i = [1e5, 2e4], [0.1, 10.0]
+        model = self._model(5e2, G_i, tau_i)
+        t = np.logspace(-2, 2, 7)
+        params = np.array([5e2, *G_i, *tau_i])
+        J_mf = np.asarray(model.model_function(t, params, test_mode="creep"))
+        np.testing.assert_allclose(J_mf, self._reference(t, 5e2, G_i, tau_i), rtol=1e-7)
+
+
 class TestGMMSteadyShearMode:
     """Test GMM steady-shear (flow curve) protocol."""
 

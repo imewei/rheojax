@@ -363,11 +363,47 @@ class SPPYieldStress(BaseModel):
             n_est = 1.0
             eta_est = np.mean(sigma_corrected / np.maximum(gamma_dot_sorted, 1e-10))
 
-        # Update parameters
-        self.parameters.set_value("sigma_dy_scale", np.clip(sigma_dy_est, 1e-6, 1e9))
+        # The estimates above initialise a bounded least-squares fit of
+        # sigma = sigma_dy + K * rate^n over the whole curve. Only these three
+        # parameters are fitted; amplitude-sweep parameters are left untouched.
+        from rheojax.utils.optimization import (
+            create_least_squares_objective,
+            nlsq_optimize,
+        )
+
+        flow_params = ParameterSet()
+        for name, value in (
+            ("sigma_dy_scale", sigma_dy_est),
+            ("K_flow", eta_est),
+            ("n_power_law", n_est),
+        ):
+            lo, hi = self.parameters[name].bounds
+            flow_params.add(
+                name=name, value=float(np.clip(value, lo, hi)), bounds=(lo, hi)
+            )
+
+        names = ("sigma_dy_scale", "K_flow", "n_power_law")
+        initial = [flow_params.get_value(name) for name in names]
+        objective = create_least_squares_objective(
+            lambda x, p: self._predict_rotation(x, p[0], p[1], p[2]),
+            jnp.asarray(gamma_dot_sorted),
+            jnp.asarray(sigma_sorted),
+            normalize=True,
+        )
+        result = nlsq_optimize(
+            objective, flow_params, ftol=1e-12, xtol=1e-12, gtol=1e-12
+        )
+        if not result.success:
+            logger.warning(f"SPP flow-curve fit warning: {result.message}")
+
+        fitted = [flow_params.get_value(name) for name in names]
+        if not np.all(np.isfinite(fitted)):
+            # Keep the closed-form estimate rather than store non-finite values
+            logger.warning("SPP flow-curve fit gave non-finite values; using estimate")
+            fitted = initial
+        for name, value in zip(names, fitted, strict=True):
+            self.parameters.set_value(name, value)
         self.parameters.set_value("sigma_dy_exp", 0.0)  # Not amplitude-dependent
-        self.parameters.set_value("n_power_law", np.clip(n_est, 0.01, 2.0))
-        self.parameters.set_value("K_flow", np.clip(eta_est, 1e-9, 1e6))
 
     def _predict(self, X: np.ndarray, **kwargs) -> np.ndarray:
         """Predict stress using fitted parameters.

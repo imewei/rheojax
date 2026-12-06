@@ -371,7 +371,9 @@ class STZConventional(STZBase):
             # Creep: Constant stress, measure strain
             # State vector: [strain, chi, Lambda, m] (strain replaces stress)
             ode_fn = stz_creep_ode_rhs
-            sigma_app_safe = sigma_applied if sigma_applied is not None else 0.0
+            if sigma_applied is None:
+                raise ValueError("creep mode requires sigma_applied")
+            sigma_app_safe = sigma_applied
             args["sigma_applied"] = sigma_app_safe
 
             # Initial total strain γ(0+) = σ_applied / G0 (instantaneous elastic

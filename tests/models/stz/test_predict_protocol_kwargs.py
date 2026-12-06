@@ -159,3 +159,19 @@ def test_extract_harmonics_singleton_and_empty_invalid_traces_return_nan(trace):
 def test_extract_harmonics_finite_singleton_does_not_raise():
     h = _soft().extract_harmonics(np.array([1.0]), n_points_per_cycle=4)
     assert h["I_1"] == 0.0 and h["I_3_I_1"] == 0.0
+
+
+def test_creep_without_applied_stress_raises():
+    """No call kwarg and no fitted state: creep must not silently return zeros."""
+    m = _soft()
+    with pytest.raises(ValueError, match="sigma_applied"):
+        m.predict(T, test_mode="creep")
+    params = np.array([m.parameters.get_value(k) for k in m.parameters.keys()])
+    with pytest.raises(ValueError, match="sigma_applied"):
+        m.model_function(T, params, test_mode="creep")
+
+
+def test_creep_explicit_zero_stress_is_valid():
+    m = _soft()
+    out = m.predict(T, test_mode="creep", sigma_applied=0.0)
+    np.testing.assert_allclose(out, 0.0, atol=1e-12)

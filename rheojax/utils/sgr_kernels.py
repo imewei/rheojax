@@ -32,7 +32,6 @@ References
 """
 
 import math
-from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -108,61 +107,6 @@ def rho_trap(E: "float | Array") -> "float | Array":
 # ============================================================================
 
 
-def _G0_integrand(E: float, x: float) -> float:
-    """
-    Integrand for G0(x) equilibrium modulus integral.
-
-    G0(x) = integral_0^inf rho(E) * E * (1 - exp(-E/x)) dE
-
-    Parameters
-    ----------
-    E : float
-        Trap energy
-    x : float
-        Effective noise temperature
-
-    Returns
-    -------
-    float
-        Integrand value at energy E
-    """
-    return rho_trap(E) * E * (1.0 - jnp.exp(-E / x))
-
-
-@partial(jax.jit, static_argnums=(1, 2))
-def _G0_compute(x: float, n_points: int = 128, E_max: float = 20.0) -> float:
-    """
-    Compute G0(x) using numerical quadrature (internal).
-
-    Parameters
-    ----------
-    x : float
-        Effective noise temperature
-    n_points : int, optional
-        Number of quadrature points
-    E_max : float, optional
-        Upper integration limit
-
-    Returns
-    -------
-    float
-        G0(x) equilibrium modulus
-    """
-    # Pre-compute energy grid outside of JAX tracing using NumPy (static args
-    # guarantee n_points and E_max are concrete at trace time).
-    E_lin = np.linspace(0, E_max, n_points // 2)
-    E_log = np.logspace(-3, np.log10(E_max), n_points // 2)
-    E_grid = jnp.asarray(np.sort(np.concatenate([E_lin, E_log])))
-
-    # Compute integrand values
-    integrand_vals = jax.vmap(lambda E: _G0_integrand(E, x))(E_grid)
-
-    # Trapezoidal integration
-    integral = jnp.trapezoid(integrand_vals, E_grid)
-
-    return integral
-
-
 def G0(x: "float | Array") -> "float | Array":
     """
     Equilibrium modulus for SGR model.
@@ -170,7 +114,9 @@ def G0(x: "float | Array") -> "float | Array":
     Computes the dimensionless equilibrium modulus:
         G0(x) = integral_0^inf rho(E) * E * (1 - exp(-E/x)) dE
 
-    With rho(E) = exp(-E), this is evaluated numerically using adaptive quadrature.
+    With rho(E) = exp(-E), the integral has the closed form
+        G0(x) = 1 - (x/(1+x))^2 = (1 + 2x) / (1 + x)^2,
+    evaluated in the second form to avoid cancellation at large x.
 
     Parameters
     ----------
@@ -206,7 +152,7 @@ def G0(x: "float | Array") -> "float | Array":
     - For x << 1: G0 → 1 (deeply glassy, all particles stuck in traps)
     - For x >> 1: G0 decreases (more fluid-like, easier trap hopping)
     - G0 decreases monotonically with increasing x
-    - Numerical integration used for accuracy
+    - Closed form, exact to float64 rounding
     - Float64 precision critical for stability near x=1
 
     Physical Interpretation
@@ -220,7 +166,7 @@ def G0(x: "float | Array") -> "float | Array":
     """
     x_arr = jnp.atleast_1d(jnp.asarray(x, dtype=jnp.float64))
     x_safe = jnp.maximum(x_arr, 1e-10)
-    result = jax.vmap(_G0_compute)(x_safe)
+    result = (1.0 + 2.0 * x_safe) / (1.0 + x_safe) ** 2
     # R5-JAX-001: Replace Python `if jnp.ndim(x) == 0` with unconditional
     # jnp.squeeze().  When x is scalar, atleast_1d wraps it to shape (1,) so
     # result has shape (1,); squeeze removes that dimension to restore scalar
