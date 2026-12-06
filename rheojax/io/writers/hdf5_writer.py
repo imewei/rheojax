@@ -287,10 +287,26 @@ def _write_metadata_recursive(
         # Lists holding dicts and dicts with non-str keys (e.g. float
         # temperatures) cannot round-trip through attrs/groups: store as JSON
         # and record the key so the reader decodes it (types preserved).
-        if (isinstance(value, dict) and not all(isinstance(k, str) for k in value)) or (
-            isinstance(value, (list, tuple)) and _contains_dict(value)
+        # Sequences of mixed element types (e.g. [1, "a"] or [None, 2.0]) would
+        # be coerced by NumPy to a common dtype (ints become strings) or to an
+        # object array HDF5 cannot hold: keep their types through the same JSON
+        # encoding.
+        mixed_sequence = (
+            isinstance(value, (list, tuple))
+            or (isinstance(value, np.ndarray) and value.dtype.kind == "O")
+        ) and _sequence_kind(value) is None
+        if (
+            (isinstance(value, dict) and not all(isinstance(k, str) for k in value))
+            or (isinstance(value, (list, tuple)) and _contains_dict(value))
+            or mixed_sequence
         ):
             try:
+                if isinstance(value, np.ndarray):
+                    value = value.tolist()
+                if mixed_sequence and not _is_json_native(value):
+                    # The encoder would silently str() opaque objects; take the
+                    # warned string fallback instead.
+                    raise TypeError("sequence holds non-JSON-native elements")
                 payload = json.dumps(value, cls=NumpyJSONEncoder, preserve_keys=True)
                 if len(payload) > 60_000:  # HDF5 attrs are limited to 64 KB
                     import h5py
@@ -312,27 +328,24 @@ def _write_metadata_recursive(
 
         if isinstance(value, (list, tuple)):
             try:
+                if mixed_sequence:
+                    # JSON encoding above failed: never coerce silently.
+                    raise TypeError("mixed-type sequence")
                 if value and all(isinstance(v, str) for v in value):
                     _store_array(group, key, np.array(value, dtype=object))
                 else:
                     _store_array(group, key, np.array(value))
             except (TypeError, ValueError):
-                # Lists of mixed types — fall back to string
-                group.attrs[key] = str(value)
-                logger.warning(
-                    "Metadata key '%s' contains mixed-type list, stored as string representation",
-                    full_key,
-                )
-                warnings.warn(
-                    f"Metadata key '{full_key}' contains mixed-type list, "
-                    f"stored as string representation",
-                    RheoJaxValidationWarning,
-                    stacklevel=4,
-                )
+                _store_mixed_as_string(group, key, full_key, value)
             continue
 
         if isinstance(value, np.ndarray):
-            _store_array(group, key, value)
+            try:
+                if mixed_sequence:
+                    raise TypeError("mixed-type sequence")
+                _store_array(group, key, value)
+            except (TypeError, ValueError):
+                _store_mixed_as_string(group, key, full_key, value)
             continue
 
         if isinstance(value, _HDF5_SCALAR_TYPES):
@@ -367,6 +380,59 @@ def _write_metadata_recursive(
     group.attrs[_NONE_KEYS_ATTR] = json.dumps(none_keys)
 
     return dropped_keys
+
+
+def _sequence_kind(value: Any) -> str | None:
+    """Classify a metadata value as all-strings ("s"), all-numbers ("n") or None.
+
+    None means the elements are of mixed kinds (or of a kind NumPy would coerce
+    unpredictably, e.g. ``None``), so the sequence cannot be stored as one
+    typed array without altering values.
+    """
+    if isinstance(value, (str, np.str_, bytes)):
+        return "s"
+    if isinstance(value, (bool, int, float, complex, np.number, np.bool_)):
+        return "n"
+    if isinstance(value, np.ndarray):
+        if value.dtype.kind in ("U", "S"):
+            return "s"
+        if value.dtype.kind != "O":
+            return "n"
+        value = value.tolist()
+    if isinstance(value, (list, tuple)):
+        kinds = {_sequence_kind(v) for v in value}
+        if len(kinds) == 0:
+            return "n"
+        return kinds.pop() if len(kinds) == 1 else None
+    return None
+
+
+def _is_json_native(value: Any) -> bool:
+    """True when every leaf is None, a str/number/bool, or NumPy scalar/array."""
+    if value is None or isinstance(
+        value, (str, bool, int, float, complex, np.generic, np.ndarray)
+    ):
+        return True
+    if isinstance(value, (list, tuple)):
+        return all(_is_json_native(v) for v in value)
+    if isinstance(value, dict):
+        return all(_is_json_native(v) for v in value.values())
+    return False
+
+
+def _store_mixed_as_string(group: Any, key: str, full_key: str, value: Any) -> None:
+    """Last-resort storage of an unencodable sequence, with an explicit warning."""
+    group.attrs[key] = str(value)
+    logger.warning(
+        "Metadata key '%s' contains mixed-type list, stored as string representation",
+        full_key,
+    )
+    warnings.warn(
+        f"Metadata key '{full_key}' contains mixed-type list, "
+        f"stored as string representation",
+        RheoJaxValidationWarning,
+        stacklevel=5,
+    )
 
 
 def _store_array(group: Any, key: str, arr: np.ndarray) -> None:
@@ -475,6 +541,37 @@ def save_fit_result_hdf5(
             if pcov is not None:
                 f.create_dataset("covariance", data=np.asarray(pcov, dtype=np.float64))
 
+            # Optimizer-side state the statistics depend on (mirrors
+            # FitResult._save_npz): the exact residual vector, whether it is in
+            # log10 space or normalized, and the iteration count.
+            opt = result.optimization_result
+            if opt is not None:
+                f.attrs["is_complex_split"] = bool(
+                    getattr(opt, "_is_complex_split", False)
+                )
+                nit = getattr(opt, "nit", None)
+                if nit is not None:
+                    f.attrs["nit"] = int(nit)
+                opt_residuals = getattr(opt, "residuals", None)
+                if opt_residuals is not None:
+                    f.create_dataset(
+                        "residuals",
+                        data=np.asarray(opt_residuals),
+                        compression=comp_algo,
+                        compression_opts=comp_opts,
+                    )
+                    f.attrs["use_log_residuals"] = bool(
+                        getattr(opt, "_use_log_residuals", False)
+                    )
+                    norm_w = getattr(opt, "_normalization_weights", None)
+                    if norm_w is not None:
+                        f.create_dataset(
+                            "normalization_weights",
+                            data=np.asarray(norm_w),
+                            compression=comp_algo,
+                            compression_opts=comp_opts,
+                        )
+
             # Parameter units
             if result.params_units:
                 units_grp = f.create_group("params_units")
@@ -535,8 +632,9 @@ def load_fit_result_hdf5(filepath: str | Path) -> Any:
     This is the HDF5 counterpart of ``FitResult._load_npz``: it reconstructs
     a best-effort ``OptimizationResult`` from the stored ``y``/``fitted_curve``
     arrays (statistics not stored directly are set to backward-compatible defaults,
-    matching ``FitResult._load_npz``; ``success`` and the covariance matrix are
-    restored when present).
+    matching ``FitResult._load_npz``; ``success``, the covariance matrix, the
+    residual vector with its log/normalization flags, and ``nit`` are restored
+    when present).
 
     Args:
         filepath: Path to the HDF5 file.
@@ -606,7 +704,11 @@ def load_fit_result_hdf5(filepath: str | Path) -> Any:
             y_np = np.asarray(y)
             fitted_np = np.asarray(fitted_curve)
             is_complex = np.iscomplexobj(y_np)
-            if is_complex:
+            if "residuals" in f:
+                # Exact residual vector persisted at save time (already in the
+                # log10 / normalized space the fit used).
+                residuals = np.asarray(f["residuals"][:])
+            elif is_complex:
                 residuals = np.concatenate(
                     [y_np.real - fitted_np.real, y_np.imag - fitted_np.imag]
                 )
@@ -632,7 +734,19 @@ def load_fit_result_hdf5(filepath: str | Path) -> Any:
                     if "n_data" in f.attrs
                     else (residuals.size if is_complex else len(y_np))
                 ),
-                _is_complex_split=is_complex,
+                _is_complex_split=(
+                    bool(f.attrs["is_complex_split"])
+                    if "is_complex_split" in f.attrs
+                    else is_complex
+                ),
+                _use_log_residuals=bool(f.attrs.get("use_log_residuals", False)),
+                _normalization_weights=(
+                    np.asarray(f["normalization_weights"][:])
+                    if "normalization_weights" in f
+                    else None
+                ),
+                # Archives saved before nit was persisted have no count.
+                nit=int(f.attrs["nit"]) if "nit" in f.attrs else None,
             )
 
         # Restore the statistics computed at save time (they honour the fit's

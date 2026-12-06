@@ -175,13 +175,33 @@ def is_monotonic_decreasing(
     return bool(violations <= max_violations)
 
 
+# x-unit spellings that identify a time axis (relaxation/creep evidence).
+_TIME_X_UNITS = frozenset(
+    {"s", "sec", "second", "seconds", "ms", "min", "minute", "minutes", "h", "hr"}
+)
+
+
+def detect_test_mode_with_confidence(
+    rheo_data: RheoData,
+) -> tuple[TestModeEnum, bool]:
+    """Detect the test mode and report whether the evidence is conclusive.
+
+    The second element is True when the mode follows from declared metadata,
+    complex data, the domain, or x-units (frequency, shear-rate or time
+    units). It is False when the mode rests on y-monotonicity or flatness
+    alone, or could not be determined; such a mode is a heuristic guess.
+    See :func:`detect_test_mode` for the algorithm.
+    """
+    return _detect(rheo_data)
+
+
 def detect_test_mode(rheo_data: RheoData) -> TestModeEnum:
     """Detect rheological test mode from data characteristics.
 
     The detection algorithm uses the following heuristics:
 
     1. Check metadata['test_mode'] if explicitly provided
-    2. Check domain and units:
+    2. Complex y (G* = G' + iG'') → OSCILLATION; then check domain and units:
 
        - frequency domain with rad/s or Hz → OSCILLATION
        - time domain with 1/s or s^-1 x-units → ROTATION
@@ -202,6 +222,11 @@ def detect_test_mode(rheo_data: RheoData) -> TestModeEnum:
     Raises:
         ValueError: If rheo_data is invalid
     """
+    return _detect(rheo_data)[0]
+
+
+def _detect(rheo_data: RheoData) -> tuple[TestModeEnum, bool]:
+    """Implementation of :func:`detect_test_mode_with_confidence`."""
     if rheo_data is None or rheo_data.x is None or rheo_data.y is None:
         raise ValueError("Invalid RheoData: x and y must be provided")
 
@@ -209,10 +234,13 @@ def detect_test_mode(rheo_data: RheoData) -> TestModeEnum:
     if "test_mode" in rheo_data.metadata:
         explicit_mode = rheo_data.metadata["test_mode"]
         try:
-            return TestMode(
-                explicit_mode.lower()
-                if isinstance(explicit_mode, str)
-                else explicit_mode
+            return (
+                TestMode(
+                    explicit_mode.lower()
+                    if isinstance(explicit_mode, str)
+                    else explicit_mode
+                ),
+                True,
             )
         except (ValueError, AttributeError):
             warnings.warn(
@@ -225,9 +253,32 @@ def detect_test_mode(rheo_data: RheoData) -> TestModeEnum:
     domain = rheo_data.domain
     x_units = rheo_data.x_units
 
+    # Complex data is a dynamic modulus G* regardless of the declared domain
+    # (the default domain is "time"), unless x is explicitly a time axis.
+    if np.iscomplexobj(np.asarray(rheo_data.y)) and not (
+        x_units is not None and x_units.lower().strip() in _TIME_X_UNITS
+    ):
+        return TestModeEnum.OSCILLATION, True
+
     # Frequency domain → OSCILLATION (SAOS)
     if domain == "frequency":
-        return TestModeEnum.OSCILLATION
+        return TestModeEnum.OSCILLATION, True
+
+    # Two positive columns (G', G'') over a positive increasing axis: the
+    # real/imag split of a dynamic modulus. Not conclusive on its own.
+    _y2 = np.asarray(rheo_data.y)
+    _x1 = np.asarray(rheo_data.x)
+    if (
+        _y2.ndim == 2
+        and _y2.shape[1] == 2
+        and _x1.ndim == 1
+        and len(_x1) == len(_y2)
+        and np.all(np.isfinite(_y2))
+        and np.all(_y2 > 0)
+        and np.all(_x1 > 0)
+        and np.all(np.diff(_x1) > 0)
+    ):
+        return TestModeEnum.OSCILLATION, False
 
     # Check x_units for frequency indicators
     if x_units is not None:
@@ -235,7 +286,7 @@ def detect_test_mode(rheo_data: RheoData) -> TestModeEnum:
 
         # Frequency units → OSCILLATION
         if any(unit in x_units_lower for unit in ["rad/s", "hz", "hertz"]):
-            return TestModeEnum.OSCILLATION
+            return TestModeEnum.OSCILLATION, True
 
         # Shear rate units → ROTATION (steady shear)
         if any(unit in x_units_lower for unit in ["1/s", "s^-1", "s-1", "/s"]):
@@ -254,7 +305,7 @@ def detect_test_mode(rheo_data: RheoData) -> TestModeEnum:
                 UserWarning,
                 stacklevel=2,
             )
-            return TestModeEnum.ROTATION
+            return TestModeEnum.ROTATION, True
 
     # 3. Time-domain analysis: check monotonicity
     if domain == "time" or domain is None:
@@ -265,6 +316,19 @@ def detect_test_mode(rheo_data: RheoData) -> TestModeEnum:
 
         if np.iscomplexobj(y_data):
             y_data = np.real(y_data)
+
+        # Monotonicity is a statement about y along the x axis, so evaluate it
+        # in ascending-x order (the order fit() sorts to), not in the order the
+        # caller happened to present the arrays.
+        _x_axis = np.asarray(rheo_data.x)
+        if (
+            _x_axis.ndim == 1
+            and y_data.ndim >= 1
+            and len(y_data) == len(_x_axis)
+            and np.all(np.isfinite(_x_axis))
+            and not np.all(np.diff(_x_axis) >= 0)
+        ):
+            y_data = y_data[np.argsort(_x_axis, kind="stable")]
 
         # R-TESTMODE-NAN: NaN/Inf must never fall through to the flatness
         # heuristic below. np.max/np.min/np.mean all propagate NaN, which
@@ -278,7 +342,7 @@ def detect_test_mode(rheo_data: RheoData) -> TestModeEnum:
                 UserWarning,
                 stacklevel=2,
             )
-            return TestModeEnum.UNKNOWN
+            return TestModeEnum.UNKNOWN, False
 
         # Check if data is essentially flat (no significant change)
         # This handles elastic solids that have fully relaxed to equilibrium.
@@ -303,7 +367,7 @@ def detect_test_mode(rheo_data: RheoData) -> TestModeEnum:
                 UserWarning,
                 stacklevel=2,
             )
-            return TestModeEnum.RELAXATION
+            return TestModeEnum.RELAXATION, False
 
         # Check for monotonic behavior
         # Use relative tolerance of 1% of data magnitude
@@ -311,17 +375,21 @@ def detect_test_mode(rheo_data: RheoData) -> TestModeEnum:
         tolerance = 0.01  # 1% of data magnitude
         allow_fraction = 0.3  # Allow 30% violations
 
+        # Monotonicity alone is a heuristic (a flow curve looks the same);
+        # only time units on x make the time-domain reading conclusive.
+        _time_axis = x_units is not None and x_units.lower().strip() in _TIME_X_UNITS
+
         # For relaxation: stress should decrease over time
         if is_monotonic_decreasing(
             y_data, strict=False, tolerance=tolerance, allow_fraction=allow_fraction
         ):
-            return TestModeEnum.RELAXATION
+            return TestModeEnum.RELAXATION, _time_axis
 
         # For creep: strain/compliance should increase over time
         if is_monotonic_increasing(
             y_data, strict=False, tolerance=tolerance, allow_fraction=allow_fraction
         ):
-            return TestModeEnum.CREEP
+            return TestModeEnum.CREEP, _time_axis
 
     # 4. Fall back to UNKNOWN if we can't determine
     warnings.warn(
@@ -330,7 +398,7 @@ def detect_test_mode(rheo_data: RheoData) -> TestModeEnum:
         UserWarning,
         stacklevel=2,
     )
-    return TestModeEnum.UNKNOWN
+    return TestModeEnum.UNKNOWN, False
 
 
 def validate_test_mode(test_mode: str | TestMode) -> TestMode:
@@ -411,13 +479,16 @@ def check_test_mode_supported(
         )
 
 
-def declared_test_mode(data: object) -> str | None:
+def declared_test_mode(data: object, *, confident_only: bool = False) -> str | None:
     """Return the protocol a ``RheoData`` carries, or None.
 
     An explicit ``metadata["test_mode"]`` wins over auto-detection; both are
     read through ``RheoData.test_mode``. Anything that is not a RheoData, and
     an unresolved ("unknown") mode, yields None so callers fall back to their
     own default instead of forwarding a placeholder.
+
+    With ``confident_only=True`` a mode that rests on y-monotonicity alone
+    (see :func:`detect_test_mode_with_confidence`) is also treated as absent.
     """
     from rheojax.core.data import RheoData
 
@@ -426,7 +497,20 @@ def declared_test_mode(data: object) -> str | None:
     mode = data.test_mode
     if mode is None or str(getattr(mode, "value", mode)).lower() == "unknown":
         return None
+    if confident_only and not data.test_mode_confident:
+        return None
     return getattr(mode, "value", mode)
+
+
+def heuristic_test_mode(data: object) -> str | None:
+    """Return the auto-detected mode of ``data`` when it is only a heuristic.
+
+    None for declared modes, conclusive detections and non-RheoData input.
+    """
+    mode = declared_test_mode(data)
+    if mode is None or declared_test_mode(data, confident_only=True) is not None:
+        return None
+    return mode
 
 
 def get_compatible_test_modes(model_name: str) -> list[TestMode]:

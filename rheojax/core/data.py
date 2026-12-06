@@ -218,10 +218,17 @@ class RheoData:
         )
 
     def __setattr__(self, name: str, value: object) -> None:
-        """Invalidate JAX cache when x or y data is reassigned."""
+        """Invalidate the JAX and test-mode caches when the data is reassigned."""
         super().__setattr__(name, value)
         if name in ("x", "y") and hasattr(self, "_jax_cache"):
             super().__setattr__("_jax_cache", None)
+        if name in ("x", "y", "domain", "x_units") and hasattr(self, "metadata"):
+            # The auto-detected test mode is a function of these fields.
+            if getattr(self, "_detected_test_mode", None) is not None:
+                super().__setattr__("_detected_test_mode", None)
+                super().__setattr__("_detected_confident", False)
+                if self._explicit_test_mode is None:
+                    self.metadata.pop("detected_test_mode", None)
 
     def _ensure_array(self, data: ArrayLike) -> np.ndarray:
         """Ensure data is a proper array."""
@@ -728,11 +735,12 @@ class RheoData:
             return self._explicit_test_mode
 
         # Lazy import to avoid circular dependency
-        from rheojax.core.test_modes import detect_test_mode
+        from rheojax.core.test_modes import detect_test_mode_with_confidence
 
         # Detect test mode
         logger.debug("Detecting test mode from data characteristics")
-        mode = detect_test_mode(self)
+        mode, confident = detect_test_mode_with_confidence(self)
+        self._detected_confident = confident
 
         # R8-DATA-001: cache in private field AND metadata for observability.
         # Metadata cache allows downstream code to check detected mode without
@@ -743,6 +751,17 @@ class RheoData:
         logger.debug("Test mode detected", test_mode=mode)
 
         return mode
+
+    @property
+    def test_mode_confident(self) -> bool:
+        """Whether :attr:`test_mode` is declared or conclusively detected.
+
+        False when the mode rests on y-monotonicity alone (a heuristic guess).
+        """
+        if self.metadata.get("test_mode") is not None or self._explicit_test_mode:
+            return True
+        _ = self.test_mode  # populates the detection cache
+        return bool(getattr(self, "_detected_confident", False))
 
     @property
     def storage_modulus_label(self) -> str:

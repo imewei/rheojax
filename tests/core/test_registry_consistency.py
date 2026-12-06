@@ -7,7 +7,10 @@ Test Design:
     - Uses inspect.getsource() to analyze _predict method implementations
     - Searches for test_mode dispatch patterns (if/elif chains, match statements)
     - Checks for dedicated predict_* methods (predict_flow_curve, etc.)
-    - Warns (not fails) on missing evidence to handle edge cases gracefully
+    - Falls back to an AST scan of the model's class hierarchy (code only:
+      docstrings and the registration decorator are excluded) for methods
+      named after the protocol or literals/attributes naming it
+    - Fails on any declared protocol without evidence
 
 Markers:
     - @pytest.mark.smoke: Fast introspection-only tests
@@ -16,9 +19,10 @@ Usage:
     pytest tests/core/test_registry_consistency.py -v
 """
 
+import ast
 import inspect
 import re
-import warnings
+import textwrap
 
 import pytest
 
@@ -149,7 +153,55 @@ def get_implementation_evidence(
             if protocol.value in modes_found:
                 return True, "inherited"
 
+    # Check 4: code (not docs, not the registration decorator) anywhere in the
+    # model's own class hierarchy that names the protocol
+    if has_code_reference(model_class, protocol):
+        return True, "code_reference"
+
     return False, "none"
+
+
+# Spellings accepted for each protocol by rheojax.core.test_modes aliases
+_PROTOCOL_SPELLINGS: dict[str, set[str]] = {
+    "flow_curve": {"flow_curve", "rotation", "steady_shear", "flow"},
+    "oscillation": {"oscillation", "saos"},
+    "laos": {"laos", "oscillation_laos"},
+}
+
+
+def has_code_reference(model_class: type, protocol: Protocol) -> bool:
+    """True if a class in the model's rheojax.models MRO references the protocol.
+
+    A reference is a method whose name contains the protocol spelling (e.g.
+    ``_predict_relaxation``, ``simulate_startup``), a string literal equal to
+    it, or an attribute named after it (``TestModeEnum.CREEP``). Docstrings
+    and class decorators are removed first, so the ``protocols=[...]``
+    declaration itself never counts as evidence.
+    """
+    names = _PROTOCOL_SPELLINGS.get(protocol.value, {protocol.value})
+    for base in model_class.__mro__:
+        if not base.__module__.startswith("rheojax.models"):
+            continue
+        try:
+            tree = ast.parse(textwrap.dedent(inspect.getsource(base)))
+        except (OSError, TypeError, SyntaxError):
+            continue
+        cdef = tree.body[0]
+        if isinstance(cdef, ast.ClassDef):
+            cdef.decorator_list = []
+        scopes = (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        for node in list(ast.walk(cdef)):
+            if isinstance(node, scopes) and ast.get_docstring(node) is not None:
+                node.body = node.body[1:] or [ast.Pass()]
+        for node in ast.walk(cdef):
+            if isinstance(node, scopes):
+                if any(n in node.name for n in names):
+                    return True
+            elif isinstance(node, ast.Constant) and node.value in names:
+                return True
+            elif isinstance(node, ast.Attribute) and node.attr.lower() in names:
+                return True
+    return False
 
 
 @pytest.mark.smoke
@@ -176,42 +228,36 @@ class TestRegistryConsistency:
         )
 
     @pytest.mark.parametrize("model_name", ModelRegistry.list_models())
-    @pytest.mark.filterwarnings(
-        "ignore:.*No explicit implementation evidence.*:UserWarning"
-    )
     def test_protocol_implementation_evidence(self, model_name: str):
-        """Check that declared protocols have implementation evidence.
+        """Every declared protocol must have implementation evidence.
 
-        This test uses static analysis to verify models have code paths
-        for their declared protocols. It WARNS (not fails) on missing
-        evidence to handle:
-            - Models with generic _predict that handles all modes
-            - Models with complex dispatch logic
-            - Edge cases we haven't anticipated
+        Evidence is a dedicated predict_* method, a test_mode dispatch in a
+        _predict, or a code reference in the model's class hierarchy (see
+        has_code_reference). Models without declared protocols are covered by
+        test_all_models_have_protocols_declared.
         """
         info = ModelRegistry.get_info(model_name)
         if not info or not info.protocols:
             pytest.skip(f"No protocols declared for {model_name}")
 
-        model_class = info.plugin_class
-        missing_evidence = []
+        missing_evidence = [
+            protocol.value
+            for protocol in info.protocols
+            if not get_implementation_evidence(info.plugin_class, protocol)[0]
+        ]
+        assert not missing_evidence, (
+            f"{model_name}: no implementation evidence for declared protocols "
+            f"{missing_evidence}"
+        )
 
-        for protocol in info.protocols:
-            has_evidence, evidence_type = get_implementation_evidence(
-                model_class, protocol
-            )
-            if not has_evidence:
-                missing_evidence.append(protocol.value)
-
-        # Warn instead of fail - some models may use generic dispatch
-        if missing_evidence:
-            warnings.warn(
-                f"{model_name}: No explicit implementation evidence found for "
-                f"protocols: {missing_evidence}. This may be fine if the model "
-                f"uses generic dispatch logic.",
-                UserWarning,
-                stacklevel=1,
-            )
+    def test_evidence_check_rejects_unimplemented_protocols(self):
+        """Negative control: protocols a model neither declares nor implements
+        yield no evidence, so the check above can fail."""
+        maxwell = ModelRegistry.get_info("maxwell").plugin_class
+        power_law = ModelRegistry.get_info("power_law").plugin_class
+        assert not get_implementation_evidence(maxwell, Protocol.STARTUP)[0]
+        assert not get_implementation_evidence(maxwell, Protocol.LAOS)[0]
+        assert not get_implementation_evidence(power_law, Protocol.CREEP)[0]
 
     def test_registered_models_count(self):
         """Verify expected number of models are registered."""
@@ -238,13 +284,9 @@ class TestRegistryConsistency:
             p.value for p, models in protocol_models.items() if not models
         ]
 
-        # Warn rather than fail - some protocols may be legitimately unused
-        if empty_protocols:
-            warnings.warn(
-                f"Protocols with no registered models: {empty_protocols}",
-                UserWarning,
-                stacklevel=1,
-            )
+        assert not empty_protocols, (
+            f"Protocols with no registered models: {empty_protocols}"
+        )
 
 
 @pytest.mark.smoke

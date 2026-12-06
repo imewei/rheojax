@@ -84,6 +84,13 @@ class FitOrchestrator:
         model._last_fit_kwargs = {}
 
         # --- RheoData unpacking ---
+        # A mode guessed from y-monotonicity alone is not forwarded (see
+        # _unpack_rheodata); remember it so the caller is told.
+        from rheojax.core.test_modes import heuristic_test_mode
+
+        _heuristic_mode = (
+            heuristic_test_mode(X) if kwargs.get("test_mode") is None else None
+        )
         X, y, kwargs = self._unpack_rheodata(X, y, kwargs)
         if y is None:
             raise ValueError(
@@ -171,6 +178,18 @@ class FitOrchestrator:
             if return_result:
                 return model._make_error_result(test_mode, e)
             raise
+        finally:
+            if _heuristic_mode is not None:
+                logger.warning(
+                    "test_mode was auto-detected as "
+                    f"{_heuristic_mode!r} from y-monotonicity only and was not "
+                    "applied; the model resolved "
+                    f"{getattr(model, '_test_mode', None)!r}. Pass test_mode "
+                    "explicitly (or set metadata['test_mode']) to avoid fitting "
+                    "the wrong protocol.",
+                    model=model.__class__.__name__,
+                    detected_test_mode=str(_heuristic_mode),
+                )
 
         # --- post-fit bookkeeping (never conflated with _fit() failures) ---
         model.fitted_ = True
@@ -241,12 +260,13 @@ class FitOrchestrator:
         if isinstance(X, RheoData):
             # R10-BASE-001: propagate test_mode from RheoData. An explicit
             # kwarg wins; otherwise use the declared (metadata) or
-            # auto-detected mode so fit(), predict() and fit_bayesian() all
-            # resolve the same protocol for the same container.
+            # conclusively detected mode (complex data, domain or units). A
+            # mode inferred from y-monotonicity alone is only a guess and is
+            # not forwarded, so the model's own resolution applies.
             if kwargs.get("test_mode") is None:
                 from rheojax.core.test_modes import declared_test_mode
 
-                _declared = declared_test_mode(X)
+                _declared = declared_test_mode(X, confident_only=True)
                 if _declared is not None:
                     kwargs["test_mode"] = _declared
             if y is None:

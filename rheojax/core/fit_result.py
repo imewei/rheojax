@@ -424,6 +424,9 @@ class FitResult:
                 # Rows/columns follow the order of "params".
                 result["covariance"] = np.asarray(pcov).tolist()
                 result["covariance_param_names"] = list(self.params.keys())
+            nit = getattr(self.optimization_result, "nit", None)
+            if nit is not None:
+                result["nit"] = int(nit)
             opt_residuals = getattr(self.optimization_result, "residuals", None)
             if opt_residuals is not None:
                 # Persist the exact residuals computed by OptimizationResult
@@ -504,6 +507,9 @@ class FitResult:
             if pcov is not None:
                 # Rows/columns follow the order of "param_names".
                 save_dict["covariance"] = np.asarray(pcov, dtype=np.float64)
+            nit = getattr(self.optimization_result, "nit", None)
+            if nit is not None:
+                save_dict["nit"] = np.array(int(nit))
             save_dict["_is_complex_split"] = np.array(
                 self.optimization_result._is_complex_split
             )
@@ -607,6 +613,8 @@ class FitResult:
                     list(d["params"].keys()),
                 ),
                 success=d.get("success", False),
+                # Records saved before nit was persisted have no count.
+                nit=d.get("nit"),
                 y_data=y_arr,
                 residuals=residuals,
                 # Persisted n_data wins; legacy fallback follows the 2N-real
@@ -698,6 +706,8 @@ class FitResult:
                     param_names,
                 ),
                 success=_success,
+                # Records saved before nit was persisted have no count.
+                nit=int(data["nit"]) if "nit" in data else None,
                 y_data=y_np,
                 residuals=residuals,
                 n_data=_n_data,

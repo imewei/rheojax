@@ -28,15 +28,21 @@ class TestBaseModelEdgeCases:
         assert np.all(np.isfinite(result))
 
     def test_fit_single_element(self):
-        """Fit with single data point should still work or raise gracefully."""
+        """Current contract for an underdetermined fit (1 point, 2 parameters).
+
+        ``fit`` does not reject n_data < n_free_params: it returns, marks the
+        model fitted and keeps every parameter finite and inside its bounds.
+        The parameters are not identifiable, so no recovery is asserted (the
+        optimizer may stop at the initial guess and only log an
+        identifiability warning).
+        """
         model = Maxwell()
-        X = np.array([1.0])
-        y = np.array([100.0])
-        # May work or raise -- both are acceptable
-        try:
-            model.fit(X, y, test_mode="relaxation")
-        except (RuntimeError, ValueError, Exception):
-            pass  # Expected for underspecified problems
+        model.fit(np.array([1.0]), np.array([100.0]), test_mode="relaxation")
+        assert model.fitted_ is True
+        for name in model.parameters.keys():
+            value = model.parameters.get_value(name)
+            lo, hi = model.parameters.get(name).bounds
+            assert np.isfinite(value) and lo <= value <= hi, name
 
     def test_predict_with_empty_array(self):
         """Predict with empty array should return empty or raise."""
@@ -61,20 +67,18 @@ class TestBaseModelEdgeCases:
         model = Maxwell()
         X = np.array([1.0, 2.0, np.nan, 4.0])
         y = np.array([100.0, 50.0, 25.0, 12.5])
-        try:
+        with pytest.raises(ValueError, match="x data contains NaN values"):
             model.fit(X, y, test_mode="relaxation")
-        except (RuntimeError, ValueError, Exception):
-            pass  # Expected
+        assert not model.fitted_
 
     def test_fit_with_inf_data(self):
         """Fit with inf data should raise or handle gracefully."""
         model = Maxwell()
         X = np.array([1.0, 2.0, np.inf, 4.0])
         y = np.array([100.0, 50.0, 25.0, 12.5])
-        try:
+        with pytest.raises(ValueError, match="x data contains non-finite values"):
             model.fit(X, y, test_mode="relaxation")
-        except (RuntimeError, ValueError, Exception):
-            pass  # Expected
+        assert not model.fitted_
 
     def test_predict_returns_correct_length(self):
         """Predict should return same length as input."""

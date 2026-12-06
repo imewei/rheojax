@@ -18,7 +18,11 @@ from rheojax.core.bayesian import BayesianMixin, BayesianResult
 from rheojax.core.fit_orchestrator import FitOrchestrator
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.parameters import Parameter, ParameterSet
-from rheojax.core.test_modes import check_test_mode_supported, declared_test_mode
+from rheojax.core.test_modes import (
+    check_test_mode_supported,
+    declared_test_mode,
+    heuristic_test_mode,
+)
 from rheojax.logging import get_logger
 
 if TYPE_CHECKING:
@@ -617,7 +621,7 @@ class BaseModel(BayesianMixin, ABC):
         _tm = kwargs.get("test_mode")
         _explicit = _tm is not None
         if _tm is None:
-            _tm = declared_test_mode(X)
+            _tm = declared_test_mode(X, confident_only=True)
         check_test_mode_supported(type(self), _tm, strict=_explicit)
         # The orchestrator calls predict() to build a FitResult; silence the
         # advisory there so a fit reports the domain once.
@@ -826,6 +830,7 @@ class BaseModel(BayesianMixin, ABC):
                 y = np.asarray(X.y)
             if test_mode is None:
                 test_mode = declared_test_mode(X)
+                self._warn_if_heuristic_mode(X, "fit_bayesian")
             if X.x is None:
                 raise ValueError("RheoData.x is None; cannot use as fit input")
             X = jnp.array(_angular_x(X))
@@ -947,6 +952,7 @@ class BaseModel(BayesianMixin, ABC):
 
             if isinstance(X, _RheoData):
                 test_mode = declared_test_mode(X)
+                self._warn_if_heuristic_mode(X, "predict")
 
         # Reject an explicit protocol the model does not declare (see
         # check_test_mode_supported); only an explicit or RheoData-declared mode
@@ -1068,6 +1074,22 @@ class BaseModel(BayesianMixin, ABC):
         self.fit(X, y, **kwargs)
         return self._predict_in_fit_order(X, test_mode=kwargs.get("test_mode"))
 
+    def _warn_if_heuristic_mode(self, X: Any, entry: str) -> None:
+        """Warn when ``entry`` applies a test mode that fit() would not.
+
+        fit() forwards only declared or conclusively detected modes; predict()
+        and fit_bayesian() also accept a mode guessed from y-monotonicity.
+        """
+        mode = heuristic_test_mode(X)
+        if mode is not None:
+            logger.warning(
+                f"{entry}() is using test_mode {mode!r}, auto-detected from "
+                "y-monotonicity only; fit() does not apply such a guess, so the "
+                "fit and this call can disagree. Pass test_mode explicitly.",
+                model=self.__class__.__name__,
+                detected_test_mode=str(mode),
+            )
+
     def _predict_in_fit_order(self, X: ArrayLike, **kwargs) -> ArrayLike:
         """Predict on ``X`` in the ascending order fit() uses, in caller order.
 
@@ -1093,6 +1115,7 @@ class BaseModel(BayesianMixin, ABC):
             # on the sorted copy could differ from the one fit() used.
             if kwargs.get("test_mode") is None:
                 kwargs["test_mode"] = declared_test_mode(X)
+                self._warn_if_heuristic_mode(X, "predict")
             X_sorted = X.copy()
             X_sorted.x = x_np[order]
             X_sorted.y = np.asarray(X.y)[order]

@@ -34,19 +34,19 @@ def _creep_data():
 
 @pytest.mark.smoke
 class TestFitUsesDetectedTestMode:
-    def test_autodetected_creep_is_used_by_fit(self):
+    def test_tagged_creep_is_used_by_fit(self):
         t, J = _creep_data()
-        rd = RheoData(x=t, y=J, domain="time")
-        assert rd.test_mode == "creep"
+        rd = RheoData(x=t, y=J, domain="time", metadata={"test_mode": "creep"})
         m = Maxwell().fit(rd)
         assert m._test_mode == "creep"
-        assert (
-            m.score(
-                t,
-                J,
-            )
-            > 0.99
-        )
+        assert m.score(t, J) > 0.99
+
+    def test_time_unit_detected_creep_is_used_by_fit(self):
+        t, J = _creep_data()
+        rd = RheoData(x=t, y=J, x_units="s")
+        assert rd.test_mode == "creep" and rd.test_mode_confident
+        m = Maxwell().fit(rd)
+        assert m._test_mode == "creep"
 
     def test_explicit_kwarg_wins_over_metadata_and_detection(self):
         t, J = _creep_data()
@@ -418,3 +418,280 @@ class TestSimulationOnlyLookup:
         finally:
             reg.unregister("_sim_only_probe", "model")
             reg.unregister("_fit_probe", "model")
+
+
+# ---------------------------------------------------------------------------
+# CORE-1 follow-ups: detection confidence (complex data, heuristics, caches)
+# ---------------------------------------------------------------------------
+
+
+def _complex_maxwell(n=30):
+    w = np.logspace(-2, 2, n)
+    G = 1e3 * (1j * w * 2.0) / (1 + 1j * w * 2.0)  # G0=1e3, eta=2e3
+    return w, G
+
+
+@pytest.mark.smoke
+class TestDetectionConfidence:
+    def test_complex_modulus_is_oscillation_in_default_domain(self):
+        from rheojax.core.test_modes import detect_test_mode_with_confidence
+
+        w, G = _complex_maxwell()
+        rd = RheoData(x=w, y=G)  # default domain "time", no units
+        assert detect_test_mode_with_confidence(rd) == ("oscillation", True)
+        assert rd.test_mode_confident
+
+    def test_complex_fit_recovers_maxwell_parameters(self):
+        w, G = _complex_maxwell()
+        m = Maxwell().fit(RheoData(x=w, y=G))
+        assert m._test_mode == "oscillation"
+        assert m.parameters.get_value("G0") == pytest.approx(1e3, rel=1e-3)
+        assert m.parameters.get_value("eta") == pytest.approx(2e3, rel=1e-3)
+
+    def test_monotonicity_only_detection_is_a_heuristic(self):
+        t, J = _creep_data()
+        rd = RheoData(x=t, y=J)
+        assert rd.test_mode == "creep"
+        assert not rd.test_mode_confident
+        assert declared_test_mode(rd) == "creep"
+        assert declared_test_mode(rd, confident_only=True) is None
+
+    def test_declared_and_unit_evidence_are_confident(self):
+        t, J = _creep_data()
+        tagged = RheoData(x=t, y=J, metadata={"test_mode": "creep"})
+        assert tagged.test_mode_confident
+        assert RheoData(x=t, y=J, x_units="s").test_mode_confident
+        assert RheoData(x=t, y=J, domain="frequency").test_mode_confident
+
+    @pytest.mark.parametrize(
+        "name", ["sgr_conventional", "itt_mct_isotropic", "dmt_local"]
+    )
+    def test_unitless_flow_curve_is_not_forced_into_creep_or_relaxation(
+        self, name, monkeypatch
+    ):
+        from rheojax.core.registry import Registry
+        from rheojax.models import _ensure_all_registered
+
+        _ensure_all_registered()
+        cls = Registry.get_instance().get(name, "model")
+        gd = np.logspace(-1, 1, 12)
+        y = np.asarray(cls().predict(gd, test_mode="flow_curve"), dtype=float)
+        rd = RheoData(x=gd, y=y)
+        assert rd.test_mode in ("creep", "relaxation")  # heuristic guess
+
+        model = cls()
+        seen = {}
+
+        def spy(X, y, **kwargs):
+            seen.update(kwargs)
+            raise RuntimeError("stop")
+
+        monkeypatch.setattr(model, "_fit", spy)
+        logged = []
+        monkeypatch.setattr(
+            "rheojax.core.fit_orchestrator.logger.warning",
+            lambda msg, **kw: logged.append(msg),
+        )
+        with pytest.raises(RuntimeError, match="stop"):
+            model.fit(rd)
+        assert seen.get("test_mode") is None
+        assert any("not applied" in m for m in logged)
+
+    def test_confident_unsupported_mode_still_errors_early(self):
+        # Frequency-domain data is conclusively oscillation; a model that does
+        # not declare it must be rejected before fitting.
+        from rheojax.models import PowerLaw
+
+        gd = np.logspace(-1, 1, 12)
+        rd = RheoData(x=gd, y=gd**0.5, domain="frequency")
+        with pytest.raises(ValueError, match="Unsupported test_mode"):
+            PowerLaw().fit(rd)
+
+    def test_predict_warns_on_heuristic_mode(self, monkeypatch):
+        t, J = _creep_data()
+        rd = RheoData(x=t, y=J)
+        logged = []
+        monkeypatch.setattr(
+            "rheojax.core.base.logger.warning",
+            lambda msg, **kw: logged.append(msg),
+        )
+        Maxwell().predict(rd)
+        assert any("predict()" in m for m in logged)
+
+
+@pytest.mark.smoke
+class TestDetectionCacheInvalidation:
+    @pytest.mark.parametrize("field", ["x", "y", "domain", "x_units"])
+    def test_reassignment_clears_cached_detection(self, field):
+        t = np.linspace(0.1, 10, 20)
+        rd = RheoData(x=t, y=np.exp(-t))
+        assert rd.test_mode == "relaxation"
+        if field == "y":
+            rd.y = 1 - np.exp(-t)
+            expected = "creep"
+        elif field == "x":
+            # detection reads y only; the cache must still be dropped
+            rd.x = t.copy()
+            assert getattr(rd, "_detected_test_mode", None) is None
+            return
+        elif field == "domain":
+            rd.domain = "frequency"
+            expected = "oscillation"
+        else:
+            rd.x_units = "rad/s"
+            expected = "oscillation"
+        assert rd.test_mode == expected
+
+    def test_explicit_mode_survives_reassignment(self):
+        t = np.linspace(0.1, 10, 20)
+        rd = RheoData(x=t, y=np.exp(-t), metadata={"test_mode": "creep"})
+        rd.y = 1 - np.exp(-t)
+        assert rd.test_mode == "creep"
+
+
+# ---------------------------------------------------------------------------
+# EX-1: test-mode inference does not depend on presentation order
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.smoke
+class TestDetectionIsAxisAware:
+    def _creep_like(self):
+        t = np.linspace(0.01, 10, 50)
+        return t, 1 / 1000 + t / 10000
+
+    def test_reversed_arrays_detect_the_same_mode(self):
+        t, y = self._creep_like()
+        fwd = RheoData(x=t, y=y, x_units="s", y_units="1/Pa")
+        rev = RheoData(x=t[::-1].copy(), y=y[::-1].copy(), x_units="s")
+        assert fwd.test_mode == rev.test_mode == "creep"
+        assert fwd.test_mode_confident and rev.test_mode_confident
+
+    def test_shuffled_arrays_detect_the_same_mode(self):
+        t, y = self._creep_like()
+        idx = np.random.default_rng(0).permutation(len(t))
+        rd = RheoData(x=t[idx], y=y[idx], x_units="s")
+        assert rd.test_mode == "creep"
+
+    def test_reversed_fit_matches_forward_fit(self):
+        t, y = self._creep_like()
+        fits = []
+        for sl in (slice(None), slice(None, None, -1)):
+            m = Maxwell().fit(RheoData(x=t[sl], y=y[sl], x_units="s"))
+            assert m._test_mode == "creep"
+            fits.append((m.parameters.get_value("G0"), m.parameters.get_value("eta")))
+        assert fits[0][0] == pytest.approx(1000, rel=1e-3)
+        assert fits[0][1] == pytest.approx(10000, rel=1e-3)
+        assert fits[1] == pytest.approx(fits[0], rel=1e-6)
+
+
+# ---------------------------------------------------------------------------
+# CS-4 / CS-5: residual state and iteration count survive every format
+# ---------------------------------------------------------------------------
+
+
+def _weighted_result(kind, nit=7):
+    n = 10
+    x = np.linspace(0.1, 1.0, n)
+    if kind == "complex":
+        y = (2.0 * x + 1.0) + 1j * (0.5 * x + 0.2)
+        fitted = y + (0.01 + 0.02j)
+        resid = np.concatenate([(y - fitted).real, (y - fitted).imag])
+    else:
+        y = 2.0 * x + 1.0
+        fitted = y + 0.01 * np.arange(n)
+        resid = np.log10(np.abs(fitted)) - np.log10(np.abs(y))
+        if kind == "normalized":
+            resid = resid * 3.0
+    weights = np.full(resid.shape, 0.5) if kind == "normalized" else None
+    opt = OptimizationResult(
+        x=np.array([1.0, 2.0]),
+        fun=float(np.sum(resid**2)),
+        pcov=np.eye(2),
+        success=True,
+        nit=nit,
+        y_data=y,
+        residuals=resid,
+        n_data=n,
+        _is_complex_split=(kind == "complex"),
+        _use_log_residuals=(kind in ("log", "normalized")),
+        _normalization_weights=weights,
+    )
+    return FitResult(
+        model_name="m",
+        model_class_name="M",
+        protocol="relaxation",
+        params={"b": 1.0, "a": 2.0},
+        params_units={},
+        n_params=2,
+        optimization_result=opt,
+        fitted_curve=fitted,
+        X=x,
+        y=y,
+    )
+
+
+@pytest.mark.smoke
+class TestOptimizerStatePersistence:
+    @pytest.mark.parametrize("ext", ["json", "npz", "h5"])
+    @pytest.mark.parametrize("kind", ["log", "normalized", "complex"])
+    def test_residual_vector_and_flags_round_trip(self, tmp_path, ext, kind):
+        pytest.importorskip("h5py")
+        res = _weighted_result(kind)
+        path = str(tmp_path / f"r.{ext}")
+        res.save(path)
+        loaded = FitResult.load(path)
+        lo, ro = loaded.optimization_result, res.optimization_result
+        np.testing.assert_allclose(lo.residuals, ro.residuals)
+        assert lo._use_log_residuals == ro._use_log_residuals
+        assert lo._is_complex_split == ro._is_complex_split
+        if ro._normalization_weights is None:
+            assert lo._normalization_weights is None
+        else:
+            np.testing.assert_allclose(
+                lo._normalization_weights, ro._normalization_weights
+            )
+        assert lo.fun == pytest.approx(ro.fun)
+
+    @pytest.mark.parametrize("ext", ["json", "npz", "h5"])
+    def test_iteration_count_round_trips(self, tmp_path, ext):
+        pytest.importorskip("h5py")
+        res = _weighted_result("log", nit=7)
+        path = str(tmp_path / f"r.{ext}")
+        res.save(path)
+        assert FitResult.load(path).n_iterations == 7
+
+    def test_legacy_records_have_unknown_iteration_count(self, tmp_path):
+        h5py = pytest.importorskip("h5py")
+        res = _weighted_result("log", nit=7)
+
+        jpath = tmp_path / "r.json"
+        res.save(str(jpath))
+        d = json.loads(jpath.read_text())
+        d.pop("nit")
+        jpath.write_text(json.dumps(d))
+        assert FitResult.load(str(jpath)).n_iterations is None
+
+        npath = tmp_path / "r.npz"
+        res.save(str(npath))
+        with np.load(npath) as z:
+            kept = {k: z[k] for k in z.files if k != "nit"}
+        np.savez(npath, **kept)
+        assert FitResult.load(str(npath)).n_iterations is None
+
+        hpath = tmp_path / "r.h5"
+        res.save(str(hpath))
+        with h5py.File(hpath, "r+") as f:
+            del f.attrs["nit"]
+            for key in ("residuals", "normalization_weights"):
+                if key in f:
+                    del f[key]
+            for key in ("use_log_residuals", "is_complex_split"):
+                if key in f.attrs:
+                    del f.attrs[key]
+        legacy = FitResult.load(str(hpath))
+        assert legacy.n_iterations is None
+        # old files rebuild linear residuals from y - fitted_curve
+        np.testing.assert_allclose(
+            legacy.optimization_result.residuals, res.y - res.fitted_curve
+        )
