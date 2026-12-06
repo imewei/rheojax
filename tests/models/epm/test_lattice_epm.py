@@ -644,15 +644,12 @@ def test_creep_schedule_is_a_function_of_time_only(model_cls):
 
 
 @pytest.mark.unit
-def test_transient_bayesian_runs_with_substep_while_loop():
-    """The data-dependent substep loop needs forward-mode AD in NUTS."""
+def test_transient_bayesian_runs_with_reverse_mode_nuts():
+    """NUTS uses its default reverse-mode gradient on a nonuniform grid."""
     m = LatticeEPM(L=4)
     t = np.array([0.0, 0.05, 0.5, 1.0])
     y = np.asarray(m.predict(t, test_mode="relaxation", gamma=0.5, smooth=True).y)
-    m._test_mode = "relaxation"
-    assert m._use_forward_mode_ad
-    m._test_mode = "flow_curve"
-    assert not m._use_forward_mode_ad
+    assert not getattr(m, "_use_forward_mode_ad", False)
     m._cached_gamma = 0.5  # step strain, as a relaxation fit caches it
     result = m.fit_bayesian(
         t,
@@ -663,3 +660,34 @@ def test_transient_bayesian_runs_with_substep_while_loop():
         num_chains=1,
     )
     assert np.all(np.isfinite(np.asarray(result.posterior_samples["mu"])))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_cls", [LatticeEPM, TensorialEPM])
+@pytest.mark.parametrize(
+    "mode,kw",
+    [
+        ("startup", {"gamma_dot": 0.5}),
+        ("relaxation", {"gamma": 2.0}),
+        ("creep", {"stress": 1.5}),
+    ],
+)
+@pytest.mark.parametrize(
+    "t", [np.linspace(0.0, 0.1, 11), _SPARSE_GRID], ids=["uniform", "long_gap"]
+)
+def test_model_function_reverse_mode_matches_forward_mode(model_cls, mode, kw, t):
+    """jax.grad (NUTS default) works on concrete time grids and agrees with
+    jax.jacfwd and central differences."""
+    m = model_cls(L=8)
+    p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
+
+    def loss(q):
+        return jnp.sum(m.model_function(t, q, test_mode=mode, **kw))
+
+    g_rev = np.asarray(jax.grad(loss)(p))
+    g_fwd = np.asarray(jax.jacfwd(loss)(p))
+    np.testing.assert_allclose(g_rev, g_fwd, rtol=1e-8, atol=1e-10)
+    i, h = 0, 1e-6  # mu
+    e = jnp.zeros_like(p).at[i].set(h)
+    fd = (float(loss(p + e)) - float(loss(p - e))) / (2 * h)
+    np.testing.assert_allclose(g_rev[i], fd, rtol=1e-4, atol=1e-6)

@@ -9,6 +9,8 @@ import time as time_module
 from abc import abstractmethod
 from functools import partial
 
+import numpy as np
+
 from rheojax.core.base import BaseModel
 from rheojax.core.data import RheoData
 from rheojax.core.jax_config import safe_import_jax
@@ -16,16 +18,44 @@ from rheojax.core.jax_config import safe_import_jax
 jax, jnp = safe_import_jax()
 
 
-def _substepped_scan(step, observe, carrier, time, dt_max):
-    """Integrate across each data interval in equal substeps of at most dt_max.
+def _substep_schedule(time, dt_max):
+    """Flattened substep schedule for a concrete time grid, else None.
 
     Interval ``i`` (``time[i+1] - time[i]``) is split into
     ``n_i = max(1, ceil(interval / dt_max))`` explicit steps of
-    ``interval / n_i``, so a long sampling gap stays within the stable step
-    and short intervals are not over-resolved. ``n_i`` is computed from the
-    (possibly traced) times, so the schedule depends only on ``time``. The
-    dynamic trip count lowers to a while_loop, which supports forward-mode
-    AD only (EPMBase sets ``_use_forward_mode_ad`` for transient protocols).
+    ``interval / n_i``: a long sampling gap stays within the stable step and
+    short intervals are not over-resolved. Returns ``(t_sub, h_sub,
+    sample_idx)``: start time and size of every substep, and the index of
+    the last substep of each interval. The lengths are static, so the scan
+    over them is reverse-mode differentiable. Returns None when ``time`` is
+    traced (no concrete values to size the schedule from).
+    """
+    try:
+        t = np.asarray(time, dtype=np.float64)
+    except (jax.errors.TracerArrayConversionError, jax.errors.ConcretizationTypeError):
+        return None
+    intervals = np.diff(t)
+    # 1e-9 absorbs float noise so interval == k*dt_max gives k substeps.
+    n = np.maximum(1, np.ceil(intervals / dt_max - 1e-9)).astype(np.int64)
+    h = intervals / n
+    owner = np.repeat(np.arange(n.size), n)
+    k = np.arange(owner.size) - np.repeat(np.cumsum(n) - n, n)
+    return (
+        jnp.asarray(t[:-1][owner] + k * h[owner]),
+        jnp.asarray(h[owner]),
+        jnp.asarray(np.cumsum(n) - 1),
+    )
+
+
+def _substepped_scan(step, observe, carrier, time, dt_max, schedule=None):
+    """Integrate across each data interval in equal substeps of at most dt_max.
+
+    See ``_substep_schedule``. With a concrete ``time`` (or a precomputed
+    ``schedule``) this is one fixed-length scan over all substeps, which
+    supports reverse- and forward-mode AD. With a traced ``time`` and no
+    schedule the per-interval count is data dependent: the same schedule is
+    run as a dynamic-count loop (a while_loop), which supports forward-mode
+    AD only.
 
     Args:
         step: ``step(carrier, t, h) -> carrier`` for one substep starting at t.
@@ -33,15 +63,28 @@ def _substepped_scan(step, observe, carrier, time, dt_max):
         carrier: Initial state at ``time[0]``.
         time: Sample times, shape ``(N,)``.
         dt_max: Largest allowed integrator step.
+        schedule: Optional ``_substep_schedule(time, dt_max)`` computed
+            outside a jit boundary.
 
     Returns:
         Stacked ``observe`` values at ``time[1:]`` (length ``N - 1``).
     """
+    if schedule is None:
+        schedule = _substep_schedule(time, dt_max)
+    if schedule is not None:
+        t_sub, h_sub, sample_idx = schedule
+
+        def flat(c, xs):
+            c = step(c, xs[0], xs[1])
+            return c, observe(c)
+
+        _, observed = jax.lax.scan(flat, carrier, (t_sub, h_sub))
+        return observed[sample_idx]
+
     time = jnp.asarray(time)
 
     def outer(c, xs):
         t0, interval = xs
-        # 1e-9 absorbs float noise so interval == k*dt_max gives k substeps.
         n = jnp.maximum(1, jnp.ceil(interval / dt_max - 1e-9)).astype(jnp.int32)
         h = interval / n
         c = jax.lax.fori_loop(0, n, lambda k, cc: step(cc, t0 + k * h, h), c)
@@ -240,6 +283,7 @@ def _jit_startup_kernel(
     n_steps: int,
     L: int,
     fluidity_form: str = "overstress",
+    schedule=None,
 ) -> jax.Array:
     """JIT-compiled startup shear simulation.
 
@@ -337,6 +381,7 @@ def _jit_startup_kernel(
         (stress, thresholds, strain, k2),
         time,
         dt,
+        schedule,
     )
 
     return jnp.concatenate([jnp.array([initial_stress]), stresses_scan])
@@ -353,6 +398,7 @@ def _jit_relaxation_kernel(
     n_steps: int,
     L: int,
     fluidity_form: str = "overstress",
+    schedule=None,
 ) -> jax.Array:
     """JIT-compiled stress relaxation simulation.
 
@@ -460,6 +506,7 @@ def _jit_relaxation_kernel(
         (stress, thresholds, strain, k2),
         time,
         dt,
+        schedule,
     )
 
     return jnp.concatenate([jnp.array([g_0]), moduli_scan])
@@ -476,6 +523,7 @@ def _jit_creep_kernel(
     n_steps: int,
     L: int,
     fluidity_form: str = "overstress",
+    schedule=None,
 ) -> jax.Array:
     """JIT-compiled creep simulation with exact (deadbeat) stress control.
 
@@ -592,6 +640,7 @@ def _jit_creep_kernel(
         (stress, thresholds, strain, k2, 0.0),
         time,
         dt,
+        schedule,
     )
 
     return jnp.concatenate([jnp.array([initial_strain]), strains_scan])
@@ -609,6 +658,7 @@ def _jit_oscillation_kernel(
     n_steps: int,
     L: int,
     fluidity_form: str = "overstress",
+    schedule=None,
 ) -> jax.Array:
     """JIT-compiled oscillatory shear simulation.
 
@@ -712,6 +762,7 @@ def _jit_oscillation_kernel(
         (stress, thresholds, strain, k2),
         time,
         dt,
+        schedule,
     )
 
     return jnp.concatenate([jnp.array([initial_stress]), stresses_scan])
@@ -1438,20 +1489,6 @@ class EPMBase(BaseModel):
 
         return elapsed
 
-    @property
-    def _use_forward_mode_ad(self) -> bool:
-        """NUTS must use forward-mode AD for the transient protocols.
-
-        Their per-interval substep count is data dependent (a while_loop in
-        ``_substepped_scan``), which reverse-mode AD cannot differentiate.
-        """
-        return getattr(self, "_test_mode", None) not in (
-            None,
-            "flow_curve",
-            "rotation",
-            "steady_shear",
-        )
-
     def _is_scalar_epm(self) -> bool:
         """Check if this is a scalar (not tensorial) EPM.
 
@@ -1641,6 +1678,7 @@ class EPMBase(BaseModel):
             n_steps,
             self.L,
             fluidity_form=self.fluidity_form,
+            schedule=_substep_schedule(time, dt),
         )
 
     def _model_relaxation_jit(
@@ -1672,6 +1710,7 @@ class EPMBase(BaseModel):
             n_steps,
             self.L,
             getattr(self, "fluidity_form", "overstress"),
+            schedule=_substep_schedule(time, dt),
         )
 
     def _model_creep_jit(
@@ -1704,6 +1743,7 @@ class EPMBase(BaseModel):
             n_steps,
             self.L,
             getattr(self, "fluidity_form", "overstress"),
+            schedule=_substep_schedule(time, self.dt),
         )
 
     def _model_oscillation_jit(
@@ -1732,6 +1772,7 @@ class EPMBase(BaseModel):
             n_steps,
             self.L,
             fluidity_form=self.fluidity_form,
+            schedule=_substep_schedule(time, dt),
         )
 
     # --- Kernel dispatch methods (call JIT-compiled functions) ---
@@ -1747,6 +1788,7 @@ class EPMBase(BaseModel):
         n_steps: int,
         L: int,
         fluidity_form: str = "overstress",
+        schedule=None,
     ) -> jax.Array:
         """Dispatch to JIT-compiled startup kernel."""
         return _jit_startup_kernel(
@@ -1759,6 +1801,7 @@ class EPMBase(BaseModel):
             n_steps,
             L,
             fluidity_form=fluidity_form,
+            schedule=schedule,
         )
 
     def _run_relaxation_kernel(
@@ -1772,6 +1815,7 @@ class EPMBase(BaseModel):
         n_steps: int,
         L: int,
         fluidity_form: str = "overstress",
+        schedule=None,
     ) -> jax.Array:
         """Dispatch to JIT-compiled relaxation kernel."""
         return _jit_relaxation_kernel(
@@ -1784,6 +1828,7 @@ class EPMBase(BaseModel):
             n_steps,
             L,
             fluidity_form=fluidity_form,
+            schedule=schedule,
         )
 
     def _run_creep_kernel(
@@ -1797,6 +1842,7 @@ class EPMBase(BaseModel):
         n_steps: int,
         L: int,
         fluidity_form: str = "overstress",
+        schedule=None,
     ) -> jax.Array:
         """Dispatch to JIT-compiled creep kernel (substepped controller)."""
         return _jit_creep_kernel(
@@ -1809,6 +1855,7 @@ class EPMBase(BaseModel):
             n_steps,
             L,
             fluidity_form=fluidity_form,
+            schedule=schedule,
         )
 
     def _run_oscillation_kernel(
@@ -1823,6 +1870,7 @@ class EPMBase(BaseModel):
         n_steps: int,
         L: int,
         fluidity_form: str = "overstress",
+        schedule=None,
     ) -> jax.Array:
         """Dispatch to JIT-compiled oscillation kernel."""
         return _jit_oscillation_kernel(
@@ -1836,6 +1884,7 @@ class EPMBase(BaseModel):
             n_steps,
             L,
             fluidity_form=fluidity_form,
+            schedule=schedule,
         )
 
     # --- JAX-Pure Model Functions for Bayesian Inference ---
