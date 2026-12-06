@@ -169,3 +169,24 @@ class TestParallelConfig:
             get_worker_isolation,
             is_sequential_mode,
         )
+
+
+class TestWorkerIsolationEnv:
+    """PAR-3: RHEOJAX_WORKER_ISOLATION is normalized and validated."""
+
+    def test_case_and_whitespace_normalized(self):
+        from rheojax.parallel.config import get_parallel_config, get_worker_isolation
+
+        with _no_xdist_env(RHEOJAX_WORKER_ISOLATION=" Thread "):
+            assert get_worker_isolation() == "thread"  # nosec B101
+            assert get_parallel_config()["isolation"] == "thread"  # nosec B101
+
+    def test_invalid_value_warns_and_uses_subprocess(self, caplog):
+        import logging
+
+        from rheojax.parallel.config import get_worker_isolation
+
+        with _no_xdist_env(RHEOJAX_WORKER_ISOLATION="threads"):
+            with caplog.at_level(logging.WARNING, logger="rheojax.parallel.config"):
+                assert get_worker_isolation() == "subprocess"  # nosec B101
+        assert "RHEOJAX_WORKER_ISOLATION" in caplog.text  # nosec B101

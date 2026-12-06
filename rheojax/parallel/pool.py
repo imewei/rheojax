@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from rheojax.parallel.config import (
+    _THREAD_ENV_VARS,
     cap_thread_env_vars,
     get_default_workers,
     get_gpu_count,
@@ -32,6 +33,10 @@ _SHUTDOWN_SENTINEL = "RHEOJAX_POOL_SHUTDOWN_v1"
 # Track all live pool instances for atexit cleanup
 _live_pools: weakref.WeakSet = weakref.WeakSet()
 _atexit_registered = False
+
+# Serializes the temporary parent-side os.environ edits made around p.start().
+_spawn_env_lock = threading.Lock()
+_WORKER_ENV_VARS = (*_THREAD_ENV_VARS, "XLA_FLAGS", "CUDA_VISIBLE_DEVICES")
 
 
 def _atexit_kill_pools() -> None:
@@ -73,7 +78,9 @@ def _pin_worker_gpu(worker_id: int, gpu_count: int) -> None:
     instead of leaving it untouched -- otherwise every worker would still
     see and preallocate on the whole allocation, silently defeating pinning
     on exactly the managed-cluster hosts this exists to protect. Must run
-    before any JAX/BLAS import in this fresh subprocess.
+    before any JAX/BLAS import, so it is applied in the parent around
+    process start (see PersistentProcessPool._spawn_worker): the spawn child
+    imports rheojax (which initializes numpy/JAX) before _worker_loop runs.
     """
     preset = os.environ.get("CUDA_VISIBLE_DEVICES")
     if preset is not None:
@@ -92,8 +99,6 @@ def _worker_loop(
     result_queue: mp.Queue,
     worker_id: int,
     shutdown_sentinel: object,
-    n_workers: int,
-    gpu_count: int,
 ) -> None:
     """Worker main loop — runs in a subprocess.
 
@@ -106,10 +111,8 @@ def _worker_loop(
     Sends (task_id, "ok", result) or (task_id, "error", error_str) to result_queue.
     Exits when it receives the shutdown sentinel.
     """
-    # Both must run before any JAX/BLAS import in this fresh subprocess.
-    _pin_worker_gpu(worker_id, gpu_count)
-    cap_thread_env_vars(n_workers)
-
+    # Thread caps and GPU pinning are inherited from the parent's spawn-time
+    # environment; setting them here would be after numpy/JAX initialized.
     while True:
         try:
             task = task_queue.get()
@@ -374,12 +377,24 @@ class PersistentProcessPool:
                 self._result_queue,
                 worker_id,
                 self._shutdown_sentinel,
-                self._n_workers,
-                self._gpu_count,
             ),
             daemon=True,
         )
-        p.start()
+        # The spawn child copies os.environ at start and initializes
+        # numpy/JAX while importing rheojax, before _worker_loop runs, so the
+        # per-worker env must be in place in the parent for p.start().
+        with _spawn_env_lock:
+            saved = {k: os.environ.get(k) for k in _WORKER_ENV_VARS}
+            try:
+                _pin_worker_gpu(worker_id, self._gpu_count)
+                cap_thread_env_vars(self._n_workers)
+                p.start()
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
         return p
 
     def _check_worker_health(self) -> None:

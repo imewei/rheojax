@@ -268,9 +268,14 @@ def _apply_config(config: LogConfig) -> None:
     from rheojax.logging.formatters import get_formatter
     from rheojax.logging.handlers import create_handlers
 
-    # Get or create the root rheojax logger
+    global_level = getattr(logging, config.level.upper(), logging.INFO)
+
+    # Filtering is done on logger levels, not handler levels: a handler
+    # threshold at the global level would drop subsystem overrides that are
+    # more verbose than it (RHEOJAX_LOG_<SUBSYSTEM>=DEBUG with global INFO).
+    # Records propagate to the handlers below without any ancestor-level check.
     root_logger = logging.getLogger("rheojax")
-    root_logger.setLevel(logging.DEBUG)  # Allow all levels, filter at handler
+    root_logger.setLevel(global_level)
 
     # Build replacement handlers before touching the existing ones: if
     # construction fails (e.g. bad log file path), the current handlers stay
@@ -283,9 +288,9 @@ def _apply_config(config: LogConfig) -> None:
         else LogFormat(config.format)
     )
     for handler in handlers:
-        formatter = get_formatter(log_format, colorize=config.colorize)
-        handler.setFormatter(formatter)
-        handler.setLevel(getattr(logging, config.level.upper(), logging.INFO))
+        # Files never get ANSI escapes. Handler levels are left as created.
+        colorize = config.colorize and not isinstance(handler, logging.FileHandler)
+        handler.setFormatter(get_formatter(log_format, colorize=colorize))
 
     # Atomically swap: remove old handlers, add new ones, then close the old.
     old_handlers = list(root_logger.handlers)
@@ -296,18 +301,19 @@ def _apply_config(config: LogConfig) -> None:
     for h in old_handlers:
         h.close()
 
-    # Configure subsystem loggers
-    # Built-in subsystem defaults (e.g. INFO/WARNING) must not silence an
-    # explicit global DEBUG request; user-specified overrides still win.
-    global_level = getattr(logging, config.level.upper(), logging.INFO)
+    # Configure subsystem loggers. A built-in default level never lowers the
+    # global threshold (it can only restrict it above INFO); a user-specified
+    # level wins in either direction.
     for subsystem, level in config.subsystem_levels.items():
-        logger = logging.getLogger(subsystem)
         sub_level = getattr(logging, level.upper(), logging.INFO)
-        if global_level < logging.INFO and level == DEFAULT_SUBSYSTEM_LEVELS.get(
-            subsystem
-        ):
-            sub_level = global_level
-        logger.setLevel(sub_level)
+        if level == DEFAULT_SUBSYSTEM_LEVELS.get(subsystem):
+            # Built-in defaults must not silence an explicit global DEBUG.
+            sub_level = (
+                global_level
+                if global_level < logging.INFO
+                else max(sub_level, global_level)
+            )
+        logging.getLogger(subsystem).setLevel(sub_level)
 
     # Prevent propagation to root logger
     root_logger.propagate = False

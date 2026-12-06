@@ -95,7 +95,12 @@ def parallel_map(
 
     if is_sequential_mode():
         for item in items_list:
-            yield fn(item)
+            try:
+                result = fn(item)
+            except Exception as exc:
+                # Same exception type as the thread/subprocess modes.
+                raise RuntimeError(str(exc)) from exc
+            yield result
         return
 
     cfg = get_parallel_config()

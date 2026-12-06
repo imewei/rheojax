@@ -58,6 +58,12 @@ def log_operation(
         14:32:05 | INFO | rheojax.models | fitting started | model=Maxwell
         14:32:07 | INFO | rheojax.models | fitting completed | model=Maxwell | R2=0.9987 | elapsed_seconds=2.15
     """
+    # Plain stdlib loggers would put the context into flat record attributes
+    # that no formatter reads; the adapter nests it under record.extra.
+    # type() (not isinstance) leaves spec'd test doubles untouched.
+    if issubclass(type(logger), logging.Logger):
+        logger = RheoJAXLogger(logger)
+
     start_time = time.perf_counter()
     completion_context: dict[str, Any] = {}
 

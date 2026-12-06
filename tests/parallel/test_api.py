@@ -152,3 +152,16 @@ class TestParallelMap:
         ):
             with pytest.raises(RuntimeError, match="boom"):
                 list(parallel_map(_boom, [1]))
+
+    def test_parallel_map_sequential_mode_wraps_exception(self):
+        """Sequential mode (xdist / RHEOJAX_SEQUENTIAL=1) must raise the same
+        RuntimeError, with the original exception as cause."""
+        from rheojax.parallel.api import parallel_map
+
+        def _boom(x):
+            raise ValueError(f"boom {x}")
+
+        with patch("rheojax.parallel.api.is_sequential_mode", return_value=True):
+            with pytest.raises(RuntimeError, match="boom 1") as excinfo:
+                list(parallel_map(_boom, [1]))
+        assert isinstance(excinfo.value.__cause__, ValueError)  # nosec B101

@@ -35,6 +35,69 @@ def _return_lock(_x):
     return threading.Lock()  # not picklable
 
 
+def _blas_threads(_x):
+    """Report env and the live BLAS thread count inside the worker."""
+    import numpy  # noqa: F401
+    import threadpoolctl
+
+    info = threadpoolctl.threadpool_info()
+    return (
+        os.environ.get("OMP_NUM_THREADS"),
+        os.environ.get("XLA_FLAGS"),
+        [i["num_threads"] for i in info if i["user_api"] == "blas"],
+    )
+
+
+class TestWorkerEnvAppliedBeforeImports:
+    """PAR-1: caps must reach the worker before numpy/JAX initialize."""
+
+    def test_blas_threads_capped_in_real_worker(self, monkeypatch):
+        pytest.importorskip("threadpoolctl")
+        from rheojax.parallel.config import _THREAD_ENV_VARS, _available_cpu_count
+        from rheojax.parallel.pool import PersistentProcessPool
+
+        for var in (*_THREAD_ENV_VARS, "XLA_FLAGS"):
+            monkeypatch.delenv(var, raising=False)
+        expected = max(1, _available_cpu_count() // 2)
+        pool = PersistentProcessPool(n_workers=2)
+        try:
+            omp, xla, blas = pool.submit(_blas_threads, 0).result(timeout=120)
+        finally:
+            pool.shutdown()
+        assert omp == str(expected)  # nosec B101
+        assert xla == "--xla_cpu_multi_thread_eigen=false"  # nosec B101
+        assert blas and all(n == expected for n in blas)  # nosec B101
+        # Parent env is restored after the spawn.
+        assert "OMP_NUM_THREADS" not in os.environ  # nosec B101
+        assert "XLA_FLAGS" not in os.environ  # nosec B101
+
+    def test_parent_env_restored_when_start_fails(self, monkeypatch):
+        from rheojax.parallel.pool import PersistentProcessPool
+
+        monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")
+        pool = PersistentProcessPool.__new__(PersistentProcessPool)
+        pool._n_workers = 2  # noqa: SLF001
+        pool._gpu_count = 2  # noqa: SLF001
+        pool._shutdown_sentinel = "x"  # noqa: SLF001
+        pool._shutdown = True  # noqa: SLF001  # keeps __del__ a no-op
+
+        class _Boom:
+            def Process(self, *a, **k):  # noqa: N802
+                class _P:
+                    def start(self):
+                        raise OSError("fork failed")
+
+                return _P()
+
+        pool._ctx = _Boom()  # noqa: SLF001
+        pool._task_queue = pool._result_queue = None  # noqa: SLF001
+        with pytest.raises(OSError):
+            pool._spawn_worker(1)  # noqa: SLF001
+        assert "OMP_NUM_THREADS" not in os.environ  # nosec B101
+        assert os.environ["CUDA_VISIBLE_DEVICES"] == "0,1"  # nosec B101
+
+
 class TestPinWorkerGpu:
     """Unit tests for _pin_worker_gpu -- pure function, no subprocess needed."""
 

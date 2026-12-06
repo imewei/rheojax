@@ -157,13 +157,32 @@ def is_sequential_mode() -> bool:
     return False
 
 
+_ISOLATION_MODES = ("subprocess", "thread")
+
+
 def get_worker_isolation() -> str:
-    """Get worker isolation mode: 'subprocess' or 'thread'."""
+    """Get worker isolation mode: 'subprocess' or 'thread'.
+
+    The value is stripped and lower-cased; anything else logs a warning and
+    falls back to 'subprocess'.
+    """
     with _config_lock:
         override = _overrides.get("isolation")
     if override is not None:
-        return str(override)
-    return os.environ.get("RHEOJAX_WORKER_ISOLATION", "subprocess")
+        raw, source = str(override), "configure(isolation=...)"
+    else:
+        raw = os.environ.get("RHEOJAX_WORKER_ISOLATION", "subprocess")
+        source = "RHEOJAX_WORKER_ISOLATION"
+    mode = raw.strip().lower()
+    if mode not in _ISOLATION_MODES:
+        logger.warning(
+            "Invalid %s=%r (expected one of %s), using 'subprocess'",
+            source,
+            raw,
+            ", ".join(_ISOLATION_MODES),
+        )
+        return "subprocess"
+    return mode
 
 
 def get_parallel_config() -> dict[str, Any]:
@@ -176,8 +195,7 @@ def get_parallel_config() -> dict[str, Any]:
         n_workers_val = get_default_workers()
         return {
             "n_workers": n_workers_val,
-            "isolation": overrides_snapshot.get("isolation")
-            or os.environ.get("RHEOJAX_WORKER_ISOLATION", "subprocess"),
+            "isolation": get_worker_isolation(),
             "sequential": is_sequential_mode(),
             "warm_pool": overrides_snapshot.get("warm_pool", False)
             or _env_flag("RHEOJAX_WARM_POOL"),
