@@ -67,14 +67,112 @@ def test_model_function_matches_predict_conventional():
     )
 
 
-def test_saos_fit_clears_mc_cfg():
-    m = _fit(SGRConventional)
+BOTH = [SGRConventional, SGRGeneric]
+
+
+def _p(m):
+    return np.array([m.parameters.get_value(k) for k in ("x", "G0", "tau0")])
+
+
+def _state(m):
+    return (m._gamma_0, m._omega_laos, m._test_mode, dict(m._laos_mc_cfg))
+
+
+@pytest.mark.parametrize("cls", BOTH)
+def test_nonmc_refit_clears_stale_mc_cfg(cls):
+    m = _fit(cls)
     assert m._laos_mc_cfg is not None
     w = np.logspace(-1, 1, 5)
-    m.parameters.set_value("G0", 100.0)
     m.fit(w, m.predict(w, test_mode="oscillation"), test_mode="oscillation")
-    m._laos_mc_cfg = None  # oscillation fit does not touch it; SAOS-LAOS path does
-    t = np.linspace(0, 4 * np.pi, 80)
-    y = 50.0 * 0.05 * np.sin(t)
-    m.fit(t, y, test_mode="laos", gamma_0=0.05, omega=1.0)
     assert m._laos_mc_cfg is None
+    # A later LAOS predict is the analytic one, not the stale MC trajectory.
+    mc = laos_mc_stress(T, G0_AMP, OMEGA, N_PART, SEED, 40)(*_p(m))
+    pred = np.asarray(m.predict(T, test_mode="laos", gamma_0=G0_AMP, omega=OMEGA))
+    assert not np.allclose(pred, mc, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize("cls", BOTH)
+def test_saos_laos_fit_clears_mc_cfg(cls):
+    m = _fit(cls)
+    assert m._laos_mc_cfg is not None  # populated by a real MC fit
+    t = np.linspace(0, 4 * np.pi, 80)
+    m.fit(t, 50.0 * 0.05 * np.sin(t), test_mode="laos", gamma_0=0.05, omega=1.0)
+    assert m._laos_mc_cfg is None
+
+
+@pytest.mark.parametrize("cls", BOTH)
+def test_predict_overrides_do_not_mutate_fitted_state(cls):
+    m = _fit(cls)
+    before, p0 = _state(m), np.asarray(m.predict(T))
+    other = np.asarray(m.predict(T, test_mode="laos", gamma_0=0.25, omega=2.5))
+    assert not np.allclose(other, p0)  # the override really was applied
+    assert _state(m) == before
+    np.testing.assert_array_equal(np.asarray(m.predict(T)), p0)
+
+
+@pytest.mark.parametrize("cls", BOTH)
+def test_simulate_laos_does_not_mutate_fitted_state(cls):
+    m = _fit(cls)
+    before, p0 = _state(m), np.asarray(m.predict(T))
+    m.simulate_laos(gamma_0=0.25, omega=2.5)
+    assert _state(m) == before
+    np.testing.assert_array_equal(np.asarray(m.predict(T)), p0)
+
+
+@pytest.mark.parametrize("cls", BOTH)
+def test_precompile_preserves_mc_state(cls):
+    m = _fit(cls)
+    before, p0, par0 = _state(m), np.asarray(m.predict(T)), _p(m)
+    m.precompile("laos", T, _data())  # no gamma_0/omega -> internal fit fails
+    assert _state(m) == before
+    np.testing.assert_array_equal(_p(m), par0)
+    np.testing.assert_array_equal(np.asarray(m.predict(T)), p0)
+
+
+@pytest.mark.parametrize("cls", BOTH)
+def test_failed_fit_preserves_mc_state(cls):
+    m = _fit(cls)
+    before, p0 = _state(m), np.asarray(m.predict(T))
+    with pytest.raises(Exception):
+        m.fit(T, _data(), test_mode="laos")  # gamma_0/omega missing
+    assert _state(m) == before
+    np.testing.assert_array_equal(np.asarray(m.predict(T)), p0)
+
+
+@pytest.mark.parametrize("cls", BOTH)
+def test_legacy_pickle_without_mc_cfg_predicts(cls):
+    m = cls()
+    for k, v in (("x", 1.8), ("G0", 10.0), ("tau0", 1.0)):
+        m.parameters.set_value(k, v)
+    m._test_mode, m._gamma_0, m._omega_laos = "laos", G0_AMP, OMEGA
+    m.fitted_ = True
+    del m._laos_mc_cfg
+    assert np.all(np.isfinite(m.predict(T)))
+    assert np.all(np.isfinite(m.predict(T, test_mode="laos", gamma_0=0.2, omega=1.0)))
+    m.precompile("oscillation")  # snapshot/restore tolerates the missing attr
+
+
+def test_conventional_model_function_traced_mc_error_is_explicit():
+    import jax
+    import jax.numpy as jnp
+
+    m = _fit(SGRConventional)
+    p = jnp.asarray(_p(m))
+    with pytest.raises(NotImplementedError, match=r"Monte Carlo.*predict\(\)"):
+        jax.jit(lambda q: m.model_function(T, q, test_mode="laos"))(p)
+
+
+def test_conventional_nuts_on_mc_laos_fit_raises_explicit_error():
+    m = _fit(SGRConventional)
+    # core wraps the sampler error in RuntimeError but keeps the explanation.
+    with pytest.raises(RuntimeError, match="Monte Carlo.*predict"):
+        m.fit_bayesian(
+            T,
+            _data(),
+            test_mode="laos",
+            num_warmup=2,
+            num_samples=2,
+            num_chains=1,
+            gamma_0=G0_AMP,
+            omega=OMEGA,
+        )

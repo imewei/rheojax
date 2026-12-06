@@ -62,6 +62,11 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.core.test_modes import TestMode
 from rheojax.logging import get_logger, log_fit
+from rheojax.models.sgr._laos_state import (
+    restore_laos_state,
+    scoped_laos_state,
+    snapshot_laos_state,
+)
 from rheojax.utils.sgr_kernels import G0, G_relax, G_relax_integral, Gp, J_creep
 
 # Safe JAX import (enforces float64)
@@ -282,6 +287,7 @@ class SGRConventional(BaseModel):
         if test_mode is None:
             raise ValueError("test_mode must be specified for SGR fitting")
 
+        saved_laos = snapshot_laos_state(self)
         with log_fit(logger, model="SGRConventional", data_shape=X.shape) as ctx:
             try:
                 logger.info(
@@ -300,6 +306,9 @@ class SGRConventional(BaseModel):
                 # Store test mode for mode-aware Bayesian inference
                 self._test_mode = test_mode
                 ctx["test_mode"] = test_mode
+                # Only an MC LAOS fit re-populates the solver settings; any other
+                # fit must not leave a stale config for a later LAOS predict.
+                self._laos_mc_cfg = None
 
                 # Route to appropriate fitting method
                 if test_mode == "oscillation":
@@ -340,6 +349,8 @@ class SGRConventional(BaseModel):
                 )
 
             except Exception as e:
+                # A failed fit leaves the previously fitted LAOS state intact.
+                restore_laos_state(self, saved_laos)
                 logger.error(
                     "SGR Conventional model fit failed",
                     test_mode=test_mode,
@@ -349,6 +360,11 @@ class SGRConventional(BaseModel):
                 raise
 
         return self
+
+    def precompile(self, *args, **kwargs) -> float:
+        """Precompile NLSQ kernels without disturbing the fitted LAOS state."""
+        with scoped_laos_state(self):
+            return super().precompile(*args, **kwargs)
 
     def _fit_oscillation_mode(
         self,
@@ -805,7 +821,7 @@ class SGRConventional(BaseModel):
         self._laos_mc_cfg = {
             "n_particles": n_particles,
             "seed": kwargs.get("seed", 42),
-            "points_per_cycle": result.points_per_cycle,
+            "points_per_cycle": int(result.points_per_cycle),
         }
 
         x_opt, G0_opt, tau0_opt = (float(v) for v in result.x)
@@ -1123,13 +1139,15 @@ class SGRConventional(BaseModel):
             raise ValueError("test_mode must be specified for prediction")
 
         # Extract LAOS parameters from kwargs if provided
+        # Per-call gamma_0/omega overrides apply to this call only; the fitted
+        # protocol (and the plain predict(X) that follows) is unchanged.
         if test_mode == "laos":
-            gamma_0 = kwargs.get("gamma_0")
-            omega = kwargs.get("omega")
-            if gamma_0 is not None:
-                self._gamma_0 = gamma_0
-            if omega is not None:
-                self._omega_laos = omega
+            with scoped_laos_state(self):
+                if kwargs.get("gamma_0") is not None:
+                    self._gamma_0 = kwargs["gamma_0"]
+                if kwargs.get("omega") is not None:
+                    self._omega_laos = kwargs["omega"]
+                return self._predict_laos(X)
 
         # Route to appropriate prediction method
         if test_mode == "oscillation":
@@ -1140,8 +1158,6 @@ class SGRConventional(BaseModel):
             return self._predict_creep(X)
         elif test_mode in ("steady_shear", "rotation", "flow_curve"):
             return self._predict_steady_shear(X)
-        elif test_mode == "laos":
-            return self._predict_laos(X)
         elif test_mode == "startup":
             return self._predict_startup(X, gamma_dot=kwargs.get("gamma_dot"))
         else:
@@ -1250,10 +1266,11 @@ class SGRConventional(BaseModel):
         """MC LAOS stress sigma(t) with the settings of the last LAOS fit."""
         from rheojax.utils.sgr_monte_carlo import laos_mc_stress
 
-        assert self._laos_mc_cfg is not None
+        cfg = getattr(self, "_laos_mc_cfg", None)
+        assert cfg is not None
         if params is None:
             params = tuple(self.parameters.get_value(k) for k in ("x", "G0", "tau0"))
-        return laos_mc_stress(t, gamma_0, omega, **self._laos_mc_cfg)(*params)
+        return laos_mc_stress(t, gamma_0, omega, **cfg)(*params)
 
     def _predict_laos(self, X: np.ndarray) -> np.ndarray:
         """Predict LAOS response.
@@ -1267,10 +1284,10 @@ class SGRConventional(BaseModel):
         if self._gamma_0 is None or self._omega_laos is None:
             raise ValueError(
                 "LAOS prediction requires gamma_0 and omega. "
-                "Set via fit() with test_mode='laos' or simulate_laos()."
+                "Set via fit() with test_mode='laos' or pass gamma_0/omega to predict()."
             )
 
-        if self._laos_mc_cfg is not None:
+        if getattr(self, "_laos_mc_cfg", None) is not None:
             # Fitted against the MC stress: predict the same observable on the
             # same trajectory (seed, particles, grid, absolute time origin).
             return self._laos_mc_stress(np.asarray(X), self._gamma_0, self._omega_laos)
@@ -1680,13 +1697,20 @@ class SGRConventional(BaseModel):
             if gamma_0 is None or omega is None:
                 raise ValueError(
                     "LAOS model_function requires gamma_0 and omega "
-                    "(pass as kwargs or call fit()/simulate_laos() first)."
+                    "(pass as kwargs or call fit() first)."
                 )
-            if self._laos_mc_cfg is not None:
+            if getattr(self, "_laos_mc_cfg", None) is not None:
                 if any(isinstance(v, jax.core.Tracer) for v in (X_jax, params)):
                     raise NotImplementedError(
-                        "LAOS fitted with the Monte Carlo solver is not "
-                        "JIT/NUTS-traceable in model_function; use predict()."
+                        "SGRConventional LAOS was fitted with the Monte Carlo "
+                        "solver, whose stress is a non-differentiable function "
+                        "of the parameters and cannot be traced by JAX "
+                        "(jit/vmap/grad, NUTS). Evaluating the analytic "
+                        "approximation instead would not match the fit, so this "
+                        "is refused. Use predict() for the fitted curve and "
+                        "rheojax.utils.sgr_monte_carlo.fit_laos_mc for "
+                        "derivative-free fitting; NUTS is not available for "
+                        "Monte Carlo LAOS fits."
                     )
                 return jnp.asarray(
                     self._laos_mc_stress(
@@ -1757,11 +1781,7 @@ class SGRConventional(BaseModel):
             >>> model.parameters.set_value("x", 1.5)
             >>> strain, stress = model.simulate_laos(gamma_0=0.1, omega=1.0)
         """
-        # Store LAOS parameters
-        self._gamma_0 = gamma_0
-        self._omega_laos = omega
-
-        # Time array
+        # Does not touch the fitted LAOS state (_gamma_0/_omega_laos).
         period = 2.0 * np.pi / omega
         t_max = n_cycles * period
         n_points = n_cycles * n_points_per_cycle
