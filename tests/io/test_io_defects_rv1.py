@@ -265,15 +265,16 @@ class TestExcelData:
         ExportService().export_data(self._rd(), str(tmp_path / "g.xlsx"))
         assert "Data" in pd.ExcelFile(tmp_path / "g.xlsx").sheet_names
 
-    def test_pipeline_excel_keeps_predictions_sheet(self, tmp_path):
+    def test_pipeline_excel_has_no_predictions_sheet_without_fit(self, tmp_path):
+        # Measured values must never be relabelled as model predictions.
         from rheojax.pipeline import Pipeline
 
         p = Pipeline()
         p.data = self._rd()
         p.save(str(tmp_path / "q.xlsx"), format="excel")
-        df = pd.read_excel(tmp_path / "q.xlsx", sheet_name="Predictions")
-        assert list(df.columns) == ["Index", "Prediction"]
-        np.testing.assert_allclose(df["Prediction"], np.asarray(p.data.y))
+        sheets = pd.ExcelFile(tmp_path / "q.xlsx").sheet_names
+        assert "Data" in sheets
+        assert "Predictions" not in sheets
 
     def test_pipeline_excel_keeps_x_and_units(self, tmp_path):
         from rheojax.pipeline import Pipeline
@@ -426,3 +427,91 @@ class TestHdf5ReservedKeys:
         out = TestHdf5Metadata._roundtrip(tmp_path, meta)
         for k, v in meta.items():
             assert out[k] == v
+
+
+# ---------------------------------------------------------------------------
+# Chunked TRIOS reader: segments without a "Number of points" line
+# ---------------------------------------------------------------------------
+
+
+class TestTriosChunkedFallback:
+    def test_flow_ramp_fixture_not_silently_empty(self):
+        from rheojax.io.readers import load_trios
+        from rheojax.io.readers.trios import load_trios_chunked
+
+        ref = load_trios(TRIOS_FLOW)
+        chunks = list(load_trios_chunked(TRIOS_FLOW, chunk_size=4))
+        assert [len(c.x) for c in chunks] == [4, 4, 2]
+        np.testing.assert_allclose(np.concatenate([c.x for c in chunks]), ref.x)
+        np.testing.assert_allclose(np.concatenate([c.y for c in chunks]), ref.y)
+        assert chunks[0].metadata["temperature"] == pytest.approx(298.15)
+
+    def test_explicit_chunk_size_through_load_trios(self):
+        from rheojax.io.readers import load_trios
+
+        ref = load_trios(TRIOS_FLOW)
+        r = load_trios(TRIOS_FLOW, chunk_size=4)
+        np.testing.assert_allclose(np.asarray(r.y), np.asarray(ref.y))
+
+    def test_auto_chunked_multi_segment_keeps_every_segment(
+        self, tmp_path, monkeypatch
+    ):
+        from rheojax.io.readers import load_trios
+        from rheojax.io.readers.trios import txt
+
+        text = open(TRIOS_FLOW, encoding="utf-8").read()
+        second = text.split("[step]\n1\n", 1)[1]
+        p = tmp_path / "two.txt"
+        p.write_text(text + "\n[step]\n2\n" + second, encoding="utf-8")
+        ref = load_trios(str(p))
+        monkeypatch.setattr(txt, "AUTO_CHUNK_THRESHOLD_MB", 0.0)
+        got = load_trios(str(p))
+        assert isinstance(got, list) and len(got) == len(ref) == 2
+        for a, b in zip(got, ref, strict=True):
+            np.testing.assert_allclose(np.asarray(a.y), np.asarray(b.y))
+
+    def test_unparseable_numeric_segment_raises_with_context(self, tmp_path):
+        from rheojax.io.readers.trios import load_trios_chunked
+
+        body = "\n".join(
+            [
+                "Filename\tt.txt",
+                "",
+                "[step]",
+                "1",
+                "A\tB",
+                "x\ty",
+                "abc\tdef",
+                "ghi\t1.0",
+                "",
+            ]
+        )
+        p = tmp_path / "bad.txt"
+        p.write_text(body)
+        with pytest.raises(ValueError, match="segment starting at line 3"):
+            list(load_trios_chunked(str(p)))
+
+    def test_dataless_step_still_skipped(self, tmp_path):
+        from rheojax.io.readers.trios import load_trios_chunked
+
+        body = "\n".join(
+            [
+                "Filename\tt.txt",
+                "",
+                "[step]",
+                "Temperature\t°C",
+                "25.0",
+                "",
+                "[step]",
+                "Number of points\t2",
+                "Variables\tTime\tStress",
+                "\ts\tPa",
+                "data point 1\t0.1\t1.0",
+                "data point 2\t0.2\t2.0",
+                "",
+            ]
+        )
+        p = tmp_path / "ok.txt"
+        p.write_text(body)
+        chunks = list(load_trios_chunked(str(p)))
+        assert len(chunks) == 1 and len(chunks[0].x) == 2

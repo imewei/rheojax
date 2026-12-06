@@ -53,6 +53,7 @@ Reference: Ported from hermes-rheo TriosRheoReader
 
 from __future__ import annotations
 
+import itertools
 import math
 import os
 import re
@@ -404,6 +405,11 @@ def load_trios(filepath: str | Path, **kwargs) -> RheoData | list[RheoData]:
                     )
                 )
                 if not chunks:
+                    logger.warning(
+                        "TRIOS segment produced no data and is omitted from the result",
+                        filepath=str(filepath),
+                        segment_index=seg_idx,
+                    )
                     continue
                 first_chunk = chunks[0]
                 results.append(
@@ -1037,6 +1043,19 @@ def _read_segment_chunked(
         # Phase 1: Parse segment header and find data section
         header_result = _parse_segment_header(f, seg_start, seg_end)
         if header_result is None:
+            # No "Number of points" line in this segment (e.g. TA LIMS exports):
+            # the streaming layout cannot be used, so parse the segment whole.
+            yield from _read_segment_whole(
+                filepath,
+                seg_start,
+                seg_end,
+                metadata,
+                chunk_size,
+                validate_data,
+                progress_callback,
+                encoding,
+                decimal_sep,
+            )
             return
 
         step_temperature, line_num, num_points_line, step_name = header_result
@@ -1055,6 +1074,61 @@ def _read_segment_chunked(
             step_name,
             decimal_sep,
         )
+
+
+def _read_segment_whole(
+    filepath: Path,
+    seg_start: int,
+    seg_end: int | None,
+    metadata: dict,
+    chunk_size: int,
+    validate_data: bool,
+    progress_callback: Callable | None,
+    encoding: str,
+    decimal_sep: str,
+):
+    """Parse one segment with the full-mode parser and yield it in chunks.
+
+    Used for segments without a "Number of points" line. A segment holding no
+    data rows (e.g. a temperature-only step) yields nothing; a segment with
+    numeric rows that cannot be parsed raises, so data is never dropped silently.
+
+    Raises:
+        ValueError: If the segment has numeric rows but yields no data.
+    """
+    with open(filepath, encoding=encoding, errors="replace") as f:
+        lines = [ln.rstrip("\n") for ln in itertools.islice(f, seg_start, seg_end)]
+
+    where = f"TRIOS segment starting at line {seg_start + 1}"
+    try:
+        data = _parse_segment(lines, 0, len(lines), metadata, decimal_sep)
+    except Exception as exc:
+        raise ValueError(f"{where} could not be parsed: {exc}") from exc
+    if data is None:
+        if any(_is_numeric_row(ln) for ln in lines[1:]):
+            raise ValueError(
+                f"{where} has numeric rows but no usable x/y data could be "
+                "extracted (no 'Number of points' line and unrecognised layout)"
+            )
+        logger.info("TRIOS segment has no data rows; skipped", seg_start=seg_start)
+        return
+
+    x, y = np.asarray(data.x), np.asarray(data.y)
+    n = len(x)
+    for start in range(0, n, chunk_size):
+        stop = min(start + chunk_size, n)
+        yield RheoData(
+            x=x[start:stop],
+            y=y[start:stop],
+            x_units=data.x_units,
+            y_units=data.y_units,
+            domain=data.domain,
+            initial_test_mode=data.test_mode,
+            metadata=data.metadata.copy(),
+            validate=validate_data,
+        )
+    if progress_callback is not None:
+        progress_callback(n, n)
 
 
 def _parse_segment_header(file_handle, seg_start: int, seg_end: int | None):
