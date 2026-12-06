@@ -586,6 +586,8 @@ def run_flow_curve(
                 )
             )
             order.extend(idx)
+        if not parts:  # empty schedule: previous per-rate loop returned shape (0,)
+            return jnp.zeros((0,))
         inverse = np.argsort(np.asarray(order))
         return jnp.concatenate(parts)[jnp.asarray(inverse)]
     else:

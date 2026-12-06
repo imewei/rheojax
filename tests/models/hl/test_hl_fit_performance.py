@@ -146,3 +146,11 @@ def test_flow_curve_fit_batches_all_rates_per_evaluation(monkeypatch):
     m.fit(gdot, stress, test_mode="steady_shear", max_iter=2)
     assert sizes, "cost function never evaluated the kernel"
     assert set(sizes) == {len(gdot)}
+
+
+def test_empty_scheduled_sweep_returns_empty_array():
+    """The pre-batching per-rate loop returned shape (0,); keep that contract."""
+    out = hk.run_flow_curve(
+        np.asarray([]), 0.3, 1.0, 2.0, 0.005, 10.0, 101, per_rate_schedule=[]
+    )
+    assert out.shape == (0,)
