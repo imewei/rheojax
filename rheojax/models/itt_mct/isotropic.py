@@ -793,13 +793,46 @@ class ITTMCTIsotropic(ITTMCTBase):
         if a == 0.0:
             return np.zeros_like(t)
 
-        pref = np.sqrt(np.pi) / (2.0 * a)
-        b = 1.0 / (2.0 * a * tau)  # (n_modes,)
-        x = a * t[..., None]
-        mode_int = pref * (
-            erfcx(b) - erfcx(x + b) * np.exp(-(x * x + t[..., None] / tau))
+        sqrt_pi = np.sqrt(np.pi)
+
+        def phi(y: np.ndarray) -> np.ndarray:  # √π·y·erfcx(y) → 1 as y → ∞
+            with np.errstate(invalid="ignore", over="ignore"):
+                return np.where(y > 1e8, 1.0 - 0.5 / (y * y), sqrt_pi * y * erfcx(y))
+
+        T = t[..., None]
+        u = T / tau  # t/τ
+        x = a * T  # γ̇t/γ_c
+        w = x * x
+        with np.errstate(divide="ignore", over="ignore"):
+            b = 1.0 / (2.0 * a * tau)  # inf for subnormal rates; phi(inf) = 1
+        # Closed form rewritten with τ·φ(·) so √π/(2a) never appears and a
+        # subnormal rate cannot overflow; x/b = 2a²τt.
+        closed = tau * (
+            phi(b) - phi(x + b) / (1.0 + 2.0 * a * a * tau * T) * np.exp(-(w + u))
         )
-        return gamma_dot * (G_inf * pref * erf(a * t) + mode_int @ g)
+        # For u, w ≤ 0.1 the bracket cancels to O(u); use the double Taylor series
+        # ∫₀ᵗ e^{-s/τ - a²s²} ds = t Σ (-u)^m (-w)^n / (m! n! (m + 2n + 1)).
+        k = np.arange(11)
+        fact = np.cumprod(np.concatenate([[1.0], k[1:]]))
+        coef = 1.0 / (np.outer(fact, fact) * (k[:, None] + 2 * k[None, :] + 1))
+        series = T * np.einsum(
+            "...i,ij,...j->...",
+            (-u)[..., None] ** k,
+            coef,
+            (-w)[..., None] ** k,
+        )
+        small = (u <= 0.1) & (w <= 0.1)
+        mode_int = np.where(small, series, closed)
+
+        # Plateau: ∫₀ᵗ e^{-a²s²} ds = t·√π erf(x)/(2x), series below x = 1e-3.
+        xt = a * t
+        with np.errstate(divide="ignore", invalid="ignore"):
+            plateau = np.where(
+                xt > 1e-3,
+                sqrt_pi * erf(xt) / (2.0 * xt),
+                1.0 - xt * xt / 3.0 + xt**4 / 10.0,
+            )
+        return gamma_dot * (G_inf * t * plateau + mode_int @ g)
 
     def _relaxation_modulus_prony_modes(
         self,

@@ -553,6 +553,26 @@ class TestISMStartupExactIntegration:
         assert sigma[0] == 0.0
         np.testing.assert_allclose(sigma[1], sigma_ss, rtol=1e-10)
 
+    def test_tiny_time_low_rate_keeps_linear_limit(self):
+        """t ≪ τ and γ̇ → 0: no cancellation, σ/γ̇ → G(0) t."""
+        model = ITTMCTIsotropic(phi=0.45)
+        g, tau, G_inf = self._modes(model)
+        t = np.array([1e-20, 1e-15, 1e-10, 1e-7])
+        gamma_dot = 1e-9
+        sigma = model.predict(t, test_mode="startup", gamma_dot=gamma_dot)
+        expected = G_inf * t + (g * tau * -np.expm1(-t[:, None] / tau)).sum(axis=1)
+        np.testing.assert_allclose(sigma / gamma_dot, expected, rtol=1e-12)
+
+    def test_subnormal_rate_is_finite(self):
+        model = ITTMCTIsotropic(phi=0.45)
+        g, tau, G_inf = self._modes(model)
+        t = np.logspace(-8, 2, 11)
+        gamma_dot = 1e-310
+        sigma = model.predict(t, test_mode="startup", gamma_dot=gamma_dot)
+        assert np.all(np.isfinite(sigma))
+        expected = G_inf * t + (g * tau * -np.expm1(-t[:, None] / tau)).sum(axis=1)
+        np.testing.assert_allclose(sigma, gamma_dot * expected, rtol=1e-6)
+
     def test_odd_in_shear_rate(self):
         model = ITTMCTIsotropic(phi=0.55)
         t = np.logspace(-4, 1, 6)

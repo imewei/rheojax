@@ -664,8 +664,12 @@ def glass_transition_criterion(
     -----
     The separation parameter ε controls the dynamics:
     - ε < 0: ergodic fluid, Φ(t→∞) = 0
-    - ε = 0: critical point, power-law decay Φ ~ t^{-a}
-    - ε > 0: glass state, Φ(t→∞) = f > 0
+    - ε = 0: critical point, power-law decay Φ - f_c ~ t^{-a} onto the
+      critical plateau; reported as glass with f = f_c
+    - ε > 0: glass state, Φ(t→∞) = f > f_c
+
+    f is discontinuous across the line (0 for ε < 0, f_c at ε = 0) and
+    right-continuous: f - f_c ∝ √ε for small ε > 0.
 
     The MCT exponent λ determines the critical exponents a and b via:
     Γ(1-a)²/Γ(1-2a) = Γ(1+b)²/Γ(1+2b) = λ
@@ -699,13 +703,19 @@ def glass_transition_criterion(
         # When v2_critical = 0 (degenerate regime where v1 >= 1 or s < 1e-12),
         # epsilon is inf if v2 > 0 (system always in glass), -inf if v2 <= 0 (never in glass)
         epsilon = float("inf") if v2 > 0 else float("-inf")
-    is_glass = epsilon > 0
+    # Type-B (discontinuous) transition: f jumps from 0 to f_c at v₂_c, and the
+    # critical point itself is arrested (Φ(t→∞) = f_c), so ε = 0 counts as glass.
+    is_glass = epsilon >= 0
 
     # Non-ergodicity parameter: solve MCT self-consistency equation
     # Ref: Götze & Sjögren 1992, Eq. (2.6): f/(1-f) = v1*f + v2*f^2
     # For f > 0 this is exactly the quadratic v2 f² + (v1 - v2) f + (1 - v1) = 0;
     # the physical solution is its LARGEST root (≥ f_c, which is < 0.5 for v1 > 0).
-    if is_glass and v2 > 0:
+    # Above v₂_c, f - f_c grows as √ε, so one ulp above the line already gives
+    # an O(1e-8) offset from f_c.
+    if epsilon == 0.0:
+        f_neq = float(f_c)  # double root of the quadratic
+    elif is_glass and v2 > 0:
         b = v1 - v2
         c = 1.0 - v1
         # The discriminant vanishes at v2 = v2_c; clamp rounding noise there.

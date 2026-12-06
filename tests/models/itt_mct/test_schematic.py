@@ -99,8 +99,17 @@ class TestGlassTransition:
         info = model.get_glass_transition_info()
 
         assert info["epsilon"] == pytest.approx(0.0, abs=1e-6)
-        # At critical point, marginally in fluid state
-        assert not info["is_glass"]
+        # The critical point is arrested at the critical plateau f_c (= 0.5 for
+        # v1 = 0), so the zero-rate yield stress is finite there.
+        assert info["is_glass"]
+        assert info["f_neq"] == pytest.approx(0.5, rel=1e-14)
+        sigma_y = model.predict(
+            np.array([0.0]), test_mode="flow_curve", use_diffrax=False
+        )[0]
+        G_inf = model.parameters.get_value("G_inf")
+        gamma_c = model.parameters.get_value("gamma_c")
+        prefactor = np.sqrt(np.pi) / (2.0 * np.sqrt(2.0))
+        np.testing.assert_allclose(sigma_y, G_inf * gamma_c * 0.25 * prefactor)
 
 
 class TestFlowCurveProtocol:

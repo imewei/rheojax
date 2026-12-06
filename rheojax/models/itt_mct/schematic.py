@@ -4,7 +4,7 @@ The F₁₂ schematic model is a simplified Mode-Coupling Theory that captures
 the essential physics of the glass transition with minimal parameters:
 
 - Glass transition at v₂ = 4 (for v₁ = 0)
-- Yield stress in glass state (ε > 0)
+- Yield stress in glass state (ε ≥ 0)
 - Shear thinning from cage breaking
 - Two-step relaxation (β and α processes)
 
@@ -134,7 +134,7 @@ class ITTMCTSchematic(ITTMCTBase):
     epsilon : float, optional
         Separation parameter. If provided, v₂ is set to achieve this ε.
         ε < 0: fluid state
-        ε = 0: critical point
+        ε = 0: critical point (arrested at the critical plateau f_c)
         ε > 0: glass state
     v2 : float, optional
         Quadratic vertex coefficient. Alternative to epsilon.

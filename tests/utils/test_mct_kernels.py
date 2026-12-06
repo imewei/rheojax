@@ -87,15 +87,29 @@ class TestGlassTransitionCriterionF12:
             assert info["is_glass"]
             assert info["f_neq"] == pytest.approx(expected, abs=1e-4)
 
-    def test_f_neq_continuous_at_transition(self):
+    @pytest.mark.parametrize("v1", [0.0, 0.5, 0.9])
+    def test_critical_line_is_arrested_with_f_c(self, v1):
+        """Type-B transition: f jumps 0 → f_c at v2_c, and the critical point
+        itself is arrested (Φ(∞) = f_c), so ε = 0 gives is_glass with f = f_c."""
         from rheojax.utils.mct_kernels import glass_transition_criterion
 
-        v1 = 0.5
         s = np.sqrt(1.0 - v1)
         v2_c = (1.0 + s) ** 2
-        assert glass_transition_criterion(v1, v2_c * (1.0 - 1e-9))["f_neq"] == 0.0
-        f = glass_transition_criterion(v1, v2_c * (1.0 + 1e-12))["f_neq"]
-        assert f == pytest.approx(s / (1.0 + s), abs=1e-5)
+        f_c = s / (1.0 + s)
+
+        at = glass_transition_criterion(v1, v2_c)
+        assert at["epsilon"] == 0.0
+        assert at["is_glass"]
+        assert at["f_neq"] == pytest.approx(f_c, rel=1e-14)
+
+        below = glass_transition_criterion(v1, np.nextafter(v2_c, 0.0))
+        assert not below["is_glass"]
+        assert below["f_neq"] == 0.0
+
+        # Right limit: f - f_c ~ sqrt(eps), so one ulp above gives ~1e-8 offset.
+        above = glass_transition_criterion(v1, np.nextafter(v2_c, np.inf))
+        assert above["is_glass"]
+        assert above["f_neq"] == pytest.approx(f_c, abs=1e-7)
 
     def test_linear_vertex_above_one(self):
         """v1 >= 1 arrests for any v2 > 0; f_neq stays inside [0, 1)."""
