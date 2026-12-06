@@ -249,6 +249,8 @@ class SGRConventional(BaseModel):
         # LAOS attributes
         self._gamma_0: float | None = None
         self._omega_laos: float | None = None
+        # MC settings of the last LAOS fit; predict() reuses them (None => analytic)
+        self._laos_mc_cfg: dict | None = None
 
     def _fit(
         self,
@@ -692,6 +694,7 @@ class SGRConventional(BaseModel):
         Raises:
             ValueError: If gamma_0 or omega not provided
         """
+        self._laos_mc_cfg = None
         gamma_0 = kwargs.get("gamma_0")
         omega = kwargs.get("omega")
 
@@ -799,6 +802,11 @@ class SGRConventional(BaseModel):
             seed=kwargs.get("seed", 42),
             max_iter=kwargs.get("max_iter", 50),
         )
+        self._laos_mc_cfg = {
+            "n_particles": n_particles,
+            "seed": kwargs.get("seed", 42),
+            "points_per_cycle": result.points_per_cycle,
+        }
 
         x_opt, G0_opt, tau0_opt = (float(v) for v in result.x)
         self.parameters.set_value("x", x_opt)
@@ -1232,6 +1240,21 @@ class SGRConventional(BaseModel):
         # Convert back to numpy
         return np.array(eta_jax)
 
+    def _laos_mc_stress(
+        self,
+        t: np.ndarray,
+        gamma_0: float,
+        omega: float,
+        params: tuple[float, float, float] | None = None,
+    ) -> np.ndarray:
+        """MC LAOS stress sigma(t) with the settings of the last LAOS fit."""
+        from rheojax.utils.sgr_monte_carlo import laos_mc_stress
+
+        assert self._laos_mc_cfg is not None
+        if params is None:
+            params = tuple(self.parameters.get_value(k) for k in ("x", "G0", "tau0"))
+        return laos_mc_stress(t, gamma_0, omega, **self._laos_mc_cfg)(*params)
+
     def _predict_laos(self, X: np.ndarray) -> np.ndarray:
         """Predict LAOS response.
 
@@ -1246,6 +1269,11 @@ class SGRConventional(BaseModel):
                 "LAOS prediction requires gamma_0 and omega. "
                 "Set via fit() with test_mode='laos' or simulate_laos()."
             )
+
+        if self._laos_mc_cfg is not None:
+            # Fitted against the MC stress: predict the same observable on the
+            # same trajectory (seed, particles, grid, absolute time origin).
+            return self._laos_mc_stress(np.asarray(X), self._gamma_0, self._omega_laos)
 
         # Evaluate directly at the real times in X (bugfix: previously this
         # called simulate_laos() with n_cycles=1, which regenerates its own
@@ -1653,6 +1681,20 @@ class SGRConventional(BaseModel):
                 raise ValueError(
                     "LAOS model_function requires gamma_0 and omega "
                     "(pass as kwargs or call fit()/simulate_laos() first)."
+                )
+            if self._laos_mc_cfg is not None:
+                if any(isinstance(v, jax.core.Tracer) for v in (X_jax, params)):
+                    raise NotImplementedError(
+                        "LAOS fitted with the Monte Carlo solver is not "
+                        "JIT/NUTS-traceable in model_function; use predict()."
+                    )
+                return jnp.asarray(
+                    self._laos_mc_stress(
+                        np.asarray(X_jax),
+                        gamma_0,
+                        omega,
+                        tuple(float(v) for v in params[:3]),
+                    )
                 )
             G_star = self._predict_oscillation_jit(
                 jnp.asarray([omega]), x, G0_scale, tau0

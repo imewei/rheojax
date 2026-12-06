@@ -196,6 +196,8 @@ class SGRGeneric(BaseModel):
         # Storage for LAOS parameters
         self._gamma_0: float | None = None
         self._omega_laos: float | None = None
+        # MC settings of the last LAOS fit; predict() reuses them (None => analytic)
+        self._laos_mc_cfg: dict | None = None
 
         # Storage for lambda trajectory (thixotropy)
         self._lambda_trajectory: np.ndarray | None = None
@@ -991,6 +993,7 @@ class SGRGeneric(BaseModel):
             ValueError: If gamma_0 or omega not provided
             RuntimeError: If optimization fails
         """
+        self._laos_mc_cfg = None
         gamma_0 = kwargs.get("gamma_0")
         omega = kwargs.get("omega")
 
@@ -1104,6 +1107,11 @@ class SGRGeneric(BaseModel):
             seed=kwargs.get("seed", 42),
             max_iter=kwargs.get("max_iter", 50),
         )
+        self._laos_mc_cfg = {
+            "n_particles": n_particles,
+            "seed": kwargs.get("seed", 42),
+            "points_per_cycle": result.points_per_cycle,
+        }
 
         x_opt, G0_opt, tau0_opt = (float(v) for v in result.x)
         self.parameters.set_value("x", x_opt)
@@ -1363,6 +1371,14 @@ class SGRGeneric(BaseModel):
             omega = kwargs.get(
                 "omega_laos", kwargs.get("omega", getattr(self, "_omega_laos", 1.0))
             )
+            if self._laos_mc_cfg is not None:
+                # Fitted against the MC stress: same observable/trajectory.
+                from rheojax.utils.sgr_monte_carlo import laos_mc_stress
+
+                p = (self.parameters.get_value(k) for k in ("x", "G0", "tau0"))
+                return laos_mc_stress(
+                    np.asarray(X), gamma_0, omega, **self._laos_mc_cfg
+                )(*p)
             n_cycles = kwargs.get("n_cycles", getattr(self, "_n_cycles", 2))
             n_points_per_cycle = 256
             _strain, stress = self.simulate_laos(
