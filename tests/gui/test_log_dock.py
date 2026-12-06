@@ -82,3 +82,16 @@ def test_save_writes_full_buffer_not_filtered_view(qtbot, monkeypatch, tmp_path)
     saved = out_path.read_text(encoding="utf-8")
     assert "debug message" in saved
     assert "error message" in saved
+
+
+@pytest.mark.parametrize("level", [logging.DEBUG, logging.INFO, logging.ERROR])
+def test_multiline_record_keeps_line_breaks_and_indentation(qtbot, level):
+    from rheojax.gui.widgets.log_dock import LogDockWidget
+
+    dock = LogDockWidget()
+    qtbot.addWidget(dock)
+    dock.level_combo.setCurrentText("DEBUG")
+
+    dock.append_record(level, "Traceback:\n  line1 <x> & y\n    line2")
+
+    assert dock.text_edit.toPlainText() == "Traceback:\n  line1 <x> & y\n    line2"

@@ -98,10 +98,10 @@ class LogDockWidget(QDockWidget):
         token = _LEVEL_TOKENS.get(levelno)
         color = themed(token) if token else None
         escaped = html.escape(message)
-        if color:
-            self.text_edit.append(f'<span style="color:{color};">{escaped}</span>')
-        else:
-            self.text_edit.append(escaped)
+        # Rich text collapses whitespace; pre-wrap keeps line breaks and
+        # indentation (tracebacks are multi-line ERROR records).
+        style = "white-space:pre-wrap;" + (f"color:{color};" if color else "")
+        self.text_edit.append(f'<span style="{style}">{escaped}</span>')
 
     def _rerender(self) -> None:
         self.text_edit.clear()

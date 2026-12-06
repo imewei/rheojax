@@ -34,6 +34,12 @@ class GuiLogHandler(logging.Handler):
             self._emitter.message_emitted.connect(self._append_fn)
 
     def emit(self, record: logging.LogRecord) -> None:
+        # The handler sits on both the root and the "rheojax" logger; when
+        # "rheojax" propagates, the same record would arrive twice.
+        seen = record.__dict__.setdefault("_gui_handlers_seen", set())
+        if id(self) in seen:
+            return
+        seen.add(id(self))
         message = self.format(record)
         try:
             if self._emitter is not None:
@@ -44,17 +50,31 @@ class GuiLogHandler(logging.Handler):
             self.handleError(record)
 
 
+# Loggers the handler is attached to. configure_logging() makes "rheojax"
+# non-propagating (records stop there and never reach the root logger), so the
+# root logger alone misses every rheojax.* record; root still covers
+# third-party libraries.
+_HANDLER_LOGGERS = ("", "rheojax")
+
+
 def install_gui_log_handler(
     append_fn: Callable[[int, str], None],
     level: int = logging.INFO,
     formatter: logging.Formatter | None = None,
 ) -> GuiLogHandler:
-    """Attach GUI handler to root logger and return it."""
+    """Attach GUI handler to the root and ``rheojax`` loggers and return it."""
     handler = GuiLogHandler(append_fn)
     handler.setLevel(level)
     handler.setFormatter(
         formatter
         or logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     )
-    logging.getLogger().addHandler(handler)
+    for name in _HANDLER_LOGGERS:
+        logging.getLogger(name).addHandler(handler)
     return handler
+
+
+def uninstall_gui_log_handler(handler: object) -> None:
+    """Detach a handler returned by :func:`install_gui_log_handler`."""
+    for name in _HANDLER_LOGGERS:
+        logging.getLogger(name).removeHandler(handler)  # type: ignore[arg-type]

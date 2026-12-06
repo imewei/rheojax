@@ -49,7 +49,10 @@ if _rt_filter not in _pw:
 
 # Imports after warnings configuration (intentional)
 from rheojax import __version__  # noqa: E402
-from rheojax.gui.utils.logging import install_gui_log_handler  # noqa: E402
+from rheojax.gui.utils.logging import (  # noqa: E402
+    install_gui_log_handler,
+    uninstall_gui_log_handler,
+)
 from rheojax.logging import configure_logging, get_logger, is_configured  # noqa: E402
 
 # Module-level logger
@@ -401,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
     )
     workspace_window.destroyed.connect(
-        lambda *_: logging.getLogger().removeHandler(gui_handler)
+        lambda *_: uninstall_gui_log_handler(gui_handler)
     )
 
     app.setWindowIcon(QIcon(str(get_icon_path("rheojax"))))

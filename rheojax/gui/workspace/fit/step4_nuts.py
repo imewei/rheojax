@@ -117,6 +117,10 @@ def _default_sample_fn(priors, init, config):
 
 class NutsStep(QWidget):
     edited = Signal()
+    # Prior/sampler-setting edits configure the NEXT run; they must mark the
+    # project dirty (window.py's generic hasattr(body, "config_edited") wiring)
+    # without `edited`'s nuts_result cascade -- see NlsqStep.config_edited.
+    config_edited = Signal()
     finished = Signal()
 
     def __init__(
@@ -135,6 +139,12 @@ class NutsStep(QWidget):
         self._banner = QLabel("⚡ warm-started from NLSQ MAP", self)
         self._banner.setAccessibleName("Warm-started from NLSQ MAP")
         self._priors_editor = PriorsEditor(self)
+        # state.nuts_config.priors holds only priors the user edited; an empty
+        # dict means "use the NLSQ-MAP suggestion". Restore them on reopen.
+        if self._state.nuts_config.priors:
+            self._priors_editor.load_numpyro_priors(self._state.nuts_config.priors)
+        self._priors_editor.prior_changed.connect(self._on_prior_changed)
+        self._priors_editor.priors_reset.connect(self._on_priors_reset)
 
         # Sampler settings (previously hardcoded in fit_controller.py's
         # _make_sample_fn with no UI to change them). Initial values and
@@ -282,6 +292,21 @@ class NutsStep(QWidget):
         cfg.seed = self._seed.value()
         cfg.target_accept = self._target.value()
         cfg.max_tree_depth = self._max_tree_depth.value() or None
+        self.config_edited.emit()
+
+    def _on_prior_changed(self, *_args: object) -> None:
+        self._state.nuts_config.priors = self._priors_editor.to_numpyro_priors()
+        self.config_edited.emit()
+
+    def _on_priors_reset(self) -> None:
+        # The editor's own reset puts generic defaults in every row; the
+        # meaningful baseline here is the MAP-centred suggestion.
+        suggested = self.suggested_priors()
+        if suggested:
+            self.load_suggested_priors()
+        else:
+            self._state.nuts_config.priors = self._priors_editor.to_numpyro_priors()
+        self.config_edited.emit()
 
     def _on_cancel_clicked(self) -> None:
         if self._active_jobs is None or self._current_job_id is None:
@@ -317,8 +342,13 @@ class NutsStep(QWidget):
         )  # safe: FitResult was normalized to dict in step 3
 
     def load_suggested_priors(self) -> None:
-        """Seed the editable PriorsEditor from the NLSQ MAP estimate."""
+        """Seed the editable PriorsEditor from the NLSQ MAP estimate.
+
+        A fresh suggestion supersedes earlier user edits, so the stored custom
+        priors are cleared (empty means "use the suggestion").
+        """
         self._priors_editor.load_numpyro_priors(self.suggested_priors())
+        self._state.nuts_config.priors = {}
 
     def set_target_accept(self, v: float) -> None:
         self._target.setValue(v)

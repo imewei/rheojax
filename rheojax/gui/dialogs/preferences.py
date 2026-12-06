@@ -29,6 +29,12 @@ from rheojax.logging import get_logger
 
 logger = get_logger(__name__)
 
+_NOT_APPLIED_NOTE = (
+    "Only the theme is applied today. The other settings are shown for "
+    "reference and are disabled: they are not yet applied or saved, so "
+    "changing them would have no effect."
+)
+
 
 class PreferencesDialog(QDialog):
     """Application preferences dialog.
@@ -67,6 +73,7 @@ class PreferencesDialog(QDialog):
         self.setWindowTitle("Preferences")
         self.setMinimumSize(600, 550)
 
+        self._unwired: list[QWidget] = []
         self._setup_ui()
         self._load_current_preferences()
 
@@ -94,6 +101,11 @@ class PreferencesDialog(QDialog):
         # Visualization tab
         self.viz_tab = self._create_visualization_tab()
         self.tab_widget.addTab(self.viz_tab, "Visualization")
+
+        note = QLabel(_NOT_APPLIED_NOTE)
+        note.setWordWrap(True)
+        layout.insertWidget(0, note)
+        self._disable_unwired_controls()
 
         layout.addWidget(self.tab_widget)
 
@@ -123,6 +135,40 @@ class PreferencesDialog(QDialog):
         layout.addWidget(button_box)
 
         self.setLayout(layout)
+
+    def _disable_unwired_controls(self) -> None:
+        """Disable every control that has no application or persistence path.
+
+        ``WorkspaceWindow.apply_preferences`` acts only on ``theme``; the rest
+        were editable but silently discarded. Remove a name from this list
+        when its setting is wired up.
+        """
+        names = (
+            "worker_isolation_combo",
+            "max_undo_spin",
+            "autosave_check",
+            "autosave_spin",
+            "recent_count_spin",
+            "device_combo",
+            "float64_warning_check",
+            "auto_enable_float64_check",
+            "memory_limit_spin",
+            "preallocate_check",
+            "plot_style_combo",
+            "color_palette_combo",
+            "font_size_slider",
+            "show_grid_check",
+            "show_legend_check",
+            "tight_layout_check",
+        )
+        self._unwired = [getattr(self, name) for name in names]
+        for widget in self._unwired:
+            widget.setEnabled(False)
+            previous = widget.toolTip()
+            widget.setToolTip(
+                (previous + "\n\n" if previous else "")
+                + "Not yet applied: this setting has no effect on the application."
+            )
 
     def _on_accept(self) -> None:
         """Handle dialog accept."""
@@ -643,7 +689,8 @@ class PreferencesDialog(QDialog):
     def _on_autosave_changed(self, state: int) -> None:
         """Handle auto-save checkbox change."""
         enabled = state == Qt.CheckState.Checked.value
-        self.autosave_spin.setEnabled(enabled)
+        if self.autosave_spin not in self._unwired:
+            self.autosave_spin.setEnabled(enabled)
         logger.debug(
             "Value changed",
             dialog=self.__class__.__name__,

@@ -22,6 +22,9 @@ from rheojax.gui.foundation.metrics import (
     reduced_chi_squared as _reduced_chi_squared,
 )
 from rheojax.gui.jobs.cancellation import CancellationError
+from rheojax.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 def _stop_optimization_base() -> type[Exception]:
@@ -204,17 +207,54 @@ def run_fit_isolated(
     }
 
 
+_DROP = object()
+
+
+def _sanitize_state(value: Any, path: str, dropped: list[str]) -> Any:
+    """Return ``value`` as queue-safe data, or ``_DROP`` if it has no safe form.
+
+    Array-likes (JAX etc.) become NumPy at any depth. Inside a dict only the
+    offending entries are dropped and recorded in ``dropped``; a list/tuple is
+    kept whole or not at all, since dropping an element would shift the rest.
+    """
+    if hasattr(value, "__array__") and not isinstance(value, np.ndarray | np.generic):
+        value = np.asarray(value)
+    if isinstance(value, dict):
+        out: dict[Any, Any] = {}
+        for k, v in value.items():
+            clean = _sanitize_state(v, f"{path}.{k}", dropped)
+            if clean is _DROP:
+                dropped.append(f"{path}.{k}")
+            else:
+                out[k] = clean
+        return out
+    if isinstance(value, (list, tuple)):
+        items = [
+            _sanitize_state(v, f"{path}[{i}]", dropped) for i, v in enumerate(value)
+        ]
+        if any(i is _DROP for i in items):
+            return _DROP
+        return type(value)(items) if isinstance(value, tuple) else items
+    return value if _is_serializable(value) else _DROP
+
+
 def _state_to_numpy(state: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Convert fitted_model_state array values (JAX etc.) to picklable NumPy."""
+    """Convert fitted_model_state to picklable NumPy-backed data.
+
+    Entries that cannot cross the process boundary (e.g. a progress callback
+    held in a model's ``_last_fit_kwargs``) are dropped individually and
+    logged; the serializable protocol state around them is preserved.
+    """
     if not state:
         return None
-    out: dict[str, Any] = {}
-    for k, v in state.items():
-        if hasattr(v, "__array__") and not isinstance(v, np.ndarray | np.generic):
-            v = np.asarray(v)
-        if _is_serializable(v):
-            out[k] = v
-    return out or None
+    dropped: list[str] = []
+    clean = _sanitize_state(state, "fitted_model_state", dropped)
+    if dropped:
+        logger.warning(
+            "Dropped non-serializable fitted_model_state entries",
+            entries=dropped,
+        )
+    return clean or None
 
 
 def _is_serializable(value: Any) -> bool:

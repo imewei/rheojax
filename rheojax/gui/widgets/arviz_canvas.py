@@ -746,12 +746,32 @@ class ArvizCanvas(BaseArviZWidget):
 
         return "energy" in sample_stats
 
-    def _plot_rank(self) -> None:
-        """Generate rank plot."""
+    def _plot_per_variable(
+        self, plot_name: str, *, per_chain: bool = False, **kwargs: Any
+    ) -> None:
+        """Plot rank/ESS/autocorr panels, one subplot per variable (and chain).
+
+        Unlike the trace/pair/forest/posterior plots these were called with
+        arviz's default ``plot.max_subplots=40``: ESS and rank failed above 40
+        parameters and autocorr (``combined=False`` draws every chain) above
+        ``40 / n_chains``. They also plotted constant parameters as NaN panels.
+        """
         try:
             import arviz as az
 
-            self._arviz_plot(az.plot_rank, self._inference_data)
+            var_names = self._plottable_vars()
+            if var_names is None:
+                self._plot_fallback("No non-degenerate parameters to plot")
+                return
+            n_chains = 1
+            if per_chain:
+                n_chains = int(self._inference_data.posterior.sizes.get("chain", 1))
+            with az.rc_context({"plot.max_subplots": len(var_names) * n_chains}):
+                self._arviz_plot(
+                    getattr(az, plot_name),
+                    self._inference_data,
+                    **arviz_plot_kwargs(az, plot_name, var_names=var_names, **kwargs),
+                )
         except ImportError:
             logger.error(
                 "ArviZ import failed",
@@ -759,42 +779,18 @@ class ArvizCanvas(BaseArviZWidget):
                 exc_info=True,
             )
             self._plot_fallback("ArviZ not installed")
+
+    def _plot_rank(self) -> None:
+        """Generate rank plot."""
+        self._plot_per_variable("plot_rank")
 
     def _plot_ess(self) -> None:
         """Generate ESS plot."""
-        try:
-            import arviz as az
-
-            self._arviz_plot(az.plot_ess, self._inference_data)
-        except ImportError:
-            logger.error(
-                "ArviZ import failed",
-                widget=self.__class__.__name__,
-                exc_info=True,
-            )
-            self._plot_fallback("ArviZ not installed")
+        self._plot_per_variable("plot_ess")
 
     def _plot_autocorr(self) -> None:
-        """Generate autocorrelation plot."""
-        try:
-            import arviz as az
-
-            self._arviz_plot(
-                az.plot_autocorr,
-                self._inference_data,
-                **arviz_plot_kwargs(
-                    az,
-                    "plot_autocorr",
-                    combined=False,
-                ),
-            )
-        except ImportError:
-            logger.error(
-                "ArviZ import failed",
-                widget=self.__class__.__name__,
-                exc_info=True,
-            )
-            self._plot_fallback("ArviZ not installed")
+        """Generate autocorrelation plot (one subplot per variable and chain)."""
+        self._plot_per_variable("plot_autocorr", per_chain=True, combined=False)
 
     def _plot_fallback(self, message: str) -> None:
         """Display fallback message when plotting fails.

@@ -5,6 +5,7 @@ About Dialog
 Application information and credits.
 """
 
+import importlib.metadata as importlib_metadata
 import webbrowser
 
 from rheojax import __version__
@@ -22,6 +23,49 @@ from rheojax.gui.resources.styles.tokens import Typography, themed
 from rheojax.logging import get_logger
 
 logger = get_logger(__name__)
+
+# (distribution name, display name, role) of the dependencies listed in the dialog.
+_KEY_DEPENDENCIES = (
+    ("jax", "JAX", "GPU-accelerated computation"),
+    ("nlsq", "NLSQ", "Fast nonlinear least squares"),
+    ("numpyro", "NumPyro", "Bayesian inference with NUTS"),
+    ("arviz", "ArviZ", "Bayesian diagnostics and visualization"),
+    ("numpy", "NumPy", "Array computing"),
+    ("scipy", "SciPy", "Scientific algorithms"),
+    ("pandas", "pandas", "Tabular data"),
+    ("matplotlib", "Matplotlib", "Visualization"),
+    ("PySide6", "PySide6", "Qt6 GUI framework"),
+)
+
+
+def _minimum_versions() -> dict[str, str]:
+    """Lower version bounds declared in the installed rheojax metadata."""
+    from packaging.requirements import Requirement
+
+    try:
+        requires = importlib_metadata.requires("rheojax") or []
+    except importlib_metadata.PackageNotFoundError:
+        return {}
+    minimums: dict[str, str] = {}
+    for line in requires:
+        req = Requirement(line)
+        if req.marker is not None:
+            continue
+        for spec in req.specifier:
+            if spec.operator == ">=":
+                minimums[req.name.lower()] = spec.version
+    return minimums
+
+
+def _dependency_html() -> str:
+    """List items for the key dependencies, from the package metadata."""
+    minimums = _minimum_versions()
+    items = []
+    for dist, display, role in _KEY_DEPENDENCIES:
+        minimum = minimums.get(dist.lower())
+        version = f" ≥{minimum}" if minimum else ""
+        items.append(f"<li><b>{display}</b>{version} - {role}</li>")
+    return "\n".join(items)
 
 
 class AboutDialog(QDialog):
@@ -104,6 +148,10 @@ class AboutDialog(QDialog):
 
         # Info text browser
         info_browser = QTextBrowser()
+        # anchorClicked opens links in the system browser (_on_link_clicked);
+        # the built-in navigation would also try to load the URL as a document
+        # and blank the dialog.
+        info_browser.setOpenLinks(False)
         info_browser.setOpenExternalLinks(False)
         info_browser.anchorClicked.connect(self._on_link_clicked)
 
@@ -112,7 +160,7 @@ class AboutDialog(QDialog):
 <body>
 <h3>Key Features</h3>
 <ul>
-<li><b>23 Rheological Models:</b> Classical, Fractional, Flow, Multi-Mode, SGR</li>
+<li><b>Rheological Models:</b> Classical, Fractional, Flow, Multi-Mode, SGR, and more (see the documentation for the full list)</li>
 <li><b>Fast Optimization:</b> NLSQ with 5-270x speedup vs scipy</li>
 <li><b>Bayesian Inference:</b> NumPyro NUTS with comprehensive diagnostics</li>
 <li><b>Advanced Transforms:</b> Mastercurve (TTS), SRFS, FFT, derivatives</li>
@@ -121,13 +169,7 @@ class AboutDialog(QDialog):
 
 <h3>Key Dependencies</h3>
 <ul>
-<li><b>JAX/jaxlib</b> 0.8.0 - GPU-accelerated computation</li>
-<li><b>NLSQ</b> ≥0.3.0 - Fast nonlinear least squares</li>
-<li><b>NumPyro</b> ≥0.19.0 - Bayesian inference with NUTS</li>
-<li><b>ArviZ</b> ≥0.22.0 - Bayesian diagnostics and visualization</li>
-<li><b>NumPy</b> ≥2.3.0, <b>SciPy</b> ≥1.16.0, <b>Pandas</b> ≥2.3.0</li>
-<li><b>Matplotlib</b> ≥3.10.0 - Visualization</li>
-<li><b>PySide6</b> ≥6.6.0 - Qt6 GUI framework</li>
+{_dependency_html()}
 </ul>
 
 <h3>License</h3>
