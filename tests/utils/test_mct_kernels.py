@@ -150,3 +150,32 @@ class TestGlassTransitionCriterionF12:
         np.testing.assert_allclose(
             info["lambda_exponent"], (1.0 - f_c) ** 3 * v2_c, rtol=1e-12
         )
+
+
+class TestEquilibriumCorrelatorF12LongTime:
+    """Φ(t→∞) of the quiescent F12 correlator: the largest root of
+    Φ/(1-Φ) = m(Φ) in the glass, 0 in the liquid."""
+
+    @pytest.mark.parametrize(("v1", "v2"), [(0.0, 6.0), (0.0, 4.5), (0.5, 3.2)])
+    def test_glass_plateau_persists(self, v1, v2):
+        from rheojax.utils.mct_kernels import (
+            glass_transition_criterion,
+            solve_equilibrium_correlator_f12,
+        )
+
+        f = glass_transition_criterion(v1, v2)["f_neq"]
+        assert f > 0.0
+        t = jnp.logspace(-2, 3, 50)
+        phi = np.asarray(solve_equilibrium_correlator_f12(t, v1, v2, 1.0, 20000))
+        # Monotone decay from Φ(0) = 1 onto the plateau, which then persists.
+        assert np.all(np.diff(phi) <= 1e-12)
+        np.testing.assert_allclose(phi[-10:], f, rtol=1e-9)
+
+    @pytest.mark.parametrize(("v1", "v2"), [(0.0, 3.0), (0.5, 2.5)])
+    def test_liquid_decays_to_zero(self, v1, v2):
+        from rheojax.utils.mct_kernels import solve_equilibrium_correlator_f12
+
+        t = jnp.logspace(-2, 3, 50)
+        phi = np.asarray(solve_equilibrium_correlator_f12(t, v1, v2, 1.0, 20000))
+        assert phi[0] > 0.9
+        assert abs(phi[-1]) < 1e-12

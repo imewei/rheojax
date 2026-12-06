@@ -978,68 +978,31 @@ def _solve_equilibrium_correlator_f12_jit(
 
     Notes
     -----
-    Uses a simple explicit Euler scheme with decimation for the memory integral.
-    For production use, consider adaptive time stepping or Volterra ODE approach.
+    Explicit Euler with a constant-kernel memory: m(Φ(t-s)) is replaced by
+    m(Φ(t)), so the convolution collapses to the exact cumulative integral
+
+        ∫₀^t m(Φ(t-s)) ∂Φ/∂s ds ≈ m(Φ(t)) · (Φ(t) - 1),
+
+    and the scheme integrates dΦ/dt = -Γ[Φ + m(Φ)(Φ - 1)]. Its fixed points
+    satisfy Φ/(1-Φ) = m(Φ), the MCT non-ergodicity equation, so both long-time
+    limits are exact: Φ → f (largest root, glass) or Φ → 0 (liquid). The
+    intermediate-time decay (β/α relaxation shape) is approximate; use the
+    Prony-based Volterra solver for quantitative transients.
     """
     t_max = jnp.maximum(jnp.max(t_array), 1e-30)
     dt = t_max / n_steps
 
-    def scan_step(carry, _):
+    def scan_step(phi, _):
         """Single integration step."""
-        phi, dphi_dt_hist, t_idx = carry
-
-        # Memory integral: ∫₀^t m(Φ(t-s)) ∂Φ/∂s ds
-        # Use stored dphi_dt history directly (avoids jnp.diff on phi history)
-        # m(phi) evaluated at current phi for the instantaneous kernel weight.
-        #
-        # Physics note — why m(Φ_current) is correct here:
-        # This function solves for the EQUILIBRIUM (quiescent) correlator, where
-        # Φ(t) converges to the steady-state non-ergodicity parameter f_neq.
-        # At equilibrium, Φ(t) = f_neq (constant in time), so
-        #   m(Φ(t-s)) = m(f_neq) = constant for all s.
-        # The Volterra convolution ∫₀^t m(Φ(t-s)) ∂Φ/∂s ds therefore reduces to
-        #   m(f_neq) · ∫₀^t ∂Φ/∂s ds = m(Φ_current) · Σ dphi_dt · dt.
-        # This simplification is EXACT for the equilibrium (f_neq) case and does
-        # NOT apply to transient correlators, where Φ(t-s) varies with s.
-        m_phi_scalar = f12_memory_kernel(phi, v1, v2)
-        # Approximate: convolve stored dphi/dt values with memory kernel weight
-        # (simplified: use current m_phi as representative weight across history)
-        memory_integral = m_phi_scalar * jnp.sum(dphi_dt_hist) * dt
+        # Σ dΦ/dt·dt over the whole history is Φ(t) - Φ(0) = Φ - 1 exactly.
+        memory_integral = f12_memory_kernel(phi, v1, v2) * (phi - 1.0)
 
         # MCT equation: dΦ/dt = -Γ(Φ + memory_integral)
-        dphi_dt = -Gamma * (phi + memory_integral)
-
-        # Update
-        phi_new = phi + dt * dphi_dt
+        phi_new = phi - dt * Gamma * (phi + memory_integral)
         phi_new = jnp.clip(phi_new, 0.0, 1.0)  # Physical bounds
+        return phi_new, phi_new
 
-        # Circular buffer: write current derivative at position t_idx % n_hist
-        dphi_dt_hist_new = dphi_dt_hist.at[t_idx % n_hist].set(dphi_dt)
-
-        return (phi_new, dphi_dt_hist_new, t_idx + 1), phi_new
-
-    # Initialize
-    # n_hist is the circular buffer size for dΦ/dt history used in the memory
-    # integral approximation.  Ideally n_hist = n_steps to retain the full
-    # convolution from t=0, but large n_hist significantly increases JIT
-    # compilation time and scan carry cost.  n_hist=1000 truncates to the most
-    # recent 1000 steps — acceptable when the memory kernel m(Φ) has decayed
-    # to negligible amplitude over that window (typical for MCT near the glass
-    # transition).  For quantitatively precise results far above T_g, increase
-    # n_hist or use the Prony-decomposition solver instead.
-    n_hist = min(n_steps, 1000)
-    phi_init = 1.0
-    # Initialize dphi_dt history to zeros (correct: derivative starts at zero)
-    # Previously was jnp.ones(n_hist) causing jnp.diff → all-zeros memory integral
-    dphi_dt_hist_init = jnp.zeros(n_hist)
-
-    # Run integration
-    (phi_final, _, _), phi_trajectory = jax.lax.scan(
-        scan_step,
-        (phi_init, dphi_dt_hist_init, jnp.int32(0)),
-        None,
-        length=n_steps,
-    )
+    _, phi_trajectory = jax.lax.scan(scan_step, jnp.asarray(1.0), None, length=n_steps)
 
     # R6-UTIL-002: phi_trajectory[i] = Φ((i+1)*dt), so the integration grid
     # starts at dt, not 0.  Prepend t=0 with Φ(0)=1 for correct interpolation.
@@ -1065,25 +1028,16 @@ def solve_equilibrium_correlator_f12(
     t_array = jnp.asarray(t_array)
     if t_array.shape[0] == 0:
         return jnp.array([])
-    # R8-MCT-002: warn about constant-kernel approximation in glass phase
-    if v2 > 4.0:
-        logger.warning(
-            "Glass phase detected (v2=%.2f > 4). Correlator solver uses "
-            "simplified constant-kernel approximation. Results may be "
-            "inaccurate for intermediate times. Use Prony-based Volterra "
-            "solver for quantitative accuracy.",
-            v2,
-        )
-    # R10-MCT-001: warn in fluid phase where constant-kernel approximation also
-    # introduces error for intermediate times (Φ(t) is not yet at its long-time
-    # limit during the transient decay, so m(Φ_current) ≠ m(Φ(t-s)) for s < t).
-    else:
-        # R11-MCT-001: Log at INFO (not DEBUG) so users are aware of the approximation
-        logger.info(
-            "Fluid phase (v2=%.2f < 4). Constant-kernel approximation used "
-            "in correlator solver. Results are quantitatively accurate at "
-            "long times (Φ → 0) but may deviate for intermediate times. "
-            "Use Prony-based Volterra solver for higher accuracy.",
-            v2,
-        )
+    # Constant-kernel approximation: exact long-time limit, approximate
+    # intermediate-time decay in both phases.
+    phase = "Glass" if glass_transition_criterion(v1, v2)["is_glass"] else "Fluid"
+    logger.info(
+        "%s phase (v1=%.3g, v2=%.3g). Correlator solver uses the constant-kernel "
+        "approximation: the long-time limit (non-ergodicity parameter or 0) "
+        "is exact, the intermediate-time decay is approximate. Use the "
+        "Prony-based Volterra solver for quantitative transients.",
+        phase,
+        v1,
+        v2,
+    )
     return _solve_equilibrium_correlator_f12_jit(t_array, v1, v2, Gamma, n_steps)
