@@ -202,7 +202,9 @@ def main(args: list[str] | None = None) -> int:
         print(f"Note: test mode inferred as '{test_mode}'", file=sys.stderr)
 
     # Oscillation observable: complex G* or real (N, 2) [G', G'']
-    shape_error = oscillation_shape_error(y_arr, test_mode, parsed.magnitude)
+    shape_error = oscillation_shape_error(
+        y_arr, test_mode, parsed.magnitude, x_arr, parsed.model
+    )
     if shape_error:
         print(f"Error: {shape_error}", file=sys.stderr)
         return 1

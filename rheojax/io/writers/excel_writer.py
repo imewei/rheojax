@@ -210,7 +210,11 @@ def save_excel(
                 if "predictions" in results:
                     logger.debug(
                         "Creating predictions dataframe",
-                        num_predictions=len(results["predictions"]),
+                        num_predictions=len(
+                            results["predictions"]["y"]
+                            if isinstance(results["predictions"], dict)
+                            else results["predictions"]
+                        ),
                     )
                     pred_df = _create_predictions_dataframe(results["predictions"])
                     pred_df.to_excel(writer, sheet_name="Predictions", index=False)
@@ -361,17 +365,32 @@ def _create_data_dataframe(data: dict[str, Any]) -> Any:
 
 
 def _create_predictions_dataframe(
-    predictions: np.ndarray,
+    predictions: np.ndarray | dict[str, Any],
 ) -> Any:
     """Create DataFrame for predictions.
 
     Handles complex arrays (G*=G'+iG'') by splitting into separate columns.
 
     Args:
-        predictions: Array of predictions (real or complex)
+        predictions: Array of predictions (real or complex), or a dict with
+            ``x`` and ``y`` (and optional ``x_units``) so the sheet carries
+            the abscissa the predictions were evaluated at in place of the
+            row ``Index`` column.
     Returns:
         pandas DataFrame
     """
+    if isinstance(predictions, dict):
+        x = np.asarray(predictions["x"])
+        df = _create_predictions_dataframe(predictions["y"])
+        if len(x) != len(df):
+            raise ValueError(
+                f"'predictions' x and y must have matching lengths "
+                f"({len(x)} vs {len(df)})"
+            )
+        unit = predictions.get("x_units")
+        df.insert(0, f"x ({unit})" if unit else "x", x)
+        return df.drop(columns="Index")
+
     import pandas as pd
 
     predictions = np.asarray(predictions)

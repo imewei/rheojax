@@ -39,7 +39,7 @@ _STEP_ALLOWED_DEFAULTS: dict[str, set[str]] = {
         "y_cols",
     },
     "transform": set(),  # transforms take their own kwargs, not protocol defaults
-    "fit": {"test_mode", "method", "max_iter"},
+    "fit": {"test_mode", "method", "max_iter", "magnitude"},
     "bayesian": {
         "test_mode",
         "num_warmup",
@@ -47,9 +47,40 @@ _STEP_ALLOWED_DEFAULTS: dict[str, set[str]] = {
         "num_chains",
         "seed",
         "warm_start",
+        "magnitude",
     },
     "export": set(),  # export has no rheological defaults
 }
+
+
+def _check_step_data(
+    step_type: str, pipeline: Any, kwargs: dict[str, Any], magnitude: bool
+) -> None:
+    """Reject an oscillation observable that the fit/Bayesian step would misread.
+
+    Runs the same check as ``rheojax fit``/``bayesian`` on the data the step
+    will actually see. The mode is the step's own ``test_mode`` (explicit or
+    merged from ``defaults``) or, failing that, the one stored on the loaded
+    data, mirroring what ``Pipeline.fit`` forwards to the model.
+    """
+    import numpy as np
+
+    from rheojax.cli._common import oscillation_shape_error
+
+    data = pipeline.data
+    if data is None:
+        return
+    mode = kwargs.get("test_mode") or (data.metadata or {}).get("test_mode")
+    mode = getattr(mode, "value", mode)
+    err = oscillation_shape_error(
+        np.asarray(data.y),
+        None if mode is None else str(mode),
+        magnitude,
+        np.asarray(data.x),
+        kwargs.get("model") or getattr(pipeline, "_last_model", None),
+    )
+    if err:
+        raise ValueError(f"{step_type} step: {err}")
 
 
 def config_to_builder(config: PipelineConfig) -> PipelineBuilder:
@@ -258,6 +289,7 @@ _STEP_ALLOWED_KEYS: dict[str, set[str]] = {
         "y_col",
         "y_cols",
         "test_mode",
+        "temperature",
     },
     "fit": {
         "model",
@@ -266,6 +298,7 @@ _STEP_ALLOWED_KEYS: dict[str, set[str]] = {
         "test_mode",
         "use_jax",
         "params",
+        "magnitude",
     },
     "bayesian": {
         "num_warmup",
@@ -275,6 +308,7 @@ _STEP_ALLOWED_KEYS: dict[str, set[str]] = {
         "warm_start",
         "target_accept_prob",
         "test_mode",
+        "magnitude",
     },
     "export": {"output", "format"},
     # "transform" is intentionally absent — open kwargs by design.
@@ -435,7 +469,9 @@ def run_pipeline(
         try:
             builder._validate_pipeline()
             pipeline = Pipeline()
-            builder._execute_steps(pipeline, on_step=_on_step)
+            builder._execute_steps(
+                pipeline, on_step=_on_step, step_guard=_check_step_data
+            )
             progress.update(task, description="Done", completed=num_steps)
         except Exception as exc:
             print_error(f"Pipeline execution failed: {exc}")

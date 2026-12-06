@@ -107,10 +107,18 @@ steps:
 """,
     },
     "mastercurve": {
-        "description": "Time-temperature superposition (master curve) analysis",
+        "description": (
+            "Single-curve time-temperature shift (WLF) followed by a "
+            "generalized Maxwell fit"
+        ),
         "yaml": """\
 version: "1"
-name: "Master Curve (TTS)"
+name: "Single-Curve TTS Shift + Generalized Maxwell Fit"
+
+# Note: this template shifts ONE measured curve from its measurement
+# temperature to the reference temperature with WLF factors. It is not a
+# multi-temperature master curve: building one needs several datasets, which
+# the Python workflow MastercurvePipeline provides.
 
 defaults:
   test_mode: oscillation
@@ -119,7 +127,10 @@ steps:
   - type: load
     file: tts_data.csv
     x_col: omega
-    y_col: G_star
+    y_cols:
+      - G_prime
+      - G_double_prime
+    temperature: 308.15  # Kelvin, measurement temperature of this file
     format: auto
 
   - type: transform

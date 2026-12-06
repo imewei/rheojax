@@ -264,6 +264,7 @@ class PipelineBuilder:
         self,
         pipeline: Pipeline,
         on_step: Callable[[int, str], None] | None = None,
+        step_guard: Callable[[str, Pipeline, dict[str, Any], bool], None] | None = None,
     ) -> None:
         """Execute all builder steps on a Pipeline.
 
@@ -274,12 +275,23 @@ class PipelineBuilder:
         on_step : callable, optional
             ``on_step(index, step_type)`` is called before each step executes.
             Used by the CLI for per-step progress reporting.
+        step_guard : callable, optional
+            ``step_guard(step_type, pipeline, kwargs, magnitude)`` is called
+            right before each ``fit`` and ``bayesian`` step, after the earlier
+            steps have run, so it can validate the data the step will see. It
+            raises ValueError to reject the step. ``magnitude`` is the step's
+            explicit ``magnitude`` declaration (a real single column holds
+            |G*|); the key is consumed here and never forwarded to the model.
         """
         for i, (step_type, step_kwargs) in enumerate(self.steps):
             if on_step is not None:
                 on_step(i, step_type)
             # Copy to avoid mutating stored dicts (allows repeated build() calls)
             kwargs = step_kwargs.copy()
+            if step_type in ("fit", "bayesian"):
+                magnitude = bool(kwargs.pop("magnitude", False))
+                if step_guard is not None:
+                    step_guard(step_type, pipeline, kwargs, magnitude)
             if step_type == "load":
                 pipeline.load(**kwargs)
             elif step_type == "transform":

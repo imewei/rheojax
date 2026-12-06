@@ -53,6 +53,7 @@ STEP_SCHEMAS: dict[str, dict[str, list[str]]] = {
             "y_col",
             "y_cols",
             "test_mode",
+            "temperature",
         ],
     },
     "transform": {
@@ -67,6 +68,7 @@ STEP_SCHEMAS: dict[str, dict[str, list[str]]] = {
             "test_mode",
             "use_jax",  # SER-003: PipelineBuilder passes use_jax to fit steps
             "params",
+            "magnitude",
         ],
     },
     "bayesian": {
@@ -79,6 +81,7 @@ STEP_SCHEMAS: dict[str, dict[str, list[str]]] = {
             "warm_start",
             "target_accept_prob",
             "test_mode",
+            "magnitude",
         ],
     },
     "export": {
@@ -318,6 +321,13 @@ def validate_config(config: PipelineConfig) -> list[str]:
                     f"{step_label} ({step_type}): invalid test_mode {_tm!r} "
                     f"(choose from: {', '.join(_modes)})."
                 )
+
+        _mag = effective.get("magnitude")
+        if _mag is not None and not isinstance(_mag, bool):
+            errors.append(
+                f"{step_label} ({step_type}): 'magnitude' must be true or false, "
+                f"got {_mag!r}."
+            )
 
         # For steps with fixed allowed keys, warn about unknown keys.
         # Treated as a warning (not an error) because callers legitimately pass

@@ -363,7 +363,13 @@ def run_analyze(args: Namespace) -> int:
             matlab_format=args.export_matlab,
         )
         written = _save_results(
-            results, output_path, args.export_matlab, omega=args.omega
+            results,
+            output_path,
+            args.export_matlab,
+            omega=args.omega,
+            numerical=args.numerical,
+            n_harmonics=args.n_harmonics,
+            step_size=args.step_size,
         )
         logger.info("Results saved successfully", output_path=str(output_path))
     except Exception as e:
@@ -481,8 +487,16 @@ def _save_results(
     output_path: Path,
     matlab_format: bool = False,
     omega: float = 1.0,
+    numerical: bool = False,
+    n_harmonics: int | None = None,
+    step_size: int | None = None,
 ) -> list[Path]:
-    """Save SPP results to file; return the paths actually written."""
+    """Save SPP results to file; return the paths actually written.
+
+    ``numerical`` selects the analysis label of the MATLAB export (file names
+    and header); the harmonic count is recorded only for the Fourier method
+    and the step size only for numerical differentiation.
+    """
     import numpy as np
     import pandas as pd
 
@@ -490,7 +504,14 @@ def _save_results(
         # MATLAB-compatible spp_data_out format
         from rheojax.io.spp_export import export_spp_txt
 
-        return export_spp_txt(str(output_path), results, omega)
+        return export_spp_txt(
+            str(output_path),
+            results,
+            omega,
+            analysis_type="NUMERICAL" if numerical else "FOURIER",
+            n_harmonics=None if numerical else n_harmonics,
+            step_size=step_size if numerical else None,
+        )
     else:
         # Standard CSV format
         # Extract scalar metrics (convert JAX arrays to Python floats)

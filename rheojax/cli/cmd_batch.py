@@ -142,6 +142,7 @@ def _load_and_validate(
     test_mode_override: str | None,
     load_kwargs: dict,
     magnitude: bool = False,
+    model_name: str | None = None,
 ):
     """Load a single file and resolve+validate its test mode.
 
@@ -183,7 +184,9 @@ def _load_and_validate(
 
     from rheojax.cli._common import oscillation_shape_error
 
-    shape_error = oscillation_shape_error(y_arr, test_mode, magnitude)
+    shape_error = oscillation_shape_error(
+        y_arr, test_mode, magnitude, x_arr, model_name
+    )
     if shape_error:
         raise ValueError(shape_error)
 
@@ -324,7 +327,7 @@ def main(args: list[str] | None = None) -> int:
     def _try_load(fp: Path):
         try:
             return _load_and_validate(
-                fp, parsed.test_mode, load_kwargs, parsed.magnitude
+                fp, parsed.test_mode, load_kwargs, parsed.magnitude, parsed.model
             )
         except Exception as e:
             return e

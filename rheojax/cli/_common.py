@@ -88,7 +88,7 @@ OSCILLATION_SHAPE_MSG = (
     "Oscillation test mode requires complex y data (G' + iG'') or two-column "
     "real data [G', G'']. Use --y-cols to specify storage and loss modulus "
     "columns; a single real column is ambiguous (|G*| vs G') and is rejected unless "
-    "--magnitude declares it to be |G*|."
+    "--magnitude (YAML: 'magnitude: true') declares it to be |G*|."
 )
 
 
@@ -119,27 +119,45 @@ def add_magnitude_arg(parser) -> None:
     )
 
 
+# Models that read a real 1-D oscillation y as stacked [G'; G''] and therefore
+# cannot take a single |G*| column.
+_NO_MAGNITUDE_MODELS = frozenset({"generalized_maxwell", "generalizedmaxwell"})
+
+
 def oscillation_shape_error(
-    y, test_mode: str | None, magnitude: bool = False
+    y,
+    test_mode: str | None,
+    magnitude: bool = False,
+    x=None,
+    model=None,
 ) -> str | None:
     """Return an error message when ``y`` is not a valid oscillation observable.
 
-    Accepted: complex G* or real (N, 2) [G', G'']. A real (N,) column is
-    rejected by default because it cannot be told apart from G' alone, and
-    fitting G' as |G*| gives a silently wrong result. With ``magnitude=True``
-    the caller declares that column to be |G*| and only a real (N,) column is
-    accepted.
+    Accepted: complex G*, real (N, 2) [G', G''], or (with ``x`` given) the
+    stacked real 1-D [G'; G''] of length 2N. A real (N,) column is rejected by
+    default because it cannot be told apart from G' alone, and fitting G' as
+    |G*| gives a silently wrong result. With ``magnitude=True`` the caller
+    declares the column to be |G*| and only a real (N,) column is accepted;
+    models that cannot take a magnitude column (``model``) are rejected.
     """
-    if test_mode != "oscillation":
+    if test_mode is None or str(test_mode).lower() != "oscillation":
         return None
     y_arr = np.asarray(y)
     if magnitude:
+        name = model if isinstance(model, str) else type(model).__name__
+        if model is not None and name.lower() in _NO_MAGNITUDE_MODELS:
+            return (
+                f"model '{name}' cannot fit a single |G*| column; provide "
+                "complex G* or two columns [G', G''] instead."
+            )
         if y_arr.ndim == 1 and not np.iscomplexobj(y_arr):
             return None
         return (
-            "--magnitude expects a single real column holding |G*| "
-            "(use --y-col); got complex or multi-column data."
+            "--magnitude (YAML: 'magnitude: true') expects a single real "
+            "column holding |G*|; got complex or multi-column data."
         )
     if np.iscomplexobj(y_arr) or (y_arr.ndim == 2 and y_arr.shape[1] == 2):
+        return None
+    if x is not None and y_arr.ndim == 1 and len(y_arr) == 2 * len(np.asarray(x)):
         return None
     return OSCILLATION_SHAPE_MSG

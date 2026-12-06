@@ -198,6 +198,7 @@ class BayesianPipeline(Pipeline):
 
         # Store fitted model
         self._last_model = model_obj
+        self._fit_snapshot = (np.array(X), np.array(y))
         self.steps.append(("fit_nlsq", model_obj))
         self.history.append(("fit_nlsq", model_name, r_squared))
 

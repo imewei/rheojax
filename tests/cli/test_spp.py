@@ -303,7 +303,7 @@ class TestRunAnalyze:
             _analyze_ns(input_file=csv, output=tmp_path / "o.txt", export_matlab=True)
         )
         assert rc == 0
-        assert (tmp_path / "o_SPP_NUMERICAL.txt").exists()
+        assert (tmp_path / "o_SPP_FOURIER.txt").exists()
 
     @pytest.mark.unit
     def test_bayesian_rejected_before_any_output(self, tmp_path, capsys):
@@ -316,6 +316,33 @@ class TestRunAnalyze:
         assert not out.exists()
         err = capsys.readouterr().err
         assert "--bayesian" in err and "amplitude sweep" in err
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        ("numerical", "label", "header", "param_line"),
+        [
+            (False, "FOURIER", "Fourier domain filtering", "Number of harmonics used"),
+            (True, "NUMERICAL", "numerical differentiation", "Step size for numerical"),
+        ],
+    )
+    def test_export_matlab_label_matches_method(
+        self, tmp_path, numerical, label, header, param_line
+    ):
+        csv = _write_laos_csv(tmp_path / "laos.csv")
+        rc = run_analyze(
+            _analyze_ns(
+                input_file=csv,
+                output=tmp_path / "m.txt",
+                export_matlab=True,
+                numerical=numerical,
+            )
+        )
+        assert rc == 0
+        other = "NUMERICAL" if label == "FOURIER" else "FOURIER"
+        assert not (tmp_path / f"m_SPP_{other}.txt").exists()
+        text = (tmp_path / f"m_SPP_{label}.txt").read_text()
+        assert header in text.splitlines()[0]
+        assert param_line in text
 
     @pytest.mark.unit
     def test_export_matlab_reports_written_paths(self, tmp_path, capsys):
@@ -331,7 +358,7 @@ class TestRunAnalyze:
         ]
         assert printed
         assert all(Path(p).exists() for p in printed)
-        assert str(tmp_path / "m_SPP_NUMERICAL.txt") in printed
+        assert str(tmp_path / "m_SPP_FOURIER.txt") in printed
 
 
 # ---------------------------------------------------------------------------

@@ -21,7 +21,7 @@ import copy
 import uuid
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import numpy as np
 
@@ -59,6 +59,7 @@ class _PipelineState:
         steps: list[tuple[str, Any]]
         history: list[tuple[Any, ...]]
         _last_model: BaseModel | None
+        _fit_snapshot: tuple[np.ndarray, np.ndarray] | None
         _last_fit_result: Any
         _last_bayesian_result: Any
         _transform_results: dict[str, tuple[Any, RheoData | None]]
@@ -95,6 +96,7 @@ class _PipelineIO(_PipelineState):
         *,
         test_mode: str | None = None,
         initial_test_mode: str | None = None,
+        temperature: float | None = None,
         **kwargs,
     ) -> Self:
         """Load data from file.
@@ -105,6 +107,9 @@ class _PipelineIO(_PipelineState):
             test_mode: Optional rheological mode metadata to attach to the
                 resulting RheoData (e.g., 'relaxation', 'creep', 'oscillation')
             initial_test_mode: Backwards-compatible alias for test_mode
+            temperature: Measurement temperature in Kelvin, stored as
+                ``metadata['temperature']`` (needed by temperature shifts such
+                as the single-curve ``mastercurve`` transform)
             **kwargs: Additional arguments passed to reader
 
         Returns:
@@ -169,6 +174,13 @@ class _PipelineIO(_PipelineState):
                     self.data = result
 
                 self._apply_test_mode_metadata(self.data, explicit_mode)
+                if temperature is not None:
+                    if not np.isfinite(temperature) or temperature <= 0:
+                        raise ValueError(
+                            f"temperature must be a positive number of kelvin, "
+                            f"got {temperature!r}"
+                        )
+                    self.data.metadata["temperature"] = float(temperature)
                 ctx["n_points"] = (
                     len(self.data.x)
                     if self.data is not None and self.data.x is not None
@@ -190,12 +202,52 @@ class _PipelineIO(_PipelineState):
         self.history.append(("load", str(path), format))
         return self
 
-    def save(self, file_path: str | Path, format: str = "hdf5", **kwargs) -> Self:
+    _SAVE_SUFFIX_FORMATS: ClassVar[dict[str, str]] = {
+        ".h5": "hdf5",
+        ".hdf5": "hdf5",
+        ".xlsx": "excel",
+        ".csv": "csv",
+    }
+
+    def _matching_predictions(self) -> dict[str, Any] | None:
+        """Model predictions for the data the last fit was run on, else None.
+
+        The fit-time snapshot of (x, y) must equal the current data, so a
+        prediction is never attached to data it was not fitted to.
+        """
+        model = getattr(self, "_last_model", None)
+        snap = getattr(self, "_fit_snapshot", None)
+        if model is None or snap is None or self.data is None:
+            return None
+        x_now = np.asarray(angular_frequency_x(self.data))
+        y_now = np.asarray(self.data.y)
+        if not (np.array_equal(x_now, snap[0]) and np.array_equal(y_now, snap[1])):
+            return None
+        try:
+            pred = self.predict()
+        except Exception as e:
+            logger.warning(
+                "Predictions omitted from export: model.predict failed",
+                pipeline_id=self._id,
+                error=str(e),
+            )
+            return None
+        return {
+            "x": np.asarray(pred.x),
+            "y": np.asarray(pred.y),
+            "x_units": pred.x_units,
+            "y_units": pred.y_units,
+        }
+
+    def save(self, file_path: str | Path, format: str | None = None, **kwargs) -> Self:
         """Save current data to file.
 
         Args:
             file_path: Output file path
-            format: Output format ('hdf5', 'excel', 'csv')
+            format: Output format ('hdf5', 'excel', 'csv'). When omitted it is
+                inferred from the suffix (.h5/.hdf5, .xlsx, .csv); an
+                unrecognised suffix defaults to 'hdf5'. An explicit format
+                that contradicts a recognised suffix raises ValueError.
             **kwargs: Additional arguments passed to writer
 
         Returns:
@@ -208,6 +260,17 @@ class _PipelineIO(_PipelineState):
             raise ValueError("No data to save. Call load() first.")
 
         path = Path(file_path)
+
+        suffix_format = self._SAVE_SUFFIX_FORMATS.get(path.suffix.lower())
+        if format is None:
+            format = suffix_format or "hdf5"
+        elif suffix_format is not None and format != suffix_format:
+            if format in ("hdf5", "excel", "csv"):
+                raise ValueError(
+                    f"format '{format}' does not match the '{path.suffix}' suffix "
+                    f"of {path.name} (expected '{suffix_format}'); change the "
+                    "file name or the format"
+                )
 
         # R12-E-007: include fitted model parameters in data metadata before saving
         if self.steps:
@@ -279,9 +342,12 @@ class _PipelineIO(_PipelineState):
                             "x_units": self.data.x_units,
                             "y_units": self.data.y_units,
                         },
-                        # Kept for readers that address the Predictions sheet
-                        "predictions": np.asarray(self.data.y),
                     }
+                    # Model output only: measured values already sit on the
+                    # Data sheet, so without a matching fit there is no sheet.
+                    _predictions = self._matching_predictions()
+                    if _predictions is not None:
+                        excel_payload["predictions"] = _predictions
                     if parameters:
                         excel_payload["parameters"] = parameters
                     if fit_quality:
@@ -1090,6 +1156,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 fit_kwargs["method"] = method
                 model_obj.fit(X, y, **fit_kwargs)
                 self._last_model = model_obj
+                self._fit_snapshot = (np.array(X), np.array(y))
                 self._last_fit_result = None  # Lazily built by get_fit_result()
                 self._last_bayesian_result = None  # posterior belongs to old model
                 self.steps.append(("fit", model_obj))
@@ -1558,6 +1625,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         self.steps = []
         self.history = []
         self._last_model = None
+        self._fit_snapshot = None
         self._last_fit_result = None
         self._last_bayesian_result = None
         self._transform_results = {}
