@@ -860,8 +860,8 @@ Base Parameters (Always Present)
      - Pa·s
      - High-shear (solvent) viscosity
    * - ``mu_p``
-     - :math:`10 \times 10^{-3}`
-     - (10\ :math:`^{-9, 10^3}`)
+     - :math:`10^{-3}`
+     - (:math:`10^{-9}`, :math:`10^3`)
      - Pa·s
      - Plastic viscosity (Perzyna)
 

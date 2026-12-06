@@ -146,7 +146,7 @@ help:
 	@echo ""
 	@echo "$(BOLD)$(GREEN)INSTALLATION$(RESET)"
 	@echo "  $(CYAN)install$(RESET)               Install package with all runtime deps (CPU-only JAX)"
-	@echo "  $(CYAN)install-dev$(RESET)           Install with development dependencies (testing, docs, linting)"
+	@echo "  $(CYAN)install-dev$(RESET)           Install with the 'dev' dependency group (test/docs/lint tools are core deps)"
 	@echo ""
 	@echo "$(BOLD)$(GREEN)GPU COMMANDS (System CUDA)$(RESET)"
 	@echo "  $(CYAN)install-jax-gpu$(RESET)       Auto-detect system CUDA and install JAX (Linux only)"
@@ -222,9 +222,12 @@ install:
 	@$(INSTALL_CMD) -e .
 	@echo "$(BOLD)$(GREEN)✓ Package installed!$(RESET)"
 
+# "dev" is a PEP 735 dependency group in pyproject.toml, not an extra, so
+# ".[dev]" would install nothing. `uv pip install --group` and pip >= 25.1
+# both accept it; with an older pip run `pip install -e . libcst` instead.
 install-dev: install
 	@echo "$(BOLD)$(BLUE)Installing development dependencies...$(RESET)"
-	@$(INSTALL_CMD) -e ".[dev]"
+	@$(INSTALL_CMD) -e . --group dev
 	@echo "$(BOLD)$(GREEN)✓ Dev dependencies installed!$(RESET)"
 
 # Auto-detect system CUDA version and install matching JAX package
@@ -491,9 +494,9 @@ quick: format test-smoke
 # ===================
 docs:
 	@echo "$(BOLD)$(BLUE)Building documentation...$(RESET)"
-	cd docs && $(MAKE) html
+	cd docs && $(MAKE) html SPHINXBUILD="$(strip $(RUN_CMD) sphinx-build)"
 	@echo "$(BOLD)$(GREEN)✓ Documentation built!$(RESET)"
-	@echo "Open: docs/_build/html/index.html"
+	@echo "Open: docs/build/html/index.html"
 
 # ===================
 # Build and publish targets

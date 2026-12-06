@@ -247,9 +247,40 @@ jobs:
     - name: Set up Python 3.12
       run: uv python install 3.12
 
-    - name: Install dependencies
-      run: uv sync --frozen
+    # pip-audit is not a project dependency; it runs pinned through uvx.
+    # Tool failures (scanner cannot start, export or report missing) fail the
+    # job. Known vulnerabilities are reported as warnings without failing it.
+    - name: Export locked runtime requirements
+      run: |
+        uv export --frozen --no-dev --no-emit-project --format requirements-txt \
+          --output-file requirements-audit.txt
+        if ! grep -q '==' requirements-audit.txt; then
+          echo "::error::uv export produced no pinned requirements"
+          exit 1
+        fi
+
+    - name: Check scanner starts
+      run: uvx --from "pip-audit==2.9.0" pip-audit --version
 
     - name: Audit dependencies
-      continue-on-error: true
-      run: uv run pip-audit --requirement <(uv export --no-dev --no-emit-project)
+      run: |
+        set +e
+        uvx --from "pip-audit==2.9.0" pip-audit \
+          --requirement requirements-audit.txt --require-hashes --disable-pip \
+          --progress-spinner off --format json --output audit.json
+        rc=$?
+        set -e
+        if ! n=$(python3 -c 'import json; d=json.load(open("audit.json")); print(sum(len(x.get("vulns", [])) for x in d["dependencies"]))'); then
+          echo "::error::pip-audit exited $rc without a readable report (tool failure)"
+          exit 1
+        fi
+        if [ "$rc" -ne 0 ] && [ "$n" -eq 0 ]; then
+          echo "::error::pip-audit exited $rc but reported no vulnerabilities (tool failure)"
+          exit 1
+        fi
+        if [ "$n" -gt 0 ]; then
+          echo "::warning::pip-audit found $n known vulnerabilities in locked runtime dependencies"
+          python3 -c 'import json; [print(x["name"], x["version"], v["id"], "fix:", ",".join(v.get("fix_versions", [])) or "none") for x in json.load(open("audit.json"))["dependencies"] for v in x.get("vulns", [])]'
+        else
+          echo "No known vulnerabilities in locked runtime dependencies"
+        fi

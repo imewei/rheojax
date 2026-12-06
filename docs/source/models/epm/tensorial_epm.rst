@@ -360,7 +360,8 @@ tensorial model, apply the two corrections above:
         "tau_pl_shear":  2.0 * scalar_fit["tau_pl"],       # factor of 2 from tensor Hooke's law
         "tau_pl_normal": 2.0 * scalar_fit["tau_pl"],
         "sigma_c_mean":  sqrt3 * scalar_fit["sigma_c_mean"],  # von Mises plateau scaling
-        "sigma_c_std":   0.05 * scalar_fit["sigma_c_mean"] * sqrt3,
+        # sigma_c_std is bounded to [0, 2] Pa (absolute), so cap the 5 % rule
+        "sigma_c_std":   min(0.05 * scalar_fit["sigma_c_mean"] * sqrt3, 2.0),
         "n_fluid":       scalar_fit["n_fluid"],            # same HB exponent
     }
 
@@ -576,8 +577,9 @@ Parameters
        :math:`\sigma_{c,\text{mean}} = \sigma_y \cdot \sqrt{3}`.
    * - ``sigma_c_std``
      - Pa
-     - [0.0, 100.0]
-     - Disorder strength (std dev of thresholds)
+     - [0.0, 2.0]
+     - Disorder strength (std dev of thresholds). The upper bound is an
+       absolute 2 Pa, not relative to ``sigma_c_mean``.
    * - ``n_fluid``
      - dimensionless
      - [0.5, 5.0]
@@ -602,6 +604,19 @@ Parameters
      - [0.1, 5.0]
      - Hill anisotropy parameter N (shear amplification). At :math:`H=0.5,
        N=1.5` Hill reduces exactly to von Mises for pure shear.
+   * - ``smoothing_width``
+     - Pa
+     - [0.01, 100.0]
+     - Width of the smooth yield indicator
+       :math:`\tfrac12[1+\tanh((\sigma_\text{eff}-\sigma_c)/w)]` used in
+       place of the hard threshold on the differentiable ``model_function``
+       path (NLSQ and NUTS fitting). Default 0.1.
+   * - ``tau_pl``
+     - s
+     - [0.01, 100.0]
+     - Registered for compatibility with the scalar EPM parameter layout.
+       The tensorial kernel does not read it; use ``tau_pl_shear`` and
+       ``tau_pl_normal``.
 
 **Configuration (not fitted)**:
 

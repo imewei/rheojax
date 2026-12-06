@@ -56,6 +56,13 @@ Notation Guide
      - Loss modulus
      - Pa
 
+.. note::
+
+   The equations on this page write the moduli as :math:`E_\infty, E_i`. The
+   model's parameters are always named ``G_inf``, ``G_1`` ... ``G_N`` and
+   ``tau_1`` ... ``tau_N`` (``GeneralizedMaxwell(n_modes=N)``); there are no
+   ``E_*`` parameter names.
+
 Overview
 --------
 
@@ -186,11 +193,12 @@ Prony Series Mathematical Formulation
 
    E''(\omega) = \sum_{i=1}^{N} E_i \frac{\omega \tau_i}{1 + (\omega \tau_i)^2}
 
-**Creep mode** (step stress :math:`\sigma_0` at :math:`t=0`, numerical integration):
+**Creep mode** (step stress :math:`\sigma_0` at :math:`t=0`, exact matrix exponential, see
+`Matrix-Exponential Creep Solution`_ below):
 
 .. math::
 
-   J(t) = \frac{\epsilon(t)}{\sigma_0} \quad \text{via ODE solver}
+   J(t) = \frac{\epsilon(t)}{\sigma_0}, \quad J(t) = 0 \text{ for } t < 0
 
    \text{where } \sigma_0 = E_\infty \epsilon(t) + \sum_{i=1}^{N} \sigma_i(t)
 
@@ -218,7 +226,7 @@ Tri-Mode Equality Proof
 
    Separating real/imaginary parts yields :math:`G'` and :math:`G''` formulas above.
 
-2. **Relaxation → Creep**: Solve GMM ODEs numerically with step stress input. The internal stress variables :math:`\sigma_i(t)` relax exponentially with time constants :math:`\tau_i`, matching relaxation behavior.
+2. **Relaxation → Creep**: Solve the GMM ODEs with step stress input. They are linear with constant coefficients, so the solution is a matrix exponential evaluated exactly at each query time (below). The internal stress variables :math:`\sigma_i(t)` relax with time constants :math:`\tau_i`, matching relaxation behavior.
 
 3. **Oscillation → Relaxation**: Inverse Fourier transform (numerical, but guaranteed by causality and linearity).
 
@@ -265,38 +273,44 @@ Thus:
 
 **Advantage**: Analytical expression (no FFT), fully parallelizable on GPU via JAX.
 
-Exponential Arm Integration (Creep)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Matrix-Exponential Creep Solution
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For creep simulation, the GMM integrates each arm exactly over a
-piecewise-constant strain-rate step and enforces stress balance at the
-new time point.
+Creep is computed exactly at each requested time. There is no time stepping, so
+the result does not depend on the spacing of the time grid.
 
-**ODEs**:
-
-.. math::
-
-   \sigma_0 = E_\infty \epsilon(t) + \sum_{i=1}^{N} \sigma_i(t)
-
-   \sigma_i(t) + \tau_i \frac{d\sigma_i}{dt} = E_i \tau_i \frac{d\epsilon}{dt}
-
-**Exponential arm update** (time step :math:`\Delta t`):
+**State.** Mode :math:`i` carries stress :math:`\sigma_i = E_i(\epsilon - q_i)`, where the
+dashpot strain :math:`q_i` obeys :math:`\dot q_i = (\epsilon - q_i)/\tau_i`. The stress balance
+:math:`\sigma_0 = E_\infty \epsilon + \sum_i E_i(\epsilon - q_i)` gives
 
 .. math::
 
-   \sigma_i^{n+1} = \alpha_i \sigma_i^n + \beta_i \Delta \epsilon
+   \epsilon(t) = \frac{\sigma_0 + \sum_j E_j q_j(t)}{E_g}, \qquad E_g = E_\infty + \sum_{i=1}^{N} E_i
 
-   \alpha_i = \exp(-\Delta t / \tau_i), \quad \beta_i = \frac{E_i \tau_i}{\Delta t} (1 - \alpha_i)
-
-**Solve for strain increment** :math:`\Delta \epsilon`:
+**Linear system.** Substituting :math:`\epsilon` gives :math:`\dot{\mathbf q} = A\mathbf q + \mathbf b`
+with constant coefficients and :math:`\mathbf q(0^+) = 0`:
 
 .. math::
 
-   \sigma_0 = E_\infty (\epsilon^n + \Delta \epsilon) + \sum_i (\alpha_i \sigma_i^n + \beta_i \Delta \epsilon)
+   A_{ij} = \frac{-\delta_{ij} + E_j/E_g}{\tau_i}, \qquad b_i = \frac{\sigma_0}{E_g\,\tau_i}
 
-   \Delta \epsilon = \frac{\sigma_0 - E_\infty\epsilon^n - \sum_i \alpha_i \sigma_i^n}{E_\infty + \sum_i \beta_i}
+**Exact solution.** With the augmented matrix
+:math:`M = \begin{pmatrix} A & \mathbf b \\ 0 & 0 \end{pmatrix}`, the last column of
+:math:`\exp(M t)` (first :math:`N` rows) is :math:`\mathbf q(t)`. Then
 
-**Stability**: :math:`\alpha_i \in [0,1]` ensures unconditional stability (no CFL restriction). JAX's `jax.lax.scan` enables GPU-accelerated time-stepping.
+.. math::
+
+   J(t) = \frac{\epsilon(t)}{\sigma_0} \quad (t \ge 0), \qquad J(t) = 0 \quad (t < 0)
+
+The step stress is applied at :math:`t = 0`. :math:`J(0^+) = 1/E_g` is the instantaneous
+elastic jump. The same expression covers solids (:math:`E_\infty > 0`) and liquids
+(:math:`E_\infty = 0`, where :math:`A` is singular and :math:`J` grows linearly at long times).
+The exponential is evaluated only at :math:`\max(t, 0)`, because the backward dynamics are
+unbounded. ``predict``, ``fit`` and ``model_function`` all use this convention.
+
+**Accuracy limit.** ``jax.scipy.linalg.expm`` (scaling and squaring) has round-off that grows
+roughly as :math:`\varepsilon\, t/\tau_{\min}`: about :math:`10^{-9}` relative at
+:math:`t/\tau_{\min} = 10^8` and about :math:`10^{-3}` at :math:`10^{14}`.
 
 ----
 
@@ -312,20 +326,20 @@ Parameters
      - Units
      - Bounds
      - Notes
-   * - ``E_inf``
+   * - ``G_inf``
      - :math:`E_\infty`
      - Pa
-     - :math:`E_\infty \geq 0`
+     - [0, 1e9]
      - Equilibrium modulus (0 for liquids)
-   * - ``E_i``
+   * - ``G_i``
      - :math:`E_i`
      - Pa
-     - :math:`E_i > 0`
+     - [0, 1e9]
      - Mode i strength (i = 1...N)
    * - ``tau_i``
      - :math:`\tau_i`
      - s
-     - :math:`\tau_i > 0`
+     - [1e-30, 1e30]
      - Mode i relaxation time (i = 1...N)
    * - ``n_modes``
      - :math:`N`
@@ -341,7 +355,7 @@ Parameters
 Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-**E_inf (Equilibrium Modulus)**:
+**G_inf** (equilibrium modulus :math:`E_\infty`):
    - **Physical meaning**: Long-time plateau modulus representing permanent network structure
    - **Molecular origin**: Chemical crosslinks, physical entanglements that don't relax
    - **Typical values**:
@@ -350,7 +364,7 @@ Parameter Interpretation
       - Lightly crosslinked gels: :math:`10^1 - 10^4` Pa
    - **Significance**: :math:`E_\infty > 0` indicates solid-like equilibrium behavior
 
-**E_i (Mode Strengths)**:
+**G_i** (mode strengths :math:`E_i`):
    - **Physical meaning**: Contribution of the i-th relaxation mechanism to total modulus
    - **Molecular origin**: Weight fraction of chains with relaxation time :math:`\tau_i`
    - **Distribution shape**: Reflects molecular weight distribution (MWD)
@@ -640,17 +654,17 @@ Material Characterization Capabilities
      - Units
      - Bounds
      - Notes
-   * - ``E_inf`` / ``G_inf``
+   * - ``G_inf``
      - :math:`E_\infty`
      - Pa
      - :math:`\geq 0`
      - Equilibrium modulus (0 for liquids)
-   * - ``E_1`` / ``G_1``
+   * - ``G_1``
      - :math:`E_1`
      - Pa
      - :math:`> 0`
      - Mode 1 strength
-   * - ``E_2`` / ``G_2``
+   * - ``G_2``
      - :math:`E_2`
      - Pa
      - :math:`> 0`
@@ -660,7 +674,7 @@ Material Characterization Capabilities
      - Pa
      - :math:`> 0`
      - (up to N modes)
-   * - ``E_N`` / ``G_N``
+   * - ``G_N``
      - :math:`E_N`
      - Pa
      - :math:`> 0`

@@ -129,7 +129,7 @@ Parameters
    * - ``alpha``
      - :math:`\alpha`
      - dimensionless
-     - [0.05, 0.95]
+     - [0, 1]
      - Fractional order (0.2-0.7 typical for polymers)
    * - ``tau_k``
      - :math:`\tau_k`
@@ -258,7 +258,7 @@ Diagnostic Indicators
 - :math:`J_g \approx 0` **or poorly constrained**: Insufficient early-time data; use faster
   sampling or estimate from high-frequency :math:`G'`
 - **Linear** :math:`J(t)` **at all times**: No retardation; use simple Maxwell liquid instead
-- :math:`\alpha` **near bounds (0.05 or 0.95)**: Data may not support fractional behavior;
+- :math:`\alpha` **near its bounds (0 or 1)**: Data may not support fractional behavior;
   try classical Burgers (:math:`\alpha` = 1)
 - **Strong** :math:`J_k` **-** :math:`\tau_k` **correlation**: Need better data coverage in intermediate regime
 

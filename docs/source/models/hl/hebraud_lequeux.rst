@@ -121,7 +121,7 @@ The diffusivity :math:`D(t)` is **self-consistently** determined by the plastic 
 
 where:
 - :math:`\Gamma(t)` = plastic activity rate (fraction of blocks yielding per unit time)
-- :math:`\alpha` = dimensionless noise coupling. The package uses a single stress scale with :math:`G_0=\sigma_c`
+- :math:`\alpha` = dimensionless noise coupling. The package uses one elastic modulus :math:`G_0` for every protocol (flow curve, startup, relaxation, creep, SAOS, LAOS). By default :math:`G_0=\sigma_c`, the single-stress-scale convention of the kernels. The exception is a relaxation fit: it measures :math:`G_0` from the data as the largest :math:`|G(t)|` and stores it. Later predictions on that model then use the measured :math:`G_0` for all protocols. A subsequent fit to any other protocol discards it and returns to :math:`G_0=\sigma_c`.
 
 **Physical interpretation**:
 - Each yielding event redistributes stress to neighbors (via an Eshelby-like propagator).

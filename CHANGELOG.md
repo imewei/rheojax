@@ -7,11 +7,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- CLI `--magnitude` for `rheojax fit`, `rheojax batch` and `rheojax bayesian`. It declares a single real oscillation column (`--y-col`) to be the modulus magnitude |G*|, and only that layout is accepted with it. A single real column is still rejected without the flag, because it cannot be told apart from G'. The NumPyro likelihood then compares |prediction| with the data. `generalized_maxwell` rejects the flag, because it reads a real 1-D y of length 2N as stacked [G'; G''].
+- YAML pipelines (`rheojax run`): a boolean `magnitude` key on `fit`/`bayesian` steps and in `defaults`, with the same meaning as `--magnitude`, and a `temperature` key (K) on the `load` step. `Pipeline.load(..., temperature=...)` stores a validated positive, finite temperature in `metadata['temperature']`.
+- `rheojax.core.test_modes.detect_test_mode_with_confidence(data) -> (mode, confident)`, `RheoData.test_mode_confident`, and `declared_test_mode(data, confident_only=...)` / `heuristic_test_mode(data)`.
+- `hessian_ci(..., noise_model="relative" | "additive")`. The default `"relative"` keeps the previous interval. `"additive"` refits with absolute residuals and builds the covariance from the autodiff Jacobian at that optimum, which is the calibrated interval for additive noise.
+- MIKH/MLIKH `oscillation_mode` keyword (`"time_domain"`/`"time"` or `"frequency_domain"`/`"frequency"`) to choose the oscillation law explicitly.
+- `rheojax.gui.utils.logging.uninstall_gui_log_handler()`.
+- HDF5 and JSON/NPZ `FitResult` files persist the iteration count (`nit`). HDF5 files also persist the residual vector, `use_log_residuals`, `is_complex_split` and the normalisation weights.
+
 ### Changed
 
 - **BREAKING:** WLF constants no longer default to the literature values (17.44, 51.6 K). `Mastercurve(method='wlf')` still constructs without constants, but computing a WLF shift (or running the transform) raises `ValueError` until `C1` and `C2` are supplied or fitted with `optimize_wlf_parameters` (which now requires `method='wlf'` and `auto_shift=False`); `MastercurvePipeline` and the GUI transform service fit them from the data when both are unset and reject a single supplied constant. Fitting needs at least three measured curve temperatures, one of which may be the reference (curves must form a connected overlap chain); it raises instead of reporting constants when the fitted overlap is poor or when the data are uninformative (e.g. flat curves), and a good optimum at the starting guess is accepted. The GUI mastercurve form gains optional WLF C1/C2 fields ("auto" = fit). Migration: pass `C1=...`/`C2=...` (CLI: `--param C1=... --param C2=...`; YAML: `C1:`/`C2:` under the transform step), or, for several temperatures, use `auto_shift=True` (it raises on a single dataset, where the explicit pair is the only route).
 
 - SGR (Conventional/Generic): per-call gamma_0/omega passed to predict()/simulate_laos() no longer persist on the model; on an unfitted model, simulate_laos(...) followed by predict(T, test_mode='laos') without gamma_0/omega now raises ValueError, and a bare predict(T) on a fresh instance needs the LAOS test mode. A fit that raises, or returns a structured error result, leaves the model unchanged; a completed optimisation that reports `success=False` keeps its best iterate.
+
+- **BREAKING:** `rheojax bayesian` warm-starts NUTS from an NLSQ fit by default, matching the pipeline builder. Pass `--no-warm-start` for the previous cold start. The JSON output records `diagnostics.warm_start`.
+
+- **BREAKING:** `Model.fit(RheoData)` without `test_mode` now resolves the protocol like `predict()` and `fit_bayesian()` do, but it forwards an auto-detected mode only when the detection is conclusive. Conclusive means declared metadata, complex data, a frequency domain, frequency or shear-rate units, or a time x-unit with monotonic y.
+  - A conclusive detected mode that the model does not declare raises `ValueError` before fitting.
+  - A mode inferred only from monotonicity or flatness (for example, unit-less time data) is not forced into the fit. `fit()` logs a warning naming the detected mode and the mode the model used. `predict()`, `fit_bayesian()`, `fit_predict()` and `score()` keep their detection but log the same warning when they apply a heuristic mode.
+  - Complex `y` is detected as oscillation unless `x_units` is an explicit time unit.
+  - Time-domain detection no longer depends on array order: reversed or shuffled sweeps detect like ascending ones.
+  - Reassigning `x`, `y`, `domain` or `x_units` on a `RheoData` clears its cached detection.
+  - To keep a specific protocol, pass `test_mode=` explicitly.
+
+- **BREAKING:** `Mastercurve(auto_shift=True)` on time-domain data reports the physical shift factor, with reduced time = t/a_T. `get_auto_shift_factors()` and `shift_factors_` previously returned the x-axis multiplier, 1/a_T: for example, a_T = 0.1 was reported as 10. Frequency-domain results are unchanged. `shift_factors_` is now also set when `merge=False`.
+
+- **BREAKING:** Hebraud-Lequeux uses one elastic modulus G0 for every protocol. G0 = sigma_c by default. After a relaxation fit, the G0 measured from the data (largest |G(t)|) is used for flow-curve, startup and creep predictions too, until the next fit to another protocol. An unfitted relaxation prediction is now scaled by sigma_c instead of 1.
+
+- **BREAKING:** GeneralizedMaxwell creep compliance is exactly zero for t < 0 in `predict`, `fit` and `model_function`. For t >= 0 it is computed exactly at each requested time with a matrix exponential. Values therefore no longer depend on the time grid, and they change wherever the old step-by-step scheme was coarse or the grid contained negative times.
+
+- **BREAKING:** STZConventional creep raises `ValueError` when no applied stress is given. It previously returned zeros.
+
+- **BREAKING:** `rheojax spp analyze --bayesian` exits with an error before writing any output. A single-file SPP analysis has no Bayesian model; fit the yield stress against amplitude with `rheojax bayesian` instead. `--num-warmup` and `--num-samples` are hidden.
+
+- **BREAKING:** `rheojax spp analyze --export-matlab` with the default Fourier method writes `*_SPP_FOURIER*.txt` files with the Fourier header and harmonic count. These were previously labelled NUMERICAL. `--numerical` still writes `*_SPP_NUMERICAL*` with the step size.
+
+- **BREAKING:** `rheojax run` rejects an oscillation `fit` or `bayesian` step on a single real column unless `magnitude: true` is set, the same guard as `rheojax fit`. The check uses the step's own `test_mode`, a `defaults` mode, or the mode stored by the load step. `Pipeline.fit` from Python is unchanged.
+
+- **BREAKING:** `Pipeline.save(path)` without `format` chooses the writer from the suffix: `.xlsx` gives Excel, `.csv` gives CSV, `.h5`/`.hdf5` gives HDF5, and any other suffix defaults to HDF5. Previously every file was written as HDF5. An explicit `format` that contradicts a recognised suffix raises `ValueError` before anything is written.
+
+- **BREAKING:** Excel export from `Pipeline.save`: the "Predictions" sheet holds `model.predict()` evaluated on the fitted x axis, with an `x (unit)` column. It is written only when the current data are the data the model was fitted to; otherwise the sheet is omitted. The sheet previously held the measured y values (unchanged by fitting) and was written even without a fit. `save_excel`'s `predictions` entry also accepts `{x, y, x_units, y_units}`.
+
+- **BREAKING:** `rheojax pipeline init --template mastercurve` now produces a single-curve WLF shift followed by a GeneralizedMaxwell fit on two columns (G', G'') with a `temperature` on the load step. The previous template could not run. A multi-temperature master curve needs `MastercurvePipeline`.
+
+- **BREAKING:** ITT-MCT (schematic F12): states on the critical line count as glass, with f = f_c. The glass criterion returns the larger physical root, so glass states with v1 > 0 near the transition no longer report f_neq = 0.
+
+- **BREAKING:** `solve_equilibrium_correlator_f12` keeps the glass plateau f_neq at long times. It previously decayed to 0 beyond about 1000 time steps, because the memory integral used only the last 1000 steps. Liquid results also change beyond 1000 steps, and the limit is still 0. The glass-phase log message is now INFO.
+
+- **BREAKING:** MIKH/MLIKH oscillation:
+  - `fit`, `predict` and `model_function` choose the law from one rule: explicit `oscillation_mode`, otherwise the data representation (a strain history means the time-domain return-mapping law; complex or (N, 2) y means the frequency-domain Perzyna-Maxwell law), otherwise the domain remembered from the fit.
+  - The rule no longer depends on the number of samples. Short time series with a strain history were previously fitted as |G*| with the frequency law.
+  - Conflicting representations or an unknown `oscillation_mode` raise.
+  - `predict()` after a frequency-domain fit returns complex G*.
+  - `"saos"`, `"steady_shear"` and `"rotation"` are accepted and stored as `"oscillation"`/`"flow_curve"`.
+  - NLSQ holds parameters fixed when the selected law does not contain them. For MIKH, frequency fits estimate only G, eta and eta_inf, and return-mapping fits leave eta and mu_p fixed. Fitted values of the free parameters can shift slightly.
+
+- **BREAKING:** DMTNonlocal (`simulate_steady_shear` and `predict(..., use_local_approximation=False)`) advances the structure field with an implicit (backward Euler) step. Every trajectory changes at O(dt). Non-uniform profiles, which were unstable at the default step, are now correct. A run whose `t_end/dt` rounds just below an integer gains its missing last step. `lam_init` must be a scalar or have shape `(n_points,)`.
+
+- **BREAKING:** GUI Preferences: only the theme setting is applied, so the other 16 controls are disabled with a tooltip saying they have no effect. `get_preferences()` still returns every key.
+
+- `OptimizationResult` `rmse` and `mae`, and the R², AIC and BIC reported on the `method="scipy"` path and after any optimizer fallback, are now computed from data-unit residuals. They were previously computed from normalised residuals. Fitted parameters do not change.
+- The `OptimizationResult.prediction_interval` fallback is computed in data units, with the Jacobian evaluated at the new x. Widths change by orders of magnitude for relative-weighted fits. Complex predictions return `None` from the fallback.
+- `hessian_ci` without a cached NLSQ covariance (the JAX Hessian and Jacobian-fallback paths) now uses the fit's normalisation weights, so it agrees with the cached-covariance path.
+- Multi-start optimization and `optimize_with_bounds` enforce half-open bounds (`(lo, None)`, `(None, hi)` or ±inf). They previously ignored these bounds or raised `OverflowError`. `auto_p0` returns finite starting values for half-open bounds instead of inf or nan.
+- Physics check `at_bound`: on positive bounds spanning more than two decades, proximity is measured in log10 (0.1 % of the log span). This removes false at-bound warnings, and the message wording changed.
+- FractionalBurgers and FractionalJeffreys oscillation fits start from estimates derived from the compliance and the complex viscosity. Fits that previously converged to a wrong minimum change.
+- `FitResult.n_iterations` is `None`, not 0, when a record saved before `nit` was persisted is loaded.
+- GUI: GUI and pipeline NUTS runs for Hebraud-Lequeux use the same grid, normalisation and schedule as the NLSQ fit. Before, the protocol state was dropped in the fit subprocess, so posteriors were computed with a different forward model. The reviewed case differed by up to 19.4 %. Posteriors for affected models change.
+- GUI: the NUTS step Reset button restores the MAP-centred prior suggestion. Editing a prior or a sampler setting marks the project as modified, and edited priors are saved with the project.
+- GUI: the ArviZ rank, ESS and autocorrelation panels skip parameters with no posterior spread and list them, as the other panels do, and they handle more parameters than ArviZ's subplot limit.
 
 ### Fixed
 
@@ -57,6 +124,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - SGR conventional: for x >= 2 the steady-shear viscosity is a Newtonian plateau (it grew as shear rate^(x-2), slope 0.2 at x = 2.2 and 1 at x = 3) and the creep compliance grows at most linearly (the exponent x-1 exceeded 1, so the compliance accelerated under constant stress). The steady-shear plateau is a clipped surrogate, continuous at x = 2, with the logarithmic corrections at x = 2 not represented; relaxation and creep follow the shared trap spectrum (origin/main kernels). SGR GENERIC had the same defects (stress exponent x-1 > 1 and creep exponent x-1 > 1 for x > 2) and gets the same caps; the SGR guide, model index and README recipes that inferred x from the storage slope are scoped to equilibrium theory.
 - HVNM `E_a_diff` is documented as reserved and kept for compatibility with saved parameter sets. No prediction path uses it, so it is not identifiable from data and its fitted value or posterior carries no information.
 - Fluidity-Saramito Local `predict(test_mode='laos')` uses the `gamma_0` and `omega` (or `omega_laos`) passed to the call. They were ignored in favor of the values stored by `fit()` or `simulate_laos()`.
+- Core: `fit_predict()`/`score()` predict in the order used by `fit()`. `TransformPipeline` unwraps `(data, extras)` tuples from intermediate steps. JSON and NPZ round trips of `FitResult` keep the covariance. A linked-parameter update rolls back when one link rejects the value. `FitResult.plot` honours the supplied axes. The exported ArviZ log-likelihood excludes the `finite_check` factor, so `az.loo` works on the default call.
+- HVM/HVNM creep enforces the stress constraint exactly. With zero solvent viscosity the creep starts from the instantaneous strain. Creep agrees with the Volterra inverse of the linear relaxation modulus. The former parallel-dashpot penalty suppressed creep by about 99 % at the default HVM parameters.
+- ITT-MCT isotropic startup evaluates the linear-response integral exactly on each interval, with a small-argument series for tiny times and rates. The uniform trapezoid missed fast modes, and stresses were off by up to 84x.
+- EPM (lattice and tensorial) transient protocols in `fit`, `predict` and `model_function` integrate over the actual sample intervals, substepping long ones. Log-spaced data now simulate the right span. The creep schedule comes from the time axis that is passed in. `model_function` stays reverse-differentiable with concrete times, and keeps the forward-mode route when the time axis is traced (`jit_model_args` NUTS).
+- TensorialEPM: the normal-shear propagator entries (`G_xxxy`, `G_yyxy`) and `G_xxyy` have the mirror parities required by equilibrium, and the spectrum is Hermitian on even lattices. A shear event previously produced an even sigma_xx response where it must be odd. Local normal stresses, and therefore von Mises/Hill activation, N1/N2 predictions and fitted parameters, change for any run with plastic activity. The shear-shear entry and the q = 0 mean are unchanged. The normal-normal diagonal is still the simplified form.
+- Hebraud-Lequeux: creep uses the same stress grid in `fit`, `predict` and the Bayesian `model_function`. Startup converges within the internal step. State saved without a grid mode is no longer applied to physical stresses. Optimizer controls (`callback`, `max_iter`, tolerances, `workflow`, ...) are no longer stored as protocol state.
+- Fluidity (local, nonlocal, Saramito local): `model_function` for relaxation honours explicit `sigma_0`/`gamma_0`, so `fit`, `predict` and NUTS share one initial condition. A relaxation call no longer clears the stored LAOS amplitude of Saramito local.
+- SPPYieldStress: the flow-curve fit refines its heuristic with a least-squares fit of the advertised law, and it passes the optimizer method and options through.
+- SGR: G0(x) uses the closed form without quadrature error. The oscillation moduli are accurate down to omega*tau0 at the float64 limit; they were clamped at omega*tau0 = 1e-10, and the low-l panel was skipped for l_c > 32. Moduli and their tau0 gradients change where omega*tau0 < 1e-10.
+- SGR small-amplitude LAOS fits (conventional and GENERIC, gamma_0 < 0.1) extract the first harmonic by least squares on [sin, cos, offset]. This works for any time origin, partial cycles and non-uniform sampling. The FFT bin was one low and the moduli were swapped and negated, so fits collapsed to the bounds.
+- SGR Monte Carlo: the element stiffness is dimensionless (k = 1) and the stress is scaled by G0, so results no longer depend on the stress units. Elements start from the equilibrium trap distribution for x > x_g (a quenched start for x <= x_g, documented). Yield events are sampled as a Poisson process within each step with midpoint-rate strain. `fit_laos_mc` runs local searches from the three best scan points. MC LAOS results change.
+- SGR population balance: mass is conserved to round-off, because outflow from the strain domain is reinjected as yielded. A warning reports when the density reaches the boundary; the default `ell_max = 2` still biases the stress at high rates. Advection is an exact positive remap at any Courant number. The stress at rest is exactly zero. `simulate_oscillatory` (MC and PB) returns end-of-step times and strains aligned with the stress.
+- SGR `predict_thixotropic_stress` returns lambda^n times the model's own steady-shear stress. For x < 1 it has the yield plateau instead of diverging as the rate goes to 0, and for 1 < x < 2 it includes the G0(x) prefactor.
+- Fractional Zener liquid-liquid and solid-liquid creep inverts the exact transform 1/(s Q(s)) with the fixed Talbot contour, like Fractional Jeffreys. The fitted retardation series covered only 8 decades around tau and was off by up to 130 % at 1000 s for tau = 1e-4. For FZLL outside its passive domain (beta > alpha) the inversion can miss a complex zero; this is documented.
+- Mittag-Leffler (`rheojax.utils.mittag_leffler`): the real-axis evaluation dispatches on |z|^(1/alpha) and evaluates the positive axis with a Taylor/Talbot split that subtracts the pole. This fixes alpha >= 1 at large negative z, the truncated series for alpha below about 0.03 (fractional moduli wrong or negative), positive-axis values off by up to 1e11 for alpha < 1, Taylor cancellation for alpha > 1, NaN for beta > 1 at small alpha, and the beta derivative at Gamma poles. Gamma poles no longer give NaN values or gradients. Fractional model outputs change where these branches were used.
+- `rheojax.utils.optimization`: log-residual mode returns log10 magnitude residuals for complex and two-column predictions against real data. It previously raised `KeyError` or silently used linear residuals.
+- Transforms and pipeline: batch replay and model comparison convert Hz-tagged data to rad/s before fitting. `MutationNumber` extrapolation checks for a plateau before subtracting an equilibrium value. `SmoothDerivative` sorts by x and returns values in the caller's order. `LVEEnvelope` converts the input time axis to seconds.
+- Parallel and logging: worker thread caps are set before NumPy/JAX initialise in a spawned worker, and the parent environment is restored afterwards. `parallel_map` raises the same exception type in every mode. `RHEOJAX_WORKER_ISOLATION` is normalised and validated. Per-subsystem DEBUG overrides reach the handlers. Log files no longer contain ANSI codes. `log_fit`/`log_operation` keep structured context on stdlib loggers.
+- IO, readers:
+  - Square-bracket unit headers are parsed like parenthesised ones.
+  - Anton Paar files keep per-interval temperatures and tolerate trailing tabs.
+  - TRIOS text files read the header temperature and decimal-comma data.
+  - The chunked and auto-chunked TRIOS paths read segments that have no "Number of points" line. They previously returned nothing, or raised "No data chunks returned". A numeric segment that cannot be parsed raises `ValueError` naming the segment, whereas the non-chunked reader warns and skips it.
+- IO, Excel: export keeps the x column and rejects input with no sheet to write.
+- IO, HDF5:
+  - Metadata accepts large numeric lists and string arrays. The literal string `'__None__'` stays a string, and the None-key marker uses a versioned name that cannot collide with user keys.
+  - Escapes are decoded only in versioned files.
+  - Mixed-type lists keep their element types, so `[1, 'a']` loads as `[1, 'a']`, not `['1', 'a']`. Object arrays no longer abort the save. Unencodable elements are stringified with a warning.
+  - `FitResult` round trips keep the covariance, the real success flag and the residual vector. Older files without residuals are reconstructed as before.
+- CLI: test-mode auto-detection treats UNKNOWN as undetected in `fit`, `batch` and `bayesian`. `spp analyze` reports the mean cage modulus and the files that were actually written. The `run --override` examples use keys the schema accepts.
+- GUI:
+  - A fixed parameter no longer produces zero-width bounds. A value outside the parameter's declared bounds is rejected, and the temporary search span is clamped to the bounds.
+  - Uncertainty labels follow parameter declaration order.
+  - A batch export path containing braces no longer leaves a stuck job.
+  - Normal optimizer termination messages are not shown as warnings.
+  - The priors editor reloads atomically.
+  - Fitting-options tolerances accept values down to 1e-15, and unsupported methods are removed.
+  - Small positive minima stay enterable.
+  - Residual autocorrelation is scale-invariant.
+  - The canvas picks viable axes for new data.
+- GUI log dock: it receives `rheojax.*` records, which were missing because the package logger does not propagate, and multi-line records keep their line breaks. The isolated-fit subprocess keeps serialisable nested protocol state and drops only non-serialisable entries, with a warning. The About dialog no longer blanks when a link is clicked, and it lists dependency versions from the installed package metadata.
+- TNT, VLB and Giesekus creep (still to be confirmed by the maintainer: it describes the working tree while that group is being finished):
+  - TNT single mode, Cates, multi-species, sticky Rouse and loop bridge, VLB and Giesekus solve the zero-solvent limit through the index-reduced stress constraint, starting from the elastic jump, with no added floor viscosity. Giesekus previously substituted 1e-4 eta_p.
+  - The constraint drift time is the model's own relaxation time.
+  - A solvent viscosity below the double-precision resolvability threshold (eta_s <= 1e-7 G tau_c) is integrated in the outer (zero-solvent) form with a scaled jump. This differs from the exact Jeffreys strain by O(eta_s/(G tau_c)).
+  - TNTLoopBridge uses one equilibrium bridge fraction in kinetics, flow, SAOS and initialisation.
+  - VLBNonlocal no longer advertises fit protocols it cannot run. Its startup solves the uniform wall stress algebraically, so the mean shear rate equals the imposed value from t = 0, and a solver failure raises `RuntimeError`.
+  - Giesekus and VLB fits raise `RuntimeError` instead of marking the model fitted when the optimum is non-finite.
+  - GiesekusMultiMode `model_function` accepts NumPy parameter vectors.
+- Documentation:
+  - GeneralizedMaxwell describes the matrix-exponential creep solution, its t < 0 convention and its accuracy limit, and names the parameters `G_inf`/`G_i`.
+  - Hebraud-Lequeux states the relaxation-fit exception to G0 = sigma_c.
+  - FIKH/FMLIKH give the `mu_p` default (1e-3) and bounds (1e-9, 1e3) correctly.
+  - Fractional Zener solid-solid bounds are Ge, Gm in [1e-3, 1e11] and tau_alpha in [1e-10, 1e10].
+  - Fractional Burgers and Fractional Maxwell gel give the alpha bounds as [0, 1].
+  - TensorialEPM gives `sigma_c_std` in [0, 2] (absolute), caps it in the scalar-to-tensorial recipe, and documents `smoothing_width` and the unused `tau_pl`.
+  - The TNT loop-bridge equilibrium and viscosity expressions match the code.
+- Build and CI:
+  - `make install-dev` installs the `dev` dependency group (`--group dev`), not a nonexistent `.[dev]` extra.
+  - `make docs` runs Sphinx through the environment wrapper and prints the real output path, `docs/build/html`.
+  - The CI `audit` job runs a pinned `pip-audit` through `uvx` on an exported, hashed requirements file. A scanner that cannot start, or a run without a readable report, fails the job; known vulnerabilities are reported as warnings. Before, pip-audit was never installed and the failure was hidden by `continue-on-error`.
 
 ## [0.7.1] - 2026-08-16
 

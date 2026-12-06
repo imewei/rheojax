@@ -268,12 +268,12 @@ Parameters
    * - ``Ge``
      - :math:`G_e`
      - Pa
-     - [1e-3, 1e9]
+     - [1e-3, 1e11]
      - Equilibrium modulus (permanent network)
    * - ``Gm``
      - :math:`G_m`
      - Pa
-     - [1e-3, 1e9]
+     - [1e-3, 1e11]
      - Maxwell arm modulus (relaxing contribution)
    * - ``alpha``
      - :math:`\alpha`
@@ -283,7 +283,7 @@ Parameters
    * - ``tau_alpha``
      - :math:`\tau_\alpha`
      - s^alpha
-     - [1e-6, 1e6]
+     - [1e-10, 1e10]
      - Characteristic relaxation time
 
 **Parameter Interpretation:**

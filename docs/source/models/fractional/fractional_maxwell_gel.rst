@@ -133,7 +133,7 @@ Parameters
    * - ``alpha``
      - :math:`\alpha`
      - dimensionless
-     - [0.05, 0.95]
+     - [0, 1]
      - Power-law exponent (0.3-0.7 typical for gels)
    * - ``eta``
      - :math:`\eta`

@@ -120,8 +120,12 @@ Simulation Methods
 ``simulate_steady_shear``
 -------------------------
 
-Approach to steady state under imposed average shear rate.  Uses a stress
-feedback controller to enforce the velocity constraint.
+Approach to steady state under imposed average shear rate.  The uniform wall
+stress is solved algebraically, :math:`\Sigma = \eta_{\text{eff}}\,\dot\gamma_{\text{avg}}
++ \langle \sigma_{\text{el}} \rangle` (node mean, with
+:math:`\eta_{\text{eff}} = \max(\eta_s, 10^{-2} G_0/k_{d,0})`), so the node-mean shear rate
+equals the imposed value at every time, including :math:`t=0`.  A solver
+failure raises ``RuntimeError`` (also in ``simulate_creep``).
 
 .. code-block:: python
 
