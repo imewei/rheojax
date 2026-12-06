@@ -207,7 +207,8 @@ def test_read_csv_dataframe_corrupted_non_numeric_column_warns_only(tmp_path: Pa
         encoding=None,
         header=0,
     )
-    assert "�" in df["label"].iloc[0]
+    # Lone 0xFF is "ÿ" under the strict cp1252 fallback, U+FFFD otherwise.
+    assert df["label"].iloc[0] in ("ab\ufffdcd", "abÿcd")
 
 
 def test_read_csv_dataframe_nested_retry_failure_is_wrapped(tmp_path: Path):

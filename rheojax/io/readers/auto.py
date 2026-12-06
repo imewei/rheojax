@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import warnings
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from rheojax.io.readers._utils import (
     find_column_by_pattern,
 )
 from rheojax.io.readers.anton_paar import load_anton_paar
-from rheojax.io.readers.csv_reader import detect_csv_delimiter, load_csv
+from rheojax.io.readers.csv_reader import _read_csv_dataframe, load_csv
 from rheojax.io.readers.excel_reader import load_excel
 from rheojax.io.readers.trios import load_trios
 from rheojax.logging import get_logger, log_io
@@ -49,6 +50,17 @@ _TRIOS_KWARGS = {
     "result_index",
     "read_only",
 }
+_Y_PATTERNS = [
+    "stress",
+    "strain",
+    "modulus",
+    "viscosity",
+    "compliance",
+    "creep",
+    "j",
+]
+_CREEP_Y_RE = re.compile(r"(?<![a-z0-9])(compliance|creep|j)(?![a-z0-9])")
+
 _CSV_KWARGS = {
     "x_col",
     "y_col",
@@ -454,6 +466,24 @@ def _try_trios_then_csv(filepath: Path, **kwargs) -> RheoData | list[RheoData]:
             error=str(e),
         )
 
+    # RheoCompass/Anton Paar CSV exports (strict: requires interval blocks, so
+    # plain CSVs fail fast and fall through to the generic reader).
+    try:
+        attempted.append("anton_paar")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = load_anton_paar(
+                filepath, **_filter_kwargs(kwargs, _ANTON_PAAR_KWARGS)
+            )
+        for w in caught:
+            warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
+        _inject_provenance(result, "anton_paar", attempted)
+        return result
+    except _FATAL_EXCEPTIONS:
+        raise
+    except Exception as e:
+        logger.debug("Anton Paar reader failed", filepath=str(filepath), error=str(e))
+
     # Fall back to generic CSV reader
     try:
         attempted.append("csv")
@@ -496,12 +526,20 @@ def _try_csv(filepath: Path, **kwargs) -> RheoData:
     # y_cols with a spurious y_col from heuristic column scanning.
     if "x_col" not in kwargs or ("y_col" not in kwargs and "y_cols" not in kwargs):
         # Try to auto-detect common column names
-        import pandas as pd
-
         try:
             logger.debug("Auto-detecting columns for CSV", filepath=str(filepath))
-            delimiter = detect_csv_delimiter(filepath)
-            df = pd.read_csv(filepath, sep=delimiter, nrows=5)
+            # Same read path as load_csv (delimiter/BOM/UTF-16/'#' comments)
+            df, _, _ = _read_csv_dataframe(
+                filepath,
+                x_col=0,
+                y_col=None,
+                y_cols=None,
+                column_mapping=None,
+                delimiter=kwargs.get("delimiter"),
+                encoding=kwargs.get("encoding"),
+                header=0,
+                nrows=5,
+            )
             columns_lower = [c.lower() for c in df.columns]
             logger.debug(
                 "CSV columns detected",
@@ -572,8 +610,15 @@ def _try_csv(filepath: Path, **kwargs) -> RheoData:
                     y_col = find_column_by_pattern(
                         df.columns,
                         columns_lower,
-                        ["stress", "strain", "modulus", "viscosity"],
+                        _Y_PATTERNS,
                     )
+                    # A compliance column means creep data (J(t) = strain/stress).
+                    if (
+                        y_col is not None
+                        and "test_mode" not in kwargs
+                        and _CREEP_Y_RE.search(str(y_col).lower())
+                    ):
+                        kwargs["test_mode"] = "creep"
 
             # VIS-AUTO-001 corollary: the heuristic re-detects x_col/y_col
             # from a fixed pattern list even when the caller already supplied
@@ -691,8 +736,14 @@ def _try_excel(filepath: Path, **kwargs) -> RheoData:
                 y_col = find_column_by_pattern(
                     df.columns,
                     columns_lower,
-                    ["stress", "strain", "modulus", "viscosity"],
+                    _Y_PATTERNS,
                 )
+                if (
+                    y_col is not None
+                    and "test_mode" not in kwargs
+                    and _CREEP_Y_RE.search(str(y_col).lower())
+                ):
+                    kwargs["test_mode"] = "creep"
 
             # Same fallback as _try_csv() — see VIS-AUTO-001 corollary above:
             # prefer a caller-supplied column over a None heuristic result.

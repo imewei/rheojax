@@ -160,6 +160,30 @@ def _extract_spp_arrays(
 # ============================================================================
 
 
+def _get_fsf_vectors(
+    spp_results: dict,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """Return (T, N, B) Frenet-Serret vectors, each (n, 3), or None if absent.
+
+    Accepts either separate ``T_vec``/``N_vec``/``B_vec`` or the combined
+    ``fsf_data_out`` (n, 9) matrix that ``SPPDecomposer`` emits, whose columns
+    are ordered T_x, T_y, T_z, N_x, N_y, N_z, B_x, B_y, B_z.
+    """
+    if all(k in spp_results for k in ("T_vec", "N_vec", "B_vec")):
+        vecs = tuple(np.asarray(spp_results[k]) for k in ("T_vec", "N_vec", "B_vec"))
+        for name, v in zip(("T_vec", "N_vec", "B_vec"), vecs, strict=True):
+            if v.ndim != 2 or v.shape[1] != 3:
+                raise ValueError(f"{name} must be shape (n, 3), got {v.shape}")
+        return vecs  # type: ignore[return-value]
+    fsf = spp_results.get("fsf_data_out")
+    if fsf is None:
+        return None
+    fsf = np.asarray(fsf)
+    if fsf.ndim != 2 or fsf.shape[1] != 9:
+        raise ValueError(f"fsf_data_out must be shape (n, 9), got {fsf.shape}")
+    return fsf[:, 0:3], fsf[:, 3:6], fsf[:, 6:9]
+
+
 def export_spp_txt(
     filepath: str | Path,
     spp_results: dict,
@@ -289,21 +313,14 @@ def export_spp_txt(
         ctx["analysis_type"] = analysis_type
 
     # Write Frenet-Serret frame file if requested
-    # IO-R6-009: Guard all three FSF vectors to prevent KeyError
-    _fsf_keys_txt = ("T_vec", "N_vec", "B_vec")
-    if include_fsf and all(k in spp_results for k in _fsf_keys_txt):
+    _fsf = _get_fsf_vectors(spp_results) if include_fsf else None
+    if _fsf is not None:
         logger.debug(
             "Building Frenet-Serret frame data matrix",
             data_points=len(time),
             num_columns=9,
         )
-        T_vec = np.asarray(spp_results["T_vec"])
-        N_vec = np.asarray(spp_results["N_vec"])
-        B_vec = np.asarray(spp_results["B_vec"])
-        for _vec_name, _vec in (("T_vec", T_vec), ("N_vec", N_vec), ("B_vec", B_vec)):
-            if _vec.ndim != 2 or _vec.shape[1] != 3:
-                raise ValueError(f"{_vec_name} must be shape (n, 3), got {_vec.shape}")
-
+        T_vec, N_vec, B_vec = _fsf
         fsf_data_out = np.column_stack(
             [
                 T_vec[:, 0],
@@ -636,15 +653,12 @@ def export_spp_hdf5(
                 )
 
                 # Frenet-Serret frame group
-                # IO-R6-009: Guard all three FSF vectors — if T_vec is present
-                # but N_vec/B_vec are missing, KeyError would destroy the entire
-                # HDF5 write (including valid spp_data already written).
-                _fsf_keys = ("T_vec", "N_vec", "B_vec")
-                if all(k in spp_results for k in _fsf_keys):
+                _fsf = _get_fsf_vectors(spp_results)
+                if _fsf is not None:
                     logger.debug("Writing frenet_serret group")
                     fsf = f.create_group("frenet_serret")
-                    for k in _fsf_keys:
-                        fsf.create_dataset(k, data=np.asarray(spp_results[k]))
+                    for k, v in zip(("T_vec", "N_vec", "B_vec"), _fsf, strict=True):
+                        fsf.create_dataset(k, data=v)
                     datasets_written.extend(["T_vec", "N_vec", "B_vec"])
                     logger.debug("Frenet-Serret frame datasets written")
 
@@ -658,7 +672,7 @@ def export_spp_hdf5(
                     pass
 
         ctx["datasets_written"] = len(datasets_written)
-        ctx["has_fsf"] = "T_vec" in spp_results
+        ctx["has_fsf"] = _get_fsf_vectors(spp_results) is not None
         ctx["analysis_type"] = analysis_type
 
 
@@ -731,15 +745,9 @@ def export_spp_csv(
             columns[key] = np.asarray(spp_results[key])
 
     # IO-R6-009: Guard all three FSF vectors to prevent KeyError
-    _fsf_keys_csv = ("T_vec", "N_vec", "B_vec")
-    if include_fsf and all(k in spp_results for k in _fsf_keys_csv):
-        logger.debug("Including Frenet-Serret frame columns")
-        T_vec = np.asarray(spp_results["T_vec"])
-        N_vec = np.asarray(spp_results["N_vec"])
-        B_vec = np.asarray(spp_results["B_vec"])
-        for _vec_name, _vec in (("T_vec", T_vec), ("N_vec", N_vec), ("B_vec", B_vec)):
-            if _vec.ndim != 2 or _vec.shape[1] != 3:
-                raise ValueError(f"{_vec_name} must be shape (n, 3), got {_vec.shape}")
+    _fsf = _get_fsf_vectors(spp_results) if include_fsf else None
+    if _fsf is not None:
+        T_vec, N_vec, B_vec = _fsf
         columns["T_x"] = T_vec[:, 0]
         columns["T_y"] = T_vec[:, 1]
         columns["T_z"] = T_vec[:, 2]
@@ -949,16 +957,10 @@ def to_matlab_dict(
     # Build FSF structure if available
     result = {"out_spp": out_spp}
 
-    # IO-R6-009: Guard all three FSF vectors to prevent KeyError
-    _fsf_keys_mat = ("T_vec", "N_vec", "B_vec")
-    if all(k in spp_results for k in _fsf_keys_mat):
+    _fsf = _get_fsf_vectors(spp_results)
+    if _fsf is not None:
         logger.debug("Building Frenet-Serret frame structure")
-        T_vec = np.asarray(spp_results["T_vec"])
-        N_vec = np.asarray(spp_results["N_vec"])
-        B_vec = np.asarray(spp_results["B_vec"])
-        for _vec_name, _vec in (("T_vec", T_vec), ("N_vec", N_vec), ("B_vec", B_vec)):
-            if _vec.ndim != 2 or _vec.shape[1] != 3:
-                raise ValueError(f"{_vec_name} must be shape (n, 3), got {_vec.shape}")
+        T_vec, N_vec, B_vec = _fsf
 
         fsf_data_out = np.column_stack(
             [

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import re
 import warnings
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ import pandas as pd
 
 from rheojax.core._validation import reject_removed_options
 from rheojax.core.data import RheoData
+from rheojax.io._exceptions import RheoJaxValidationWarning
 from rheojax.io.readers._utils import (
     VALID_TEST_MODES,
     VALID_TRANSFORMS,
@@ -461,7 +463,7 @@ def _read_csv_dataframe(
     has_hash_column = any(
         isinstance(c, str) and c.startswith("#") for c in (usecols or [])
     )
-    if comment_char is None and header == 0 and not has_hash_column:
+    if comment_char is None and header in (0, None) and not has_hash_column:
         try:
             with open(filepath, encoding=default_encoding, errors="replace") as _f:
                 first_line = _f.readline()
@@ -508,6 +510,27 @@ def _read_csv_dataframe(
             # inside another `except` block of the same `try` statement).
             fallback_attempts: list[tuple[str, dict]] = []
             if isinstance(strict_exc, UnicodeDecodeError):
+                # Legacy 8-bit exports (e.g. Excel/instrument CSVs with "[Pa·s]"
+                # or "[µNm]" unit rows) are valid cp1252; decode them strictly
+                # first. Numeric-cell corruption is still caught below.
+                # NUL bytes mean UTF-16 without a BOM, which cp1252 would
+                # "decode" into garbage, so leave that to the utf-16le fallback.
+                with open(filepath, "rb") as _fb:
+                    has_nul = b"\x00" in _fb.read(4096)
+                if not has_nul and default_encoding.lower() not in (
+                    "cp1252",
+                    "latin-1",
+                ):
+                    fallback_attempts.append(
+                        (
+                            "cp1252",
+                            {
+                                **read_kwargs,
+                                "encoding": "cp1252",
+                                "encoding_errors": "strict",
+                            },
+                        )
+                    )
                 logger.warning(
                     "Encoding errors in CSV file — using replacement characters",
                     filepath=str(filepath),
@@ -550,13 +573,22 @@ def _read_csv_dataframe(
         # VIS-CSV-001: Check for encoding replacement artifacts without
         # materialising .astype(str) twice per column. Cache col_str and reuse
         # it for both the detection pass and the numeric-corruption check.
+        # After a strict cp1252 fallback every non-ASCII char is suspect (a
+        # stray 0xFF in "5\xff5" decodes to "ÿ"), otherwise only U+FFFD is.
+        bad_chars = (
+            r"[^\x00-\x7f]"
+            if used_encoding == "cp1252" and default_encoding != "cp1252"
+            else "\ufffd"
+        )
         affected_cols: list[str] = []
         for col in df.columns:
             col_str = df[col].astype(str)  # single materialisation per column
-            if col_str.str.contains("\ufffd", na=False).any():
+            bad_cells = col_str.str.contains(bad_chars, regex=True, na=False)
+            if bad_cells.any():
                 affected_cols.append(col)
-                # Reuse col_str — no second astype(str) needed
-                sample = col_str.str.replace("\ufffd", "", regex=False)
+                # Only cells that actually carry a bad char matter: a units row
+                # like "[Pa<bad>s]" must not condemn the numeric data cells.
+                sample = col_str[bad_cells].str.replace(bad_chars, "", regex=True)
                 if sample.str.match(r"^[\d.eE+\-,]*\d[\d.eE+\-,]*$", na=False).any():
                     raise ValueError(
                         f"Encoding corruption detected in numeric column '{col}'. "
@@ -597,6 +629,9 @@ def _looks_like_eu_thousands(val: str) -> bool:
     if len(groups) < 2 or not all(g.isdigit() for g in groups):
         return False
     return len(groups[0]) in (1, 2, 3) and all(len(g) == 3 for g in groups[1:])
+
+
+_US_THOUSANDS_RE = re.compile(r"^\d{1,3}(,\d{3})+$")
 
 
 def _to_float(arr: np.ndarray) -> np.ndarray:
@@ -682,6 +717,16 @@ def _to_float(arr: np.ndarray) -> np.ndarray:
                 str_arr = np.char.replace(str_arr, ",", "")
         elif has_comma_only:
             # EU decimal only: 1,56 → 1.56
+            if all(_US_THOUSANDS_RE.match(s) for s in samples):
+                # Shape is also valid US grouping ("1,234" = 1234); flipping the
+                # heuristic would corrupt EU data like "0,500", so only warn.
+                warnings.warn(
+                    f"Comma-only values such as '{samples[0]}' are read as European "
+                    "decimals (1,234 -> 1.234). If they are US thousands "
+                    "separators, pass thousands=',' to load_csv.",
+                    RheoJaxValidationWarning,
+                    stacklevel=2,
+                )
             str_arr = np.char.replace(str_arr, ",", ".")
         arr = str_arr
     try:

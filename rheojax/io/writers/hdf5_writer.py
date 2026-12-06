@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+import json
 import os
 import tempfile
 import warnings
@@ -14,6 +15,7 @@ import numpy as np
 from rheojax.core._validation import REMOVED_OPTION_NAMES
 from rheojax.core.data import RheoData
 from rheojax.io._exceptions import RheoJaxValidationWarning, UnsupportedDataError
+from rheojax.io.json_encoder import NumpyJSONEncoder, numpy_json_object_hook
 from rheojax.logging import get_logger, log_io
 
 logger = get_logger(__name__)
@@ -24,13 +26,28 @@ _HDF5_SCALAR_TYPES = (str, int, float, bool, np.integer, np.floating, np.bool_)
 # Sentinel for None values in HDF5 attributes
 _NONE_SENTINEL = "__rheojax_None__"
 
+# Group attribute listing the keys whose value is stored as JSON text
+_JSON_KEYS_ATTR = "__rheojax_json_keys__"
+
+# Attribute listing metadata keys whose values were stored as JSON
+_JSON_KEYS_ATTR = "__rheojax_json_keys__"
+
+
+def _contains_dict(values: list[Any] | tuple[Any, ...]) -> bool:
+    """Return True if any (nested) element of ``values`` is a dict."""
+    for item in values:
+        if isinstance(item, dict):
+            return True
+        if isinstance(item, (list, tuple)) and _contains_dict(item):
+            return True
+    return False
+
 
 def save_hdf5(
     data: RheoData,
     filepath: str | Path,
     compression: bool = True,
     compression_level: int = 4,
-    **kwargs,
 ) -> None:
     """Save RheoData to HDF5 file.
 
@@ -45,7 +62,6 @@ def save_hdf5(
         filepath: Output file path
         compression: Enable gzip compression (default: True)
         compression_level: Compression level 0-9 (default: 4)
-        **kwargs: Additional arguments passed to h5py
 
     Raises:
         ImportError: If h5py not installed
@@ -201,9 +217,20 @@ def _write_metadata_recursive(
         List of metadata key paths that could not be serialized.
     """
     dropped_keys: list[str] = []
+    json_keys: list[str] = []
 
+    seen_keys: set[str] = set()
     for key, value in metadata.items():
+        # HDF5 names/attrs must be str (e.g. Mastercurve shift_factors have
+        # float temperature keys).
+        key = str(key)
         full_key = f"{_path}/{key}" if _path else key
+        if key in seen_keys:
+            # e.g. {1: a, "1": b}: str() collision would silently overwrite
+            logger.warning("Metadata key collision after str(): %s dropped", full_key)
+            dropped_keys.append(full_key)
+            continue
+        seen_keys.add(key)
 
         if value is None:
             # None is not HDF5-storable; store as sentinel string
@@ -214,6 +241,25 @@ def _write_metadata_recursive(
         # (h5py can't serialize str-enum subclasses directly)
         if isinstance(value, enum.Enum):
             value = value.value
+
+        # Lists holding dicts and dicts with non-str keys (e.g. float
+        # temperatures) cannot round-trip through attrs/groups: store as JSON
+        # and record the key so the reader decodes it (types preserved).
+        if (isinstance(value, dict) and not all(isinstance(k, str) for k in value)) or (
+            isinstance(value, (list, tuple)) and _contains_dict(value)
+        ):
+            try:
+                payload = json.dumps(value, cls=NumpyJSONEncoder, preserve_keys=True)
+                if len(payload) > 60_000:  # HDF5 attrs are limited to 64 KB
+                    import h5py
+
+                    group.create_dataset(key, data=payload, dtype=h5py.string_dtype())
+                else:
+                    group.attrs[key] = payload
+                json_keys.append(key)
+                continue
+            except (TypeError, ValueError):
+                pass  # fall through to the legacy handling below
 
         if isinstance(value, dict):
             subgroup = group.create_group(key)
@@ -281,7 +327,16 @@ def _write_metadata_recursive(
                 stacklevel=4,
             )
 
+    if json_keys:
+        group.attrs[_JSON_KEYS_ATTR] = json.dumps(json_keys)
+
     return dropped_keys
+
+
+def _contains_dict(value: Any) -> bool:
+    return isinstance(value, dict) or (
+        isinstance(value, (list, tuple)) and any(_contains_dict(v) for v in value)
+    )
 
 
 def save_fit_result_hdf5(
@@ -331,11 +386,20 @@ def save_fit_result_hdf5(
             f.attrs["model_class_name"] = result.model_class_name or ""
             f.attrs["protocol"] = result.protocol or ""
             f.attrs["n_params"] = result.n_params
+            f.attrs["n_data"] = int(result.n_data)
 
             # Store scalar statistics (including non-finite NaN/Inf values —
             # HDF5 attrs support IEEE754 NaN/Inf, and dropping them silently
             # would hide degenerate fits; matches save_fit_result_npz).
-            for attr_name in ("r_squared", "aic", "bic", "aicc", "rmse", "mae"):
+            for attr_name in (
+                "r_squared",
+                "adj_r_squared",
+                "aic",
+                "bic",
+                "aicc",
+                "rmse",
+                "mae",
+            ):
                 val = getattr(result, attr_name, None)
                 if val is not None:
                     f.attrs[attr_name] = float(val)
@@ -480,9 +544,23 @@ def load_fit_result_hdf5(filepath: str | Path) -> Any:
                 success=True,
                 y_data=y_np,
                 residuals=residuals,
-                n_data=len(y_np),
+                # Persisted n_data wins; fallback is the 2N-real convention
+                # (residuals.size) for complex data.
+                n_data=(
+                    int(f.attrs["n_data"])
+                    if "n_data" in f.attrs
+                    else (residuals.size if is_complex else len(y_np))
+                ),
                 _is_complex_split=is_complex,
             )
+
+        # Restore the statistics computed at save time (they honour the fit's
+        # weighting/log-residual conventions, which are not recoverable here).
+        persisted_stats = {
+            k: float(f.attrs[k])
+            for k in ("r_squared", "adj_r_squared", "rmse", "mae", "aic", "bic", "aicc")
+            if k in f.attrs
+        }
 
         return FitResult(
             model_name=model_name,
@@ -496,6 +574,7 @@ def load_fit_result_hdf5(filepath: str | Path) -> Any:
             X=X,
             y=y,
             timestamp=timestamp,
+            _persisted_stats=persisted_stats or None,
         )
 
 
@@ -672,8 +751,16 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
     """
     metadata: dict[str, Any] = {}
 
+    json_keys: set[str] = set()
+    if _JSON_KEYS_ATTR in group.attrs:
+        json_keys = set(
+            json.loads(_safe_decode_hdf5_string(group.attrs[_JSON_KEYS_ATTR]))
+        )
+
     # Read attributes
     for key, value in group.attrs.items():
+        if key == _JSON_KEYS_ATTR:
+            continue
         # h5py may return bytes instead of str on some platforms
         if isinstance(value, bytes):
             value = _safe_decode_hdf5_string(value)
@@ -699,8 +786,10 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
                     value = [_safe_decode_hdf5_string(v) for v in items]
             except (AttributeError, UnicodeDecodeError):
                 pass
+        if key in json_keys and isinstance(value, str):
+            metadata[key] = json.loads(value, object_hook=numpy_json_object_hook)
         # Restore None values from sentinel (backward-compatible with old "__None__")
-        if isinstance(value, str) and value in (_NONE_SENTINEL, "__None__"):
+        elif isinstance(value, str) and value in (_NONE_SENTINEL, "__None__"):
             metadata[key] = None
         else:
             metadata[key] = value
@@ -728,6 +817,11 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
             continue
         if isinstance(group[key], h5py.Group):
             metadata[key] = _read_metadata_recursive(group[key])
+        elif key in json_keys:
+            metadata[key] = json.loads(
+                _safe_decode_hdf5_string(group[key].asstr()[()]),
+                object_hook=numpy_json_object_hook,
+            )
         else:
             raw = group[key][:]
             # Sanitise string datasets the same way as attributes

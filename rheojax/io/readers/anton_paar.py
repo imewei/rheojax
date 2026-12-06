@@ -450,11 +450,16 @@ def _parse_single_interval(
             "\t[" in potential_units_line
             and not potential_units_line.strip()[0].isdigit()
         ):
-            # Parse units - skip empty first part if line starts with tab
-            unit_parts = potential_units_line.split("\t")
-            # Filter out empty parts and align with columns
-            unit_parts = [p.strip() for p in unit_parts if p.strip()]
+            # The leading tab occupies the "Interval data:" label slot. Keep
+            # empty cells so unitless columns (e.g. "Point No.") do not shift
+            # every following unit onto the wrong column.
+            unit_parts = potential_units_line.rstrip("\r\n").split("\t")
+            if potential_units_line.startswith("\t"):
+                unit_parts = unit_parts[1:]
             for col, unit_str in zip(column_headers, unit_parts, strict=False):
+                unit_str = unit_str.strip()
+                if not unit_str:
+                    continue
                 if unit_str.startswith("[") and unit_str.endswith("]"):
                     units_dict[col] = unit_str[1:-1]
                 elif unit_str.startswith("(") and unit_str.endswith(")"):
@@ -982,7 +987,9 @@ def _extract_geometry_metadata(global_meta: dict[str, Any]) -> dict[str, Any]:
 
 
 def _extract_temperature_metadata(
-    global_meta: dict[str, Any], df: pd.DataFrame
+    global_meta: dict[str, Any],
+    df: pd.DataFrame,
+    units: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Extract temperature from header and per-point data, normalizing to Kelvin.
 
@@ -1045,18 +1052,30 @@ def _extract_temperature_metadata(
                     temp_meta["temperature_celsius"] = numeric_value
                     temp_meta["temperature"] = normalize_temperature(numeric_value, "C")
                 else:
-                    temp_meta["temperature"] = numeric_value
+                    # Not Celsius: unit is Fahrenheit or Kelvin; store Kelvin.
+                    temp_meta["temperature"] = normalize_temperature(
+                        numeric_value, "F" if is_fahrenheit else "K"
+                    )
             except (TypeError, ValueError):
                 # Non-numeric value (e.g. a string label) — store as-is
                 temp_meta["temperature"] = raw_value
             break
 
-    # Per-point temperature — convert column data to Kelvin if in Celsius
+    # Per-point temperature — convert to Kelvin using the column's parsed unit
     if "temperature" in df.columns:
         temp_values = df["temperature"].values.astype(float)
-        # Per-point data from RheoCompass is always in °C; convert to K
-        temp_meta["temperature_celsius_data"] = temp_values
-        temp_meta["temperature_data"] = temp_values + 273.15
+        col_unit = (units or {}).get("temperature") or "C"
+        try:
+            # Elementwise: normalize_temperature(K) calls float() (scalar only)
+            temp_k = np.array([normalize_temperature(v, col_unit) for v in temp_values])
+        except ValueError:
+            logger.warning(
+                "Unrecognized per-point temperature unit; assuming Celsius",
+                unit=col_unit,
+            )
+            temp_k = temp_values + 273.15
+        temp_meta["temperature_celsius_data"] = temp_k - 273.15
+        temp_meta["temperature_data"] = temp_k
 
     return temp_meta
 
@@ -1170,7 +1189,7 @@ def _interval_to_rheodata_creep(
         "interval_index": block.interval_index,
         "test_mode": "creep",
         **_extract_geometry_metadata(global_meta),
-        **_extract_temperature_metadata(global_meta, row_filtered_df),
+        **_extract_temperature_metadata(global_meta, row_filtered_df, mapped_units),
         **_extract_auxiliary_columns(row_filtered_df, mapped_units),
         "columns": list(mapped_df.columns),
         "global_metadata": global_meta,
@@ -1244,7 +1263,7 @@ def _interval_to_rheodata_relaxation(
         "interval_index": block.interval_index,
         "test_mode": "relaxation",
         **_extract_geometry_metadata(global_meta),
-        **_extract_temperature_metadata(global_meta, row_filtered_df),
+        **_extract_temperature_metadata(global_meta, row_filtered_df, mapped_units),
         **_extract_auxiliary_columns(row_filtered_df, mapped_units),
         "columns": list(mapped_df.columns),
         "global_metadata": global_meta,
@@ -1312,7 +1331,7 @@ def _interval_to_rheodata_oscillation(
         "interval_index": block.interval_index,
         "test_mode": "oscillation",
         **_extract_geometry_metadata(global_meta),
-        **_extract_temperature_metadata(global_meta, row_filtered_df),
+        **_extract_temperature_metadata(global_meta, row_filtered_df, mapped_units),
         **_extract_auxiliary_columns(row_filtered_df, mapped_units),
         "columns": list(mapped_df.columns),
         "global_metadata": global_meta,
@@ -1376,7 +1395,7 @@ def _interval_to_rheodata_rotation(
         "interval_index": block.interval_index,
         "test_mode": "rotation",
         **_extract_geometry_metadata(global_meta),
-        **_extract_temperature_metadata(global_meta, row_filtered_df),
+        **_extract_temperature_metadata(global_meta, row_filtered_df, mapped_units),
         **_extract_auxiliary_columns(row_filtered_df, mapped_units),
         "columns": list(mapped_df.columns),
         "global_metadata": global_meta,
