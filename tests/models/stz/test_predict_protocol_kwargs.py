@@ -1,4 +1,10 @@
-"""STZConventional.predict(): protocol amplitudes passed per call are honoured."""
+"""STZConventional.predict(): protocol amplitudes passed per call are honoured.
+
+The NaN-contract tests below rely on the default ``tau0 = 1e-12`` making the ODE
+solve fail on a seconds-long axis. They are characterization tests of that
+known-bad default: if the default or the solver is fixed they must be rewritten to
+force the failure (for example by patching the solver to return NaN).
+"""
 
 from __future__ import annotations
 

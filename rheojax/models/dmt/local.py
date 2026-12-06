@@ -14,7 +14,7 @@ Supports all standard rheological protocols:
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 
@@ -153,7 +153,7 @@ class DMTLocal(DMTBase):
     # Required Abstract Methods
     # =========================================================================
 
-    def fit(self, *args, **kwargs):
+    def fit(self, *args: Any, **kwargs: Any) -> Any:
         """Fit the model; a rejected fit leaves the previous fitted state intact.
 
         ``BaseModel.fit`` and the fit orchestrator write ``_test_mode`` and the
@@ -545,7 +545,7 @@ class DMTLocal(DMTBase):
 
     def _fit_transient(self, t: np.ndarray, stress: np.ndarray, **kwargs) -> DMTLocal:
         """Fit to transient startup data."""
-        _uniform_dt(t)  # reject a non-uniform axis before caching any fit state
+        dt = _uniform_dt(t)  # rejects a non-uniform axis before any fit state is cached
         # Extract gamma_dot from kwargs
         gamma_dot = kwargs.get("gamma_dot", 1.0)
         lam_init = kwargs.get("lam_init", 1.0)
@@ -558,7 +558,6 @@ class DMTLocal(DMTBase):
 
         t_jax = jnp.array(t)
         stress_jax = jnp.array(stress)
-        dt = _uniform_dt(t)
 
         # Estimate stress scale for normalization
         stress_scale = jnp.maximum(jnp.std(stress_jax), 1.0)
@@ -729,7 +728,7 @@ class DMTLocal(DMTBase):
                 Initial structure at cessation (default: 0.5)
         """
         from rheojax.utils.optimization import fit_with_nlsq
-        _uniform_dt(t)  # reject a non-uniform axis before caching any fit state
+        dt = _uniform_dt(t)  # rejects a non-uniform axis before any fit state is cached
 
         sigma_init = kwargs.get(
             "sigma_init", kwargs.get("sigma_0", float(stress[0]))
@@ -741,7 +740,6 @@ class DMTLocal(DMTBase):
         self._relax_lam_init = lam_init
 
         stress_jax = jnp.array(stress)
-        dt = _uniform_dt(t)
         n_steps = len(t)
 
         stress_scale = jnp.maximum(jnp.std(stress_jax), 1.0)
@@ -1035,7 +1033,7 @@ class DMTLocal(DMTBase):
                 Initial structure parameter (default: 1.0)
         """
         from rheojax.utils.optimization import fit_with_nlsq
-        _uniform_dt(t)  # reject a non-uniform axis before caching any fit state
+        dt = _uniform_dt(t)  # rejects a non-uniform axis before any fit state is cached
 
         sigma_0 = kwargs.get("sigma_0", kwargs.get("sigma_applied", 10.0))
         lam_init = kwargs.get("lam_init", 1.0)
@@ -1045,7 +1043,6 @@ class DMTLocal(DMTBase):
         self._creep_lam_init = lam_init
 
         gamma_jax = jnp.array(gamma)
-        dt = _uniform_dt(t)
         n_steps = len(t)
 
         gamma_scale = jnp.maximum(jnp.std(gamma_jax), 1e-6)
@@ -1636,7 +1633,7 @@ class DMTLocal(DMTBase):
                 Initial structure parameter (default: 1.0)
         """
         from rheojax.utils.optimization import fit_with_nlsq
-        _uniform_dt(t)  # reject a non-uniform axis before caching any fit state
+        dt = _uniform_dt(t)  # rejects a non-uniform axis before any fit state is cached
 
         gamma_0 = kwargs.get("gamma_0", 0.1)
         omega = kwargs.get("omega_laos", kwargs.get("omega", 1.0))
@@ -1649,7 +1646,6 @@ class DMTLocal(DMTBase):
 
         t_jax = jnp.array(t)
         stress_jax = jnp.array(stress)
-        dt = _uniform_dt(t)
 
         # Compute driving strain rate
         strain_rate = gamma_0 * omega * jnp.cos(omega * t_jax)

@@ -59,7 +59,11 @@ def build_fit_result(
 
     Reads parameter values and units directly from the model's
     :class:`~rheojax.core.parameters.ParameterSet`, then generates the fitted
-    curve via ``model.predict(X)``.  The underlying ``OptimizationResult``
+    curve via ``model.predict(X)``.  ``test_mode`` is resolved for the result's
+    ``protocol`` label only and is **not** forwarded to ``predict``, so a model
+    whose default protocol differs from the fitted one (for example DMT fitted
+    on start-up data, whose default is ``flow_curve``) gets a ``fitted_curve``
+    for the wrong protocol.  The underlying ``OptimizationResult``
     (stored as ``model._nlsq_result``) is attached when available so that AIC,
     BIC, confidence intervals, and prediction intervals are fully functional.
 
@@ -355,8 +359,8 @@ def compare_models(
             if per_model_timeout is not None and hasattr(signal, "SIGALRM"):
 
                 def _timeout_handler(
-                    signum: int,
-                    frame: Any,
+                    _signum: int,
+                    _frame: Any,
                     _label: str = model_label,
                     _t: float = per_model_timeout,
                 ) -> None:

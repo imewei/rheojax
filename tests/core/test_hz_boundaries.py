@@ -56,12 +56,14 @@ class TestFitBoundaries:
         a = Pipeline(data=hz).fit("maxwell")._last_model
         b = Pipeline(data=rad).fit("maxwell")._last_model
         assert _params(a) == pytest.approx(_params(b), rel=1e-9)
+        assert _params(a)["eta"] == pytest.approx(ETA, rel=1e-3)  # absolute anchor
 
     def test_bayesian_pipeline_fit_nlsq_matches_rad_s(self):
         hz, rad = _pair()
         a = BayesianPipeline(data=hz).fit_nlsq("maxwell")._last_model
         b = BayesianPipeline(data=rad).fit_nlsq("maxwell")._last_model
         assert _params(a) == pytest.approx(_params(b), rel=1e-9)
+        assert _params(a)["eta"] == pytest.approx(ETA, rel=1e-3)  # absolute anchor
 
     def test_pipeline_predict_matches_rad_s(self):
         hz, rad = _pair()
@@ -109,3 +111,13 @@ def test_fractional_predict_rheodata_matches_rad_s_and_keeps_axis(name):
     assert out_hz.x_units == "Hz"
     np.testing.assert_array_equal(np.asarray(out_rad.x), W)
     assert out_rad.x_units == "rad/s"
+
+
+@pytest.mark.parametrize("tag", ["kHz", "MHz", "cycles/s", " GHz "])
+def test_unsupported_frequency_unit_is_rejected_not_read_as_rad_s(tag):
+    data = RheoData(
+        x=F, y=G_STAR, x_units=tag, domain="frequency",
+        metadata={"test_mode": "oscillation"},
+    )
+    with pytest.raises(ValueError, match="Unsupported frequency unit"):
+        ModelRegistry.create("maxwell").fit(data)

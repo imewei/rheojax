@@ -70,7 +70,7 @@ def test_laos_predict_uses_the_supplied_time_axis():
     assert not np.allclose(a, b)
 
 
-def test_laos_fit_recovers_the_prediction_it_was_generated_from():
+def test_laos_fit_caches_the_amplitude_and_frequency_it_was_given():
     m = DMTLocal()
     t = np.linspace(0.0, 20.0, 200)
     y = m.predict(t, test_mode="laos", gamma_0=0.5, omega=1.0)
@@ -125,3 +125,19 @@ def test_rejected_fit_after_a_successful_fit_preserves_the_whole_fitted_state(
         np.asarray(m.predict(g, test_mode="flow_curve")),
         rtol=1e-6,
     )
+
+
+def test_rollback_restores_parameters_mutated_before_the_failure(monkeypatch):
+    """The restore loop matters when a fit fails after the optimizer moved parameters."""
+    m = DMTLocal()
+    name = next(iter(m.parameters.keys()))
+    before = m.parameters.get_value(name)
+
+    def boom(self, X, y, **kwargs):
+        self.parameters.set_value(name, before * 1.001)
+        raise ValueError("boom after mutating parameters")
+
+    monkeypatch.setattr(DMTLocal, "_fit_flow_curve", boom)
+    with pytest.raises(ValueError, match="boom"):
+        m.fit(np.logspace(-2, 1, 10), np.ones(10), test_mode="flow_curve")
+    assert m.parameters.get_value(name) == before

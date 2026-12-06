@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from rheojax.core._validation import reject_removed_options
-from rheojax.core.data import RheoData
+from rheojax.core.data import RheoData, is_hz_unit
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger
@@ -39,7 +39,6 @@ logger = get_logger(__name__)
 # Unit tags accepted for frequency and compliance axes. Unrecognized tags are
 # rejected instead of being reinterpreted as rad/s or 1/Pa.
 _RAD_PER_S_TAGS = frozenset({"", "rad/s", "rad/sec", "rad s^-1", "rad*s^-1"})
-_HZ_TAGS = frozenset({"hz", "hertz"})
 _COMPLIANCE_TO_INV_PA = {
     "1/pa": 1.0,
     "pa^-1": 1.0,
@@ -61,7 +60,7 @@ def _angular_frequency(data: RheoData) -> np.ndarray:
     """
     omega = np.asarray(data.x, dtype=float)
     unit = (data.x_units or "").strip().lower()
-    if unit in _HZ_TAGS:
+    if is_hz_unit(data.x_units):
         omega = 2.0 * np.pi * omega
     elif unit not in _RAD_PER_S_TAGS:
         raise ValueError(

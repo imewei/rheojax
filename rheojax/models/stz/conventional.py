@@ -833,7 +833,7 @@ class STZConventional(STZBase):
         self,
         stress: np.ndarray,
         n_points_per_cycle: int = 256,
-    ) -> dict:
+    ) -> dict[str, float]:
         """Extract Fourier harmonics from LAOS stress response.
 
         Args:
@@ -868,22 +868,22 @@ class STZConventional(STZBase):
         stress_fft = np.fft.fft(stress_cycle)
         n = len(stress_cycle)
 
-        harmonics = {}
+        harmonics: dict[str, float] = {}
 
         # Fundamental (n=1)
-        I_1 = 2.0 * np.abs(stress_fft[1]) / n if n > 1 else 0.0
+        I_1 = float(2.0 * np.abs(stress_fft[1]) / n) if n > 1 else 0.0
         harmonics["I_1"] = I_1
 
         # Third harmonic
         if 3 < n // 2:
-            I_3 = 2.0 * np.abs(stress_fft[3]) / n
+            I_3 = float(2.0 * np.abs(stress_fft[3]) / n)
         else:
             I_3 = 0.0
         harmonics["I_3"] = I_3
 
         # Fifth harmonic
         if 5 < n // 2:
-            I_5 = 2.0 * np.abs(stress_fft[5]) / n
+            I_5 = float(2.0 * np.abs(stress_fft[5]) / n)
         else:
             I_5 = 0.0
         harmonics["I_5"] = I_5
