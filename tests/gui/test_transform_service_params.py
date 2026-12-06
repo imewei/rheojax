@@ -221,3 +221,23 @@ def test_mastercurve_service_fits_constants_from_data_when_unset():
         assert np.log10(a_t) == pytest.approx(log_a(t), abs=0.02)
         if t != t_ref:  # clearly not the textbook 17.44 / 51.6 K result
             assert abs(np.log10(a_t) - log_a(t, 17.44, 51.6)) > 0.5
+
+
+def test_mastercurve_exposes_optional_wlf_pair():
+    # Two-curve WLF users are told to "Supply C1 and C2 explicitly"; the GUI
+    # form is built only from this schema, so the pair must be in it.
+    params = TransformService().get_transform_params("mastercurve")
+    for key in ("C1", "C2"):
+        assert params[key]["type"] == "float"
+        assert params[key]["optional"] is True
+        assert params[key]["default"] is None  # None => fit from data
+
+
+def test_mastercurve_two_curves_with_form_supplied_pair():
+    params = TransformService().get_transform_params("mastercurve")
+    config = {k: spec["default"] for k, spec in params.items()}
+    config.update(reference_temp=300.0, C1=8.0, C2=90.0)
+    _, info = TransformService().apply_transform(
+        "mastercurve", _tts_sets([300.0, 310.0]), config
+    )
+    np.testing.assert_allclose(np.log10(info["shift_factors"][310.0]), -0.8, atol=1e-12)

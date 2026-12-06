@@ -132,8 +132,9 @@ def multi_temp_csv_files():
         with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
             f.write("time,modulus\n")
             t = np.logspace(-2, 2, 20)
-            # Simulate temperature-dependent data
-            shift = 10 ** ((temp - 298.15) / 20)
+            # Temperature-dependent data with WLF shifts (C1=4, C2=90 K): the
+            # pipeline fits (C1, C2), which shifts linear in T cannot identify.
+            shift = 10 ** (4.0 * (temp - 298.15) / (90.0 + temp - 298.15))
             G = 1000 * np.exp(-t * shift)
             for x, y in zip(t, G):
                 f.write(f"{x},{y}\n")

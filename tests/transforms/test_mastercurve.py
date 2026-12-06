@@ -324,41 +324,54 @@ class TestMastercurve:
         if np.isfinite(error):
             assert error >= 0
 
-    def test_wlf_optimization(self):
-        """Test WLF parameter optimization."""
-        # Create synthetic data with known WLF parameters
-        C1_true, C2_true = 15.0, 60.0
-        T_ref = 298.15
-        # Close temperatures: adjacent curves must overlap after shifting at
-        # the true constants (the fit rejects non-overlapping candidates).
-        temps = [292.15, 295.15, 298.15, 301.15, 304.15]
-
+    @staticmethod
+    def _power_law_curves(temps, C1=15.0, C2=60.0, T_ref=298.15):
         datasets = []
         for T in temps:
-            freq = jnp.logspace(-1, 1, 20)
-
-            # Calculate true shift
-            mc_true = Mastercurve(reference_temp=T_ref, C1=C1_true, C2=C2_true)
-            a_T = mc_true.get_shift_factor(T)
-
-            # Create shifted data
-            freq_shifted = freq * a_T
-            G_prime = 1000 * freq_shifted**0.5
-
-            data = RheoData(
-                x=freq, y=G_prime, domain="frequency", metadata={"temperature": T}
+            freq = jnp.logspace(-1, 1, 20)  # two decades per temperature
+            a_T = Mastercurve(reference_temp=T_ref, C1=C1, C2=C2).get_shift_factor(T)
+            datasets.append(
+                RheoData(
+                    x=freq,
+                    y=1000 * (freq * a_T) ** 0.5,
+                    domain="frequency",
+                    metadata={"temperature": T},
+                )
             )
-            datasets.append(data)
+        return datasets
 
-        # Optimize WLF parameters
+    def test_wlf_optimization(self):
+        """3 K spacing: adjacent curves overlap at the true constants (15, 60)."""
+        T_ref = 298.15
+        temps = [292.15, 295.15, 298.15, 301.15, 304.15]
+        datasets = self._power_law_curves(temps)
+
         mc = Mastercurve(reference_temp=T_ref)
         C1_opt, C2_opt = mc.optimize_wlf_parameters(
             datasets, initial_C1=17.0, initial_C2=50.0
         )
 
-        # Should be reasonable (may not recover exact values due to synthetic data)
-        assert 10 < C1_opt < 30
-        assert 40 < C2_opt < 100
+        # Shifts are what the overlap observes: recover them to 0.01 decade.
+        for T in temps:
+            dT = T - T_ref
+            assert -C1_opt * dT / (C2_opt + dT) == pytest.approx(
+                -15.0 * dT / (60.0 + dT), abs=0.01
+            )
+        # Over +/-6 K the WLF curvature is weak, so (C1, C2) are correlated;
+        # 10% is the stated tolerance on the constants themselves.
+        assert C1_opt == pytest.approx(15.0, rel=0.10)
+        assert C2_opt == pytest.approx(60.0, rel=0.10)
+
+    def test_wlf_optimization_without_overlap_raises(self):
+        """Original 25 K fixture: at (15, 60) adjacent shifts (>4 decades) exceed
+        the two-decade window, so the curves cannot overlap at the true
+        constants. A fit must be refused, not reported at wrong shifts."""
+        T_ref = 298.15
+        datasets = self._power_law_curves([273.15, 298.15, 323.15, 348.15])
+        mc = Mastercurve(reference_temp=T_ref)
+        with pytest.raises(ValueError, match="poor fit"):
+            mc.optimize_wlf_parameters(datasets, initial_C1=17.0, initial_C2=50.0)
+        assert mc.C1 is None and mc.C2 is None
 
     def test_metadata_preservation(self):
         """Test metadata preservation in transforms."""

@@ -109,3 +109,36 @@ def test_form_with_real_transform_specs(qapp):
         form = ParameterFormBuilder(specs)
         values = form.get_values()
         assert len(values) == len(specs), f"Widget count mismatch for {key}"
+
+
+def test_optional_float_none_default_round_trips(qapp):
+    specs = {
+        "C1": {
+            "type": "float",
+            "default": None,
+            "optional": True,
+            "label": "C1",
+            "range": (0.1, 100.0),
+        }
+    }
+    form = ParameterFormBuilder(specs)
+    widget = form._widgets["C1"]
+    assert form.get_values()["C1"] is None
+    assert widget.text() == widget.specialValueText() != ""
+    widget.setValue(8.0)
+    assert form.get_values()["C1"] == 8.0
+    widget.setValue(widget.minimum())
+    assert form.get_values()["C1"] is None
+
+
+def test_optional_float_with_value_default(qapp):
+    specs = {
+        "C2": {
+            "type": "float",
+            "default": 90.0,
+            "optional": True,
+            "label": "C2",
+            "range": (1.0, 1000.0),
+        }
+    }
+    assert ParameterFormBuilder(specs).get_values()["C2"] == 90.0

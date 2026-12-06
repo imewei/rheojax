@@ -40,6 +40,8 @@ class ParameterFormBuilder(QWidget):
         - range: (min, max) for float/int (optional)
         - choices: list[str] for choice type
         - description: tooltip text (optional)
+        - optional: float only; default may be None, shown as "auto" at the
+          bottom of the spin box and returned as None by get_values()
     parent : QWidget, optional
         Parent widget.
 
@@ -57,6 +59,7 @@ class ParameterFormBuilder(QWidget):
         super().__init__(parent)
         self._specs = specs
         self._widgets: dict[str, QWidget] = {}
+        self._optional: set[str] = set()
         self._build_form()
 
     def _build_form(self) -> None:
@@ -75,16 +78,22 @@ class ParameterFormBuilder(QWidget):
                 widget.blockSignals(True)
                 default = spec["default"]
                 lo, hi = spec.get("range", (0.0, 1e6))
-                lo = min(lo, default)
-                hi = max(hi, default)
-                widget.setRange(lo, hi)
+                if default is not None:
+                    lo = min(lo, default)
+                    hi = max(hi, default)
                 # Adaptive decimals: 4 for small ranges, 2 for large
                 decimals = 4 if (hi - lo) < 10 else 2
                 widget.setDecimals(decimals)
                 # Step size: ~1% of range or based on magnitude
                 step = 10 ** (math.floor(math.log10(max(abs(hi - lo), 1e-10))) - 2)
                 widget.setSingleStep(step)
-                widget.setValue(spec["default"])
+                if spec.get("optional"):
+                    # Qt idiom: the minimum shows specialValueText and means None.
+                    lo = round(lo - step, decimals)
+                    widget.setSpecialValueText("auto")
+                    self._optional.add(name)
+                widget.setRange(lo, hi)
+                widget.setValue(lo if default is None else default)
                 widget.blockSignals(False)
                 widget.valueChanged.connect(self._on_change)
             elif ptype == "int":
@@ -133,7 +142,10 @@ class ParameterFormBuilder(QWidget):
         values: dict[str, Any] = {}
         for name, widget in self._widgets.items():
             if isinstance(widget, QDoubleSpinBox):
-                values[name] = widget.value()
+                if name in self._optional and widget.value() == widget.minimum():
+                    values[name] = None
+                else:
+                    values[name] = widget.value()
             elif isinstance(widget, QSpinBox):
                 values[name] = widget.value()
             elif isinstance(widget, QCheckBox):

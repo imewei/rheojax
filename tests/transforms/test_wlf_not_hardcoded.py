@@ -108,19 +108,177 @@ def test_optimize_rejects_duplicate_temperatures():
 
 
 def test_three_distinct_temperatures_is_enough(datasets):
-    sub = [d for d in datasets if d.metadata["temperature"] in (280.0, 300.0, 340.0)]
+    # Three curve temperatures, none of them the reference, suffice.
+    sub = [d for d in datasets if d.metadata["temperature"] in (290.0, 310.0, 340.0)]
     C1, C2 = Mastercurve(reference_temp=T_REF).optimize_wlf_parameters(sub)
     assert C1 == pytest.approx(C1_TRUE, rel=0.05)
     assert C2 == pytest.approx(C2_TRUE, rel=0.05)
+
+
+def test_curve_overlapping_on_the_plateau_only_is_rejected(datasets):
+    # At 280 K the 25-point window reduces to w*a_T in [19, 2e4], where
+    # 1e5*x^2/(1+x^2) is within 0.3% of its plateau: its shift is unresolved.
+    sub = [d for d in datasets if d.metadata["temperature"] in (280.0, 300.0, 340.0)]
+    with pytest.raises(ValueError, match="not identifiable"):
+        Mastercurve(reference_temp=T_REF).optimize_wlf_parameters(sub)
 
 
 def test_optimizer_failure_is_raised_not_published(datasets, monkeypatch):
     # Infinite objective everywhere (no overlap for any constants): must raise
     # and leave the constants unset instead of returning the literature seed.
     mc = Mastercurve(reference_temp=T_REF)
-    monkeypatch.setattr(
-        Mastercurve, "compute_overlap_error", lambda self, d, strict=False: np.inf
-    )
+    from rheojax.transforms import mastercurve as mc_mod
+
+    monkeypatch.setattr(mc_mod, "_wlf_fit_objective", lambda xs, ys: (1e3, None))
     with pytest.raises(ValueError, match="could not be fitted"):
         mc.optimize_wlf_parameters(datasets)
     assert mc.C1 is None and mc.C2 is None
+
+
+# --- Review round 2 fixtures (identifiability, seed optimum, connectivity) ---
+
+
+def _wlf_shift(T):
+    return 10 ** _log_aT(T)
+
+
+def test_flat_curves_are_not_identifiable():
+    # Any overlapping shift has zero misfit for flat data: no information on
+    # (C1, C2), so a "fit" would be fabricated.
+    x = np.geomspace(1.0, 10.0, 16)
+    curves = [
+        RheoData(
+            x=x,
+            y=np.full_like(x, 100.0),
+            domain="frequency",
+            metadata={"temperature": t},
+        )
+        for t in (280.0, 300.0, 340.0)
+    ]
+    mc = Mastercurve(reference_temp=300.0)
+    with pytest.raises(ValueError, match="not identifiable|uninformative"):
+        mc.optimize_wlf_parameters(curves)
+    assert mc.C1 is None and mc.C2 is None
+
+
+def test_noise_only_curves_are_not_identifiable():
+    # Flat curves with 1% noise: the optimiser finds *some* minimum, but a
+    # 0.05-decade shift changes the misfit by less than the noise level.
+    rng = np.random.default_rng(0)
+    x = np.geomspace(1.0, 10.0, 16)
+    curves = [
+        RheoData(
+            x=x,
+            y=100 + rng.normal(0, 1, x.size),
+            domain="frequency",
+            metadata={"temperature": t},
+        )
+        for t in (280.0, 300.0, 340.0)
+    ]
+    mc = Mastercurve(reference_temp=300.0)
+    with pytest.raises(ValueError, match="not identifiable"):
+        mc.optimize_wlf_parameters(curves)
+    assert mc.C1 is None and mc.C2 is None
+
+
+def test_noisy_informative_curves_are_fitted(datasets):
+    rng = np.random.default_rng(1)
+    noisy = [
+        RheoData(
+            x=d.x,
+            y=np.asarray(d.y) * (1 + rng.normal(0, 0.03, len(d.y))),
+            domain="frequency",
+            metadata=d.metadata,
+            validate=False,
+        )
+        for d in datasets
+    ]
+    C1, C2 = Mastercurve(reference_temp=T_REF).optimize_wlf_parameters(noisy)
+    assert C1 == pytest.approx(C1_TRUE, rel=0.05)
+    assert C2 == pytest.approx(C2_TRUE, rel=0.05)
+
+
+def test_curve_overlapping_only_on_a_plateau_is_not_identifiable():
+    # 290 and 300 K overlap on the informative flank; 310 K overlaps 300 K only
+    # where 1000*w/(1+w) is flat, so its shift (hence C1, C2) is unresolved.
+    curves = []
+    for t, (lo, hi) in zip(
+        (290.0, 300.0, 310.0), ((0.1, 1e3), (0.1, 1e5), (1e4, 1e6)), strict=True
+    ):
+        w = np.geomspace(lo, hi, 40)
+        curves.append(
+            RheoData(
+                x=w / _wlf_shift(t),
+                y=1000 * w / (1 + w),
+                domain="frequency",
+                metadata={"temperature": t},
+            )
+        )
+    mc = Mastercurve(reference_temp=T_REF)
+    with pytest.raises(ValueError, match="not identifiable"):
+        mc.optimize_wlf_parameters(curves, initial_C1=8.0, initial_C2=90.0)
+    assert mc.C1 is None and mc.C2 is None
+
+
+def test_good_optimum_at_initial_guess_is_accepted():
+    # The seed is the exact optimum; equality with the seed is not a failure.
+    w = np.geomspace(0.1, 1e3, 40)
+    y = 1000 * w / (1 + w)
+    curves = [
+        RheoData(
+            x=w / _wlf_shift(t), y=y, domain="frequency", metadata={"temperature": t}
+        )
+        for t in (290.0, 300.0, 310.0)
+    ]
+    mc = Mastercurve(reference_temp=T_REF)
+    C1, C2 = mc.optimize_wlf_parameters(curves, initial_C1=8.0, initial_C2=90.0)
+    assert C1 == pytest.approx(C1_TRUE, rel=0.02)
+    assert C2 == pytest.approx(C2_TRUE, rel=0.02)
+
+
+def _interval_curves():
+    # Reduced-frequency windows [1,3], [5,7], [1,7]: the first two never
+    # overlap each other, but each overlaps the third (connected overlap graph).
+    out = []
+    for t, (lo, hi) in zip(
+        (290.0, 300.0, 310.0), ((1.0, 3.0), (5.0, 7.0), (1.0, 7.0)), strict=True
+    ):
+        w = np.geomspace(lo, hi, 40)
+        out.append(
+            RheoData(
+                x=w / _wlf_shift(t),
+                y=w / (1 + w),
+                domain="frequency",
+                metadata={"temperature": t},
+            )
+        )
+    return out
+
+
+def test_connected_but_non_adjacent_overlap_is_finite_at_true_constants():
+    curves = _interval_curves()
+    mc = Mastercurve(reference_temp=T_REF, C1=C1_TRUE, C2=C2_TRUE)
+    assert mc.compute_overlap_error(curves) < 1e-3
+    assert mc.compute_overlap_error(curves, strict=True) < 1e-3
+
+
+def test_connected_but_non_adjacent_overlap_is_fitted():
+    mc = Mastercurve(reference_temp=T_REF)
+    C1, C2 = mc.optimize_wlf_parameters(
+        _interval_curves()  # literature start (17.44, 51.6)
+    )
+    for T in (290.0, 310.0):
+        assert _log_aT(T, C1, C2) == pytest.approx(_log_aT(T), abs=0.01)
+
+
+def test_disconnected_overlap_graph_is_infinite_in_strict_mode():
+    # Two curves overlap each other, the third overlaps neither.
+    x = np.geomspace(1.0, 10.0, 10)
+    curves = [
+        RheoData(x=x * s, y=x, domain="frequency", metadata={"temperature": t})
+        for t, s in ((290.0, 1.0), (300.0, 1.0), (310.0, 1e6))
+    ]
+    mc = Mastercurve(reference_temp=T_REF, method="manual")
+    mc.set_manual_shifts({290.0: 1.0, 300.0: 1.0, 310.0: 1.0})
+    assert np.isfinite(mc.compute_overlap_error(curves))
+    assert mc.compute_overlap_error(curves, strict=True) == np.inf

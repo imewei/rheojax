@@ -19,7 +19,22 @@ def test_param_form_seeds_config_with_defaults(qtbot):
         "reference_temp": 298.15,
         "auto_shift": False,
         "shift_method": "wlf",
+        "C1": None,  # None => WLF constants fitted from the data
+        "C2": None,
     }
+
+
+def test_param_form_supplies_wlf_pair(qtbot):
+    st = TransformState(transform_key="mastercurve")
+    step = SlotsStep(st, DatasetLibrary())
+    qtbot.addWidget(step)
+
+    step._param_form._widgets["C1"].setValue(8.0)
+    step._param_form._widgets["C2"].setValue(90.0)
+    assert (st.config["C1"], st.config["C2"]) == (8.0, 90.0)
+
+    step.refresh()  # an explicit pair survives a rebuild
+    assert step._param_form.get_values()["C1"] == 8.0
 
 
 def test_param_form_edit_updates_config_and_emits_edited(qtbot):

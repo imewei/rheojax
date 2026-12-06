@@ -94,3 +94,34 @@ def test_failed_fit_is_not_reported_as_fitted_seed():
 def test_reference_plus_one_temperature_is_not_identifiable():
     with pytest.raises(ValueError, match="not identifiable"):
         _two_curve_pipeline([300.0, 310.0])._apply_mastercurve_shift()
+
+
+def _pipeline_from(xs, ys, temps):
+    p = MastercurvePipeline(reference_temp=T_REF)
+    p.data = p._merge_datasets(
+        [
+            RheoData(x=x, y=y, domain="frequency", validate=False)
+            for x, y in zip(xs, ys, strict=True)
+        ],
+        temps,
+    )
+    return p
+
+
+def test_flat_data_is_rejected_as_uninformative():
+    x = np.geomspace(1.0, 10.0, 16)
+    p = _pipeline_from([x] * 3, [np.full_like(x, 100.0)] * 3, [280.0, 300.0, 340.0])
+    with pytest.raises(ValueError, match="not identifiable"):
+        p._apply_mastercurve_shift()
+
+
+def test_connected_non_adjacent_overlap_is_fitted():
+    # Reduced windows [1,3], [5,7], [1,7]: 290/300 never overlap each other.
+    temps = [290.0, 300.0, 310.0]
+    ws = [np.geomspace(lo, hi, 40) for lo, hi in ((1, 3), (5, 7), (1, 7))]
+    xs = [w / 10 ** _log_aT(T) for w, T in zip(ws, temps, strict=True)]
+    p = _pipeline_from(xs, [w / (1 + w) for w in ws], temps)
+    p._apply_mastercurve_shift()
+    assert p.wlf_parameters["source"] == "fitted"
+    for T in temps:
+        assert np.log10(p.shift_factors[T]) == pytest.approx(_log_aT(T), abs=0.01)

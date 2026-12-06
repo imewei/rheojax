@@ -1183,96 +1183,28 @@ class Mastercurve(BaseTransform):
         datasets : list of RheoData
             List of datasets at different temperatures
         strict : bool, default=False
-            If True, return ``inf`` when any pair of temperature-adjacent
-            curves does not overlap, so an optimiser cannot lower the
-            objective by shifting hard pairs out of range. If False, only the
+            If True, return ``inf`` unless the shifted curves form a connected
+            overlap graph (a pair overlaps when each curve has at least
+            ``WLF_MIN_OVERLAP_POINTS`` points in the common range) (every curve overlaps at least one other and all are
+            linked through overlaps), so a superposition that leaves a curve
+            or a group of curves detached is never scored. If False, only the
             overlapping pairs are averaged.
 
         Returns
         -------
         float
-            Overlap error (normalized RMSE in overlap regions)
+            Mean RMSE over the overlapping pairs (in the units of ``y``),
+            evaluated on a log-spaced grid of the common reduced-axis range.
         """
-        # Create shifted datasets
-        shifted_datasets = self.create_mastercurve(datasets, merge=False)
-
-        if not isinstance(shifted_datasets, list):
-            shifted_datasets = [shifted_datasets]  # type: ignore[list-item]
-
-        # Find overlapping regions and compute RMSE
-        total_error = 0.0
-        n_overlaps = 0
-
-        for i in range(len(shifted_datasets)):
-            for j in range(i + 1, len(shifted_datasets)):
-                data_i = shifted_datasets[i]
-                data_j = shifted_datasets[j]
-
-                # Find overlap region
-                x_i = (
-                    data_i.x if isinstance(data_i.x, np.ndarray) else np.array(data_i.x)
-                )
-                x_j = (
-                    data_j.x if isinstance(data_j.x, np.ndarray) else np.array(data_j.x)
-                )
-
-                x_min = max(x_i.min(), x_j.min())
-                x_max = min(x_i.max(), x_j.max())
-
-                if x_max <= x_min:
-                    if strict and j == i + 1:
-                        return float("inf")  # shifted list is sorted by T
-                    continue  # No overlap
-
-                # Interpolate both datasets to common x-axis in overlap region
-                x_common = np.linspace(x_min, x_max, 50)
-
-                sort_i = np.argsort(x_i)
-                sort_j = np.argsort(x_j)
-
-                y_i_raw = np.asarray(data_i.y)
-                y_j_raw = np.asarray(data_j.y)
-
-                # T-22: Handle complex G* data — compute overlap error
-                # on both G' and G'' independently, then combine RMSE.
-                if np.iscomplexobj(y_i_raw) or np.iscomplexobj(y_j_raw):
-                    y_i_raw = np.asarray(y_i_raw, dtype=np.complex128)
-                    y_j_raw = np.asarray(y_j_raw, dtype=np.complex128)
-                    # Interpolate real and imag parts separately
-                    y_i_real = np.interp(
-                        x_common, x_i[sort_i], np.real(y_i_raw)[sort_i]
-                    )
-                    y_i_imag = np.interp(
-                        x_common, x_i[sort_i], np.imag(y_i_raw)[sort_i]
-                    )
-                    y_j_real = np.interp(
-                        x_common, x_j[sort_j], np.real(y_j_raw)[sort_j]
-                    )
-                    y_j_imag = np.interp(
-                        x_common, x_j[sort_j], np.imag(y_j_raw)[sort_j]
-                    )
-                    error_real = np.mean((y_i_real - y_j_real) ** 2)
-                    error_imag = np.mean((y_i_imag - y_j_imag) ** 2)
-                    error = np.sqrt((error_real + error_imag) / 2.0)
-                else:
-                    y_i_interp = np.interp(
-                        x_common,
-                        x_i[sort_i],
-                        y_i_raw[sort_i],
-                    )
-                    y_j_interp = np.interp(
-                        x_common,
-                        x_j[sort_j],
-                        y_j_raw[sort_j],
-                    )
-                    error = np.sqrt(np.mean((y_i_interp - y_j_interp) ** 2))
-                total_error += error
-                n_overlaps += 1
-
-        if n_overlaps == 0:
+        shifted = self.create_mastercurve(datasets, merge=False)
+        if not isinstance(shifted, list):
+            shifted = [shifted]  # type: ignore[list-item]
+        xs = [np.asarray(d.x, dtype=float) for d in shifted]
+        ys = [np.asarray(d.y) for d in shifted]
+        pairs = _overlap_pairs(xs, ys, WLF_MIN_OVERLAP_POINTS)
+        if not pairs or (strict and not _overlap_connected(len(xs), pairs)):
             return float("inf")
-
-        return total_error / n_overlaps
+        return float(np.mean([p[0] for p in pairs.values()]))
 
     def optimize_wlf_parameters(
         self,
@@ -1284,14 +1216,43 @@ class Mastercurve(BaseTransform):
 
         The result (stored in ``self.C1``/``self.C2``) is determined by the
         data; ``initial_C1``/``initial_C2`` (default: literature values
-        17.44 and 51.6 K) are only the Nelder-Mead starting point.
+        17.44 and 51.6 K) are only the Nelder-Mead starting point. A fit that
+        ends at the starting point is accepted if it passes the checks below.
+
+        Objective: sum over overlapping curve pairs of the relative RMS misfit
+        (pair RMSE divided by the RMS magnitude of ``y`` in the overlap), on a
+        log-spaced grid of the reduced axis. A pair overlaps when at least
+        ``WLF_MIN_OVERLAP_POINTS`` measured points of each curve lie in the
+        common range. Candidates whose overlap graph is not connected get a
+        finite penalty (larger than any connected candidate) graded by the
+        gaps, in decades, between the disconnected groups.
+
+        Acceptance (otherwise ``ValueError`` and the previous constants are
+        kept):
+
+        1. converged with a connected overlap graph;
+        2. goodness of fit: every overlapping pair's relative RMS misfit is at
+           most ``WLF_MAX_RELATIVE_MISFIT``;
+        3. informativeness: every perturbation of (C1, C2) that moves the
+           curves relative to each other by ``WLF_SHIFT_PROBE_DECADES`` must
+           raise chi^2 (pair misfits over the pooled residual variance, see
+           ``_weakest_wlf_delta_chi2``) by at least
+           ``WLF_MIN_DELTA_CHI2``, i.e. the relative shifts are resolved to a
+           standard error of at most a third of the probe step. Flat or
+           featureless curves, or a curve that overlaps the others only on a
+           plateau (any overlapping shift fits equally well, or only noise
+           distinguishes them), fail this check.
+        4. identifiability of the constants: that shift standard error,
+           propagated through the WLF Jacobian d log a_T / d(C1, C2), must give
+           relative standard errors of at most ``WLF_MAX_RELATIVE_SE`` (shifts
+           linear in T fix only C1/C2, not both).
 
         Parameters
         ----------
         datasets : list of RheoData
-            Multi-temperature datasets
+            Multi-temperature datasets (at least three distinct temperatures)
         initial_C1 : float
-            Starting guess for C1 (not applied unless the fit keeps it)
+            Starting guess for C1
         initial_C2 : float
             Starting guess for C2 (K)
 
@@ -1304,69 +1265,282 @@ class Mastercurve(BaseTransform):
 
         Note
         ----
-        Uses scipy.optimize.minimize (Nelder-Mead) because the objective function
-        compute_overlap_error() uses NumPy interpolation which is not JAX-traceable.
-        This is acceptable per Technical Guidelines as it's not in a hot path and
-        is called only once during WLF parameter fitting.
+        Uses scipy.optimize.minimize (Nelder-Mead) because the overlap
+        objective uses NumPy interpolation which is not JAX-traceable. It is
+        called once per fit, not in a hot path.
         """
         from scipy.optimize import minimize
 
         check_wlf_fit_preconditions(datasets, self.T_ref)
         C1_prev, C2_prev = self.C1, self.C2
 
-        ys = [np.abs(np.asarray(d.y)) for d in datasets]
-        scale = max(float(np.max(y)) for y in ys if y.size) or 1.0
+        def shifted_xy(params):
+            self.C1, self.C2 = (float(v) for v in params)
+            shifted = self.create_mastercurve(datasets, merge=False)
+            return (
+                [np.asarray(d.x, dtype=float) for d in shifted],
+                [np.asarray(d.y) for d in shifted],
+            )
 
         def objective(params):
-            """Strict overlap error; graded penalty keeps a gradient out of no-overlap."""
-            self.C1, self.C2 = params
             try:
-                err = self.compute_overlap_error(datasets, strict=True)
-                if np.isfinite(err):
-                    return err
-                shifted = self.create_mastercurve(datasets, merge=False)
+                xs, ys = shifted_xy(params)
             except ValueError:  # simplex stepped onto the WLF pole
                 return float("inf")
-            # No-overlap candidate: always worse than any overlapping one, but
-            # decreasing as the adjacent curves approach each other (in decades).
-            gap = 0.0
-            for a, b in zip(shifted[:-1], shifted[1:], strict=False):
-                lo = max(np.min(a.x), np.min(b.x))
-                hi = min(np.max(a.x), np.max(b.x))
-                if hi <= lo:
-                    gap += abs(np.log10(abs(lo) / abs(hi))) if lo * hi > 0 else 1.0
-            return 1e3 * scale * (1.0 + gap)
+            return _wlf_fit_objective(xs, ys)[0]
 
         x0 = [float(initial_C1), float(initial_C2)]
-        result = minimize(
-            objective, x0=x0, method="Nelder-Mead", options={"maxiter": 2000}
-        )
-
-        self.C1, self.C2 = (float(v) for v in result.x)
-        failure = None
         try:
-            final = self.compute_overlap_error(datasets, strict=True)
-        except ValueError:
-            final = float("inf")
-        if not np.isfinite(final):
-            failure = "the objective is not finite (no overlap between adjacent curves)"
-        elif not result.success:
-            failure = f"the optimiser did not converge ({result.message})"
-        elif np.allclose(result.x, x0, rtol=0.0, atol=0.0):
-            failure = "the solution is the untouched starting guess"
-        if failure is not None:
-            self.C1, self.C2 = C1_prev, C2_prev
-            raise ValueError(
-                f"WLF constants could not be fitted from the data: {failure}. "
-                "Supply C1 and C2 explicitly or check that adjacent temperature "
-                "curves overlap in their reduced axis."
+            result = minimize(
+                objective,
+                x0=x0,
+                method="Nelder-Mead",
+                options={"maxiter": 4000, "xatol": 1e-6, "fatol": 1e-10},
             )
+            failure = None
+            try:
+                xs, ys = shifted_xy(result.x)
+                pairs = _wlf_fit_objective(xs, ys)[1]
+            except ValueError:
+                pairs = None
+            if pairs is None:
+                failure = (
+                    "the fitted curves do not form a connected overlap chain "
+                    f"(at least {WLF_MIN_OVERLAP_POINTS} points of each curve "
+                    "must overlap another curve)"
+                )
+            elif (worst := max(p[2] for p in pairs.values())) > (
+                WLF_MAX_RELATIVE_MISFIT
+            ):
+                failure = (
+                    f"poor fit: relative misfit {worst:.3g} in the overlap "
+                    f"exceeds {WLF_MAX_RELATIVE_MISFIT}"
+                )
+            elif not result.success:
+                failure = f"the optimiser did not converge ({result.message})"
+            if failure is not None:
+                raise ValueError(
+                    f"WLF constants could not be fitted from the data: {failure}. "
+                    "Supply C1 and C2 explicitly or check that the curves form a "
+                    "connected overlap chain in their reduced axis."
+                )
+            temps = sorted(float(d.metadata["temperature"]) for d in datasets)
+            dchi2 = _weakest_wlf_delta_chi2(
+                xs, ys, pairs, temps, *result.x, T_ref=self.T_ref
+            )
+            if not dchi2 >= WLF_MIN_DELTA_CHI2:
+                raise ValueError(
+                    "WLF constants (C1, C2) are not identifiable: the data are "
+                    "uninformative (a WLF-consistent relative shift of "
+                    f"{WLF_SHIFT_PROBE_DECADES} decade changes the overlap chi^2 "
+                    f"by only {dchi2:.3g} < {WLF_MIN_DELTA_CHI2} relative to the "
+                    "residual scatter). Supply C1 and C2 explicitly."
+                )
+            # Shifts resolved; are the two constants? Propagate the weakest
+            # shift standard error to (C1, C2) through the WLF Jacobian.
+            sigma_shift = WLF_SHIFT_PROBE_DECADES / np.sqrt(dchi2)
+            jac = _wlf_shift_jacobian(temps, *result.x, T_ref=self.T_ref)
+            cov = sigma_shift**2 * np.linalg.pinv(jac.T @ jac)
+            rel_se = np.sqrt(np.abs(np.diag(cov))) / np.abs(result.x)
+            if not np.all(rel_se <= WLF_MAX_RELATIVE_SE):
+                raise ValueError(
+                    "WLF constants (C1, C2) are not identifiable: the fitted "
+                    "shifts fix only a combination of C1 and C2 (relative "
+                    f"standard errors {rel_se[0]:.3g}, {rel_se[1]:.3g} exceed "
+                    f"{WLF_MAX_RELATIVE_SE}; e.g. shifts linear in T, or too "
+                    "narrow a temperature range for the WLF curvature). Supply "
+                    "C1 and C2 explicitly."
+                )
+        except BaseException:
+            self.C1, self.C2 = C1_prev, C2_prev
+            raise
 
         C1_opt, C2_opt = (float(v) for v in result.x)
         self.C1 = C1_opt
         self.C2 = C2_opt
-
         return C1_opt, C2_opt
+
+
+# WLF fit acceptance criteria (see Mastercurve.optimize_wlf_parameters).
+# A pair "overlaps" only with >= 3 measured points of each curve in common:
+# a sliver where two curve ends touch carries no shape information.
+WLF_MIN_OVERLAP_POINTS = 3
+# Relative RMS misfit per overlapping pair. Pure noise of relative s.d. s gives
+# about sqrt(2)*s, so 0.10 admits ~5-7% noise; misaligned superpositions of
+# informative curves score well above it (0.2-2 in the test fixtures).
+WLF_MAX_RELATIVE_MISFIT = 0.10
+# Identifiability: a WLF-consistent change of the relative shifts by
+# WLF_SHIFT_PROBE_DECADES must raise chi^2 (pair misfits weighted by their
+# point count over the pooled residual variance) by WLF_MIN_DELTA_CHI2 in
+# every direction, i.e. the shifts are resolved to a standard error of
+# <= 0.1/3 decade (~8% in a_T).
+WLF_SHIFT_PROBE_DECADES = 0.1
+WLF_MIN_DELTA_CHI2 = 9.0
+# Floor of the relative noise s.d. (noise-free synthetic data).
+WLF_NOISE_FLOOR = 1e-3
+# Identifiability of the constants themselves: the weakest shift standard
+# error (WLF_SHIFT_PROBE_DECADES / sqrt(min dchi2)) propagated through the WLF
+# Jacobian must give relative standard errors <= 50% for both C1 and C2.
+WLF_MAX_RELATIVE_SE = 0.5
+
+
+def _overlap_pairs(
+    xs: list[np.ndarray],
+    ys: list[np.ndarray],
+    min_points: int,
+    grid: int = 50,
+) -> dict[tuple[int, int], tuple[float, float, float, int]]:
+    """``(rmse, rms_y, rmse / rms_y, n)`` of every overlapping curve pair.
+
+    ``n`` is the smaller number of measured points the two curves have in the
+    overlap.
+
+    Keyed by ``(i, j)``; a pair counts only if each curve has at least
+    ``min_points`` measured points in the common x-range. Interpolation is in
+    log10(x) when all x are positive (logarithmically sampled rheology data).
+    """
+    use_log = all(np.all(x > 0) for x in xs)
+    tx = [np.log10(x) if use_log else x for x in xs]
+    order = [np.argsort(t) for t in tx]
+    out = {}
+    for i in range(len(xs)):
+        for j in range(i + 1, len(xs)):
+            lo = max(tx[i].min(), tx[j].min())
+            hi = min(tx[i].max(), tx[j].max())
+            if hi <= lo:
+                continue
+            n_i = np.count_nonzero((tx[i] >= lo) & (tx[i] <= hi))
+            n_j = np.count_nonzero((tx[j] >= lo) & (tx[j] <= hi))
+            if min(n_i, n_j) < min_points:
+                continue
+            g = np.linspace(lo, hi, grid)
+            sq_diff = np.zeros(grid)
+            sq_mag = np.zeros(grid)
+            # Complex G*: real and imaginary parts are compared separately.
+            parts = (
+                (np.real, np.imag)
+                if (np.iscomplexobj(ys[i]) or np.iscomplexobj(ys[j]))
+                else (np.real,)
+            )
+            for part in parts:
+                yi = np.interp(g, tx[i][order[i]], part(ys[i])[order[i]])
+                yj = np.interp(g, tx[j][order[j]], part(ys[j])[order[j]])
+                sq_diff += (yi - yj) ** 2
+                sq_mag += ((yi + yj) / 2) ** 2
+            rmse = float(np.sqrt(np.mean(sq_diff) / len(parts)))
+            rms_y = float(np.sqrt(np.mean(sq_mag) / len(parts)))
+            rel = rmse / rms_y if rms_y > 0 else (0.0 if rmse == 0 else np.inf)
+            out[(i, j)] = (rmse, rms_y, rel, int(min(n_i, n_j)))
+    return out
+
+
+def _overlap_components(n: int, pairs) -> list[int]:
+    """Connected-component label of each curve in the overlap graph."""
+    label = list(range(n))
+
+    def root(k):
+        while label[k] != k:
+            label[k] = label[label[k]]
+            k = label[k]
+        return k
+
+    for i, j in pairs:
+        label[root(i)] = root(j)
+    return [root(k) for k in range(n)]
+
+
+def _overlap_connected(n: int, pairs) -> bool:
+    return len(set(_overlap_components(n, pairs))) == 1
+
+
+def _wlf_fit_objective(xs, ys):
+    """(objective, pairs) for the WLF fit; ``pairs`` is None if disconnected.
+
+    Connected: sum of relative pair misfits (each in [0, ~2]). Summing, rather
+    than averaging, means an extra overlapping pair can never lower the score;
+    it does not stop a candidate from shedding a hard pair (that lowers the
+    sum too). Protection against that comes from the acceptance checks in
+    ``optimize_wlf_parameters`` (connectivity, per-pair goodness of fit, shift
+    informativeness), not from the objective itself.
+    Disconnected: 1e3 * (1 + summed log10 gap between the components), so any
+    connected candidate scores better and the simplex is pulled towards
+    overlap.
+    """
+    pairs = _overlap_pairs(xs, ys, WLF_MIN_OVERLAP_POINTS)
+    comps = _overlap_components(len(xs), pairs)
+    if len(set(comps)) == 1:
+        return float(sum(p[2] for p in pairs.values())), pairs
+    # Span (in decades) of each component; gap = distance between neighbours.
+    lx = [np.log10(np.abs(x[x != 0])) for x in xs]
+    spans = {}
+    for k, c in enumerate(comps):
+        lo, hi = lx[k].min(), lx[k].max()
+        a, b = spans.get(c, (lo, hi))
+        spans[c] = (min(a, lo), max(b, hi))
+    ordered = sorted(spans.values())
+    gap = sum(
+        max(0.0, nxt[0] - cur[1])
+        for cur, nxt in zip(ordered[:-1], ordered[1:], strict=True)
+    )
+    return 1e3 * (1.0 + len(ordered) - 1 + gap), None
+
+
+def _wlf_shift_jacobian(temps, C1: float, C2: float, T_ref: float) -> np.ndarray:
+    """d log10 a_T(T_i) / d(C1, C2), mean-centred over the curves.
+
+    Centring removes the common shift, which curve overlap cannot observe.
+    """
+    dT = np.asarray(temps, dtype=float) - T_ref
+    jac = np.stack([-dT / (C2 + dT), C1 * dT / (C2 + dT) ** 2], axis=1)
+    return jac - jac.mean(axis=0)
+
+
+def _weakest_wlf_delta_chi2(xs, ys, pairs, temps, C1: float, C2: float, T_ref: float):
+    """Smallest chi^2 rise over WLF-consistent probes of the optimum.
+
+    chi^2 = sum over the optimum's overlapping pairs of n_p * r_p^2 / s^2,
+    with r_p the relative RMS pair misfit, n_p the pair's point count and s^2
+    the pooled residual variance at the optimum, SSR / (N - 2) (two fitted
+    constants), floored at ``WLF_NOISE_FLOOR**2`` for noise-free data. The
+    residual includes interpolation error, so it is the resolution the data
+    actually support.
+
+    The linearised map (dC1, dC2) -> d log a_T(T_i), with d log a_T = -dT/(C2+dT)
+    dC1 + C1 dT/(C2+dT)^2 dC2, is mean-centred over the curves (a common shift
+    is not observable) and orthonormalised by SVD. 360 unit directions spread
+    uniformly over that 2-D subspace of *shift* space are probed, each scaled
+    so the largest relative shift change between two curves is
+    ``WLF_SHIFT_PROBE_DECADES``. Sampling in shift space (not raw (C1, C2),
+    where shifts respond ~10x more to C1) covers every combination, including
+    one that moves a single curve against the others. Probes re-score only the
+    optimum's pairs (a pair that stops overlapping keeps its optimum misfit),
+    so losing or gaining overlap is never counted as information. For each
+    direction the smaller one-sided rise is used.
+    """
+    # Pooled residual variance at the optimum, with 2 degrees of freedom
+    # removed for the fitted constants (the usual SSR / (N - k) estimate).
+    n_tot = sum(p[3] for p in pairs.values())
+    ssr = sum(p[3] * p[2] ** 2 for p in pairs.values())
+    var = max(ssr / max(n_tot - 2, 1), WLF_NOISE_FLOOR**2)
+    weight = {k: p[3] / var for k, p in pairs.items()}
+    base = sum(weight[k] * p[2] ** 2 for k, p in pairs.items())
+    jac = _wlf_shift_jacobian(temps, C1, C2, T_ref)
+    basis = np.linalg.svd(jac, full_matrices=False)[0]
+    rises = []
+    for theta in np.linspace(0.0, np.pi, 360, endpoint=False):
+        ds = basis @ np.array([np.cos(theta), np.sin(theta)])
+        if np.ptp(ds) == 0:
+            continue
+        ds = ds * WLF_SHIFT_PROBE_DECADES / np.ptp(ds)
+        sides = []
+        for sign in (1.0, -1.0):
+            moved = [x * 10.0 ** (sign * d) for x, d in zip(xs, ds, strict=True)]
+            probe = _overlap_pairs(moved, ys, 1)
+            sides.append(
+                sum(w * probe.get(k, pairs[k])[2] ** 2 for k, w in weight.items())
+            )
+        rises.append(min(sides) - base)
+    return float(min(rises)) if rises else 0.0
 
 
 def check_wlf_fit_preconditions(datasets: list[RheoData], T_ref: float) -> None:
