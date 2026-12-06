@@ -235,7 +235,9 @@ class TestAutoShiftIntegration:
             datasets.append(data)
 
         # Test with auto_shift=False (default, WLF)
-        mc_wlf = Mastercurve(reference_temp=298.15, method="wlf", auto_shift=False)
+        mc_wlf = Mastercurve(
+            reference_temp=298.15, method="wlf", auto_shift=False, C1=17.44, C2=51.6
+        )
         mastercurve_wlf, shifts_wlf = mc_wlf.transform(datasets)
 
         # Should use WLF calculation

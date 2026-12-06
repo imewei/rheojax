@@ -29,7 +29,7 @@ multipliers using power-law intersections.
    from rheojax.core.data import RheoData
    from rheojax.transforms import Mastercurve
 
-   shift = Mastercurve(reference_temp=298.15, method="wlf")
+   shift = Mastercurve(reference_temp=298.15, method="wlf", C1=17.44, C2=51.6)
    omega = np.logspace(-1, 2, 30)
    sweeps = []
    for temperature in (298.15, 303.15):
@@ -42,7 +42,11 @@ multipliers using power-law intersections.
 
 The combined result concatenates and sorts shifted samples. Use
 ``create_mastercurve(sweeps, merge=False)`` to keep separate sweeps.
-Call ``optimize_wlf_parameters(sweeps)`` explicitly to fit WLF parameters.
+WLF constants are material-specific and have no default: pass ``C1``/``C2``,
+call ``optimize_wlf_parameters(sweeps)`` to fit them from the data (the
+literature values 17.44 and 51.6 K are only its starting guess), or use
+``auto_shift=True``. A ``method='wlf'`` transform without constants raises
+``ValueError``.
 The constructor's ``optimize_shifts=True`` path is unavailable.
 
 See :doc:`/user_guide/03_advanced_topics/time_temperature_superposition` and
@@ -60,8 +64,9 @@ Parameters and output
      - Reference temperature in K.
    * - ``method='wlf'``
      - WLF, Arrhenius or manual shift factors.
-   * - ``C1=17.44, C2=51.6``
-     - WLF constants. The values depend on the reference convention.
+   * - ``C1=None, C2=None``
+     - WLF constants (required for ``method='wlf'`` unless fitted). The values
+       depend on the material and the reference temperature.
    * - ``E_a=None``
      - Molar activation energy in J/mol, required for Arrhenius.
    * - ``vertical_shift=False``

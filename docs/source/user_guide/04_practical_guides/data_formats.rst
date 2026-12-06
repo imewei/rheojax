@@ -586,8 +586,8 @@ Collapses frequency sweeps at different temperatures onto a master curve.
    mc = Mastercurve(
        reference_temp=298.15,     # Reference temperature (K)
        method='wlf',              # 'wlf', 'arrhenius', 'manual'
-       C1=17.44,                  # WLF parameter C1
-       C2=51.6,                   # WLF parameter C2 (K)
+       C1=None,                   # WLF C1: supply, or fit with optimize_wlf_parameters()
+       C2=None,                   # WLF C2 (K): same; no universal default is applied
        E_a=None,                  # Activation energy (J/mol) — for Arrhenius
        auto_shift=False,          # Power-law intersection method
    )
@@ -606,6 +606,7 @@ Collapses frequency sweeps at different temperatures onto a master curve.
    ]
 
    mc = Mastercurve(reference_temp=298.15, method='wlf')
+   mc.optimize_wlf_parameters(datasets)  # or pass C1=..., C2=... explicitly
    mastercurve, shift_factors = mc.transform(datasets)
 
 **Additional methods**: ``get_shift_factor(T)``, ``optimize_wlf_parameters(datasets, C1, C2)``,

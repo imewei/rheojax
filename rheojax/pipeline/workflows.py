@@ -74,11 +74,16 @@ class MastercurvePipeline(Pipeline):
     """Pipeline for time-temperature superposition analysis.
 
     This pipeline automates the construction of mastercurves from
-    multi-temperature rheological data using horizontal shift factors.
+    multi-temperature rheological data using horizontal shift factors from the
+    WLF equation. The WLF constants are never assumed: pass ``C1``/``C2``
+    explicitly, or leave both ``None`` to fit them from the data
+    (``Mastercurve.optimize_wlf_parameters``, needs >= 2 temperatures).
 
     Attributes:
         reference_temp: Reference temperature for mastercurve
         shift_factors: Dictionary of temperature -> shift factor
+        wlf_parameters: ``{"C1", "C2", "T_ref", "source"}`` used for the shift
+            (``source`` is "user" or "fitted"); empty before ``run``.
 
     Example:
         >>> pipeline = MastercurvePipeline(reference_temp=298.15)
@@ -86,15 +91,31 @@ class MastercurvePipeline(Pipeline):
         >>> mastercurve = pipeline.get_result()
     """
 
-    def __init__(self, reference_temp: float = 298.15):
+    def __init__(
+        self,
+        reference_temp: float = 298.15,
+        C1: float | None = None,
+        C2: float | None = None,
+    ):
         """Initialize mastercurve pipeline.
 
         Args:
             reference_temp: Reference temperature in Kelvin (default: 298.15 K)
+            C1: WLF constant C1 (user-supplied). Give both C1 and C2 or neither.
+            C2: WLF constant C2 in Kelvin. If both are None the constants are
+                fitted from the data when the shift is applied.
+
+        Raises:
+            ValueError: If only one of C1/C2 is given
         """
         super().__init__()
+        if (C1 is None) != (C2 is None):
+            raise ValueError("Provide both C1 and C2, or neither (fit from data).")
         self.reference_temp = reference_temp
+        self.C1 = C1
+        self.C2 = C2
         self.shift_factors: dict[float, float] = {}
+        self.wlf_parameters: dict[str, Any] = {}
 
     def run(
         self,
@@ -290,10 +311,11 @@ class MastercurvePipeline(Pipeline):
         )
 
     def _apply_mastercurve_shift(self):
-        """Apply horizontal shift to create mastercurve.
+        """Apply WLF horizontal shifts to create the mastercurve.
 
-        This implements a simplified WLF-based shift.
-        In production, this would use the mastercurve transform.
+        WLF constants are either user-supplied (``C1``/``C2``) or fitted from
+        the data via ``Mastercurve.optimize_wlf_parameters``; no literature
+        constants are assumed.
         """
         if self.data is None:
             return
@@ -302,29 +324,40 @@ class MastercurvePipeline(Pipeline):
         if len(temps) == 0:
             return
 
-        # Calculate shift factors using simplified WLF equation
-        # log(a_T) = -C1(T - Tref) / (C2 + T - Tref)
-        # Using typical values: C1=17.44, C2=51.6
-        C1, C2 = 17.44, 51.6
+        from rheojax.transforms.mastercurve import Mastercurve
+
+        mc = Mastercurve(
+            reference_temp=self.reference_temp,
+            method="wlf",
+            C1=self.C1,
+            C2=self.C2,
+        )
+        source = "user"
+        if self.C1 is None:
+            unique_temps = np.unique(temps)
+            if len(unique_temps) < 2:
+                raise ValueError(
+                    "Cannot fit WLF constants from a single temperature; "
+                    "pass C1= and C2= to MastercurvePipeline."
+                )
+            x_all, y_all = np.asarray(self.data.x), np.asarray(self.data.y)
+            per_temp = [
+                RheoData(
+                    x=x_all[temps == t],
+                    y=y_all[temps == t],
+                    domain=self.data.domain,
+                    metadata={"temperature": float(t)},
+                    validate=False,
+                )
+                for t in unique_temps
+            ]
+            mc.optimize_wlf_parameters(per_temp)
+            source = "fitted"
+        self.wlf_parameters = {**mc.get_wlf_parameters(), "source": source}
+        logger.info("WLF shift constants", **self.wlf_parameters)
 
         for temp in np.unique(temps):
-            if temp == self.reference_temp:
-                shift = 1.0
-            else:
-                denominator = C2 + temp - self.reference_temp
-                if abs(denominator) < 1e-10:
-                    logger.warning(
-                        "Temperature at WLF singularity; skipping shift (using 1.0)",
-                        temp=temp,
-                        reference_temp=self.reference_temp,
-                        C2=C2,
-                    )
-                    shift = 1.0
-                else:
-                    log_shift = -C1 * (temp - self.reference_temp) / denominator
-                    shift = 10**log_shift
-
-            self.shift_factors[float(temp)] = shift
+            self.shift_factors[float(temp)] = mc.get_shift_factor(float(temp))
 
         # Apply shifts to x data (vectorized per temperature group)
         # PIPE-004: Convert to numpy for in-place assignment (JAX arrays are immutable)

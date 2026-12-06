@@ -447,6 +447,7 @@ Multi-Temperature Mastercurve
 
    # Construct mastercurve
    mc = Mastercurve(reference_temp=298.15, method='wlf')
+   mc.optimize_wlf_parameters(segments)  # fit C1, C2 from the data
    mastercurve, shift_factors = mc.transform(segments)
 
    print(f"\nShift factors (log10 aT):")

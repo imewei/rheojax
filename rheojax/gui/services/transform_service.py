@@ -155,7 +155,7 @@ class TransformService:
                     "choices": ["wlf", "arrhenius", "manual"],
                     "default": "wlf",
                     "label": "Shift Method",
-                    "description": "Method for calculating shift factors",
+                    "description": "Method for calculating shift factors (WLF constants are fitted from the data)",
                 },
             },
             "fft": {
@@ -641,7 +641,23 @@ class TransformService:
                     reference_temp=reference_temp,
                     auto_shift=auto_shift,
                     method=shift_method,
+                    C1=params.get("C1"),
+                    C2=params.get("C2"),
                 )
+                if (
+                    shift_method == "wlf"
+                    and not auto_shift
+                    and (mc.C1 is None or mc.C2 is None)
+                ):
+                    # No user-supplied WLF constants: fit them from the data
+                    # rather than applying literature constants.
+                    mc.optimize_wlf_parameters(data)
+                    logger.info(
+                        "WLF constants fitted from data",
+                        C1=mc.C1,
+                        C2=mc.C2,
+                        reference_temp=reference_temp,
+                    )
                 mastercurve_data, shift_factors = mc.transform(data)
 
                 logger.info(

@@ -20,8 +20,9 @@ class TestMastercurve:
         mc = Mastercurve()
         assert mc.T_ref == 298.15
         assert mc.method == "wlf"
-        assert mc.C1 == 17.44
-        assert mc.C2 == 51.6
+        # No universal WLF constants are assumed (see test_wlf_not_hardcoded.py)
+        assert mc.C1 is None
+        assert mc.C2 is None
 
     @pytest.mark.smoke
     def test_custom_initialization(self):
@@ -50,7 +51,7 @@ class TestMastercurve:
 
     def test_wlf_shift_factor_raises_at_singularity(self):
         """get_shift_factor must not silently return 1.0 at the WLF pole T = T_ref - C2."""
-        mc = Mastercurve(reference_temp=300, C2=50, method="wlf")
+        mc = Mastercurve(reference_temp=300, C1=17.44, C2=50, method="wlf")
 
         with pytest.raises(ValueError, match="undefined"):
             mc.get_shift_factor(250)
@@ -84,7 +85,7 @@ class TestMastercurve:
         )
 
         # Shift to reference temperature
-        mc = Mastercurve(reference_temp=298.15)
+        mc = Mastercurve(reference_temp=298.15, C1=17.44, C2=51.6)
         shifted = mc.transform(data)
 
         # Frequency should be shifted
@@ -110,7 +111,7 @@ class TestMastercurve:
             datasets.append(data)
 
         # Create mastercurve
-        mc = Mastercurve(reference_temp=298.15)
+        mc = Mastercurve(reference_temp=298.15, C1=17.44, C2=51.6)
         mastercurve = mc.create_mastercurve(datasets, merge=True)
 
         # Should have more points than individual datasets
@@ -137,7 +138,7 @@ class TestMastercurve:
             datasets.append(data)
 
         # Create without merging
-        mc = Mastercurve(reference_temp=298.15)
+        mc = Mastercurve(reference_temp=298.15, C1=17.44, C2=51.6)
         shifted_datasets = mc.create_mastercurve(datasets, merge=False)
 
         # Should return list
@@ -158,11 +159,15 @@ class TestMastercurve:
         )
 
         # With vertical shift
-        mc_vert = Mastercurve(reference_temp=298.15, vertical_shift=True)
+        mc_vert = Mastercurve(
+            reference_temp=298.15, vertical_shift=True, C1=17.44, C2=51.6
+        )
         shifted_vert = mc_vert.transform(data)
 
         # Without vertical shift
-        mc_horiz = Mastercurve(reference_temp=298.15, vertical_shift=False)
+        mc_horiz = Mastercurve(
+            reference_temp=298.15, vertical_shift=False, C1=17.44, C2=51.6
+        )
         shifted_horiz = mc_horiz.transform(data)
 
         # y-values should differ
@@ -173,7 +178,7 @@ class TestMastercurve:
 
     def test_manual_shift_factors(self):
         """Test setting manual shift factors."""
-        mc = Mastercurve()
+        mc = Mastercurve(C1=17.44, C2=51.6)
 
         # Set manual shifts
         shifts = {273.15: 2.0, 298.15: 1.0, 323.15: 0.5}
@@ -187,7 +192,7 @@ class TestMastercurve:
 
     def test_manual_shift_factor_missing_temperature_raises(self):
         """get_shift_factor must not silently fall back to 1.0 for an unknown T."""
-        mc = Mastercurve()
+        mc = Mastercurve(C1=17.44, C2=51.6)
         mc.set_manual_shifts({273.15: 2.0, 298.15: 1.0, 323.15: 0.5})
 
         with pytest.raises(ValueError, match="No manual shift factor"):
@@ -284,7 +289,7 @@ class TestMastercurve:
         # No temperature in metadata
         data = RheoData(x=freq, y=G_prime, domain="frequency")
 
-        mc = Mastercurve()
+        mc = Mastercurve(C1=17.44, C2=51.6)
         with pytest.raises(ValueError, match="Temperature"):
             mc.transform(data)
 
@@ -298,7 +303,7 @@ class TestMastercurve:
             # Use wider frequency range to ensure overlap after shifting
             freq = jnp.logspace(-3, 3, 50)  # Wider range for better overlap
             # Use WLF to pre-shift (simulate real data)
-            mc_temp = Mastercurve(reference_temp=298.15)
+            mc_temp = Mastercurve(reference_temp=298.15, C1=17.44, C2=51.6)
             a_T = mc_temp.get_shift_factor(T)
 
             freq_shifted = freq * a_T
@@ -310,7 +315,7 @@ class TestMastercurve:
             datasets.append(data)
 
         # Compute overlap error
-        mc = Mastercurve(reference_temp=298.15)
+        mc = Mastercurve(reference_temp=298.15, C1=17.44, C2=51.6)
         error = mc.compute_overlap_error(datasets)
 
         # Should return finite value (if there's overlap) or inf (if no overlap)
@@ -365,7 +370,7 @@ class TestMastercurve:
             metadata={"temperature": 323.15, "sample": "polymer_A", "strain": 0.01},
         )
 
-        mc = Mastercurve(reference_temp=298.15)
+        mc = Mastercurve(reference_temp=298.15, C1=17.44, C2=51.6)
         shifted = mc.transform(data)
 
         # Original metadata preserved
@@ -391,7 +396,7 @@ class TestMastercurve:
             datasets.append(data)
 
         # Call transform with list (should return tuple)
-        mc = Mastercurve(reference_temp=298.15)
+        mc = Mastercurve(reference_temp=298.15, C1=17.44, C2=51.6)
         result = mc.transform(datasets)
 
         # Should return tuple of (mastercurve, shift_factors)
@@ -427,7 +432,7 @@ class TestMastercurve:
             )
             datasets.append(data)
 
-        mc = Mastercurve(reference_temp=298.15)
+        mc = Mastercurve(reference_temp=298.15, C1=17.44, C2=51.6)
 
         # Test with return_shifts=True
         mastercurve, shift_factors = mc.create_mastercurve(datasets, return_shifts=True)
@@ -470,7 +475,7 @@ class TestMastercurve:
 
     def test_get_arrhenius_parameters_wrong_method(self):
         """Test error when getting Arrhenius parameters for non-Arrhenius method."""
-        mc = Mastercurve(reference_temp=298.15, method="wlf")
+        mc = Mastercurve(reference_temp=298.15, method="wlf", C1=17.44, C2=51.6)
 
         with pytest.raises(ValueError, match="Arrhenius parameters not available"):
             mc.get_arrhenius_parameters()
@@ -513,7 +518,7 @@ class TestMastercurve:
             datasets.append(data)
 
         # Create mastercurve
-        mc = Mastercurve(reference_temp=298.15)
+        mc = Mastercurve(reference_temp=298.15, C1=17.44, C2=51.6)
         mastercurve, shift_factors = mc.transform(datasets)
 
         # Get shift factors as arrays (without providing temperatures)
@@ -526,7 +531,7 @@ class TestMastercurve:
 
     def test_get_shift_factors_array_no_temps_error(self):
         """Test error when getting shift factors without temps and no mastercurve."""
-        mc = Mastercurve(reference_temp=298.15, method="wlf")
+        mc = Mastercurve(reference_temp=298.15, method="wlf", C1=17.44, C2=51.6)
 
         # Should raise error if no temperatures provided and no mastercurve created
         with pytest.raises(ValueError, match="No shift factors available"):
@@ -534,7 +539,7 @@ class TestMastercurve:
 
     def test_get_shift_factors_array_sorting(self):
         """Test that shift factors are sorted by temperature."""
-        mc = Mastercurve(reference_temp=298.15, method="wlf")
+        mc = Mastercurve(reference_temp=298.15, method="wlf", C1=17.44, C2=51.6)
 
         # Provide unsorted temperatures
         temps_input = [323.15, 273.15, 298.15, 348.15]

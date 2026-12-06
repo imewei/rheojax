@@ -65,10 +65,15 @@ class Mastercurve(BaseTransform):
         Reference temperature in Kelvin
     method : ShiftMethod, default='wlf'
         Shift factor method: 'wlf', 'arrhenius', or 'manual'
-    C1 : float, default=17.44
-        WLF parameter C1 (universal value for polymers)
-    C2 : float, default=51.6
-        WLF parameter C2 in Kelvin (universal value)
+    C1 : float, optional
+        WLF parameter C1 (dimensionless). Material- and reference-temperature
+        specific, so there is no default: ``method='wlf'`` requires both C1 and
+        C2 to be supplied, or fitted from the data with
+        :meth:`optimize_wlf_parameters`, or use ``auto_shift=True``. The
+        literature "universal" values (17.44, 51.6 K) refer to T_ref = T_g and
+        are never applied silently.
+    C2 : float, optional
+        WLF parameter C2 in Kelvin (same rules as C1)
     E_a : float, optional
         Activation energy for Arrhenius (J/mol)
     vertical_shift : bool, default=False
@@ -97,8 +102,10 @@ class Mastercurve(BaseTransform):
     ...                     metadata={'temperature': T})
     ...     datasets.append(data)
     >>>
-    >>> # Create mastercurve at reference temperature (two equivalent APIs)
-    >>> mc = Mastercurve(reference_temp=298.15, method='wlf')
+    >>> # Create mastercurve at reference temperature (two equivalent APIs);
+    >>> # WLF constants are material-specific: supply them (or fit them with
+    >>> # optimize_wlf_parameters, or use auto_shift=True)
+    >>> mc = Mastercurve(reference_temp=298.15, method='wlf', C1=8.0, C2=90.0)
     >>>
     >>> # Option 1: Using create_mastercurve (explicit)
     >>> mastercurve = mc.create_mastercurve(datasets)
@@ -116,8 +123,8 @@ class Mastercurve(BaseTransform):
         self,
         reference_temp: float = 298.15,
         method: ShiftMethod = "wlf",
-        C1: float = 17.44,
-        C2: float = 51.6,
+        C1: float | None = None,
+        C2: float | None = None,
         E_a: float | None = None,
         vertical_shift: bool = False,
         optimize_shifts: bool = False,
@@ -131,10 +138,11 @@ class Mastercurve(BaseTransform):
             Reference temperature in Kelvin
         method : ShiftMethod
             Shift factor method
-        C1 : float
-            WLF parameter C1
-        C2 : float
-            WLF parameter C2 (Kelvin)
+        C1 : float, optional
+            WLF parameter C1. Required for shifting with ``method='wlf'`` (set
+            here or via :meth:`optimize_wlf_parameters`); ``None`` means unset.
+        C2 : float, optional
+            WLF parameter C2 (Kelvin); same rules as C1.
         E_a : float, optional
             Activation energy for Arrhenius (J/mol)
         vertical_shift : bool
@@ -675,6 +683,13 @@ class Mastercurve(BaseTransform):
                 )
             return float(self.shift_factors_[T])
         if self.method == "wlf":
+            if self.C1 is None or self.C2 is None:
+                raise ValueError(
+                    "WLF shift requires material-specific C1 and C2 (K), which "
+                    "were not provided; no universal default is applied. Pass "
+                    "C1=/C2= to Mastercurve, call optimize_wlf_parameters(datasets) "
+                    "to fit them from the data, or use auto_shift=True."
+                )
             return float(self._calculate_wlf_shift(T, self.T_ref, self.C1, self.C2))
         elif self.method == "arrhenius":
             if self.E_a is None:
@@ -719,6 +734,11 @@ class Mastercurve(BaseTransform):
         if self.method != "wlf":
             raise ValueError(f"WLF parameters not available for method '{self.method}'")
 
+        if self.C1 is None or self.C2 is None:
+            raise ValueError(
+                "WLF parameters C1/C2 are not set; provide them or call "
+                "optimize_wlf_parameters(datasets)."
+            )
         return {
             "C1": self.C1,
             "C2": self.C2,
@@ -1246,16 +1266,20 @@ class Mastercurve(BaseTransform):
         initial_C1: float = 17.44,
         initial_C2: float = 51.6,
     ) -> tuple[float, float]:
-        """Optimize WLF parameters to minimize overlap error.
+        """Fit WLF parameters from the data by minimizing overlap error.
+
+        The result (stored in ``self.C1``/``self.C2``) is determined by the
+        data; ``initial_C1``/``initial_C2`` (default: literature values
+        17.44 and 51.6 K) are only the Nelder-Mead starting point.
 
         Parameters
         ----------
         datasets : list of RheoData
             Multi-temperature datasets
         initial_C1 : float
-            Initial guess for C1
+            Starting guess for C1 (not applied unless the fit keeps it)
         initial_C2 : float
-            Initial guess for C2
+            Starting guess for C2 (K)
 
         Returns
         -------
@@ -1278,7 +1302,10 @@ class Mastercurve(BaseTransform):
             C1, C2 = params
             self.C1 = C1
             self.C2 = C2
-            return self.compute_overlap_error(datasets)
+            try:
+                return self.compute_overlap_error(datasets)
+            except ValueError:  # simplex stepped onto the WLF pole
+                return float("inf")
 
         # Optimize using Nelder-Mead (derivative-free, appropriate for non-JAX objective)
         result = minimize(
@@ -1287,7 +1314,7 @@ class Mastercurve(BaseTransform):
             method="Nelder-Mead",
         )
 
-        C1_opt, C2_opt = result.x
+        C1_opt, C2_opt = (float(v) for v in result.x)
         self.C1 = C1_opt
         self.C2 = C2_opt
 
