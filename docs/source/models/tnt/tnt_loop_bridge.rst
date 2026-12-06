@@ -761,10 +761,15 @@ Also affects the width of the thickening regime in the flow curve.
 - Moderate: :math:`\tau_a \sim 0.01` to :math:`1` s
 - Slow (diffusion-limited): :math:`\tau_a \sim 1` to :math:`100` s
 
-**Ratio interpretation:**
+**Relation to** :math:`f_{B,eq}` **:**
 
-- :math:`\tau_a / \tau_b < 1` → Most chains are bridges at rest (:math:`f_{B,eq} > 0.5`)
-- :math:`\tau_a / \tau_b > 1` → Most chains are loops at rest (:math:`f_{B,eq} < 0.5`), large thickening potential
+:math:`\tau_a` does not set the rest bridge fraction; :math:`f_{B,eq}` is an
+independent parameter and :math:`k_{off,0} = (1 - f_{B,eq})/(f_{B,eq}\tau_a)`
+follows from it. :math:`\tau_a` sets how fast the population exchanges,
+:math:`\tau_{pop} = f_{B,eq}\tau_a` at rest (defaults :math:`\tau_a = 5` s,
+:math:`f_{B,eq} = 0.5`: :math:`\tau_{pop} = 2.5` s). Only in the special case
+:math:`k_{off,0} = 1/\tau_b` does :math:`\tau_a/\tau_b > 1` imply
+:math:`f_{B,eq} < 0.5`.
 
 Force Sensitivity (:math:`\nu`)
 -----------------------------------------------------------
@@ -976,7 +981,7 @@ Shear Thickening Regime (:math:`\text{Wi}_a \sim 1`, :math:`\text{Wi}_b < 1`)
 
 .. math::
 
-   \eta(\dot{\gamma}) > \eta_0 = \frac{G f_{B,eq} \tau_b}{1 + \eta_s / (G f_{B,eq} \tau_b)}
+   \eta(\dot{\gamma}) > \eta_0 = G f_{B,eq} \tau_b + \eta_s
 
 **Experimental signature:** Positive slope in :math:`\log \eta` vs :math:`\log \dot{\gamma}` plot.
 
@@ -1140,7 +1145,8 @@ Force Sensitivity (Bell Exponent)
 
 .. math::
 
-   \nu \sim \frac{\log(k_{off,\text{high}} / k_{off,0})}{\text{tr}(\mathbf{S}_{\text{high}}) - 3}
+   \nu \sim \frac{\log(k_{off,\text{high}} / k_{off,0})}{\lambda_{\text{high}} - 1},
+   \qquad \lambda_{\text{high}} = \sqrt{\text{tr}(\mathbf{S}_{\text{high}})/3}
 
 **Interpretation:** Sensitivity of detachment to chain extension (activation barrier shape).
 
@@ -1163,7 +1169,7 @@ where :math:`f_{B,\text{max}}` is the peak bridge fraction.
 
 **Dependence:**
 
-- Large :math:`\tau_a / \tau_b` ratio → large thickening (more loops available for conversion)
+- Small :math:`f_{B,eq}` → more loops (:math:`1 - f_{B,eq}`) available for conversion
 - Small :math:`\nu` → sustained thickening (weak force dependence)
 
 **Application:** Optimizing thickening efficiency in coatings, adhesives.
