@@ -295,17 +295,25 @@ class DMTNonlocal(DMTBase):
             'velocity': velocity profiles v(y, t_i)
             'stress': wall stress Σ(t)
         """
-        n_steps = int(t_end / dt)
+        # Relative tolerance so e.g. 0.6 / 0.1 = 5.999... gives 6 steps, not 5
+        n_steps = int(np.floor(t_end / dt * (1.0 + 1e-12)))
         params = self.get_parameter_dict()
 
         # Wall velocity for imposed average shear rate
         V_wall = gamma_dot_avg * self.gap_width
 
-        # Initial conditions
-        if isinstance(lam_init, float):
-            lam = jnp.ones(self.n_points) * lam_init
+        # Initial conditions: real scalar -> uniform profile; arrays must match
+        # the grid exactly (no silent broadcasting of malformed profiles).
+        lam_arr = np.asarray(lam_init, dtype=np.float64)
+        if lam_arr.ndim == 0:
+            lam = jnp.full(self.n_points, float(lam_arr))
+        elif lam_arr.shape == (self.n_points,):
+            lam = jnp.asarray(lam_arr)
         else:
-            lam = jnp.array(lam_init)
+            raise ValueError(
+                f"lam_init must be a scalar or shape ({self.n_points},), "
+                f"got shape {lam_arr.shape}"
+            )
 
         # Initialize velocity (linear profile for homogeneous flow)
         v = jnp.linspace(0, V_wall, self.n_points)
@@ -318,13 +326,13 @@ class DMTNonlocal(DMTBase):
         a_param = params["a"]
         c_param = params["c"]
 
-        def _laplacian_pure(field):
-            """Laplacian with Neumann BCs (no self reference)."""
-            lap = jnp.zeros_like(field)
-            lap = lap.at[1:-1].set((field[:-2] - 2 * field[1:-1] + field[2:]) / dy_sq)
-            lap = lap.at[0].set(2 * (field[1] - field[0]) / dy_sq)
-            lap = lap.at[-1].set(2 * (field[-2] - field[-1]) / dy_sq)
-            return lap
+        # Tridiagonal bands of the Neumann (ghost-point) Laplacian
+        #   interior: (f[i-1] - 2 f[i] + f[i+1]) / dy^2
+        #   walls:    2 (f[1] - f[0]) / dy^2,  2 (f[-2] - f[-1]) / dy^2
+        n = self.n_points
+        r_diff = dt * D_lambda / dy_sq
+        lap_lower = jnp.full(n, 1.0).at[0].set(0.0).at[-1].set(2.0)
+        lap_upper = jnp.full(n, 1.0).at[-1].set(0.0).at[0].set(2.0)
 
         def _shear_rate_pure(v_prof):
             """Shear rate from velocity (no self reference)."""
@@ -421,12 +429,29 @@ class DMTNonlocal(DMTBase):
             # Momentum-consistent local shear rate at the solved uniform stress
             gamma_dot_solved = _gamma_dot_of_stress(stress, lam_c)
 
-            # Structure evolution + diffusion (driven by the solved shear rate)
-            local_rate = jax.vmap(
-                lambda li, gi: structure_evolution(li, gi, t_eq, a_param, c_param)
-            )(lam_c, gamma_dot_solved)
-            diffusion = D_lambda * _laplacian_pure(lam_c)
-            lam_new = jnp.clip(lam_c + dt * (local_rate + diffusion), 0.0, 1.0)
+            # Structure evolution + diffusion, backward Euler at the solved
+            # shear rate. The kinetics are affine in lambda,
+            #   f(lam) = f(0) - k lam,  k = f(0) - f(1),
+            # so the implicit step is one tridiagonal solve
+            #   ((1 + dt k) I - dt D L) lam_new = lam + dt f(0),
+            # an M-matrix system: unconditionally stable, monotone, and it keeps
+            # lam in [0, 1] (the explicit form was unstable for D dt/dy^2 > 1/2).
+            def _rate(lam_val):
+                return jax.vmap(
+                    lambda gi: structure_evolution(lam_val, gi, t_eq, a_param, c_param)
+                )(gamma_dot_solved)
+
+            f0 = _rate(0.0)
+            k = f0 - _rate(1.0)
+            diag = 1.0 + dt * k + 2.0 * r_diff
+            lam_new = jax.lax.linalg.tridiagonal_solve(
+                -r_diff * lap_lower,
+                diag,
+                -r_diff * lap_upper,
+                (lam_c + dt * f0)[:, None],
+            )[:, 0]
+            # Round-off guard only; the exact solution already lies in [0, 1].
+            lam_new = jnp.clip(lam_new, 0.0, 1.0)
 
             # Velocity profile integrated from the momentum-consistent shear rate
             v_new = jnp.concatenate(

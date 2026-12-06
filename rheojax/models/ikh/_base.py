@@ -2,9 +2,32 @@ import re
 
 from rheojax.core.base import ArrayLike, BaseModel
 from rheojax.core.jax_config import safe_import_jax
+from rheojax.core.parameters import ParameterSet
 from rheojax.utils.optimization import nlsq_optimize
 
 jax, jnp = safe_import_jax()
+
+_TEST_MODE_ALIASES = {
+    "saos": "oscillation",
+    "steady_shear": "flow_curve",
+    "rotation": "flow_curve",
+}
+
+_OSCILLATION_DOMAINS = {
+    "time": "time",
+    "time_domain": "time",
+    "frequency": "frequency",
+    "frequency_domain": "frequency",
+}
+
+
+def normalize_ikh_test_mode(test_mode, default: str = "startup") -> str:
+    """Canonical protocol name (TestMode enums and aliases accepted)."""
+    if test_mode is None:
+        return default
+    mode = str(getattr(test_mode, "value", test_mode)).lower()
+    return _TEST_MODE_ALIASES.get(mode, mode)
+
 
 # Positive scale/stress/viscosity parameters that carry very wide bounds
 # (e.g. (0, 1e9), (1e-6, 1e12)). Base names shared by MIKH and the per-mode /
@@ -74,6 +97,72 @@ class IKHBase(BaseModel):
             else:
                 center = 1.0
         return dist.LogNormal(loc=math.log(center), scale=scale)
+
+    def _resolve_oscillation_domain(self, X, y=None, **kwargs) -> str:
+        """Pick the oscillation law: ``"time"`` or ``"frequency"``.
+
+        Order: explicit ``oscillation_mode``; then the representation of this
+        call (a strain history => time domain, complex or (N, 2) moduli =>
+        frequency domain, both => error); then the domain remembered from
+        fit; otherwise frequency (the time law cannot run without strain).
+        """
+        explicit = kwargs.get("oscillation_mode")
+        if explicit is not None:
+            domain = _OSCILLATION_DOMAINS.get(str(explicit).lower())
+            if domain is None:
+                raise ValueError(
+                    f"oscillation_mode must be one of "
+                    f"{sorted(_OSCILLATION_DOMAINS)}, got {explicit!r}"
+                )
+            return domain
+
+        has_strain = (
+            (hasattr(X, "time") and hasattr(X, "strain"))
+            or (jnp.ndim(X) == 2 and jnp.shape(X)[0] == 2)
+            or kwargs.get("strain") is not None
+            or (kwargs.get("gamma_0") is not None and kwargs.get("omega") is not None)
+        )
+        is_moduli = y is not None and (
+            jnp.iscomplexobj(y) or (jnp.ndim(y) == 2 and jnp.shape(y)[1] == 2)
+        )
+        if has_strain and is_moduli:
+            raise ValueError(
+                "Ambiguous oscillation data: a strain history (time domain) was "
+                "given with complex or (N, 2) moduli (frequency domain). Pass "
+                "oscillation_mode='time_domain' or 'frequency_domain'."
+            )
+        if has_strain:
+            return "time"
+        if is_moduli:
+            return "frequency"
+        return getattr(self, "_oscillation_domain", None) or "frequency"
+
+    def _nlsq_subset(self, names, residual_fn, **kwargs) -> None:
+        """NLSQ over ``names`` only; all other parameters stay at their values.
+
+        Used when the selected constitutive law does not contain some model
+        parameters: those have no information in the data and are not estimated.
+        """
+        sub = ParameterSet()
+        for name in names:
+            p = self.parameters[name]
+            sub.add(
+                name=name,
+                value=p.value,
+                bounds=p.bounds,
+                units=p.units,
+                description=p.description,
+            )
+        held = dict(
+            zip(self.parameters.keys(), self.parameters.get_values(), strict=True)
+        )
+
+        def objective(values):
+            return residual_fn({**held, **dict(zip(names, values, strict=True))})
+
+        nlsq_optimize(objective, sub, **kwargs)
+        for name in names:
+            self.parameters.set_value(name, sub.get_value(name))
 
     def _extract_time_strain(self, X, **kwargs):
         """Helper to extract time and strain from inputs.

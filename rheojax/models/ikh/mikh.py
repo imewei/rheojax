@@ -25,7 +25,7 @@ from rheojax.core.jax_config import lazy_import, safe_import_jax
 
 diffrax = lazy_import("diffrax")
 from rheojax.core.registry import ModelRegistry
-from rheojax.models.ikh._base import IKHBase
+from rheojax.models.ikh._base import IKHBase, normalize_ikh_test_mode
 from rheojax.models.ikh._kernels import (
     creep_maxwell_branch_stress,
     ikh_creep_ode_rhs,
@@ -46,7 +46,12 @@ _IKH_RESERVED = {
     "gamma_dot",
     "sigma_applied",
     "sigma_0",
+    "oscillation_mode",
 }
+
+# The strain-driven return mapping (startup/LAOS/time-domain oscillation) does
+# not contain these; only the Perzyna-Maxwell ODE law (creep/relaxation) does.
+_NOT_IN_RETURN_MAPPING = ("eta", "mu_p")
 
 
 @ModelRegistry.register(
@@ -202,16 +207,16 @@ class MIKH(IKHBase):
                 - sigma_applied: Applied stress (for creep)
                 - sigma_0: Initial stress (for relaxation)
         """
-        test_mode = kwargs.get("test_mode", "startup")
+        test_mode = normalize_ikh_test_mode(kwargs.get("test_mode"))
         self._test_mode = test_mode
 
-        if test_mode in ("flow_curve", "steady_shear", "rotation"):
+        if test_mode == "flow_curve":
             return self._fit_flow_curve(X, y, **kwargs)
         elif test_mode in ["creep", "relaxation"]:
             return self._fit_ode_formulation(X, y, **kwargs)
         elif test_mode in ["startup", "laos"]:
             return self._fit_return_mapping(X, y, **kwargs)
-        elif test_mode in ["oscillation", "saos"]:
+        elif test_mode == "oscillation":
             return self._fit_oscillation(X, y, **kwargs)
         else:
             # Default to return mapping for strain-driven protocols
@@ -266,52 +271,53 @@ class MIKH(IKHBase):
         return self
 
     def _fit_return_mapping(self, X: ArrayLike, y: ArrayLike, **kwargs) -> "MIKH":
-        """Fit using return mapping formulation (for startup/LAOS)."""
-        from rheojax.utils.optimization import nlsq_optimize
+        """Fit using return mapping formulation (for startup/LAOS).
 
+        ``eta`` and ``mu_p`` are absent from this law and are not estimated.
+        """
         times, strains = self._extract_time_strain(X, **kwargs)
         sigma_target = jnp.asarray(y)
 
-        def objective(param_values):
-            p_names = list(self.parameters.keys())
-            p_dict = dict(zip(p_names, param_values, strict=True))
-            sigma_pred = self._predict_from_params(times, strains, p_dict)
-            return sigma_pred - sigma_target
+        def residual(p_dict):
+            return self._predict_from_params(times, strains, p_dict) - sigma_target
 
+        names = [k for k in self.parameters.keys() if k not in _NOT_IN_RETURN_MAPPING]
         filtered = {k: v for k, v in kwargs.items() if k not in _IKH_RESERVED}
-        nlsq_optimize(objective, self.parameters, **filtered)
+        self._nlsq_subset(names, residual, **filtered)
         return self
 
     def _fit_oscillation(self, X: ArrayLike, y: ArrayLike, **kwargs) -> "MIKH":
-        """Fit to oscillatory data (SAOS).
+        """Fit to oscillatory data.
 
-        Supports two modes:
-        1. Frequency-domain: X=omega, y=|G*| or complex G* (uses Maxwell analytical solution)
-        2. Time-domain: X=time, y=stress (uses return mapping with sinusoidal strain)
+        The domain comes from ``_resolve_oscillation_domain`` (explicit
+        ``oscillation_mode``, else the data representation) and is remembered
+        for predict/model_function:
+
+        1. Time domain (strain history given): return mapping, the law used
+           for startup/LAOS. Sub-yield it is G* = G + i omega eta_inf.
+        2. Frequency domain (X = omega; y complex, (N, 2) or |G*|): the exact
+           sub-yield linearisation of the Perzyna-Maxwell ODE law used for
+           creep/relaxation, G* = G i w tau / (1 + i w tau) + i w eta_inf,
+           tau = eta / G. Only G, eta, eta_inf enter it.
+
+        The two laws differ (the return mapping has no Maxwell dashpot); see
+        the note on ``radial_return_step_corrected``.
         """
-        X_arr = jnp.asarray(X)
-
-        # Detect if this is frequency-domain (omega array) or time-domain (time series)
-        # Use explicit kwarg if provided; otherwise heuristic based on data shape
-        # and whether values look like frequencies (positive, no repeated values)
-        oscillation_mode = kwargs.get("oscillation_mode", None)
-        if oscillation_mode == "time_domain":
-            is_time_domain = True
-        elif oscillation_mode == "frequency_domain":
-            is_time_domain = False
-        else:
-            # Heuristic: frequency data is short, positive, and monotonic
-            is_short = len(X_arr) <= 200
-            is_positive = bool(jnp.all(X_arr > 0))
-            is_monotone = bool(jnp.all(jnp.diff(X_arr) > 0))
-            is_time_domain = not (is_short and is_positive and is_monotone)
-
-        if is_time_domain:
-            # Time-domain: use return mapping with sinusoidal strain
+        domain = self._resolve_oscillation_domain(X, y, **kwargs)
+        self._oscillation_domain = domain
+        if domain == "time":
             return self._fit_return_mapping(X, y, **kwargs)
-        else:
-            # Frequency-domain: fit G' and G'' using Maxwell analytical solution
-            return self._fit_saos_frequency_domain(X, y, **kwargs)
+        return self._fit_saos_frequency_domain(X, y, **kwargs)
+
+    @staticmethod
+    def _saos_moduli(omega, p_dict):
+        """(G', G'') of the sub-yield Perzyna-Maxwell law (+ eta_inf solvent)."""
+        G = p_dict["G"]
+        tau = p_dict["eta"] / jnp.maximum(G, 1e-30)
+        wt = omega * tau
+        G_prime = G * wt**2 / (1 + wt**2)
+        G_double_prime = G * wt / (1 + wt**2) + p_dict.get("eta_inf", 0.0) * omega
+        return G_prime, G_double_prime
 
     def _fit_saos_frequency_domain(
         self, X: ArrayLike, y: ArrayLike, **kwargs
@@ -325,8 +331,6 @@ class MIKH(IKHBase):
             X: Angular frequency array (omega)
             y: Complex G* = G' + iG'', (N, 2) array [G', G''], or real |G*|
         """
-        from rheojax.utils.optimization import nlsq_optimize
-
         omega = jnp.asarray(X)
 
         # Handle different y formats — always extract G' and G'' for
@@ -347,21 +351,9 @@ class MIKH(IKHBase):
             target_magnitude = y_arr
             fit_components = False
 
-        def objective(param_values):
-            """Compute residual using Maxwell analytical SAOS expressions."""
-            p_names = list(self.parameters.keys())
-            p_dict = dict(zip(p_names, param_values, strict=True))
-
-            G = p_dict["G"]
-            eta = p_dict["eta"]
-            eta_inf = p_dict.get("eta_inf", 0.0)
-            tau = eta / jnp.maximum(G, 1e-30)  # Maxwell relaxation time
-
-            # Maxwell moduli (+ eta_inf solvent contribution to loss modulus,
-            # matching sigma_total = sigma_Maxwell + eta_inf*gamma_dot)
-            wt = omega * tau
-            G_prime = G * wt**2 / (1 + wt**2)
-            G_double_prime = G * wt / (1 + wt**2) + eta_inf * omega
+        def residual(p_dict):
+            """Residual of the sub-yield Perzyna-Maxwell SAOS moduli."""
+            G_prime, G_double_prime = self._saos_moduli(omega, p_dict)
 
             if fit_components:
                 # Fit G' and G'' independently (preserves phase information)
@@ -376,7 +368,7 @@ class MIKH(IKHBase):
                 return G_star_magnitude - target_magnitude
 
         filtered = {k: v for k, v in kwargs.items() if k not in _IKH_RESERVED}
-        nlsq_optimize(objective, self.parameters, **filtered)
+        self._nlsq_subset(["G", "eta", "eta_inf"], residual, **filtered)
         return self
 
     def _simulate_transient(
@@ -530,19 +522,19 @@ class MIKH(IKHBase):
             **kwargs: Additional parameters (test_mode, gamma_dot, etc.)
         """
         _kw_mode = kwargs.get("test_mode")
-        test_mode = (
-            _kw_mode
-            if _kw_mode is not None
-            else (
-                getattr(self, "_test_mode", None)
-                if getattr(self, "_test_mode", None) is not None
-                else "startup"
-            )
+        test_mode = normalize_ikh_test_mode(
+            _kw_mode if _kw_mode is not None else getattr(self, "_test_mode", None)
         )
         params = self.parameters.get_values()
         param_dict = dict(zip(self.parameters.keys(), params, strict=True))
 
-        if test_mode in ("flow_curve", "steady_shear", "rotation"):
+        if test_mode == "oscillation" and (
+            self._resolve_oscillation_domain(X, **kwargs) == "frequency"
+        ):
+            G_prime, G_double_prime = self._saos_moduli(jnp.asarray(X), param_dict)
+            return G_prime + 1j * G_double_prime
+
+        if test_mode == "flow_curve":
             gamma_dot = jnp.asarray(X)
             return ikh_flow_curve_steady_state(gamma_dot, **param_dict)
 
@@ -647,11 +639,9 @@ class MIKH(IKHBase):
         Falls back to values cached during _fit() if not provided.
         """
         # Use stored test_mode if not provided
-        if test_mode is None:
-            test_mode = getattr(self, "_test_mode", None)
-        if test_mode is None:
-            test_mode = "startup"
-        mode = test_mode
+        mode = normalize_ikh_test_mode(
+            test_mode if test_mode is not None else getattr(self, "_test_mode", None)
+        )
 
         # Convert array to dict for kernel
         if isinstance(params, (np.ndarray, jnp.ndarray)):
@@ -678,23 +668,13 @@ class MIKH(IKHBase):
                 t, param_dict, mode, gamma_dot, sigma_applied, sigma_0
             )
 
-        elif mode == "oscillation":
-            # Frequency-domain SAOS using Maxwell analytical expressions
-            omega = jnp.asarray(X)
-            G = param_dict["G"]
-            eta = param_dict["eta"]
-            eta_inf = param_dict.get("eta_inf", 0.0)
-            tau = eta / jnp.maximum(G, 1e-30)  # Maxwell relaxation time
-
-            # Maxwell moduli (+ eta_inf solvent contribution to loss modulus,
-            # matching sigma_total = sigma_Maxwell + eta_inf*gamma_dot)
-            wt = omega * tau
-            G_prime = G * wt**2 / (1 + wt**2)
-            G_double_prime = G * wt / (1 + wt**2) + eta_inf * omega
-
+        elif mode == "oscillation" and (
+            self._resolve_oscillation_domain(X, **kwargs) == "frequency"
+        ):
+            G_prime, G_double_prime = self._saos_moduli(jnp.asarray(X), param_dict)
             return jnp.column_stack([G_prime, G_double_prime])
 
         else:
-            # startup/laos modes need strain computed from kwargs
+            # startup/laos/time-domain oscillation: strain history from kwargs
             times, strains = self._extract_time_strain(X, **kwargs)
             return self._predict_from_params(times, strains, param_dict)
