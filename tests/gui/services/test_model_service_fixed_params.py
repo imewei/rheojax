@@ -5,7 +5,11 @@ import pytest
 
 from rheojax.core.data import RheoData
 from rheojax.core.registry import ModelRegistry
-from rheojax.gui.services.model_service import ModelService, _condition_pcov
+from rheojax.gui.services.model_service import (
+    ModelService,
+    _condition_pcov,
+    _pin_parameter,
+)
 from rheojax.models import _ensure_all_registered
 
 _ensure_all_registered()
@@ -84,3 +88,35 @@ def test_all_parameters_fixed_returns_prediction_at_given_values():
     assert res.success, res.message
     assert res.parameters == {k: v["value"] for k, v in params.items()}
     assert np.all(np.asarray(res.pcov) == 0)
+
+
+def test_pin_small_positive_value_stays_inside_declared_domain():
+    from rheojax.core.parameters import Parameter
+
+    p = Parameter("tau", value=1e-10, bounds=(1e-18, 1.0))
+    _pin_parameter(p, 1e-15, bounds=(1e-18, 1.0))
+    lo, hi = p.bounds
+    assert 1e-18 <= lo < 1e-15 < hi <= 1.0
+    assert hi - lo < 1e-14  # still a tight search span
+    assert p.value == 1e-15
+
+
+def test_pin_zero_value_with_symmetric_bounds_stays_inside_domain():
+    from rheojax.core.parameters import Parameter
+
+    p = Parameter("x", value=0.5, bounds=(-1.0, 1.0))
+    _pin_parameter(p, 0.0, bounds=(-1.0, 1.0))
+    lo, hi = p.bounds
+    assert -1.0 <= lo < 0.0 < hi <= 1.0
+    assert hi - lo < 1e-9
+    assert p.value == 0.0
+
+
+def test_pin_value_on_domain_edge_clamps_span_to_domain():
+    from rheojax.core.parameters import Parameter
+
+    p = Parameter("n", value=0.5, bounds=(0.0, 1.0))
+    _pin_parameter(p, 0.0, bounds=(0.0, 1.0))
+    lo, hi = p.bounds
+    assert lo == 0.0 and hi > 0.0
+    assert p.value == 0.0

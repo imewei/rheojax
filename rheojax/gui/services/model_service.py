@@ -298,20 +298,38 @@ class _PinnedParameter(Parameter):
         return True
 
 
-def _pin_parameter(param: Parameter, value: float) -> None:
+def _pin_parameter(
+    param: Parameter,
+    value: float,
+    bounds: tuple[float | None, float | None] | None = None,
+) -> None:
     """Hold ``param`` at ``value`` for the duration of an NLSQ fit.
 
-    The optimizer rejects zero-width bounds, so the bounds are a span of
-    1e-12 relative width around the value (the optimizer cannot move the
-    parameter more than that), while the stored value stays exactly ``value``.
+    The optimizer rejects zero-width bounds, so the solver bounds are a span of
+    1e-12 relative width around the value (an absolute 1e-12 of the declared
+    domain width, or 1e-12, when the value is 0), clamped into the declared
+    ``bounds`` (default: the parameter's current bounds) so the solver never
+    leaves the physical domain. The stored value stays exactly ``value``.
     shortcut: not a reduced parameter vector (that needs core/NLSQ support);
     the fixed parameter still occupies a slot in the optimizer's vector.
     """
     value = float(value)
-    eps = 1e-12 * max(abs(value), 1.0)
+    d_lo, d_hi = (-np.inf, np.inf)
+    declared = bounds if bounds is not None else param.bounds
+    if declared is not None:
+        d_lo = -np.inf if declared[0] is None else float(declared[0])
+        d_hi = np.inf if declared[1] is None else float(declared[1])
+    if value != 0.0:
+        eps = 1e-12 * abs(value)
+    else:
+        width = d_hi - d_lo
+        eps = 1e-12 * (width if np.isfinite(width) and width > 0 else 1.0)
+    lo, hi = max(value - eps, d_lo), min(value + eps, d_hi)
+    if not lo < hi:  # value outside (or degenerate) declared domain
+        lo, hi = value - eps, value + eps
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # bounds setter clamps
-        param.bounds = (value - eps, value + eps)
+        param.bounds = (lo, hi)
     param.value = value
     param.__class__ = _PinnedParameter
 
@@ -907,7 +925,11 @@ class ModelService:
                             # widened bounds was rejected by the model defaults.
                             if value.get("fixed"):
                                 # Zero-width bounds are rejected by the optimizer.
-                                _pin_parameter(model.parameters[name], param_val)
+                                _pin_parameter(
+                                    model.parameters[name],
+                                    param_val,
+                                    value.get("bounds"),
+                                )
                                 continue
                             if "bounds" in value:
                                 model.parameters[name].bounds = value["bounds"]
