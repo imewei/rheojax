@@ -15,7 +15,7 @@
   "security_linter_exclusions": [".venv/", "node_modules/", ".git/", "graphify-out/"],
   "phases": {
     "auto_format": true,
-    "subprocess_delegation": true
+    "subprocess_delegation": false
   },
   "subprocess": {
     "settings_file": ".claude/subprocess-settings.json"
