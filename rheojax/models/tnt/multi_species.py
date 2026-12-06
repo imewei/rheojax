@@ -85,6 +85,8 @@ from rheojax.models.tnt._kernels import (
 
 jax, jnp = safe_import_jax()
 
+from rheojax.models.tnt._kernels import require_finite_fit
+
 logger = logging.getLogger(__name__)
 
 _MISSING = object()
@@ -467,6 +469,7 @@ class TNTMultiSpecies(TNTBase):
             max_iter=kwargs.get("max_iter", 2000),
         )
 
+        require_finite_fit(self, objective, result)
         self.fitted_ = True
         self._nlsq_result = result
 
@@ -946,7 +949,7 @@ class TNTMultiSpecies(TNTBase):
         }
 
         # Elastic jump at t=0+ (zero when eta_s > 0)
-        y0 = creep_initial_state(sigma_applied, G_modes, eta_s)
+        y0 = creep_initial_state(sigma_applied, G_modes, eta_s, tau_modes)
 
         term = diffrax.ODETerm(ode_fn)
         # Implicit: the eta_s -> 0 stress constraint is stiff
@@ -1269,7 +1272,7 @@ class TNTMultiSpecies(TNTBase):
             "eta_s": self.eta_s,
         }
 
-        y0 = creep_initial_state(sigma_applied, G_modes, self.eta_s)
+        y0 = creep_initial_state(sigma_applied, G_modes, self.eta_s, tau_modes)
 
         term = diffrax.ODETerm(ode_fn)
         solver = stiff_creep_solver()

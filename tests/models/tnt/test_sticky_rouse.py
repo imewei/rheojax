@@ -925,13 +925,6 @@ class TestRegistryIntegration:
         model = ModelRegistry.create("tnt_sticky_rouse")
         assert isinstance(model, TNTStickyRouse)
 
-    def test_registry_create(self):
-        """Test model creation via registry."""
-        from rheojax.core.registry import ModelRegistry
-
-        model = ModelRegistry.create("tnt_sticky_rouse")
-        assert isinstance(model, TNTStickyRouse)
-
 
 # =============================================================================
 # Fitting Tests

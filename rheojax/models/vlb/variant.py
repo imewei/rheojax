@@ -70,6 +70,7 @@ from rheojax.models.vlb._kernels import (
     build_vlb_relaxation_ode_rhs,
     vlb_arrhenius_shift,
     vlb_breakage_bell,
+    vlb_creep_initial_state,
     vlb_fene_factor,
     vlb_saos_moduli_vec,
     vlb_stress_fene_n1,
@@ -77,6 +78,8 @@ from rheojax.models.vlb._kernels import (
 )
 
 jax, jnp = safe_import_jax()
+
+from rheojax.models.tnt._kernels import require_finite_fit, stiff_creep_solver
 
 logger = logging.getLogger(__name__)
 _MISSING = object()
@@ -433,6 +436,7 @@ class VLBVariant(VLBBase):
             max_iter=kwargs.get("max_iter", 2000),
         )
 
+        require_finite_fit(self, objective, result)
         self.fitted_ = True
         self._nlsq_result = result
 
@@ -860,14 +864,15 @@ class VLBVariant(VLBBase):
             "eta_s": eta_s,
             **vp,
         }
-        # Initial condition: elastic jump at t=0+
-        # For Maxwell model: mu_xy(0+) = sigma/G0, gamma(0+) = sigma/G0
-        mu_xy_0 = sigma_applied / G0
-        gamma_0 = sigma_applied / G0
-        y0 = jnp.array([1.0, 1.0, 1.0, mu_xy_0, gamma_0], dtype=jnp.float64)
+        # Elastic jump at t=0+ only without a resolved solvent
+        y0 = vlb_creep_initial_state(
+            sigma_applied, G0, k_d_0, eta_s, self._stress_type, vp["L_max"]
+        )
 
         term = diffrax.ODETerm(ode_fn)
-        solver, controller = self._get_ode_solver()
+        # Implicit: small eta_s makes the solvent balance stiff
+        solver = stiff_creep_solver()
+        controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
         # Start from t=0 so saveat points get properly integrated
         t1 = t[-1]

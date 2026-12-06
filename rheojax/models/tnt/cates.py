@@ -77,6 +77,7 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.tnt._base import TNTBase
 from rheojax.models.tnt._kernels import (
+    CREEP_TAU_C_REL,
     affine_step_conformation,
     creep_jump_strain,
     protocol_origin,
@@ -89,6 +90,8 @@ from rheojax.models.tnt._kernels import (
 )
 
 jax, jnp = safe_import_jax()
+
+from rheojax.models.tnt._kernels import require_finite_fit
 
 logger = logging.getLogger(__name__)
 
@@ -455,6 +458,7 @@ class TNTCates(TNTBase):
             max_iter=kwargs.get("max_iter", 2000),
         )
 
+        require_finite_fit(self, objective, result)
         self.fitted_ = True
         self._nlsq_result = result
 
@@ -818,7 +822,7 @@ class TNTCates(TNTBase):
             "tau_d": tau_d,
             "eta_s": eta_s,
         }
-        gamma_0 = creep_jump_strain(sigma_applied, G_0, eta_s)
+        gamma_0 = creep_jump_strain(sigma_applied, G_0, eta_s, CREEP_TAU_C_REL * tau_d)
         y0 = jnp.concatenate([affine_step_conformation(gamma_0), gamma_0[None]])
 
         term = diffrax.ODETerm(ode_fn)
@@ -1096,7 +1100,9 @@ class TNTCates(TNTBase):
             "tau_d": tau_d,
             "eta_s": self.eta_s,
         }
-        gamma_0 = creep_jump_strain(sigma_applied, self.G_0, self.eta_s)
+        gamma_0 = creep_jump_strain(
+            sigma_applied, self.G_0, self.eta_s, CREEP_TAU_C_REL * self.tau_d
+        )
         y0 = jnp.concatenate([affine_step_conformation(gamma_0), gamma_0[None]])
 
         term = diffrax.ODETerm(ode_fn)

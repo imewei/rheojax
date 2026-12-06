@@ -71,6 +71,8 @@ from rheojax.models.vlb._kernels import (
 
 jax, jnp = safe_import_jax()
 
+from rheojax.models.tnt._kernels import require_finite_fit
+
 
 def _protocol_origin(t):
     """Protocol start time: 0 (or t[0] if negative), never the first sample.
@@ -414,6 +416,7 @@ class VLBMultiNetwork(VLBBase):
             max_iter=kwargs.get("max_iter", 2000),
         )
 
+        require_finite_fit(self, objective, result)
         self.fitted_ = True
         self._nlsq_result = result
 

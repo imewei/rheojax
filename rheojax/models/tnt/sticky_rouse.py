@@ -126,6 +126,8 @@ from rheojax.utils.optimization import (
 
 jax, jnp = safe_import_jax()
 
+from rheojax.models.tnt._kernels import require_finite_fit
+
 logger = logging.getLogger(__name__)
 
 _MISSING = object()
@@ -598,6 +600,7 @@ class TNTStickyRouse(TNTBase):
             max_iter=kwargs.get("max_iter", 2000),
         )
 
+        require_finite_fit(self, objective, result)
         self.fitted_ = True
         self._nlsq_result = result
 
@@ -819,7 +822,7 @@ class TNTStickyRouse(TNTBase):
             Creep strain γ(t), shape (len(t),)
         """
         # Elastic jump at t=0+ (zero when eta_s > 0)
-        y0 = creep_initial_state(sigma_applied, G_modes, eta_s)
+        y0 = creep_initial_state(sigma_applied, G_modes, eta_s, tau_eff)
 
         def ode_rhs(t_val, state, args):
             return tnt_multimode_creep_ode_rhs(

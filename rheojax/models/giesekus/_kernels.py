@@ -780,21 +780,13 @@ def giesekus_creep_ode_rhs(
     State vector: [τ_xx, τ_yy, τ_xy, τ_zz, γ]
     where γ is the accumulated strain.
 
-    In creep, the total stress σ = τ_xy + η_s·γ̇ is held constant,
-    so γ̇ must be computed implicitly::
-
-        γ̇ = (σ - τ_xy) / η_s
-
-    For η_s = 0 (exactly, e.g. Maxwell-like fits), creep is not
-    well-defined (instantaneous jump to steady state), so a
-    regularization floor of 1e-4·η_p is substituted only in that
-    degenerate case. The floor must be large enough relative to η_p
-    that γ̇ stays numerically integrable (too small a floor makes the
-    initial transient stiffer than the adaptive solver can resolve
-    within its step budget, and the solve silently fails); 1e-4·η_p
-    keeps τ_xy within ~0.1% of σ_applied after the transient while
-    remaining solvable in practice. Any nonzero user/fitted η_s,
-    however small, is used as-is and is never clamped up.
+    In creep, the total stress σ = τ_xy + η_s·γ̇ is held constant. The
+    shear rate comes from the shared closure
+    ``rheojax.models.tnt._kernels.creep_constrained_rate`` with G = η_p/λ and
+    drift time λ: the exact balance γ̇ = (σ - τ_xy)/η_s when the solvent
+    boundary layer is resolvable, otherwise (including η_s = 0) the
+    zero-solvent constraint dτ_xy/dt = 0 with drift correction. Start from
+    ``giesekus_creep_initial_state`` (elastic jump only in the latter case).
 
     Parameters
     ----------
@@ -818,24 +810,33 @@ def giesekus_creep_ode_rhs(
     jnp.ndarray
         Time derivatives [dτ_xx/dt, dτ_yy/dt, dτ_xy/dt, dτ_zz/dt, dγ/dt]
     """
-    tau_xx, tau_yy, tau_xy, tau_zz, gamma = state
+    from rheojax.models.tnt._kernels import CREEP_TAU_C_REL, creep_constrained_rate
 
-    # Compute shear rate from stress constraint
-    # σ = τ_xy + η_s·γ̇  =>  γ̇ = (σ - τ_xy) / η_s
-    # Only substitute the regularization floor when η_s is (numerically)
-    # exactly zero; a deliberately small but nonzero η_s must be honored
-    # as-is (see docstring: floor only applies in the degenerate case).
-    eta_s_reg = jnp.where(eta_s < 1e-12, 1e-4 * eta_p, eta_s)
-    gamma_dot = (sigma_applied - tau_xy) / eta_s_reg
+    gamma_dot, d_stress = creep_constrained_rate(
+        lambda tau, gd: giesekus_ode_rhs(t, tau, gd, eta_p, lambda_1, alpha),
+        lambda tau: tau[2],
+        state[:4],
+        sigma_applied,
+        eta_s,
+        CREEP_TAU_C_REL * lambda_1,
+        eta_p / lambda_1,
+    )
+    return jnp.concatenate([d_stress, jnp.array([gamma_dot])])
 
-    # Stress evolution (same as rate-controlled)
-    stress_state = jnp.array([tau_xx, tau_yy, tau_xy, tau_zz])
-    d_stress = giesekus_ode_rhs(t, stress_state, gamma_dot, eta_p, lambda_1, alpha)
 
-    # Strain evolution
-    d_gamma = gamma_dot
+def giesekus_creep_initial_state(sigma_applied, eta_p, lambda_1, eta_s):
+    """[τ_xx, τ_yy, τ_xy, τ_zz, γ] at t=0+ for creep.
 
-    return jnp.concatenate([d_stress, jnp.array([d_gamma])])
+    Affine (upper-convected) step strain γ_0 = σ/G of the rest state,
+    G = η_p/λ: τ_xx = G·γ_0², τ_xy = G·γ_0 (the relaxation and α terms act
+    only over finite time), times ``creep_jump_scale`` (zero when the solvent
+    is resolved).
+    """
+    from rheojax.models.tnt._kernels import CREEP_TAU_C_REL, creep_jump_scale
+
+    G = eta_p / lambda_1
+    g0 = sigma_applied / G * creep_jump_scale(eta_s, G, CREEP_TAU_C_REL * lambda_1)
+    return jnp.stack([G * g0 * g0, 0.0 * g0, G * g0, 0.0 * g0, g0])
 
 
 @jax.jit

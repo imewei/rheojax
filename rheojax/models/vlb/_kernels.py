@@ -1260,16 +1260,11 @@ def build_vlb_relaxation_ode_rhs(breakage_type="constant", stress_type="linear")
 def build_vlb_creep_ode_rhs(breakage_type="constant", stress_type="linear"):
     """Build variant-specific creep ODE RHS (5-state: mu + gamma).
 
-    Stress is held constant; shear rate derived from the constitutive
-    equation by enforcing d(sigma_elastic)/dt such that total stress
-    remains sigma_applied.
-
-    For Maxwell-type models (eta_s ≈ 0), shear rate is derived from
-    the mu_xy evolution equation at constant stress:
-        gamma_dot = (k_d * mu_xy + d(mu_xy)/dt_target) / mu_yy
-    where d(mu_xy)/dt_target = 0 at constant stress → gamma_dot = k_d * mu_xy / mu_yy.
-
-    For Jeffreys-type (eta_s > 0): sigma_applied = sigma_elastic + eta_s * gamma_dot.
+    Holds sigma_elastic(mu) + eta_s*gamma_dot = sigma_applied through the
+    shared TNT creep closure ``creep_constrained_rate`` with drift time
+    ``CREEP_TAU_C_REL/k_d_0``: exact solvent balance when the solvent
+    boundary layer is resolvable, zero-solvent constraint (start from the
+    elastic jump, ``vlb_creep_initial_state``) otherwise.
 
     Returns
     -------
@@ -1277,72 +1272,54 @@ def build_vlb_creep_ode_rhs(breakage_type="constant", stress_type="linear"):
         JIT-compiled f(t, state, sigma_applied, G0, k_d_0, eta_s,
         nu, L_max) -> dstate where state = [mu_xx, mu_yy, mu_zz, mu_xy, gamma].
     """
+    from rheojax.models.tnt._kernels import CREEP_TAU_C_REL, creep_constrained_rate
+
+    rate_ode = build_vlb_ode_rhs(breakage_type, stress_type)
 
     @jax.jit
     def ode_rhs(t, state, sigma_applied, G0, k_d_0, eta_s, nu, L_max):
-        mu_xx, mu_yy, mu_zz, mu_xy, gamma = state
+        def stress_fn(mu):
+            if stress_type == "fene":
+                return vlb_stress_fene_xy(mu[0], mu[1], mu[2], mu[3], G0, L_max)
+            return G0 * mu[3]
 
-        # Dissociation rate
-        if breakage_type == "bell":
-            k_d = vlb_breakage_bell(mu_xx, mu_yy, mu_zz, k_d_0, nu)
-        else:
-            k_d = k_d_0
-
-        # Elastic stress from distribution tensor
-        if stress_type == "fene":
-            sigma_elastic = vlb_stress_fene_xy(mu_xx, mu_yy, mu_zz, mu_xy, G0, L_max)
-        else:
-            sigma_elastic = G0 * mu_xy
-
-        # Shear rate from stress balance
-        # Two regimes: if eta_s is significant, use Jeffreys approach;
-        # otherwise derive from constitutive equation
-        # sigma_applied = sigma_elastic + eta_s * gamma_dot
-        # For pure Maxwell (eta_s → 0), d(sigma_elastic)/dt = 0 at constant stress.
-        # Linear: sigma_elastic = G0*mu_xy → gamma_dot = k_d*mu_xy/mu_yy.
-        # FENE: sigma_elastic = G0*f(tr(mu))*mu_xy, so the constant-stress
-        # condition also carries a df/dt(tr(mu)) term since f depends on the
-        # evolving trace. Solving f'*mu_xy*d(tr_mu)/dt + f*d(mu_xy)/dt = 0 for
-        # gamma_dot (with f' = f^2/L_max^2) gives the expression below; it
-        # reduces to the linear formula when f=1, f'=0.
-        mu_yy_safe = jnp.maximum(mu_yy, 1e-10)
-        if stress_type == "fene":
-            tr_mu = mu_xx + mu_yy + mu_zz
-            f = vlb_fene_factor(mu_xx, mu_yy, mu_zz, L_max)
-            df_dtr = f * f / (L_max * L_max)
-            # Derived from d(sigma_elastic)/dt = d(G0*f*mu_xy)/dt = 0 using
-            # the FENE-corrected mu ODE below (relaxation term k_d*(f*A-I),
-            # so d(tr_mu)/dt = k_d*(3 - f*tr_mu) + 2*gamma_dot*mu_xy and
-            # d(mu_xy)/dt = -k_d*f*mu_xy + gamma_dot*mu_yy). Reduces to the
-            # linear formula k_d*mu_xy/mu_yy when f=1, df_dtr=0.
-            numerator = k_d * mu_xy * (f * f - df_dtr * (3.0 - f * tr_mu))
-            denominator = jnp.maximum(
-                f * mu_yy_safe + 2.0 * df_dtr * mu_xy * mu_xy, 1e-20
-            )
-            gamma_dot_maxwell = numerator / denominator
-        else:
-            f = 1.0
-            gamma_dot_maxwell = k_d * mu_xy / mu_yy_safe
-        gamma_dot_jeffreys = (sigma_applied - sigma_elastic) / jnp.maximum(eta_s, 1e-20)
-        # Continuous blend Maxwell -> Jeffreys as eta_s grows, instead of a
-        # hard jnp.where cutoff (which silently zeroed out any user-set
-        # eta_s below the threshold, producing a discontinuous jump in
-        # predicted creep strain at the threshold). blend(0)=0 exactly, so
-        # eta_s=0 still reduces to the pure-Maxwell closure unchanged.
-        eta_scale = 1e-6 * G0 / k_d_0
-        blend = eta_s / (eta_s + eta_scale)
-        gamma_dot = gamma_dot_maxwell + blend * (gamma_dot_jeffreys - gamma_dot_maxwell)
-
-        # Distribution tensor evolution (upper-convected), FENE-corrected
-        # relaxation term k_d*(I - f*mu) so mu itself saturates.
-        dmu_xx = k_d * (1.0 - f * mu_xx) + 2.0 * gamma_dot * mu_xy
-        dmu_yy = k_d * (1.0 - f * mu_yy)
-        dmu_zz = k_d * (1.0 - f * mu_zz)
-        dmu_xy = -k_d * f * mu_xy + gamma_dot * mu_yy
-
-        return jnp.array([dmu_xx, dmu_yy, dmu_zz, dmu_xy, gamma_dot])
+        gamma_dot, d_mu = creep_constrained_rate(
+            lambda mu, gd: rate_ode(t, mu, gd, G0, k_d_0, nu, L_max),
+            stress_fn,
+            state[:4],
+            sigma_applied,
+            eta_s,
+            CREEP_TAU_C_REL / k_d_0,
+            G0,
+        )
+        return jnp.concatenate([d_mu, jnp.array([gamma_dot])])
 
     return jax.checkpoint(ode_rhs)
+
+
+def vlb_creep_initial_state(sigma_applied, G0, k_d_0, eta_s, stress_type, L_max):
+    """[mu_xx, mu_yy, mu_zz, mu_xy, gamma] at t=0+ for creep.
+
+    Affine (upper-convected) step strain gamma_0 of the rest state mu = I
+    carrying sigma_applied, times ``creep_jump_scale`` (zero when the solvent
+    is resolved). Linear: gamma_0 = sigma/G0. FENE-P with
+    f = L^2/(L^2 - tr(mu) + 3) and tr(mu) = 3 + x^2: root of
+    sigma = G0*L^2*x/(L^2 - x^2), in cancellation-free form.
+    """
+    from rheojax.models.tnt._kernels import (
+        CREEP_TAU_C_REL,
+        affine_step_conformation,
+        creep_jump_scale,
+    )
+
+    if stress_type == "fene":
+        a = L_max * L_max
+        disc = jnp.sqrt((G0 * a) ** 2 + 4.0 * sigma_applied**2 * a)
+        jump = 2.0 * sigma_applied * a / (G0 * a + disc)
+    else:
+        jump = sigma_applied / G0
+    gamma_0 = jump * creep_jump_scale(eta_s, G0, CREEP_TAU_C_REL / k_d_0)
+    return jnp.concatenate([affine_step_conformation(gamma_0), gamma_0[None]])
 
 
 def build_vlb_laos_ode_rhs(breakage_type="constant", stress_type="linear"):

@@ -66,13 +66,12 @@ def _protocol_origin(t):
 def _stiff_creep_solver():
     """Kvaerno5 + exact-Jacobian Newton: creep with eta_s ~ 0 is stiff
     (Tsit5 exhausts max_steps beyond ~30*lambda) and the default chord root
-    finder breaks reverse-mode gradients."""
-    import diffrax
-    import optimistix as optx
+    finder breaks reverse-mode gradients. Same solver as the TNT creep
+    (Kelley step-size termination, see
+    ``rheojax.models.tnt._kernels.stiff_creep_solver``)."""
+    from rheojax.models.tnt._kernels import stiff_creep_solver
 
-    return diffrax.Kvaerno5(
-        root_finder=diffrax.with_stepsize_controller_tols(optx.Newton)()
-    )
+    return stiff_creep_solver()
 
 
 # Protocol type alias

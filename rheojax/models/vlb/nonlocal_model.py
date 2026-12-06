@@ -43,8 +43,10 @@ from rheojax.core.inventory import Protocol
 from rheojax.core.jax_config import lazy_import, safe_import_jax
 
 diffrax = lazy_import("diffrax")
+
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
+from rheojax.models.tnt._kernels import stiff_creep_solver
 from rheojax.models.vlb._base import VLBBase
 from rheojax.models.vlb._kernels import (
     laplacian_1d_neumann_vlb,
@@ -58,6 +60,19 @@ logger = logging.getLogger(__name__)
 
 # diffrax.diffeqsolve max_steps ceiling shared by all protocols in this model.
 _MAX_STEPS = 5_000_000
+
+
+def _raise_on_solver_failure(sol, method: str) -> None:
+    """Raise instead of returning a truncated or non-finite trajectory."""
+    if sol.result != diffrax.RESULTS.successful or not bool(
+        jnp.all(jnp.isfinite(sol.ys))
+    ):
+        raise RuntimeError(
+            f"VLBNonlocal.{method}: ODE solver failed "
+            f"({sol.result}); the trajectory is not returned. "
+            "Reduce D_mu or n_points, or shorten t_end."
+        )
+
 
 BreakageType = Literal["constant", "bell"]
 StressType = Literal["linear", "fene"]
@@ -225,7 +240,10 @@ class VLBNonlocal(VLBBase):
         """Build PDE RHS function for diffrax integration.
 
         State: [Sigma, mu_xx[0:N], mu_yy[0:N], mu_zz[0:N], mu_xy[0:N]]
-        Total state size: 1 + 4*N
+        Total state size: 1 + 4*N. The wall stress is algebraic,
+        Sigma = eta_eff*gamma_dot_avg + mean(sigma_elastic), so the node mean
+        of gamma_dot equals gamma_dot_avg exactly; state[0] stays at its
+        initial value and is not used.
         """
         breakage = self._breakage
         stress_type = self._stress_type
@@ -243,7 +261,6 @@ class VLBNonlocal(VLBBase):
             gamma_dot_avg = args["gamma_dot_avg"]
 
             # Unpack state (n is closed over as static)
-            Sigma = state[0]
             mu_xx = state[1 : 1 + n]
             mu_yy = state[1 + n : 1 + 2 * n]
             mu_zz = state[1 + 2 * n : 1 + 3 * n]
@@ -273,6 +290,7 @@ class VLBNonlocal(VLBBase):
             # a ~1e-2 relative bias vs the exact eta_s=0 analytical limit;
             # tighten the 1e-2 constant if validating against that limit.
             eta_eff = jnp.maximum(eta_s, 1e-2 * G0 / jnp.maximum(k_d_0, 1e-30))
+            Sigma = eta_eff * gamma_dot_avg + jnp.mean(sigma_elastic)
             gamma_dot = (Sigma - sigma_elastic) / eta_eff
 
             # mu evolution (local kinetics)
@@ -287,14 +305,9 @@ class VLBNonlocal(VLBBase):
             dmu_zz = dmu_zz + D_mu * laplacian_1d_neumann_vlb(mu_zz, dy)
             dmu_xy = dmu_xy + D_mu * laplacian_1d_neumann_vlb(mu_xy, dy)
 
-            # Stress feedback: enforce average shear rate = imposed value
-            K = 10.0 * G0
-            mean_gd = jnp.mean(gamma_dot)
-            dSigma = K * (gamma_dot_avg - mean_gd)
-
             return jnp.concatenate(
                 [
-                    jnp.array([dSigma]),
+                    jnp.array([0.0]),
                     dmu_xx,
                     dmu_yy,
                     dmu_zz,
@@ -318,8 +331,8 @@ class VLBNonlocal(VLBBase):
             Initial state vector, shape (1 + 4*n_points,)
         """
         n = self.n_points
-        # Initial guess for wall stress
-        Sigma_0 = self.G0 * 1.0  # Arbitrary initial stress
+        # Placeholder; the wall stress is algebraic (see _build_pde_rhs)
+        Sigma_0 = 0.0
 
         # Uniform equilibrium with small noise for symmetry breaking
         key = jax.random.PRNGKey(42)
@@ -339,45 +352,6 @@ class VLBNonlocal(VLBBase):
                 mu_xy_0,
             ]
         )
-
-    def _unpack_state(self, state: jnp.ndarray) -> dict:
-        """Unpack state vector into named fields."""
-        n = self.n_points
-        return {
-            "Sigma": state[0],
-            "mu_xx": state[1 : 1 + n],
-            "mu_yy": state[1 + n : 1 + 2 * n],
-            "mu_zz": state[1 + 2 * n : 1 + 3 * n],
-            "mu_xy": state[1 + 3 * n : 1 + 4 * n],
-        }
-
-    def _compute_gamma_dot_profile(self, state_fields: dict) -> jnp.ndarray:
-        """Compute local shear rate profile from state."""
-        G0 = self.G0
-        k_d_0 = self.k_d_0
-        _eta_s = self.parameters.get_value("eta_s")
-        eta_s = float(_eta_s if _eta_s is not None else 0.0)
-        Sigma = state_fields["Sigma"]
-        mu_xy = state_fields["mu_xy"]
-
-        if self._stress_type == "fene":
-            _l_max = self.parameters.get_value("L_max")
-            L_max = float(_l_max if _l_max is not None else 10.0)
-            sigma_elastic = jax.vmap(
-                lambda xx, yy, zz, xy: vlb_stress_fene_xy(xx, yy, zz, xy, G0, L_max)
-            )(
-                state_fields["mu_xx"],
-                state_fields["mu_yy"],
-                state_fields["mu_zz"],
-                mu_xy,
-            )
-        else:
-            sigma_elastic = G0 * mu_xy
-
-        # ponytail: eta_s=0 regularization (see _build_pde_rhs) induces a
-        # ~1e-2 relative bias vs the exact eta_s=0 limit; tighten if needed.
-        eta_eff = jnp.maximum(eta_s, 1e-2 * G0 / jnp.maximum(k_d_0, 1e-30))
-        return (Sigma - sigma_elastic) / eta_eff
 
     # =========================================================================
     # Simulation Methods
@@ -432,16 +406,13 @@ class VLBNonlocal(VLBBase):
         pde_rhs = self._build_pde_rhs()
         y0 = self._build_initial_state(perturbation)
 
-        # Set initial stress to expected level
-        eta_0 = params["G0"] / params["k_d_0"]
-        y0 = y0.at[0].set(eta_0 * gamma_dot_avg)
-
         n_steps = int(t_end / dt)
         t_save = jnp.linspace(0.0, t_end, n_steps + 1)
 
         # pde_rhs is already wrapped with jax.checkpoint by _build_pde_rhs()
         term = diffrax.ODETerm(pde_rhs)
-        solver = diffrax.Tsit5()
+        # Implicit: D_mu/dy^2 and G0/eta_eff make the system stiff
+        solver = stiff_creep_solver()
         controller = diffrax.PIDController(rtol=1e-4, atol=1e-6)
 
         sol = diffrax.diffeqsolve(
@@ -457,10 +428,10 @@ class VLBNonlocal(VLBBase):
             max_steps=_MAX_STEPS,
             throw=False,
         )
+        _raise_on_solver_failure(sol, "simulate_steady_shear")
 
         # Extract profiles at each time
         t_out = np.asarray(t_save)
-        stress_out = np.asarray(sol.ys[:, 0])
 
         mu_xy_profiles = np.asarray(sol.ys[:, 1 + 3 * n : 1 + 4 * n])
 
@@ -479,7 +450,6 @@ class VLBNonlocal(VLBBase):
             L_max = float(_l_max if _l_max is not None else 10.0)
 
             def _gamma_dot_single(state_i):
-                Sigma_i = state_i[0]
                 mu_xx_i = state_i[1 : 1 + n]
                 mu_yy_i = state_i[1 + n : 1 + 2 * n]
                 mu_zz_i = state_i[1 + 2 * n : 1 + 3 * n]
@@ -487,16 +457,19 @@ class VLBNonlocal(VLBBase):
                 sigma_el = jax.vmap(
                     lambda xx, yy, zz, xy: vlb_stress_fene_xy(xx, yy, zz, xy, G0, L_max)
                 )(mu_xx_i, mu_yy_i, mu_zz_i, mu_xy_i)
-                return (Sigma_i - sigma_el) / eta_eff
+                Sigma_i = eta_eff * gamma_dot_avg + jnp.mean(sigma_el)
+                return Sigma_i, (Sigma_i - sigma_el) / eta_eff
 
         else:
 
             def _gamma_dot_single(state_i):
-                Sigma_i = state_i[0]
                 mu_xy_i = state_i[1 + 3 * n : 1 + 4 * n]
-                return (Sigma_i - G0 * mu_xy_i) / eta_eff
+                sigma_el = G0 * mu_xy_i
+                Sigma_i = eta_eff * gamma_dot_avg + jnp.mean(sigma_el)
+                return Sigma_i, (Sigma_i - sigma_el) / eta_eff
 
-        gamma_dot_all = jax.vmap(_gamma_dot_single)(sol.ys)
+        stress_all, gamma_dot_all = jax.vmap(_gamma_dot_single)(sol.ys)
+        stress_out = np.asarray(stress_all)
 
         return {
             "t": t_out,
@@ -642,7 +615,8 @@ class VLBNonlocal(VLBBase):
 
         # Wrap with checkpoint to reduce VJP memory during NUTS reverse-mode AD
         term = diffrax.ODETerm(jax.checkpoint(creep_rhs))
-        solver = diffrax.Tsit5()
+        # Implicit: D_mu/dy^2 and G0/eta_eff make the system stiff
+        solver = stiff_creep_solver()
         controller = diffrax.PIDController(rtol=1e-4, atol=1e-6)
 
         sol = diffrax.diffeqsolve(
@@ -658,6 +632,7 @@ class VLBNonlocal(VLBBase):
             max_steps=_MAX_STEPS,
             throw=False,
         )
+        _raise_on_solver_failure(sol, "simulate_creep")
 
         t_out = np.asarray(t_save)
         mu_xy_profiles = np.asarray(sol.ys[:, 3 * n : 4 * n])

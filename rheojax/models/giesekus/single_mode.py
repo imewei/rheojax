@@ -55,6 +55,7 @@ from rheojax.models.giesekus._base import (
     _stiff_creep_solver,
 )
 from rheojax.models.giesekus._kernels import (
+    giesekus_creep_initial_state,
     giesekus_creep_ode_rhs,
     giesekus_ode_rhs,
     giesekus_ode_rhs_laos,
@@ -66,6 +67,8 @@ from rheojax.models.giesekus._kernels import (
 )
 
 jax, jnp = safe_import_jax()
+
+from rheojax.models.tnt._kernels import require_finite_fit
 
 logger = logging.getLogger(__name__)
 
@@ -273,6 +276,7 @@ class GiesekusSingleMode(GiesekusBase):
             max_iter=kwargs.get("max_iter", 2000),
         )
 
+        require_finite_fit(self, objective, result)
         self.fitted_ = True
         self._nlsq_result = result
 
@@ -923,8 +927,8 @@ class GiesekusSingleMode(GiesekusBase):
         sigma_applied: float,
     ) -> jnp.ndarray:
         """Internal creep simulation for model_function."""
-        # State: [τ_xx, τ_yy, τ_xy, τ_zz, γ]
-        y0 = jnp.zeros(5, dtype=jnp.float64)
+        # State: [τ_xx, τ_yy, τ_xy, τ_zz, γ], incl. the elastic jump
+        y0 = giesekus_creep_initial_state(sigma_applied, eta_p, lambda_1, eta_s)
 
         def ode_fn(ti, yi, args):
             return giesekus_creep_ode_rhs(
@@ -1002,8 +1006,10 @@ class GiesekusSingleMode(GiesekusBase):
         self._warn_beta_cc_inert("creep")
         t_jax = jnp.asarray(t, dtype=jnp.float64)
 
-        # State: [τ_xx, τ_yy, τ_xy, τ_zz, γ]
-        y0 = jnp.zeros(5, dtype=jnp.float64)
+        # State: [τ_xx, τ_yy, τ_xy, τ_zz, γ], incl. the elastic jump
+        y0 = giesekus_creep_initial_state(
+            sigma_applied, self.eta_p, self.lambda_1, self.eta_s
+        )
 
         def ode_fn(ti, yi, args):
             return giesekus_creep_ode_rhs(
@@ -1070,12 +1076,16 @@ class GiesekusSingleMode(GiesekusBase):
         }
 
         if return_rate:
-            # Compute γ̇ = (σ - τ_xy) / η_s using the same regularization
-            # as giesekus_creep_ode_rhs (floor only substituted when η_s
-            # is exactly zero), so the reported rate matches the dynamics
-            # actually integrated.
-            eta_s_reg = self.eta_s if self.eta_s >= 1e-12 else 1e-4 * self.eta_p
-            gamma_dot = (sigma_applied - tau_xy) / eta_s_reg
+            # Rate of the integrated dynamics (exact for eta_s -> 0, where
+            # (sigma - tau_xy)/eta_s is 0/0)
+            rate = jax.vmap(lambda ti, yi: ode_fn(ti, yi, args)[4])(t_jax, sol.ys)
+            gamma_dot = np.asarray(
+                jnp.where(
+                    sol.result == diffrax.RESULTS.successful,
+                    rate,
+                    jnp.nan * jnp.ones_like(rate),
+                )
+            )
             return gamma, gamma_dot
 
         return gamma

@@ -311,3 +311,46 @@ class TestVLBNonlocalFene:
         )
         gdot_final = result["gamma_dot"][-1]
         assert np.std(gdot_final) < 1e-3 * np.mean(np.abs(gdot_final) + 1e-10)
+
+
+# =============================================================================
+# Imposed mean shear rate and solver failure handling
+# =============================================================================
+
+
+class TestVLBNonlocalConstraintAndFailure:
+    """Steady shear holds the imposed node-mean rate; failures raise."""
+
+    def test_steady_shear_holds_mean_rate_at_all_times(self):
+        model = VLBNonlocal(n_points=21)
+        result = model.simulate_steady_shear(1.0, t_end=20.0, dt=0.5)
+        np.testing.assert_allclose(result["gamma_dot"].mean(axis=1), 1.0, rtol=1e-12)
+
+    def test_steady_shear_wall_stress_is_algebraic(self):
+        """Sigma = eta_eff*gamma_dot_avg + mean(G0*mu_xy) (eta_s = 0 floor)."""
+        model = VLBNonlocal(n_points=21)
+        result = model.simulate_steady_shear(1.0, t_end=5.0, dt=0.5)
+        eta_eff = 1e-2 * model.G0 / model.k_d_0
+        expected = eta_eff * 1.0 + model.G0 * result["mu_xy"].mean(axis=1)
+        np.testing.assert_allclose(result["stress"], expected, rtol=1e-12)
+        # t = 0: mu_xy = 0, only the floored solvent carries the stress
+        assert result["stress"][0] == pytest.approx(eta_eff, rel=1e-12)
+
+    def test_large_diffusivity_is_solved(self):
+        model = VLBNonlocal(n_points=51)
+        model.parameters.set_value("D_mu", 1e-4)
+        result = model.simulate_steady_shear(1.0, t_end=20.0, dt=0.5)
+        assert np.all(np.isfinite(result["stress"]))
+        np.testing.assert_allclose(result["gamma_dot"].mean(axis=1), 1.0, rtol=1e-12)
+        # uniform state: steady stress (eta_0 + eta_eff)*gamma_dot_avg
+        assert result["stress"][-1] == pytest.approx(1010.0, rel=1e-6)
+
+    @pytest.mark.parametrize("method", ["simulate_steady_shear", "simulate_creep"])
+    def test_solver_failure_raises(self, method, monkeypatch):
+        import rheojax.models.vlb.nonlocal_model as nl
+
+        monkeypatch.setattr(nl, "_MAX_STEPS", 2)
+        model = VLBNonlocal(n_points=11)
+        arg = 1.0 if method == "simulate_steady_shear" else 500.0
+        with pytest.raises(RuntimeError, match="ODE solver failed"):
+            getattr(model, method)(arg, t_end=5.0, dt=0.5)

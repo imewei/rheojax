@@ -66,6 +66,7 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.tnt._base import TNTBase
 from rheojax.models.tnt._kernels import (
+    CREEP_TAU_C_REL,
     affine_step_conformation,
     build_tnt_creep_ode_rhs,
     build_tnt_laos_ode_rhs,
@@ -82,6 +83,8 @@ from rheojax.models.tnt._kernels import (
 )
 
 jax, jnp = safe_import_jax()
+
+from rheojax.models.tnt._kernels import require_finite_fit
 
 logger = logging.getLogger(__name__)
 
@@ -549,6 +552,7 @@ class TNTSingleMode(TNTBase):
             max_iter=kwargs.get("max_iter", 2000),
         )
 
+        require_finite_fit(self, objective, result)
         self.fitted_ = True
         self._nlsq_result = result
 
@@ -1149,10 +1153,12 @@ class TNTSingleMode(TNTBase):
         )
         return result
 
-    def _creep_initial_state(self, sigma_applied, G, eta_s, vp) -> jnp.ndarray:
+    def _creep_initial_state(self, sigma_applied, G, tau_b, eta_s, vp) -> jnp.ndarray:
         """[S_xx, S_yy, S_zz, S_xy, gamma] at t=0+, incl. the elastic jump."""
         L_max = vp["L_max"] if self._stress_type == "fene" else None
-        gamma_0 = creep_jump_strain(sigma_applied, G, eta_s, L_max)
+        gamma_0 = creep_jump_strain(
+            sigma_applied, G, eta_s, CREEP_TAU_C_REL * tau_b, L_max
+        )
         return jnp.concatenate([affine_step_conformation(gamma_0), gamma_0[None]])
 
     def _simulate_creep_internal(
@@ -1195,7 +1201,7 @@ class TNTSingleMode(TNTBase):
             "eta_s": eta_s,
             **vp,
         }
-        y0 = self._creep_initial_state(sigma_applied, G, eta_s, vp)
+        y0 = self._creep_initial_state(sigma_applied, G, tau_b, eta_s, vp)
 
         term = diffrax.ODETerm(ode_fn)
         # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)
@@ -1648,7 +1654,9 @@ class TNTSingleMode(TNTBase):
             "eta_s": self.eta_s,
             **vp,
         }
-        y0 = self._creep_initial_state(sigma_applied, self.G, self.eta_s, vp)
+        y0 = self._creep_initial_state(
+            sigma_applied, self.G, self.tau_b, self.eta_s, vp
+        )
 
         term = diffrax.ODETerm(ode_fn)
         # Implicit: eta_s -> 0 makes the stress constraint stiff (explicit => NaN)

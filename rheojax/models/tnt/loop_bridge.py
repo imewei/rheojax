@@ -86,6 +86,8 @@ from rheojax.models.tnt._kernels import (
 
 jax, jnp = safe_import_jax()
 
+from rheojax.models.tnt._kernels import require_finite_fit
+
 logger = logging.getLogger(__name__)
 
 _MISSING = object()
@@ -230,21 +232,25 @@ def _loop_bridge_creep_ode_rhs(
         Time derivatives [df_B/dt, dS_xx/dt, dS_yy/dt, dS_zz/dt, dS_xy/dt, dγ/dt]
     """
     gamma_dot, d_conf = creep_constrained_rate(
-        lambda conf, gd: _loop_bridge_ode_rhs(
-            t, conf, gd, G, tau_b, tau_a, nu, f_B_eq
-        ),
+        lambda conf, gd: _loop_bridge_ode_rhs(t, conf, gd, G, tau_b, tau_a, nu, f_B_eq),
         lambda conf: conf[0] * G * conf[4],
         state[:5],
         sigma_applied,
         eta_s,
         CREEP_TAU_C_REL * jnp.minimum(tau_a, tau_b),
+        f_B_eq * G,
     )
     return jnp.concatenate([d_conf, jnp.array([gamma_dot])])
 
 
-def _loop_bridge_creep_initial_state(sigma_applied, G, f_B_eq, eta_s):
+def _loop_bridge_creep_initial_state(sigma_applied, G, f_B_eq, eta_s, tau_a, tau_b):
     """[f_B, S_xx, S_yy, S_zz, S_xy, gamma] at t=0+, incl. the elastic jump."""
-    gamma_0 = creep_jump_strain(sigma_applied, f_B_eq * G, eta_s)
+    gamma_0 = creep_jump_strain(
+        sigma_applied,
+        f_B_eq * G,
+        eta_s,
+        CREEP_TAU_C_REL * jnp.minimum(tau_a, tau_b),
+    )
     return jnp.concatenate(
         [jnp.array([f_B_eq]), affine_step_conformation(gamma_0), gamma_0[None]]
     )
@@ -776,6 +782,7 @@ class TNTLoopBridge(TNTBase):
             max_iter=kwargs.get("max_iter", 2000),
         )
 
+        require_finite_fit(self, objective, result)
         self.fitted_ = True
         self._nlsq_result = result
 
@@ -1335,7 +1342,9 @@ class TNTLoopBridge(TNTBase):
             "f_B_eq": f_B_eq,
             "eta_s": eta_s,
         }
-        y0 = _loop_bridge_creep_initial_state(sigma_applied, G, f_B_eq, eta_s)
+        y0 = _loop_bridge_creep_initial_state(
+            sigma_applied, G, f_B_eq, eta_s, tau_a, tau_b
+        )
 
         term = diffrax.ODETerm(ode_fn)
         # Implicit: the eta_s -> 0 stress constraint is stiff
@@ -1859,7 +1868,7 @@ class TNTLoopBridge(TNTBase):
             "eta_s": self.eta_s,
         }
         y0 = _loop_bridge_creep_initial_state(
-            sigma_applied, self.G, self.f_B_eq, self.eta_s
+            sigma_applied, self.G, self.f_B_eq, self.eta_s, self.tau_a, self.tau_b
         )
 
         term = diffrax.ODETerm(ode_fn)

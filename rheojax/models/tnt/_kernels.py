@@ -36,6 +36,8 @@ Equilibrium: S = I → [1, 1, 1, 0]
 
 from __future__ import annotations
 
+import numpy as np
+
 from rheojax.core.jax_config import safe_import_jax
 
 jax, jnp = safe_import_jax()
@@ -54,12 +56,20 @@ def stiff_creep_solver():
     ``_EquinoxRuntimeError`` under ``jax.grad``) for the stiff creep constraint
     with nonlinear (Bell) breakage. Newton keeps forward values (|dy| ~ 1e-10)
     and gives finite, FD-consistent gradients.
+
+    Newton stops on the step size (Kelley criterion), not on successive
+    residual differences (Cauchy): with a small solvent viscosity the creep
+    rate (sigma - sigma_elastic)/eta_s carries round-off of order
+    eps*sigma/eta_s, which the residual test can never get under the
+    tolerance, so every step was rejected until max_steps.
     """
     import diffrax
     import optimistix as optx
 
     return diffrax.Kvaerno5(
-        root_finder=diffrax.with_stepsize_controller_tols(optx.Newton)()
+        root_finder=diffrax.with_stepsize_controller_tols(optx.Newton)(
+            cauchy_termination=False
+        )
     )
 
 
@@ -69,20 +79,62 @@ def stiff_creep_solver():
 # (2*gamma_dot*S_xy) and the implicit Newton solve thrashed at sigma/G >~ 10.
 CREEP_TAU_C_REL = 1.0
 
+# Solvent viscosities eta_s <= CREEP_ETA_S_REL_MIN * G_total * tau_c are
+# integrated in the zero-solvent (outer) form. Their boundary layer
+# (eta_s/G <= 1e-7 tau_c) is below the double-precision resolvability of the
+# exact balance (the rate carries round-off eps*sigma/eta_s; integration fails
+# at eta_s/(G tau) ~ 1e-9 for sigma/G = 100), and the outer form differs from
+# the exact Jeffreys strain by O(eta_s/(G tau_c)) <= ~2e-7 relative, below the
+# integration tolerance.
+CREEP_ETA_S_REL_MIN = 1e-7
 
-def creep_constrained_rate(rate_fn, stress_fn, conf, sigma_applied, eta_s, tau_c):
+
+def creep_solvent_resolved(eta_s, G_total, tau_c):
+    """True when the creep solvent boundary layer is integrated exactly.
+
+    Depends on parameters only, so the initial jump (``creep_jump_strain``)
+    and the rate (``creep_constrained_rate``) always take the same branch.
+    """
+    return eta_s > CREEP_ETA_S_REL_MIN * G_total * tau_c
+
+
+def creep_jump_scale(eta_s, G_total, tau_c):
+    """Factor applied to the zero-solvent elastic jump; 0 for a resolved solvent.
+
+    For an unresolved 0 < eta_s the boundary layer is collapsed into the jump:
+    a Jeffreys fluid (UCM + solvent, eta_p = G*tau) reaches the outer strain
+    (sigma/G)*(eta_p/eta_0)^2 after the layer, and with this initial strain
+    the lagged balance of ``creep_constrained_rate`` reproduces the exact
+    outer Jeffreys solution (strain and eta_s sensitivity) for single-mode
+    linear stress with tau_c = tau. Other kinetics: O(eta_s/(G tau_c)).
+    """
+    eta_ref = G_total * tau_c
+    outer = (eta_ref / (eta_ref + eta_s)) ** 2
+    return jnp.where(creep_solvent_resolved(eta_s, G_total, tau_c), 0.0, outer)
+
+
+def creep_constrained_rate(
+    rate_fn, stress_fn, conf, sigma_applied, eta_s, tau_c, G_total
+):
     """Shear rate holding sigma_elastic(conf) + eta_s*gamma_dot = sigma_applied.
 
     ``rate_fn(conf, gamma_dot)`` must be affine in gamma_dot (true for all
     convected network kinetics here): dconf/dt = a + gamma_dot*b. With
     c = d(sigma_elastic)/d(conf):
 
-    - eta_s > 0: gamma_dot = (sigma_applied - sigma_elastic)/eta_s (exact).
-    - eta_s = 0: index-reduced constraint d(sigma_elastic)/dt = 0 with
-      Baumgarte drift correction, gamma_dot = (residual/tau_c - c.a)/c.b, so
-      the residual decays as exp(-t/tau_c). Start on the constraint (elastic
-      jump); the residual then stays at round-off for linear stress, which
-      explicit and implicit Runge-Kutta both preserve.
+    - resolved solvent (``creep_solvent_resolved``): gamma_dot =
+      (sigma_applied - sigma_elastic)/eta_s (exact; no initial jump, the
+      boundary layer of width eta_s/G is integrated).
+    - otherwise (including eta_s = 0): lagged balance
+      sigma_elastic + eta_s*gamma_dot + tau_c*d(sigma_elastic)/dt =
+      sigma_applied, i.e. gamma_dot = (residual - tau_c*c.a)/(eta_s +
+      tau_c*c.b). For eta_s = 0 this is the index-reduced constraint
+      d(sigma_elastic)/dt = 0 with Baumgarte drift correction (residual
+      decays as exp(-t/tau_c)); start on the constraint (elastic jump) and the
+      residual stays at round-off for linear stress, which explicit and
+      implicit Runge-Kutta both preserve. For 0 < eta_s below the threshold it
+      is the outer solution to O(eta_s/(G tau_c)), with the exact steady rate
+      and a nonzero eta_s sensitivity.
 
     No viscosity is added; steady states are exact.
 
@@ -96,21 +148,23 @@ def creep_constrained_rate(rate_fn, stress_fn, conf, sigma_applied, eta_s, tau_c
     sigma_elastic, c_a = jax.jvp(stress_fn, (conf,), (a,))
     _, c_b = jax.jvp(stress_fn, (conf,), (b,))
     residual = sigma_applied - sigma_elastic
-    has_solvent = eta_s > 0.0
+    resolved = creep_solvent_resolved(eta_s, G_total, tau_c)
     # Safe denominators: the untaken jnp.where branch must stay finite for grads
-    gd_solvent = residual / jnp.where(has_solvent, eta_s, 1.0)
-    gd_constraint = (residual / tau_c - c_a) / jnp.maximum(c_b, 1e-300)
-    gamma_dot = jnp.where(has_solvent, gd_solvent, gd_constraint)
+    gd_solvent = residual / jnp.where(resolved, eta_s, 1.0)
+    gd_outer = (residual - tau_c * c_a) / jnp.maximum(eta_s + tau_c * c_b, 1e-300)
+    gamma_dot = jnp.where(resolved, gd_solvent, gd_outer)
     return gamma_dot, a + gamma_dot * b
 
 
-def creep_jump_strain(sigma_applied, G_total, eta_s, L_max=None):
+def creep_jump_strain(sigma_applied, G_total, eta_s, tau_c, L_max=None):
     """Elastic strain jump at t=0+ under a step stress.
 
-    Zero for eta_s > 0 (the solvent resists an instantaneous strain). For
-    eta_s = 0 it is the affine step strain of the rest state S=I carrying
-    sigma_applied: sigma/G for linear stress, and for FENE-P the root of
-    sigma = G*(L^2-3)/(L^2-3-x^2)*x (trS = 3 + x^2), in cancellation-free form.
+    Zero for a resolved solvent (the solvent resists an instantaneous strain;
+    see ``creep_solvent_resolved``). Otherwise it is the affine step strain of
+    the rest state S=I carrying sigma_applied: sigma/G for linear stress, and
+    for FENE-P the root of sigma = G*(L^2-3)/(L^2-3-x^2)*x (trS = 3 + x^2), in
+    cancellation-free form, times ``creep_jump_scale`` (1 at eta_s = 0). ``tau_c`` must be the value passed to
+    ``creep_constrained_rate``.
     """
     if L_max is None:
         jump = sigma_applied / G_total
@@ -118,7 +172,24 @@ def creep_jump_strain(sigma_applied, G_total, eta_s, L_max=None):
         a = L_max * L_max - 3.0
         disc = jnp.sqrt((G_total * a) ** 2 + 4.0 * sigma_applied**2 * a)
         jump = 2.0 * sigma_applied * a / (G_total * a + disc)
-    return jnp.where(eta_s > 0.0, 0.0, jump)
+    return jump * creep_jump_scale(eta_s, G_total, tau_c)
+
+
+def require_finite_fit(model, objective, result):
+    """Raise instead of marking ``model`` fitted when the optimum is non-finite.
+
+    The scipy least-squares wrapper replaces non-finite residuals by a finite
+    penalty, so a fit whose predictions are NaN everywhere can still report
+    success. Re-evaluate the objective once at the returned parameters.
+    """
+    residuals = np.asarray(objective(np.asarray(result.x, dtype=np.float64)))
+    if not (np.all(np.isfinite(result.x)) and np.all(np.isfinite(residuals))):
+        model.fitted_ = False
+        raise RuntimeError(
+            f"{type(model).__name__} fit failed: the model prediction at the "
+            "optimiser's parameters is not finite. Adjust the initial values "
+            "or bounds."
+        )
 
 
 def affine_step_conformation(gamma_0, n_modes=1):
@@ -130,9 +201,14 @@ def affine_step_conformation(gamma_0, n_modes=1):
     return jnp.tile(mode, n_modes)
 
 
-def creep_initial_state(sigma_applied, G_modes, eta_s):
+def creep_initial_state(sigma_applied, G_modes, eta_s, tau_modes):
     """Multimode creep state [S_0, ..., S_{N-1}, gamma] at t=0+ (linear stress)."""
-    gamma_0 = creep_jump_strain(sigma_applied, jnp.sum(G_modes), eta_s)
+    gamma_0 = creep_jump_strain(
+        sigma_applied,
+        jnp.sum(G_modes),
+        eta_s,
+        CREEP_TAU_C_REL * jnp.min(tau_modes),
+    )
     return jnp.concatenate(
         [affine_step_conformation(gamma_0, G_modes.shape[0]), gamma_0[None]]
     )
@@ -152,6 +228,7 @@ def tnt_multimode_creep_ode_rhs(t, state, sigma_applied, G_modes, tau_modes, eta
         sigma_applied,
         eta_s,
         CREEP_TAU_C_REL * jnp.min(tau_modes),
+        jnp.sum(G_modes),
     )
     return jnp.concatenate([d_conf, jnp.array([gamma_dot])])
 
@@ -839,6 +916,7 @@ def tnt_single_mode_creep_ode_rhs(
         sigma_applied,
         eta_s,
         CREEP_TAU_C_REL * tau_b,
+        G,
     )
     return jnp.concatenate([d_conf, jnp.array([gamma_dot])])
 
@@ -1050,6 +1128,7 @@ def build_tnt_creep_ode_rhs(breakage_type="constant", use_fene=False, use_gs=Fal
             sigma_applied,
             eta_s,
             CREEP_TAU_C_REL * tau_b,
+            G,
         )
         return jnp.concatenate([d_conf, jnp.array([gamma_dot])])
 
