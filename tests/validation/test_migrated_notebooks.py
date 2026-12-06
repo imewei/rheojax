@@ -1698,20 +1698,6 @@ class TestBayesianNotebooks:
                 )
 
 
-class TestAdvancedNotebooks:
-    """Test advanced workflow notebooks (custom models, batch processing, GPU, etc.)"""
-
-    @pytest.mark.validation
-    @pytest.mark.slow
-    def test_advanced_notebook_structure(self, examples_dir):
-        """Verify advanced notebooks directory exists and has expected structure."""
-        advanced_dir = examples_dir / "advanced"
-        assert advanced_dir.exists(), (
-            f"Advanced notebooks directory not found: {advanced_dir}"
-        )
-        assert advanced_dir.is_dir(), f"advanced/ is not a directory: {advanced_dir}"
-
-
 # ============================================================================
 # Smoke Test for Framework Validation
 # ============================================================================
@@ -1894,6 +1880,16 @@ class TestFrameworkSmoke:
 
 class TestAdvancedNotebooks:
     """Test advanced workflow notebooks (Phase 4)."""
+
+    @pytest.mark.validation
+    @pytest.mark.slow
+    def test_advanced_notebook_structure(self, examples_dir):
+        """Verify advanced notebooks directory exists and has expected structure."""
+        advanced_dir = examples_dir / "advanced"
+        assert advanced_dir.exists(), (
+            f"Advanced notebooks directory not found: {advanced_dir}"
+        )
+        assert advanced_dir.is_dir(), f"advanced/ is not a directory: {advanced_dir}"
 
     @pytest.mark.validation
     @pytest.mark.slow

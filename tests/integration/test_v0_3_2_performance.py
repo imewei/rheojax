@@ -153,25 +153,21 @@ class TestV032PerformanceIntegration:
             train_t = t[::2]
             train_y = G_t_noisy[::2]
 
-        try:
-            model.fit(train_t, train_y, **fit_kwargs)
-            elapsed = time.perf_counter() - start
+        model.fit(train_t, train_y, **fit_kwargs)
+        elapsed = time.perf_counter() - start
 
-            # Should complete reasonably fast (< 10s after JIT warm-up)
-            threshold = 60.0 if not fast_perf_mode else 25.0
-            assert elapsed < threshold, f"Fit took {elapsed:.3f}s, exceeds threshold"
+        # Should complete reasonably fast (< 10s after JIT warm-up)
+        threshold = 60.0 if not fast_perf_mode else 25.0
+        assert elapsed < threshold, f"Fit took {elapsed:.3f}s, exceeds threshold"
 
-            # Verify fit quality
-            G_pred = model.predict(t)
-            rmse = jnp.sqrt(jnp.mean((G_pred - G_t) ** 2))
-            relative_error = rmse / jnp.mean(jnp.abs(G_t))
-            assert relative_error < 0.5, f"Poor fit: relative RMSE={relative_error:.6f}"
+        # Verify fit quality
+        G_pred = model.predict(t)
+        rmse = jnp.sqrt(jnp.mean((G_pred - G_t) ** 2))
+        relative_error = rmse / jnp.mean(jnp.abs(G_t))
+        assert relative_error < 0.5, f"Poor fit: relative RMSE={relative_error:.6f}"
 
-            print(f"\nFractional model fit: {elapsed:.3f}s")
-            print(f"Relative RMSE: {relative_error:.6f}")
-        except RuntimeError as e:
-            # Convergence failures are acceptable with random initialization
-            pytest.skip(f"Convergence failed (acceptable with random init): {e}")
+        print(f"\nFractional model fit: {elapsed:.3f}s")
+        print(f"Relative RMSE: {relative_error:.6f}")
 
     @pytest.mark.integration
     def test_mastercurve_multi_dataset_speedup(self):
@@ -215,21 +211,18 @@ class TestV032PerformanceIntegration:
         # Time the transform
         mc = Mastercurve(reference_temp=50, C1=17.44, C2=51.6)
         start = time.perf_counter()
-        try:
-            result, shift_factors = mc.transform(datasets)
-            elapsed = time.perf_counter() - start
+        _, shift_factors = mc.transform(datasets)
+        elapsed = time.perf_counter() - start
 
-            # Should complete reasonably fast (< 5s for 4 datasets)
-            max_elapsed = 5.0 if not fast_perf_mode else 2.0
-            assert elapsed < max_elapsed, (
-                f"Mastercurve took {elapsed:.3f}s, exceeds threshold"
-            )
+        # Should complete reasonably fast (< 5s for 4 datasets)
+        max_elapsed = 5.0 if not fast_perf_mode else 2.0
+        assert elapsed < max_elapsed, (
+            f"Mastercurve took {elapsed:.3f}s, exceeds threshold"
+        )
+        assert len(shift_factors) == len(datasets)
 
-            print(f"\nMastercurve multi-dataset: {elapsed:.3f}s")
-            print(f"Shift factors: {shift_factors}")
-        except Exception as e:
-            # Mastercurve may not be fully vectorized in all implementations
-            pytest.skip(f"Mastercurve vectorization not available: {e}")
+        print(f"\nMastercurve multi-dataset: {elapsed:.3f}s")
+        print(f"Shift factors: {shift_factors}")
 
     @pytest.mark.integration
     def test_batch_pipeline_multi_file_processing(self):
@@ -360,11 +353,8 @@ class TestV032PerformanceIntegration:
         mc = Mastercurve(reference_temp=50, C1=17.44, C2=51.6)
 
         # Can handle single dataset
-        try:
-            result = mc.transform([data])
-            assert result is not None
-        except Exception as e:
-            pytest.skip(f"Single dataset transform not available: {e}")
+        result = mc.transform([data])
+        assert result is not None
 
         # Test model API backward compatibility
         model = Maxwell()
@@ -507,21 +497,19 @@ class TestV032SmokeBenchmarks:
 
         # Create data with RheoData containing test_mode
         G_true = model_gen.predict(t)
-        G_data = G_true + 0.01 * G_true.mean() * np.random.normal(0, 1, 30)
+        rng = np.random.default_rng(7)
+        G_data = G_true + 0.01 * G_true.mean() * rng.normal(0, 1, 30)
 
         data = RheoData(
             x=t, y=G_data, domain="time", metadata={"test_mode": "relaxation"}
         )
 
         model = FractionalZenerSolidSolid()
-        try:
-            model.fit(data.x, data.y)
-            assert model.fitted_ is True
-            G_pred = model.predict(t)
-            assert len(G_pred) == len(t)
-        except RuntimeError as e:
-            # Skip if convergence fails (acceptable for smoke test with random initialization)
-            pytest.skip(f"Convergence failed (random initialization): {e}")
+        model.fit(data.x, data.y)
+        assert model.fitted_ is True
+        G_pred = np.asarray(model.predict(t))
+        assert G_pred.shape == t.shape
+        assert np.all(np.isfinite(G_pred))
 
     @pytest.mark.smoke
     def test_smoke_mastercurve_transform_completes(self):
@@ -530,7 +518,8 @@ class TestV032SmokeBenchmarks:
 
         # Create single dataset
         G_star = 1e5 / (1 + omega**2) ** 0.25
-        G_data = G_star + 0.02 * np.random.normal(0, G_star.mean(), 30)
+        rng = np.random.default_rng(11)
+        G_data = G_star + 0.02 * rng.normal(0, G_star.mean(), 30)
 
         data = RheoData(
             x=omega,
@@ -540,8 +529,5 @@ class TestV032SmokeBenchmarks:
         )
 
         mc = Mastercurve(reference_temp=50, C1=17.44, C2=51.6)
-        try:
-            result = mc.transform([data])
-            assert result is not None
-        except Exception:
-            pytest.skip("Mastercurve transform not available in current version")
+        result = mc.transform([data])
+        assert result is not None

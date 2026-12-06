@@ -483,15 +483,22 @@ class TestShearBanding:
         # N-shaped curve (classic shear banding signature)
         sigma = gamma_dot * (1 - 0.5 * np.exp(-((gamma_dot - 5) ** 2) / 2))
 
+        # The curve has d(sigma)/d(gamma_dot) < 0 around gamma_dot ~ 3.5-4.5.
+        assert np.any(np.diff(sigma) < 0)
+
+        # pyproject filters this warning globally; capture it explicitly.
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
+            is_banding, _ = detect_shear_banding(gamma_dot, sigma, warn=True)
 
-            is_banding, info = detect_shear_banding(gamma_dot, sigma, warn=True)
+        assert is_banding
+        messages = [str(x.message) for x in w if issubclass(x.category, UserWarning)]
+        assert any("Shear banding detected" in m for m in messages), messages
 
-            # If shear banding detected, warning should be generated
-            if is_banding:
-                # Check a warning was issued (may not always trigger depending on curve)
-                pass  # Warning is optional based on implementation
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            detect_shear_banding(gamma_dot, sigma, warn=False)
+        assert not any("Shear banding detected" in str(x.message) for x in w)
 
     def test_shear_band_coexistence_lever_rule(self):
         """Test lever rule for computing shear band fractions."""

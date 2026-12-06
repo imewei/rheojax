@@ -34,46 +34,14 @@ from rheojax.core.registry import ModelRegistry
 
 jax, jnp = safe_import_jax()
 
-# Models that use simulation-based APIs, need fit() internal state,
-# or have protocols not yet implemented for generic predict().
-# These are excluded from the parametrized predict() test and tested
-# separately in TestSimulationProtocols.
-# Pairs that need simulation APIs or fit() state (tested in TestSimulationProtocols)
+# Declared protocols whose public API is a dedicated simulator instead of
+# predict(): VLBNonlocal.predict() raises NotImplementedError and exposes
+# simulate_steady_shear/simulate_startup/simulate_creep. These pairs are
+# validated in TestSimulationProtocols against analytic oracles.
 _KNOWN_SIMULATION_ONLY = {
-    ("dmt_local", "laos"),
-    ("dmt_nonlocal", "startup"),
-    ("dmt_nonlocal", "creep"),
-    ("lattice_epm", "startup"),
-    ("tensorial_epm", "startup"),
-    ("fluidity_local", "startup"),
-    ("fluidity_local", "laos"),
-    ("fluidity_nonlocal", "startup"),
-    ("fluidity_nonlocal", "laos"),
-    ("fluidity_saramito_local", "startup"),
-    ("fluidity_saramito_local", "laos"),
-    ("fluidity_saramito_nonlocal", "startup"),
-    ("fluidity_saramito_nonlocal", "creep"),
-    ("hebraud_lequeux", "startup"),
-    ("hebraud_lequeux", "laos"),
-    ("hebraud_lequeux", "oscillation"),
     ("vlb_nonlocal", "flow_curve"),
     ("vlb_nonlocal", "startup"),
     ("vlb_nonlocal", "creep"),
-    ("mikh", "oscillation"),
-    ("ml_ikh", "oscillation"),
-    ("sgr_conventional", "startup"),
-    ("sgr_conventional", "laos"),
-    ("sgr_generic", "creep"),
-    ("sgr_generic", "startup"),
-    ("sgr_generic", "laos"),
-    ("spp_yield_stress", "flow_curve"),
-    ("spp_yield_stress", "laos"),
-    ("stz_conventional", "flow_curve"),
-    ("stz_conventional", "creep"),
-    ("stz_conventional", "relaxation"),
-    ("stz_conventional", "startup"),
-    ("stz_conventional", "oscillation"),
-    ("stz_conventional", "laos"),
 }
 
 # Pairs that timeout in smoke tests (>120s due to heavy JIT/Prony initialization).
@@ -92,9 +60,6 @@ _KNOWN_SLOW_PREDICT = {
     ("hebraud_lequeux", "flow_curve"),
     # HL oscillation: same population-balance PDE solver, same >120s cost
     ("hebraud_lequeux", "oscillation"),
-    # FMLIKH creep exceeds 120s smoke budget (confirmed via full smoke-suite
-    # timeout; not independently profiled to isolate JIT-compile vs solve cost)
-    ("fmlikh", "creep"),
     # STZ conventional exceeds 120s on these 3 of 6 protocols specifically
     # (confirmed via full smoke-suite run; flow_curve/creep/oscillation use
     # the same diffrax ODE machinery but stayed within budget — asymmetry
@@ -223,67 +188,52 @@ _MODEL_PROTOCOL_PAIRS = get_model_protocol_pairs()
 _MODEL_PROTOCOL_IDS = get_model_protocol_ids()
 
 
-def _try_predict_with_test_mode(model, X: np.ndarray, kwargs: dict) -> np.ndarray:
-    """Try to predict, handling different test_mode dispatch patterns.
+# Models whose public startup/LAOS input is the stacked (2, N) [time, strain]
+# array; every other model takes the 1-D time array for those protocols.
+_TIME_STRAIN_INPUT = {"fikh", "fmlikh"}
 
-    Some models accept test_mode as a kwarg to predict(), others expect it
-    to be set on the model instance (via fit() or _test_mode attribute).
-    Some models don't accept extra kwargs like sigma_applied.
-    Some ODE models expect 1D time arrays for startup/relaxation (with gamma_dot
-    as kwarg) rather than (2, N) stacked arrays.
+# Models whose "oscillation" protocol is not G*(omega). Their documented
+# output is a real (N,) array:
+#   lattice_epm / tensorial_epm: stress time series sigma(t) under
+#       gamma0*sin(omega*t); X is the time grid.
+#   spp_yield_stress: static yield stress sigma_sy(gamma_0); X holds the
+#       strain amplitudes.
+_REAL_OSCILLATION_OUTPUT = {"lattice_epm", "tensorial_epm", "spp_yield_stress"}
 
-    Args:
-        model: The model instance
-        X: Input data array
-        kwargs: Kwargs dict including test_mode
+
+def _predict_public(model, model_name: str, protocol: Protocol):
+    """Call ``model.predict`` once through its public layout.
+
+    No kwargs are dropped, no fit state is forced and no alternative input is
+    tried after an exception: a model that rejects the protocol's inputs fails.
 
     Returns:
-        Prediction result array
-
-    Raises:
-        Exception: If prediction fails after trying all patterns
+        (n_points, y): the number of input points and the prediction as an
+        ndarray (``RheoData`` results are unwrapped to ``.y``).
     """
-    test_mode = kwargs.get("test_mode")
-    predict_kwargs = {k: v for k, v in kwargs.items() if k != "test_mode"}
+    from rheojax.core.data import RheoData
 
-    # Build list of X variants to try: original, then time-only for 2D arrays
-    X_variants = [X]
-    if X.ndim == 2 and X.shape[0] == 2:
-        X_variants.append(X[0])  # Time component only
+    X, kwargs = ProtocolDataFactory.generate(protocol)
+    test_mode = kwargs.pop("test_mode")
+    if X.ndim == 2 and model_name not in _TIME_STRAIN_INPUT:
+        X = X[0]
+    result = model.predict(X, test_mode=test_mode, **kwargs)
+    y = np.asarray(result.y if isinstance(result, RheoData) else result)
+    return X.shape[-1], y
 
-    for X_try in X_variants:
-        # First attempt: pass test_mode and all kwargs (modern API)
-        try:
-            return model.predict(X_try, test_mode=test_mode, **predict_kwargs)
-        except TypeError:
-            pass  # Try without extra kwargs
-        except (ValueError, RuntimeError):
-            continue  # Try next X variant
 
-        # Second attempt: pass only test_mode (no extra kwargs like sigma_applied)
-        try:
-            return model.predict(X_try, test_mode=test_mode)
-        except TypeError:
-            pass
-        except (ValueError, RuntimeError):
-            continue
-
-    # Third attempt: set _test_mode on model (legacy pattern)
-    if hasattr(model, "_test_mode"):
-        model._test_mode = test_mode
-    if hasattr(model, "fitted_"):
-        model.fitted_ = True
-
-    for X_try in X_variants:
-        try:
-            return model.predict(X_try, **predict_kwargs)
-        except TypeError:
-            pass
-        except (ValueError, RuntimeError):
-            continue
-
-    # Fourth attempt: minimal - just test_mode on model, no extra kwargs
-    return model.predict(X)
+def _assert_public_layout(model_name: str, protocol: Protocol, n: int, y):
+    """Assert the documented output layout and finiteness."""
+    label = f"{model_name}-{protocol.value}"
+    if protocol == Protocol.OSCILLATION and model_name not in _REAL_OSCILLATION_OUTPUT:
+        # G* as complex (N,) or as real (N, 2) [G', G'']
+        ok = (y.shape == (n,) and np.iscomplexobj(y)) or (
+            y.shape == (n, 2) and not np.iscomplexobj(y)
+        )
+    else:
+        ok = y.shape == (n,) and not np.iscomplexobj(y)
+    assert ok, f"{label}: output shape {y.shape} dtype {y.dtype} for {n} inputs"
+    assert np.all(np.isfinite(y)), f"{label}: non-finite output {y}"
 
 
 @pytest.mark.smoke
@@ -301,59 +251,28 @@ class TestProtocolValidation:
         This test validates:
             1. Model can be instantiated from registry
             2. Model accepts the protocol's test data (via kwargs or _test_mode)
-            3. Model returns a non-None result
-            4. Result has expected shape (same length as input)
-
-        Note:
-            Handles two API patterns:
-            - Modern: model.predict(X, test_mode="relaxation")
-            - Legacy: model._test_mode = "relaxation"; model.predict(X)
+            3. Result has the public layout for the protocol (N,) or, for
+               oscillation, complex (N,) / real (N, 2)
+            4. Every value is finite
 
         Args:
             model_name: Registered model name
             protocol: Protocol enum value to test
         """
-        # Create model from registry
         model = ModelRegistry.create(model_name)
+        n, y = _predict_public(model, model_name, protocol)
+        _assert_public_layout(model_name, protocol, n, y)
 
-        # Generate test data for this protocol
-        X, kwargs = ProtocolDataFactory.generate(protocol)
-
-        # Predict should not raise (try both API patterns)
-        try:
-            result = _try_predict_with_test_mode(model, X, kwargs)
-        except Exception as e:
-            pytest.fail(
-                f"{model_name} failed for {protocol.value}: {type(e).__name__}: {e}"
-            )
-
-        # Basic validation
-        assert result is not None, f"{model_name} returned None for {protocol.value}"
-
-        # Handle RheoData results (some models return RheoData instead of arrays)
-        from rheojax.core.data import RheoData
-
-        if isinstance(result, RheoData):
-            result_arr = np.asarray(result.y)
-        else:
-            result_arr = np.asarray(result)
-
-        # Skip shape validation for scalar/empty results (dtype=object from failed conversion)
-        if result_arr.ndim == 0:
-            return
-
-        expected_len = X.shape[-1] if X.ndim > 1 else len(X)
-
-        # Get the number of data points from the result
-        # For 1D results: len(result)
-        # For 2D results like (n, 2) from oscillation (G', G''): shape[0]
-        actual_len = result_arr.shape[0]
-
-        # ODE-based models may return internal grid sizes different from input
-        # Only assert exact match for non-ODE models
-        assert actual_len >= 1, (
-            f"{model_name} returned empty result for {protocol.value}"
-        )
+    def test_exception_lists_name_declared_protocols(self):
+        """Every excluded pair must be a protocol the registry declares, so an
+        exclusion cannot outlive the protocol it excuses."""
+        declared = {
+            (name, p.value)
+            for name in ModelRegistry.list_models()
+            for p in (ModelRegistry.get_info(name).protocols or [])
+        }
+        stale = (_KNOWN_SIMULATION_ONLY | _KNOWN_SLOW_PREDICT) - declared
+        assert not stale, f"Exclusions for undeclared protocols: {sorted(stale)}"
 
     def test_all_models_have_protocols(self):
         """Verify that every registered model declares at least one protocol."""
@@ -427,165 +346,57 @@ class TestProtocolDataFactory:
 # Simulation Protocol Tests
 # =============================================================================
 
-# Protocols not yet implemented or not supported via predict()/simulate_*()
-_NOT_IMPLEMENTED: set[tuple[str, str]] = set()
-
 
 def _get_simulation_pairs() -> list[tuple[str, str]]:
     """Get sorted (model_name, protocol_value) pairs for simulation-only tests."""
     return sorted(_KNOWN_SIMULATION_ONLY - _KNOWN_SLOW_PREDICT)
 
 
-def _get_simulation_ids() -> list[str]:
-    """Generate descriptive test IDs for simulation pairs."""
-    return [f"{name}-{proto}" for name, proto in _get_simulation_pairs()]
-
-
-def _run_simulation_test(model, model_name: str, protocol: str):
-    """Execute the appropriate simulation/alternative API for a model/protocol pair.
-
-    Returns the result (non-None on success).
-    """
-    # --- Not implemented: xfail ---
-    if (model_name, protocol) in _NOT_IMPLEMENTED:
-        pytest.xfail(f"{model_name}/{protocol} not yet implemented")
-
-    # --- DMT ---
-    if model_name == "dmt_local" and protocol == "laos":
-        return model.simulate_laos(
-            gamma_0=1.0, omega=1.0, n_cycles=2, points_per_cycle=32
-        )
-    if model_name == "dmt_nonlocal" and protocol in ("startup", "creep"):
-        gdot = 10.0 if protocol == "startup" else 1.0
-        return model.simulate_steady_shear(gamma_dot_avg=gdot, t_end=1.0)
-
-    # --- Fluidity (simulate_laos as proxy for simulation-only protocols) ---
-    if model_name in ("fluidity_local", "fluidity_nonlocal"):
-        return model.simulate_laos(gamma_0=1.0, omega=1.0)
-
-    # --- Fluidity-Saramito ---
-    if model_name == "fluidity_saramito_local":
-        if protocol == "startup":
-            return model.simulate_startup(t=np.linspace(0.01, 10, 20), gamma_dot=1.0)
-        return model.simulate_laos(
-            gamma_0=1.0, omega=1.0, n_cycles=2, n_points_per_cycle=32
-        )
-    if model_name == "fluidity_saramito_nonlocal":
-        if protocol == "startup":
-            return model.simulate_startup(t=np.linspace(0.01, 10, 20), gamma_dot=1.0)
-        return model.simulate_creep(t=np.linspace(0.01, 50, 20), sigma_applied=100.0)
-
-    # --- VLB nonlocal ---
-    if model_name == "vlb_nonlocal":
-        if protocol == "flow_curve":
-            return model.simulate_steady_shear(gamma_dot_avg=1.0, t_end=10.0)
-        if protocol == "startup":
-            return model.simulate_startup(gamma_dot_avg=1.0, t_end=10.0)
-        return model.simulate_creep(sigma_0=100.0, t_end=10.0)
-
-    # --- SGR ---
-    if model_name in ("sgr_conventional", "sgr_generic") and protocol == "laos":
-        return model.simulate_laos(gamma_0=1.0, omega=1.0, n_cycles=2)
-
-    # --- STZ LAOS ---
-    if model_name == "stz_conventional" and protocol == "laos":
-        return model.simulate_laos(gamma_0=0.1, omega=1.0, n_cycles=2)
-
-    # --- SPP ---
-    if model_name == "spp_yield_stress" and protocol == "flow_curve":
-        return model.predict_flow_curve(gamma_dot_array=np.logspace(-2, 2, 10))
-    if model_name == "spp_yield_stress" and protocol == "laos":
-        return model.predict_amplitude_sweep(
-            gamma_0_array=np.logspace(-1, 1, 10), omega=1.0
-        )
-
-    # --- Setup-then-predict for remaining cases ---
-    return _setup_and_predict(model, model_name, protocol)
-
-
-def _setup_and_predict(model, model_name: str, protocol: str):
-    """Set up required internal state and call predict().
-
-    For models whose protocols need internal state from fit() or
-    specialized data formats not covered by ProtocolDataFactory.
-    """
-    model._test_mode = protocol
-    model.fitted_ = True
-
-    # Model-specific state setup
-    if model_name == "hebraud_lequeux":
-        model._last_fit_kwargs = {
-            "grid_n_bins": 51,
-            "grid_sigma_factor": 5.0,
-            "gamma_dot": 1.0,
-            "sigma_applied": 100.0,
-        }
-
-    elif model_name in ("lattice_epm", "tensorial_epm"):
-        model._last_fit_kwargs = {"gamma_dot": 0.1}
-        if hasattr(model, "_cached_seed"):
-            model._cached_seed = 42
-
-    elif model_name in ("mikh", "ml_ikh"):
-        # IKH computes oscillation via small-amplitude LAOS simulation
-        # Needs (2, N) input with time+strain, plus gamma_0/omega kwargs
-        model._last_fit_kwargs = {}
-        omega_val = 1.0
-        gamma_0 = 0.01  # Small amplitude for linear regime
-        t = np.linspace(0, 4 * np.pi / omega_val, 50)
-        gamma = gamma_0 * np.sin(omega_val * t)
-        X = np.stack([t, gamma])
-        return _try_predict_with_test_mode(
-            model,
-            X,
-            {
-                "test_mode": protocol,
-                "gamma_0": gamma_0,
-                "omega": omega_val,
-            },
-        )
-
-    elif model_name == "stz_conventional":
-        model._last_fit_kwargs = {
-            "gamma_dot": 1.0,
-            "sigma_applied": 100.0,
-        }
-        # STZ ODE needs direct attributes for shear rate / stress
-        model._gamma_dot_applied = 1.0
-        model._sigma_applied = 100.0
-
-    elif model_name == "spp_yield_stress":
-        model._last_fit_kwargs = {
-            "gamma_0": 1.0,
-            "omega": 1.0,
-        }
-
-    elif model_name in ("sgr_conventional", "sgr_generic") and protocol == "startup":
-        model._startup_gamma_dot = 1.0
-
-    # Generate standard test data for this protocol
-    X, kwargs = ProtocolDataFactory.generate(Protocol(protocol))
-    return _try_predict_with_test_mode(model, X, kwargs)
-
-
 @pytest.mark.smoke
 class TestSimulationProtocols:
-    """Test protocols that use simulation APIs instead of predict().
+    """VLBNonlocal simulators checked against the homogeneous analytic solution.
 
-    These model/protocol pairs are excluded from TestProtocolValidation because
-    they require either:
-    - A dedicated simulation method (e.g. simulate_laos, simulate_startup)
-    - Internal state from a prior fit() call
-    - Data formats not supported by ProtocolDataFactory
+    Default parameters (constant breakage, linear stress, uniform initial
+    state) keep the 1-D profile homogeneous, so each simulator must reproduce
+    the 0-D Maxwell-type VLB solution with eta_eff = max(eta_s, 1e-2 G0/k_d_0).
     """
 
-    @pytest.mark.parametrize(
-        "model_name,protocol",
-        _get_simulation_pairs(),
-        ids=_get_simulation_ids(),
-    )
-    def test_simulation_api_works(self, model_name: str, protocol: str):
-        """Verify that simulation-only protocols produce valid results."""
-        model = ModelRegistry.create(model_name)
-        result = _run_simulation_test(model, model_name, protocol)
-        assert result is not None
+    def test_pairs_cover_exactly_the_simulation_only_set(self):
+        assert _get_simulation_pairs() == sorted(_KNOWN_SIMULATION_ONLY)
+
+    @staticmethod
+    def _model():
+        model = ModelRegistry.create("vlb_nonlocal")
+        p = model.get_parameter_dict()
+        G0, k = p["G0"], p["k_d_0"]
+        return model, G0, k, max(p["eta_s"], 1e-2 * G0 / k)
+
+    def test_flow_curve_steady_shear_reaches_maxwell_stress(self):
+        model, G0, k, eta_eff = self._model()
+        gdot = 1.0
+        r = model.simulate_steady_shear(gamma_dot_avg=gdot, t_end=20.0, dt=1.0)
+        assert r["stress"].shape == (21,)
+        assert np.all(np.isfinite(r["stress"]))
+        np.testing.assert_allclose(
+            r["stress"][-1], (eta_eff + G0 / k) * gdot, rtol=1e-6
+        )
+
+    def test_startup_stress_growth(self):
+        model, G0, k, eta_eff = self._model()
+        gdot = 1.0
+        r = model.simulate_startup(gamma_dot_avg=gdot, t_end=5.0, dt=0.5)
+        t = r["t"]
+        exact = eta_eff * gdot + G0 * gdot / k * (1.0 - np.exp(-k * t))
+        assert r["stress"].shape == t.shape == (11,)
+        np.testing.assert_allclose(r["stress"], exact, rtol=1e-3)
+
+    def test_creep_shear_rate(self):
+        model, G0, k, eta_eff = self._model()
+        sigma = 100.0
+        r = model.simulate_creep(sigma_0=sigma, t_end=5.0, dt=0.5)
+        t = r["t"]
+        rate = k + G0 / eta_eff
+        mu_xy = sigma / eta_eff / rate * (1.0 - np.exp(-rate * t))
+        exact = (sigma - G0 * mu_xy) / eta_eff
+        assert r["gamma_dot"].shape == (11, model.n_points)
+        np.testing.assert_allclose(r["gamma_dot"].mean(axis=1), exact, rtol=1e-4)
