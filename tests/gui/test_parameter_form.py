@@ -142,3 +142,34 @@ def test_optional_float_with_value_default(qapp):
         }
     }
     assert ParameterFormBuilder(specs).get_values()["C2"] == 90.0
+
+
+def test_optional_float_narrow_range_keeps_lower_bound(qapp):
+    specs = {
+        "x": {
+            "type": "float",
+            "default": 1.0,
+            "optional": True,
+            "label": "x",
+            "range": (1.0, 1.001),
+        }
+    }
+    form = ParameterFormBuilder(specs)
+    assert form.get_values()["x"] == 1.0  # not swallowed by the "auto" sentinel
+    form._widgets["x"].setValue(form._widgets["x"].minimum())
+    assert form.get_values()["x"] is None
+
+
+def test_optional_float_below_advertised_minimum_is_clamped(qapp):
+    specs = {
+        "C1": {
+            "type": "float",
+            "default": None,
+            "optional": True,
+            "label": "C1",
+            "range": (0.1, 100.0),
+        }
+    }
+    form = ParameterFormBuilder(specs)
+    form._widgets["C1"].setValue(0.05)
+    assert form.get_values()["C1"] >= 0.1

@@ -282,3 +282,13 @@ def test_disconnected_overlap_graph_is_infinite_in_strict_mode():
     mc.set_manual_shifts({290.0: 1.0, 300.0: 1.0, 310.0: 1.0})
     assert np.isfinite(mc.compute_overlap_error(curves))
     assert mc.compute_overlap_error(curves, strict=True) == np.inf
+
+
+@pytest.mark.parametrize("kwargs", [{"method": "manual"}, {"method": "arrhenius"}])
+def test_optimize_rejects_non_wlf_instance(datasets, kwargs):
+    # Changing C1/C2 cannot change a manual/Arrhenius alignment, so any
+    # "fitted" pair would be the starting guess.
+    mc = Mastercurve(reference_temp=T_REF, **kwargs)
+    with pytest.raises(ValueError, match="method='wlf'"):
+        mc.optimize_wlf_parameters(datasets)
+    assert mc.C1 is None and mc.C2 is None

@@ -59,7 +59,7 @@ class ParameterFormBuilder(QWidget):
         super().__init__(parent)
         self._specs = specs
         self._widgets: dict[str, QWidget] = {}
-        self._optional: set[str] = set()
+        self._optional: dict[str, float] = {}  # name -> advertised minimum
         self._build_form()
 
     def _build_form(self) -> None:
@@ -89,9 +89,10 @@ class ParameterFormBuilder(QWidget):
                 widget.setSingleStep(step)
                 if spec.get("optional"):
                     # Qt idiom: the minimum shows specialValueText and means None.
-                    lo = round(lo - step, decimals)
+                    # The sentinel must stay representable at ``decimals`` places.
+                    self._optional[name] = lo
+                    lo = round(lo - max(step, 10**-decimals), decimals)
                     widget.setSpecialValueText("auto")
-                    self._optional.add(name)
                 widget.setRange(lo, hi)
                 widget.setValue(lo if default is None else default)
                 widget.blockSignals(False)
@@ -144,6 +145,9 @@ class ParameterFormBuilder(QWidget):
             if isinstance(widget, QDoubleSpinBox):
                 if name in self._optional and widget.value() == widget.minimum():
                     values[name] = None
+                elif name in self._optional:
+                    # shortcut: values in the sentinel gap clamp to the advertised minimum
+                    values[name] = max(widget.value(), self._optional[name])
                 else:
                     values[name] = widget.value()
             elif isinstance(widget, QSpinBox):

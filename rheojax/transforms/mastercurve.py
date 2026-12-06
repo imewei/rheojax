@@ -1271,6 +1271,12 @@ class Mastercurve(BaseTransform):
         """
         from scipy.optimize import minimize
 
+        if self.method != "wlf" or self._auto_shift:
+            raise ValueError(
+                "optimize_wlf_parameters requires a Mastercurve configured with "
+                "method='wlf' and auto_shift=False; other shift methods ignore "
+                "C1/C2, so the fit would not depend on them."
+            )
         check_wlf_fit_preconditions(datasets, self.T_ref)
         C1_prev, C2_prev = self.C1, self.C2
 
