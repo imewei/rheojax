@@ -66,6 +66,7 @@ from rheojax.core.registry import ModelRegistry
 from rheojax.core.test_modes import TestMode
 from rheojax.logging import get_logger, log_fit
 from rheojax.models.sgr._laos_state import (
+    TransactionalFitMixin,
     restore_laos_state,
     scoped_laos_state,
     snapshot_laos_state,
@@ -95,7 +96,7 @@ logger = get_logger(__name__)
         Protocol.LAOS,
     ],
 )
-class SGRGeneric(BaseModel):
+class SGRGeneric(TransactionalFitMixin, BaseModel):
     """Soft Glassy Rheology (SGR) GENERIC Thermodynamic Framework Model.
 
     This model implements the GENERIC (General Equation for Non-Equilibrium

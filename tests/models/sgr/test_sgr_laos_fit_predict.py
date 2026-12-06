@@ -139,6 +139,63 @@ def test_failed_fit_preserves_mc_state(cls):
     np.testing.assert_array_equal(np.asarray(m.predict(T)), p0)
 
 
+def _full_state(m):
+    return {
+        "params": _p(m),
+        "X": np.array(m.X_data),
+        "y": np.array(m.y_data),
+        "flags": (m.fitted_, m._test_mode, m._gamma_0, m._omega_laos),
+        "cfg": dict(m._laos_mc_cfg),
+        "fit_result": getattr(m, "fit_result_", None),
+    }
+
+
+def _assert_same(a, b):
+    np.testing.assert_array_equal(a["params"], b["params"])
+    np.testing.assert_array_equal(a["X"], b["X"])
+    np.testing.assert_array_equal(a["y"], b["y"])
+    assert a["flags"] == b["flags"] and a["cfg"] == b["cfg"]
+    assert a["fit_result"] is b["fit_result"]
+
+
+@pytest.mark.parametrize("cls", BOTH)
+@pytest.mark.parametrize("auto_init", [True, False])
+def test_failed_refit_with_param_mutation_restores_model(cls, auto_init):
+    """Orchestrator auto-init / X_data assignment must not outlive a failed fit."""
+    m = _fit(cls)
+    before, p0 = _full_state(m), np.asarray(m.predict(T))
+    t2 = np.linspace(0.1, 6.0, 40)
+    res = m.fit(
+        t2,
+        np.sin(t2) * 3.0 + 1.0,
+        test_mode="laos",
+        gamma_0=-1.0,  # invalid amplitude
+        omega=2.0,
+        auto_init=auto_init,
+        return_result=True,
+    )
+    assert res.success is False
+    _assert_same(_full_state(m), before)
+    np.testing.assert_array_equal(np.asarray(m.predict(T)), p0)
+
+
+@pytest.mark.parametrize("cls", BOTH)
+def test_raising_refit_restores_parameters_and_data(cls):
+    m = _fit(cls)
+    before, p0 = _full_state(m), np.asarray(m.predict(T))
+    with pytest.raises(Exception):
+        m.fit(
+            T[:50],
+            _data()[:50],
+            test_mode="laos",
+            gamma_0=-1.0,
+            omega=2.0,
+            auto_init=True,
+        )
+    _assert_same(_full_state(m), before)
+    np.testing.assert_array_equal(np.asarray(m.predict(T)), p0)
+
+
 @pytest.mark.parametrize("cls", BOTH)
 def test_legacy_pickle_without_mc_cfg_predicts(cls):
     m = cls()

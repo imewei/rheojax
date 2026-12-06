@@ -63,6 +63,7 @@ from rheojax.core.registry import ModelRegistry
 from rheojax.core.test_modes import TestMode
 from rheojax.logging import get_logger, log_fit
 from rheojax.models.sgr._laos_state import (
+    TransactionalFitMixin,
     restore_laos_state,
     scoped_laos_state,
     snapshot_laos_state,
@@ -87,7 +88,7 @@ logger = get_logger(__name__)
         Protocol.LAOS,
     ],
 )
-class SGRConventional(BaseModel):
+class SGRConventional(TransactionalFitMixin, BaseModel):
     """Soft Glassy Rheology (SGR) Conventional Model.
 
     Statistical mechanics model for soft glassy materials (foams, emulsions,
