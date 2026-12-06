@@ -123,6 +123,21 @@ class TestGlassTransitionCriterionF12:
             )
             assert 0.0 <= info["f_neq"] < 1.0
 
+    @pytest.mark.parametrize(
+        ("v1", "expected"),
+        [(2.0, 0.5), (5.0, 0.8), (1.0 + 1e-12, 1e-12), (1.0, 0.0), (0.5, 0.0)],
+    )
+    def test_f1_endpoint_v2_zero(self, v1, expected):
+        """v2 = 0 is the F1 model f/(1-f) = v1 f: arrest for v1 > 1 with
+        f = 1 - 1/v1 (continuous, type-A), fluid with f = 0 for v1 <= 1."""
+        from rheojax.utils.mct_kernels import glass_transition_criterion
+
+        info = glass_transition_criterion(v1, 0.0)
+        assert info["is_glass"] == (v1 > 1.0)
+        f_exact = (v1 - 1.0) / v1 if v1 > 1.0 else 0.0
+        assert info["f_neq"] == pytest.approx(f_exact, rel=1e-12, abs=0.0)
+        assert info["f_neq"] == pytest.approx(expected, rel=1e-3, abs=1e-15)
+
     @pytest.mark.parametrize("v1", [0.0, 0.3, 0.5, 0.9])
     def test_lambda_exponent_exact(self, v1):
         """F12 exponent parameter λ = (1 - f_c)³ m''(f_c)/2 = 1/(1 + √(1 - v1))."""

@@ -700,9 +700,11 @@ def glass_transition_criterion(
     if v2_critical > 0:
         epsilon = (v2 - v2_critical) / v2_critical
     else:
-        # When v2_critical = 0 (degenerate regime where v1 >= 1 or s < 1e-12),
-        # epsilon is inf if v2 > 0 (system always in glass), -inf if v2 <= 0 (never in glass)
-        epsilon = float("inf") if v2 > 0 else float("-inf")
+        # Degenerate regime (v1 >= 1 or s < 1e-12): any v2 > 0 arrests. At v2 = 0
+        # this is the F₁ model f/(1-f) = v1·f, which arrests (type-A,
+        # continuous) only for v1 > 1, with f = 1 - 1/v1.
+        glassy = v2 > 0 or (v2 == 0 and v1 > 1.0)
+        epsilon = float("inf") if glassy else float("-inf")
     # Type-B (discontinuous) transition: f jumps from 0 to f_c at v₂_c, and the
     # critical point itself is arrested (Φ(t→∞) = f_c), so ε = 0 counts as glass.
     is_glass = epsilon >= 0
@@ -715,7 +717,7 @@ def glass_transition_criterion(
     # an O(1e-8) offset from f_c.
     if epsilon == 0.0:
         f_neq = float(f_c)  # double root of the quadratic
-    elif is_glass and v2 > 0:
+    elif is_glass and v2 >= 0:
         b = v1 - v2
         c = 1.0 - v1
         # The discriminant vanishes at v2 = v2_c; clamp rounding noise there.
@@ -723,7 +725,8 @@ def glass_transition_criterion(
         if b <= 0.0:
             f_neq = (sq - b) / (2.0 * v2)
         else:
-            # b > 0 only when v1 > v2 (so v1 >= 1, c <= 0): cancellation-free form.
+            # b > 0 only when v1 > v2 (so v1 >= 1, c <= 0): cancellation-free
+            # form, which also covers v2 = 0 (F₁: f = (v1 - 1)/v1).
             f_neq = 2.0 * c / (-b - sq)
         f_neq = float(f_neq)
     else:
