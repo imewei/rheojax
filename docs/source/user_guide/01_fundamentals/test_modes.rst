@@ -402,21 +402,30 @@ Relationships Between Test Modes
 Linear Viscoelasticity: SAOS ↔ Relaxation ↔ Creep
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-In the **linear regime**, all three are related by Fourier transform:
+The linear material functions describe the same causal response with zero
+prehistory. Write :math:`G(t)=G_e+G_r(t)`, where :math:`G_e` is the equilibrium
+modulus and :math:`G_r(t)` is the decaying part.
 
-**SAOS to Relaxation**:
-
-.. math::
-
-   G'(\omega) = \omega \int_0^\infty G(t) \sin(\omega t) \, dt
-
-   G"(\omega) = \omega \int_0^\infty G(t) \cos(\omega t) \, dt
-
-**Relaxation to SAOS** (inverse transform):
+**Relaxation to SAOS.** For integrable :math:`G_r`, using angular frequency
+and :math:`G^*=G'+iG''`,
 
 .. math::
 
-   G(t) = \frac{2}{\pi} \int_0^\infty \frac{G"(\omega)}{\omega} \cos(\omega t) \, d\omega
+   G'(\omega) = G_e + \omega \int_0^\infty G_r(t) \sin(\omega t) \, dt
+
+   G''(\omega) = \omega \int_0^\infty G_r(t) \cos(\omega t) \, dt
+
+**SAOS to relaxation.** Under the convergence conditions of Fourier cosine
+inversion, for positive :math:`t`,
+
+.. math::
+
+   G(t) = G_e + \frac{2}{\pi} \int_0^\infty
+          \frac{G''(\omega)}{\omega} \cos(\omega t) \, d\omega
+
+The equilibrium contribution is independent of the loss data. For ideal
+dashpots and nonintegrable power-law tails, use a distributional transform
+or the boundary value of the Laplace transform, as appropriate.
 
 **Creep and Relaxation** (Laplace space):
 
@@ -424,7 +433,9 @@ In the **linear regime**, all three are related by Fourier transform:
 
    \tilde{J}(s) \cdot \tilde{G}(s) = \frac{1}{s^2}
 
-**Practical implication**: If you fit a model to SAOS data, you can predict relaxation and creep behavior (and vice versa).
+A fitted linear model can predict the other protocols for the same material
+state. Predictions outside the measured time or frequency window depend on
+the model and extrapolation assumptions.
 
 Flow vs. Linear Viscoelasticity
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

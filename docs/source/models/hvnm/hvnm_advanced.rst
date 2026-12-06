@@ -488,24 +488,18 @@ kinetics:
    k_{eff}^{int} = k_{BER}^{int}(T,\boldsymbol{\sigma}^I)
    + k_{diff}^{int}(T)
 
-The diffusion rates follow simple Arrhenius:
+The public relaxation approximation uses the supplied matrix and interphase
+diffusion-rate constants directly. It reduces the effective branch decay
+rates as described in :doc:`hvnm_protocols`. The registration retains
+``E_a_diff`` in J/mol, but the current relaxation path does not use it
+to calculate a temperature-dependent diffusion rate. Fit or compare the
+effective diffusion-rate parameters at a stated temperature and avoid
+inferring a diffusion activation energy from this route.
 
-.. math::
-
-   k_{diff}^{mat} = k_{diff,0}^{mat}\exp\!\left(
-   -\frac{E_a^{diff}}{k_B T}\right), \qquad
-   k_{diff}^{int} = k_{diff,0}^{int}\exp\!\left(
-   -\frac{E_a^{diff,int}}{k_B T}\right)
-
-**Key properties:**
-
-- The diffusion activation energy :math:`E_a^{diff}` is typically
-  1.5--3\ :math:`\times` larger than :math:`E_a^{mat}`, reflecting the
-  higher barrier for coordinated multi-bond rearrangement.
-- The diffusion rate is **stress-independent** (not TST-activated)
-  because it represents thermally driven Brownian motion.
-- :math:`k_{diff}^{int} \ll k_{diff}^{mat}` because chain extraction
-  from NP surfaces is entropically penalized.
+An Arrhenius model for a molar activation energy would use
+:math:`k_{\rm diff} = k_{{\rm diff},0}\exp[-E_a^{\rm diff}/(RT)]`
+under an explicit prefactor convention. This requires additional
+temperature-dependent modeling and independent validation.
 
 **When to enable:** The ``include_diffusion=True`` flag should be used
 when stress relaxation data shows a long-time tail beyond the BER

@@ -724,7 +724,7 @@ Giesekus Models (2 models)
 **Advantages:**
 
 * Quadratic stress term gives physically motivated shear thinning
-* Predicts both :math:`N_1 > 0` and :math:`N_2 < 0` with fixed ratio :math:`N_2/N_1 = -\alpha/2`
+* Predicts both :math:`N_1 > 0` and :math:`N_2 < 0` with single-mode low-rate limit :math:`N_2/N_1 \to -\alpha/2`
 * Mobility factor :math:`\alpha` directly measurable from normal stress ratio
 * ODE-based: full support for flow curve, SAOS, startup, relaxation, creep, LAOS
 * Multi-mode variant for broadband spectra with mode-dependent :math:`\alpha_i`
@@ -1459,7 +1459,9 @@ Parameter Count Comparison
 Bayesian Inference Support
 ---------------------------
 
-**All 53 models support complete Bayesian workflows** via NumPyro NUTS sampling:
+**Bayesian workflows** use NumPyro NUTS for supported models and protocols.
+The isotropic ITT-MCT model supports deterministic fitting. Its Bayesian
+``model_function`` raises ``NotImplementedError``.
 
 * `.fit()` - Fast NLSQ point estimation
 * `.fit_bayesian()` - Full posterior sampling with MCMC

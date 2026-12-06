@@ -19,7 +19,7 @@ full Bayesian uncertainty quantification.
 
 **Implementation Status**: [done] **FULLY IMPLEMENTED** (v0.2.0, enhanced v0.4.0)
 
-All 53 rheological models support the complete Bayesian workflow through ``BayesianMixin`` inheritance.
+Most models expose Bayesian inference. Check the model handbook for protocol and solver support. ITT-MCT Isotropic uses deterministic fitting.
 
 **v0.4.0 Enhancement**: Mode-aware Bayesian inference ensures correct posteriors for all test modes (relaxation, creep, oscillation).
 Previously, test_mode was captured as class state, causing all Bayesian fits to use the last-fitted mode.
@@ -431,8 +431,7 @@ Measures convergence across multiple chains:
 
 **Interpretation:**
 - **R-hat < 1.01**: Excellent convergence
-- **1.01 < R-hat < 1.05**: Acceptable
-- **R-hat > 1.05**: Poor convergence, increase warmup
+- **R-hat above 1.01**: Inspect rank plots, chain mixing, bulk and tail ESS, and divergences. Consider parameterization and identifiability before increasing warmup.
 
 **Troubleshooting High R-hat:**
 1. Increase ``num_warmup`` (try 2000-5000)
@@ -900,7 +899,7 @@ Red Flags (Do Not Trust Results)
 Model Support
 =============
 
-All 53 rheological models inherit ``BayesianMixin`` through ``BaseModel`` and support complete Bayesian workflows.
+Bayesian support depends on the model and protocol. See the individual handbooks for limitations.
 See :class:`rheojax.core.registry.ModelRegistry` (``ModelRegistry.list_models()``) for the current, authoritative
 list of registered models across all families (Classical, Flow, Fractional, Multi-Mode, Giesekus, VLB, HVM/HVNM,
 TNT, SGR, EPM, ITT-MCT, STZ, Hébraud-Lequeux, IKH/FIKH, SPP, and more).

@@ -77,13 +77,13 @@ The model adopts a Maxwell-type viscoelastic framework with a dynamically evolvi
 
 .. math::
 
-   \dot{\sigma}(t) = G \dot{\gamma}(t) - f(t) \sigma(t)
+   \dot{\sigma}(t) = G[\dot{\gamma}(t)-f(t)\sigma(t)]
 
 This equation describes:
    - **Elastic loading**: The :math:`G\dot{\gamma}` term represents elastic stress buildup
-   - **Viscous relaxation**: The :math:`-f\sigma` term represents stress dissipation with rate proportional to current fluidity
+   - **Viscous relaxation**: The :math:`-Gf\sigma` term represents stress dissipation with rate proportional to current fluidity
 
-When :math:`f` is constant, this reduces to the standard Maxwell model with :math:`\tau = 1/f`. The novelty is allowing :math:`f` to evolve dynamically based on deformation history.
+When :math:`f` is constant, this reduces to the standard Maxwell model with :math:`\tau=1/(Gf)`. The novelty is allowing :math:`f` to evolve dynamically based on deformation history.
 
 Aging vs. Rejuvenation Dynamics
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -107,7 +107,7 @@ Physical Interpretation
 The fluidity :math:`f` can be interpreted as:
 
 1. **Inverse viscosity**: :math:`\eta_{\rm eff} = G/f`
-2. **Relaxation rate**: Characteristic time :math:`\tau = 1/f`
+2. **Relaxation rate**: Characteristic time :math:`\tau=1/(Gf)`
 3. **Structural parameter**: Higher :math:`f` means more "broken down" structure
 4. **Mobility**: Rate at which the material can flow under stress
 
@@ -133,7 +133,7 @@ The Local Fluidity Model is defined by two coupled ordinary differential equatio
 .. math::
    :label: stress-evolution
 
-   \dot{\sigma}(t) = G \dot{\gamma}(t) - f(t) \sigma(t)
+   \dot{\sigma}(t) = G[\dot{\gamma}(t)-f(t)\sigma(t)]
 
 **Fluidity evolution equation:**
 
@@ -161,11 +161,13 @@ Under constant shear rate :math:`\dot{\gamma}`, the system reaches steady state 
 .. math::
    :label: flow-curve
 
-   \sigma_{\rm ss}(\dot{\gamma}) = \frac{G \dot{\gamma}}{f_{\rm ss}(\dot{\gamma})}
+   \sigma_{\rm ss}(\dot{\gamma}) = \frac{\dot{\gamma}}{f_{\rm ss}(\dot{\gamma})}
 
-This produces a flow curve with:
-   - **Yield stress** :math:`\sigma_y = G \cdot \lim_{\dot{\gamma}\to 0} \dot{\gamma}/f_{\rm ss}(\dot{\gamma})` when :math:`f_{\rm eq} \approx 0`
-   - **Shear-thinning** at high rates as :math:`f_{\rm ss} \to f_\infty`
+Fluidity is inverse viscosity with units :math:`(\mathrm{Pa\,s})^{-1}`.
+These equations describe the transient model's fixed point. At positive
+:math:`f_{\rm eq}`, the low-rate limit is Newtonian. At
+:math:`f_{\rm eq}=0`, a finite nonzero low-rate stress in this formula
+requires :math:`n=1`.
 
 Effective Viscosity
 ~~~~~~~~~~~~~~~~~~~
@@ -174,19 +176,19 @@ The effective viscosity at steady state:
 
 .. math::
 
-   \eta_{\rm eff}(\dot{\gamma}) = \frac{\sigma_{\rm ss}}{\dot{\gamma}} = \frac{G}{f_{\rm ss}(\dot{\gamma})}
+   \eta_{\rm eff}(\dot{\gamma}) = \frac{\sigma_{\rm ss}}{\dot{\gamma}} = \frac{1}{f_{\rm ss}(\dot{\gamma})}
 
 At low shear rates (with :math:`f_{\rm eq} \ll f_\infty`):
 
 .. math::
 
-   \eta_{\rm eff} \sim \frac{G \tau_{\rm age}}{f_{\rm eq}} \to \infty \quad \text{as } f_{\rm eq} \to 0
+   \eta_{\rm eff} \sim \frac{1}{f_{\rm eq}} \to \infty \quad \text{as } f_{\rm eq} \to 0
 
 At high shear rates:
 
 .. math::
 
-   \eta_{\rm eff} \to \frac{G}{f_\infty}
+   \eta_{\rm eff} \to \frac{1}{f_\infty}
 
 ----
 
@@ -196,26 +198,17 @@ Protocol-Specific Equations
 Rotation (Steady-State Flow Curve)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Protocol:** Constant global shear rate :math:`\dot{\gamma} = \text{const}`.
-
-**Equations:**
-
-.. math::
-
-   \dot{\sigma} = G\dot{\gamma} - f\sigma, \qquad
-   \dot{f} = (f_{\rm eq}-f)/\tau_{\rm age} + a|\dot{\gamma}|^n(f_\infty-f)
-
-**Steady state:**
+Public rotation uses a separate signed Herschel–Bulkley closure. For
+nonzero rate,
 
 .. math::
 
-   \sigma(\dot{\gamma}) = \frac{G\dot{\gamma}}{f(\dot{\gamma})}, \qquad
-   f(\dot{\gamma}) = \frac{f_{\rm eq}/\tau_{\rm age} + a|\dot{\gamma}|^n f_\infty}{1/\tau_{\rm age} + a|\dot{\gamma}|^n}
+   \sigma=\operatorname{sgn}(\dot\gamma)
+      \left(\tau_y+K|\dot\gamma|^{n_{\rm flow}}\right).
 
-**Behavior:**
-   - For :math:`f_{\rm eq} \approx 0`: Apparent yield stress emerges
-   - Shear-thinning at all rates
-   - Flow index related to exponent :math:`n`
+The kernel uses its positive yield convention at exactly zero. A
+homogeneous steady flow fit constrains :math:`\tau_y,K,n_{\rm flow}`.
+Use transients to constrain the fluidity dynamics.
 
 Start-Up Shear
 ~~~~~~~~~~~~~~
@@ -253,14 +246,14 @@ Stress Relaxation (Step Strain)
 
 .. math::
 
-   \dot{\sigma} = -f\sigma, \qquad
+   \dot{\sigma} = -G f\sigma, \qquad
    \dot{f} = (f_{\rm eq}-f)/\tau_{\rm age}
 
 **Solution:**
 
 .. math::
 
-   \sigma(t) = \sigma(0^+) \exp\left(-\int_0^t f(s) \, ds\right)
+   \sigma(t) = \sigma(0^+) \exp\left(-G\int_0^t f(s) \, ds\right)
 
 With :math:`f(t) = f_0 e^{-t/\tau_{\rm age}} + f_{\rm eq}(1 - e^{-t/\tau_{\rm age}})`:
 
@@ -278,17 +271,17 @@ Creep (Step Stress)
 
 .. math::
 
-   \dot{\gamma}(t) = \frac{\Sigma_0}{G} f(t)
+   \dot{\gamma}(t) = \Sigma_0 f(t)
 
 .. math::
 
-   \dot{f} = (f_{\rm eq}-f)/\tau_{\rm age} + a\left|\frac{\Sigma_0}{G}f\right|^n (f_\infty-f)
+   \dot{f} = (f_{\rm eq}-f)/\tau_{\rm age} + a|\Sigma_0f|^n (f_\infty-f)
 
 **Strain accumulation:**
 
 .. math::
 
-   \gamma(t) = \frac{\Sigma_0}{G} \int_0^t f(s) \, ds
+   \gamma(t) = \Sigma_0 \int_0^t f(s) \, ds
 
 **Behavior:**
    - **Bifurcation** at yield stress :math:`\sigma_y`:
@@ -356,7 +349,7 @@ The Local Fluidity Model is governed by two coupled ordinary differential equati
 
 These equations capture the key physics:
    - **Elastic loading** via :math:`G\dot{\gamma}` (strain rate drives stress buildup)
-   - **Viscous relaxation** via :math:`-f\sigma` (fluidity controls stress dissipation)
+   - **Viscous relaxation** via :math:`-Gf\sigma` (fluidity controls stress dissipation)
    - **Structural aging** via :math:`(f_{\rm eq} - f)/\tau_{\rm age}` (rebuilding at rest)
    - **Shear rejuvenation** via :math:`a|\dot{\gamma}|^n(f_\infty - f)` (breakdown under flow)
 
@@ -373,7 +366,7 @@ Parameter Interpretation
 **f (Fluidity)**:
    Time-dependent inverse relaxation time :math:`f = 1/\tau`, providing direct interpretation of effective viscosity :math:`\eta_{\text{eff}}(t) = G/f(t)`.
    *For graduate students*: :math:`f` tracks microstructural state: low :math:`f` (:math:`f \to f_{\text{eq}}`) = highly structured solid-like, high :math:`f` (:math:`f \to f_\infty`) = broken-down liquid-like. Evolution: :math:`df/dt = (f_{\text{eq}} - f)/\tau_{\text{age}} + a|\dot{\gamma}|^n(f_\infty - f)`. At steady state: :math:`f_{ss} = [f_{\text{eq}}/\tau_{\text{age}} + a|\dot{\gamma}|^n \cdot f_\infty]/[1/\tau_{\text{age}} + a|\dot{\gamma}|^n]`. Connects to SGR effective temperature :math:`x` via :math:`f \sim x`.
-   *For practitioners*: Measure indirectly via :math:`\eta(t) = G/f(t)` in startup tests. For yield-stress fluids, :math:`f_{\text{eq}} \approx 0` (solid at rest), :math:`f_\infty = G/\eta_\infty` (liquid at high shear).
+   *For practitioners*: Measure indirectly via :math:`\eta(t) = 1/f(t)` in startup tests. For yield-stress fluids, :math:`f_{\text{eq}} \approx 0` (solid at rest), :math:`f_\infty = 1/\eta_\infty` (liquid at high shear).
 
 **f_eq (Equilibrium Fluidity)**:
    Fluidity at complete rest, controlling yield stress behavior.

@@ -10,7 +10,7 @@ Quick Reference
 - **Use when:** Polymer melts/solutions with shear-thinning, normal stress differences, stress overshoot
 - **Parameters:** 4 (:math:`\eta_p`, :math:`\lambda`, :math:`\alpha`, :math:`\eta_s`)
 - **Key equation:** :math:`\boldsymbol{\tau} + \lambda \overset{\nabla}{\boldsymbol{\tau}} + \frac{\alpha \lambda}{\eta_p} \boldsymbol{\tau} \cdot \boldsymbol{\tau} = 2 \eta_p \mathbf{D}`
-- **Diagnostic:** :math:`N_2/N_1 = -\alpha/2` (direct experimental route to :math:`\alpha`)
+- **Diagnostic:** :math:`N_2/N_1 \to -\alpha/2\quad(\mathrm{Wi}\to0)` (direct experimental route to :math:`\alpha`)
 - **Test modes:** Flow curve, oscillation, startup, relaxation, creep, LAOS
 - **Material examples:** Polymer melts, concentrated solutions, wormlike micelles
 
@@ -76,7 +76,7 @@ description of:
 4. **Faster-than-exponential relaxation**: Due to the quadratic stress term
 
 The model is particularly valuable because it predicts both first and second
-normal stress differences with a fixed ratio :math:`N_2/N_1 = -\alpha/2`, providing
+normal stress differences with a low-rate limiting ratio :math:`N_2/N_1 \to -\alpha/2\quad(\mathrm{Wi}\to0)`, providing
 a direct experimental route to determine the mobility parameter :math:`\alpha`.
 
 Historical Context
@@ -328,87 +328,51 @@ This formulation is useful because:
 - Universal behavior curves collapse data at different rates and relaxation times
 - Improved numerical conditioning when :math:`\eta_p/\lambda` spans many orders of magnitude
 
-Analytical Steady-State Solutions
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Steady-State Component Balances
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-At steady state (:math:`d/dt = 0`), the ODE system reduces to a nonlinear algebraic
-system that admits closed-form solutions [1]_ [7]_.
-
-Define the auxiliary discriminant:
-
-.. math::
-
-   \Lambda = \sqrt{1 + 16\,\alpha(1-\alpha)\,\text{Wi}^2}
-
-and the auxiliary function:
+At steady state, set the time derivatives in the component equations to
+zero and follow the physical solution connected to the relaxed state.
+Write :math:`s_{ij}=\lambda\tau_{p,ij}/\eta_p`, with
+:math:`\mathrm{Wi}=\lambda\dot\gamma`. Expansion at small
+:math:`\mathrm{Wi}` gives
 
 .. math::
 
-   f(\text{Wi}) = \frac{1 - \Lambda}{8\,\alpha(1-\alpha)\,\text{Wi}^2}\Bigl[1 + \Lambda + 2(1-2\alpha)\,\text{Wi}^2\Bigr]
+   s_{xy}=\mathrm{Wi}+O(\mathrm{Wi}^3),\qquad
+   s_{xx}=(2-\alpha)\mathrm{Wi}^2+O(\mathrm{Wi}^4),\qquad
+   s_{yy}=-\alpha\mathrm{Wi}^2+O(\mathrm{Wi}^4).
 
-The steady-state polymer stress components are:
+Thus the viscosity tends to :math:`\eta_s+\eta_p`,
+:math:`\Psi_1\to2\eta_p\lambda`, and
+:math:`\Psi_2\to-\alpha\eta_p\lambda`. The ratio
+:math:`N_2/N_1\to-\alpha/2` is the low-rate single-mode limit.
+The ratio depends on rate, and a multimode model weights the low-rate
+normal stresses by each mode's :math:`\eta_{p,i}\lambda_i`.
+At high rate the total viscosity must include the solvent contribution.
 
-.. math::
-
-   \tau_{xy,\text{ss}} = \frac{\eta_p}{\lambda} \cdot \frac{(1 - f)\,\text{Wi}}{1 + (1-2\alpha)\,f}
-
-.. math::
-
-   \tau_{xx,\text{ss}} = \frac{\eta_p}{\lambda} \cdot \frac{2\,(1-f)^2\,\text{Wi}^2}{[1 + (1-2\alpha)\,f]\,[1 - \alpha\,f]}
-
-.. math::
-
-   \tau_{yy,\text{ss}} = \frac{\eta_p}{\lambda} \cdot \frac{-2\,\alpha\,f\,(1-f)\,\text{Wi}^2}{[1 + (1-2\alpha)\,f]\,[1 - \alpha\,f]}
-
-.. math::
-
-   \tau_{zz,\text{ss}} = 0
-
-The **steady-state shear viscosity** is:
+The steady kernel solves a scalar residual in the polymer viscosity factor
+:math:`f=s_{xy}/\mathrm{Wi}`. At positive :math:`\alpha`, set
+:math:`s=s_{xy}=\mathrm{Wi}\,f`. The normal components on its selected
+quadratic branches are
 
 .. math::
 
-   \eta(\dot{\gamma}) = \eta_s + \eta_p \cdot \frac{1 - f}{1 + (1 - 2\alpha)\,f}
+   s_{xx}(f)=\frac{-1+\sqrt{1+4\alpha(2\mathrm{Wi}s-\alpha s^2)}}{2\alpha},
+   \qquad
+   s_{yy}(f)=\frac{-1+\sqrt{1-4\alpha^2s^2}}{2\alpha}.
 
-where the term :math:`(1-f)/[1 + (1-2\alpha)\,f]` is the polymeric viscosity reduction
-factor.
-
-**Normal stress coefficients** at steady state:
-
-.. math::
-
-   \Psi_1(\dot{\gamma}) = \frac{\tau_{xx,\text{ss}} - \tau_{yy,\text{ss}}}{\dot{\gamma}^2}, \qquad
-   \Psi_2(\dot{\gamma}) = \frac{\tau_{yy,\text{ss}}}{\dot{\gamma}^2}
-
-Limiting Behaviors
-^^^^^^^^^^^^^^^^^^
-
-.. list-table::
-   :widths: 20 30 30 20
-   :header-rows: 1
-
-   * - Quantity
-     - Low Wi (:math:`\text{Wi} \ll 1`)
-     - High Wi (:math:`\text{Wi} \gg 1`)
-     - Notes
-   * - :math:`\eta`
-     - :math:`\eta_0 = \eta_p + \eta_s`
-     - :math:`\sim \text{Wi}^{-1}`
-     - Shear-thinning
-   * - :math:`\Psi_1`
-     - :math:`\Psi_{1,0} = 2\eta_p\lambda`
-     - :math:`\sim \text{Wi}^{-2}`
-     - Decreases
-   * - :math:`\Psi_2`
-     - :math:`\Psi_{2,0} = -\alpha\,\eta_p\lambda`
-     - :math:`\sim \text{Wi}^{-2}`
-     - Negative
-   * - :math:`N_2/N_1`
-     - :math:`-\alpha`
-     - :math:`-\alpha/2`
-     - Rate-independent at high Wi
-
-----
+The code uses damped Newton iteration on
+:math:`f-s_{yy}(f)+\alpha f[s_{xx}(f)+s_{yy}(f)]-1=0`,
+with a cap that keeps the second discriminant nonnegative. Use
+:math:`\eta_s+\eta_p f` for total viscosity and
+:math:`N_1=\eta_p(s_{xx}-s_{yy})/\lambda`,
+:math:`N_2=\eta_p s_{yy}/\lambda` for normal stresses on that branch.
+The cap implies the computed polymer viscosity decreases at least as
+:math:`1/\mathrm{Wi}` above its activation for fixed positive
+:math:`\alpha`. Check the component residuals when the solution saturates
+the cap. The separate :math:`\alpha=0` path is UCM and has no polymer
+shear thinning.
 
 Protocol-Specific Equations
 ----------------------------
@@ -475,7 +439,7 @@ Newton–Raphson iteration.
 
 .. math::
 
-   \frac{N_2}{N_1} \approx -\frac{\alpha}{2} \quad (\text{at high Wi})
+   \frac{N_2}{N_1} \approx -\frac{\alpha}{2} \quad (\text{at low Wi})
 
 This ratio is approximately independent of shear rate, making it the primary
 experimental route to determine :math:`\alpha` [10]_ [11]_.
@@ -945,7 +909,7 @@ Parameter Interpretation
 **Mobility factor** :math:`\alpha`:
    - :math:`\alpha = 0`: Isotropic mobility (UCM limit)
    - :math:`\alpha = 0.5`: Maximum anisotropy
-   - Directly measurable: :math:`\alpha = -2 N_2/N_1`
+   - Low-rate single-mode estimate: :math:`\alpha\simeq -2N_2/N_1`
    - Typical values:
      - Polymer melts: 0.1–0.3
      - Concentrated solutions: 0.2–0.4
@@ -1041,7 +1005,7 @@ Limitations
 
 1. **Single relaxation time**: Real polymers have spectra (use multi-mode)
 2. **No extensional hardening**: Underpredicts extensional viscosity
-3. **Fixed** :math:`N_2/N_1` **ratio**: Cannot vary independently
+3. A single mobility parameter couples the steady normal stresses
 4. **Numerical stiffness**: High Wi may require adaptive solvers
 
 When NOT to Use
@@ -1232,7 +1196,7 @@ Combined Multi-Protocol Analysis
 
 1. **SAOS**: :math:`\eta_p, \lambda, \eta_s` (linear parameters, :math:`\alpha`-independent)
 2. **Flow curve**: refine :math:`\eta_p, \lambda`; determine :math:`\alpha` from thinning shape
-3. **Normal stresses**: fix :math:`\alpha = -2N_2/N_1` (most direct route)
+3. **Normal stresses**: estimate :math:`\alpha\simeq -2N_2/N_1` in the single-mode low-rate regime
 4. **Startup**: validate overshoot predictions, refine :math:`\alpha`
 5. **Relaxation/Creep**: confirm time constants, validate nonlinear response
 

@@ -248,17 +248,17 @@ nanocomposites from unfilled vitrimers.
 
 **With diffusion-limited slow mode** (Karim et al. 2025):
 
-When ``include_diffusion=True``, each BER mode acquires a long-time tail:
+When ``include_diffusion=True``, the implementation uses a phenomenological
+reduction of the exchange rate in relaxation, with separate matrix and
+interphase rates. A branch with amplitude :math:`G_b` contributes
 
 .. math::
 
-   G(t)_{diff} = G_E^{eff} e^{-t/\hat{\tau}_m} e^{-k_{diff}^{mat} t}
-   + (1-D_{int}) G_{I,eff} X_I e^{-t/\hat{\tau}_I} e^{-k_{diff}^{int} t} + \ldots
+   G_b\exp[-\max(2k_b-k_{\mathrm{diff},b},\epsilon)t].
 
-The :math:`e^{-k_{diff} t}` factors produce slow exponential decay beyond
-BER relaxation, capturing experimentally observed incomplete relaxation at
-intermediate times.
-
+The floor :math:`\epsilon>0` bounds the relaxation time. Increasing
+:math:`k_{\mathrm{diff},b}` slows decay. Use this as a reduced description
+within the fitted time window.
 
 .. _hvnm-creep:
 

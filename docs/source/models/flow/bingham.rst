@@ -428,13 +428,16 @@ Engineering Applications
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Pipe Flow Design**:
-   The Buckingham-Reiner equation predicts pressure drop:
+   For fully developed, steady laminar pipe flow with no slip, the wall
+   stress is :math:`\tau_w=R\Delta P/(2L)`. The Buckingham–Reiner relation
+   gives the flow rate for :math:`B=\tau_y/\tau_w<1`:
 
    .. math::
-      \frac{\Delta P}{L} = \frac{8 \eta_p Q}{\pi R^4} \left[1 + \frac{1}{3} Bi - \frac{4}{3} Bi^{-3} \right]^{-1}
+      Q = \frac{\pi R^4\Delta P}{8\eta_p L}
+          \left(1-\frac{4B}{3}+\frac{B^4}{3}\right).
 
-   where :math:`Bi = \tau_y R / (\eta_p \bar{v})` is the Bingham number. For
-   :math:`Bi > 3`, plug flow dominates and pressure scales with :math:`\tau_y/R`.
+   For :math:`B\ge1` the material is unyielded. Setting :math:`B=0`
+   gives Newtonian Poiseuille flow.
 
 **Coating and Spreading**:
    For gravity-driven leveling on an inclined surface:
@@ -443,13 +446,10 @@ Engineering Applications
    - Use this to size layer thickness :math:`h` for sag prevention
 
 **Mixing Power**:
-   Anchor or helical impellers are preferred. Power requirement scales as:
-
-   .. math::
-      P \propto \tau_y V + \eta_p (\dot{\gamma}_{avg}) V
-
-   where :math:`V` is vessel volume and :math:`\dot{\gamma}_{avg}` is average
-   shear rate in the mixer.
+   Under homogeneous yielded shear the dissipation rate is
+   :math:`P=V(\tau_y|\dot\gamma|+\eta_p\dot\gamma^2)`.
+   A nonuniform mixer requires the spatial dissipation integral and its
+   actual velocity field. Steady pipe flow has :math:`P=Q\Delta P`.
 
 Diagnostic Indicators
 ~~~~~~~~~~~~~~~~~~~~~

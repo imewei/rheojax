@@ -116,7 +116,7 @@ Limiting Cases
 **Low shear rate** (:math:`\lambda \dot{\gamma} \ll 1`):
 
 .. math::
-   \eta \approx \eta_0 - (\eta_0 - \eta_\infty) \frac{(n-1)}{a} (\lambda \dot{\gamma})^a
+   \eta \approx \eta_0 + (\eta_0 - \eta_\infty) \frac{(n-1)}{a} (\lambda \dot{\gamma})^a
 
 **High shear rate** (:math:`\lambda \dot{\gamma} \gg 1`):
 

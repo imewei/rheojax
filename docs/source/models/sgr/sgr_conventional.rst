@@ -260,7 +260,7 @@ The glass transition occurs at :math:`x_g = 1`:
    * - :math:`1 < x < 2`
      - Power-law fluid
      - :math:`G' \sim G'' \sim \omega^{x-1}`; viscoelastic liquid with infinite viscosity
-   * - :math:`x \geq 2`
+   * - :math:`x > 2`
      - Newtonian liquid
      - Finite viscosity; exponential stress relaxation
 
@@ -477,40 +477,20 @@ For step strain with amplitude :math:`\gamma_0 \ll 1`, the linearized step strai
 Equilibrium (:math:`x > 1`)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For :math:`x > 1`, the system reaches equilibrium at long times. The steady-state viscoelastic spectrum is:
+For :math:`x>1` with exponentially distributed trap depths, the
+equilibrium probability density per unit relaxation time is
+:math:`p(\tau)=(x-1)\tau_0^{x-1}\tau^{-x}` for
+:math:`\tau\ge\tau_0`. The modulus is the average of Maxwell elements:
 
 .. math::
 
-   G^*(\omega) = G_0 \frac{\Gamma(1-x)(i\omega\tau_0)^{x-1}}{1 + \Gamma(1-x)(i\omega\tau_0)^{x-1}}
+   G^*(\omega)=G_0\int_{\tau_0}^\infty
+       p(\tau)\frac{i\omega\tau}{1+i\omega\tau}\,d\tau .
 
-where :math:`\Gamma(\cdot)` is the gamma function. For :math:`1 < x < 2`, the storage and loss moduli scale as:
-
-.. math::
-
-   G'(\omega) &\sim G_0 (\omega\tau_0)^{x-1} \cos\left(\frac{\pi(x-1)}{2}\right)
-
-   G''(\omega) &\sim G_0 (\omega\tau_0)^{x-1} \sin\left(\frac{\pi(x-1)}{2}\right)
-
-The loss tangent is **frequency-independent**:
-
-.. math::
-
-   \tan\delta = \tan\left(\frac{\pi(x-1)}{2}\right) = \text{const}
-
-This is the hallmark of power-law rheology—the phase angle :math:`\delta = \pi(x-1)/2` is constant across frequency.
-
-**Important features for** :math:`1 < x < 2`:
-
-- No linear response regime in steady shear (power-law, not Newtonian)
-- Infinite zero-shear viscosity: :math:`\eta = \lim_{\omega \to 0} G''(\omega)/\omega = \infty`
-- Flow curves are shear-thinning with :math:`\sigma/\dot{\gamma}` decreasing as :math:`\dot{\gamma}` increases
-
-Relaxation Spectrum and Integral Transforms
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The viscoelastic response of the SGR model can be connected to a **continuous relaxation
-spectrum** :math:`H(\tau)`, which provides physical insight into the distribution of
-relaxation processes.
+For :math:`1<x<2`, the low-frequency asymptote is
+:math:`G_0\Gamma(x)\Gamma(2-x)(i\omega\tau_0)^{x-1}`.
+It has positive storage and loss. The loss tangent tends to
+:math:`\tan(\pi(x-1)/2)` as frequency decreases.
 
 **Relaxation Spectrum Definition**
 
@@ -524,56 +504,21 @@ The storage and loss moduli are related to the relaxation spectrum by:
 
 where :math:`G_e` is the equilibrium modulus (zero for fluids).
 
-**SGR Relaxation Spectrum for** :math:`1 < x < 2`
-
-For equilibrated SGR in the power-law fluid regime, the relaxation spectrum has the form:
-
-.. math::
-
-   H(\tau) = G_0 \frac{\sin(\pi(x-1))}{\pi} \left(\frac{\tau}{\tau_0}\right)^{x-2}
-
-This **power-law spectrum** with exponent :math:`x - 2` directly produces the
-power-law moduli :math:`G' \sim G'' \sim \omega^{x-1}`.
-
-**Physical Interpretation**
-
-The spectrum :math:`H(\tau) \propto \tau^{x-2}` arises from the exponential trap distribution
-:math:`\rho(E) \propto e^{-E}` and activated hopping :math:`\tau(E) = \tau_0 e^{E/x}`:
-
-.. math::
-
-   H(\tau) \, d\ln\tau \propto \rho(E(tau)) \, \frac{dE}{d\ln\tau} = x \rho(E) \propto \tau^{x-1} \cdot \tau^{-1} = \tau^{x-2}
-
-This derivation shows why the exponent in :math:`H(\tau)` differs from that in :math:`G'(\omega)` by unity.
-
-**Asymptotic Forms**
-
-.. list-table:: Frequency Asymptotes for SGR (:math:`x > 1`)
-   :widths: 20 40 40
-   :header-rows: 1
-
-   * - Limit
-     - :math:`G'(\omega)`
-     - :math:`G''(\omega)`
-   * - :math:`\omega \to 0`
-     - :math:`G_0 \Gamma(1-x) \cos(\pi(x-1)/2) \, (\omega\tau_0)^{x-1}`
-     - :math:`G_0 \Gamma(1-x) \sin(\pi(x-1)/2) \, (\omega\tau_0)^{x-1}`
-   * - :math:`\omega \to \infty`
-     - :math:`G_0 \left[1 - \Gamma(1-x) \cos(\pi(x-1)/2) \, (\omega\tau_0)^{x-1}\right]`
-     - :math:`G_0 \Gamma(1-x) \sin(\pi(x-1)/2) \, (\omega\tau_0)^{x-1}`
-   * - :math:`x \to 2^-`
-     - :math:`G_0 (\omega\tau_0)^2 / [1 + (\omega\tau_0)^2]` (Maxwell)
-     - :math:`G_0 \omega\tau_0 / [1 + (\omega\tau_0)^2]`
+The spectrum per logarithmic interval is
+:math:`H(\tau)=G_0\tau p(\tau)=G_0(x-1)(\tau/\tau_0)^{1-x}`
+for :math:`\tau\ge\tau_0`. The factor :math:`\tau` is the Jacobian
+between :math:`d\tau` and :math:`d\ln\tau`.
+For the equilibrium model the short-time storage plateau is
+:math:`G_0` and the high-frequency loss decays as :math:`1/\omega`.
+For :math:`2<x<3`, the low-frequency storage still scales as
+:math:`\omega^{x-1}` while the loss is linear in frequency.
 
 **Special Cases**
 
-For :math:`x = 2` (Newtonian limit), the relaxation spectrum degenerates to a single mode:
-
-.. math::
-
-   H(\tau) \to G_0 \, \delta(\ln\tau - \ln\tau_0)
-
-recovering the Maxwell model with relaxation time :math:`\tau_0`.
+At :math:`x=2` the mean relaxation time diverges logarithmically.
+Finite zero-shear viscosity requires :math:`x>2`. The single
+Maxwell mode at :math:`\tau_0` is the limiting spectrum as
+:math:`x\to\infty`.
 
 For :math:`x < 1` (glass phase), the relaxation spectrum interpretation breaks down because
 there is no equilibrium state. Instead, the response must be described by the full two-time
@@ -581,7 +526,8 @@ correlation function :math:`G(t, t_w)` including explicit aging.
 
 **Kramers-Kronig Relations**
 
-Since :math:`G^*(\omega)` is analytic in the upper half-plane, :math:`G'` and :math:`G''`
+With the :math:`e^{-i\omega t}` transform convention the causal response
+is analytic in the lower half-plane. Its :math:`G'` and :math:`G''`
 satisfy the Kramers-Kronig relations:
 
 .. math::
@@ -813,7 +759,7 @@ Under constant stress :math:`\sigma_0` applied at time :math:`t_w`, the strain e
 
 .. math::
 
-   J(t - t_w, t_w) \sim (t - t_w)^{2-x}
+   J(t - t_w, t_w) \sim (t - t_w)^{x-1}
 
 **For** :math:`x < 1` (glass phase), the material exhibits **logarithmic creep** for small stresses (:math:`\sigma_0 \ll \sigma_y`):
 
@@ -1223,7 +1169,7 @@ Parameter Interpretation
 
    *For graduate students*: :math:`x` represents the dimensionless "configurational temperature" that governs the statistical mechanics of mesoscopic elements in an energy landscape. When :math:`x < x_g = 1`, the equilibrium Boltzmann distribution :math:`P_{eq}(E) \propto \rho(E)\exp(E/x)` is non-normalizable, meaning no steady state exists and the system must age. The glass transition at :math:`x = 1` is a genuine dynamical phase transition where the relaxation time diverges.
 
-   *For practitioners*: :math:`x < 1` means your material behaves as a solid (yield stress, aging, thixotropic recovery). :math:`1 < x < 2` means it flows but with infinite zero-shear viscosity and power-law rheology. :math:`x \geq 2` means conventional Newtonian behavior. Fitting :math:`x` from the slope of :math:`\log(G')` vs :math:`\log(\omega)` immediately classifies your material's phase.
+   *For practitioners*: :math:`x < 1` means your material behaves as a solid (yield stress, aging, thixotropic recovery). :math:`1 < x < 2` means it flows but with infinite zero-shear viscosity and power-law rheology. :math:`x > 2` means conventional Newtonian behavior. Fitting :math:`x` from the slope of :math:`\log(G')` vs :math:`\log(\omega)` immediately classifies your material's phase.
 
 **:math:`G_0` (Plateau Modulus)**:
    The characteristic elastic stress scale arising from local element deformation.
@@ -1273,7 +1219,7 @@ Material Classification
      - Strong power-law fluid
      - Low-concentration surfactant solutions, polymer-colloid mixtures
      - Fluid-like (:math:`G'' > G'` at low :math:`\omega`), stronger frequency dependence, :math:`\tan(\delta) > 1` (constant), infinite viscosity but fast equilibration
-   * - :math:`x \geq 2`
+   * - :math:`x > 2`
      - Newtonian/Maxwell liquid
      - Dilute suspensions, simple liquids, polymer solutions below overlap
      - Exponential relaxation, finite viscosity, :math:`G'' \sim \omega` at low frequencies, single Maxwell time
@@ -1470,7 +1416,7 @@ Scaling Predictions
      - :math:`G(t) \approx G_{\text{plateau}}` (aging plateau)
    * - **Creep**
      - Fluid (:math:`x > 1`)
-     - :math:`J(t) \sim t^{2-x}`
+     - :math:`J(t) \sim t^{x-1}`
    * -
      - Glass (:math:`\sigma < \sigma_y`)
      - :math:`J(t) \to \text{const}` (solid-like)

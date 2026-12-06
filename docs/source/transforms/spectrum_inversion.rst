@@ -269,12 +269,16 @@ Input / Output Specifications
 -----------------------------
 
 - **Input (oscillation)**: :class:`RheoData` with ``x`` = :math:`\omega` (rad/s),
-  ``y`` = complex :math:`G^*` or ``(N, 2)`` array :math:`[G', G'']`
+  ``y`` = complex :math:`G^*` or ``(N, 2)`` array :math:`[G', G'']`.
+  A real one-dimensional ordinate uses only storage-modulus rows.
 - **Input (relaxation)**: :class:`RheoData` with ``x`` = time (s), ``y`` = :math:`G(t)` (Pa)
 - **Output**: :class:`RheoData` with ``x`` = :math:`\tau` (s), ``y`` = :math:`H(\tau)` (Pa)
 
-Metadata includes :class:`SpectrumResult` with ``regularization_param``, ``residual_norm``,
-and ``method``.
+The transform converts supported tagged units, including Hz, minutes, and
+kPa. Supply numeric s, rad/s and Pa when unit tags are absent. The
+constructor's ``G_e`` is always in Pa. The second return value contains
+the ``spectrum_result`` record with ``regularization_param``,
+``residual_norm``, and ``method``.
 
 
 Usage
@@ -322,10 +326,10 @@ From Relaxation Data
 
    relax_data = RheoData(x=t, y=G_t, metadata={'test_mode': 'relaxation'})
 
-   inv = SpectrumInversion(source="relaxation", method="max_entropy", n_tau=80)
+   inv = SpectrumInversion(source="relaxation", method="tikhonov", n_tau=80)
    spectrum_data, info = inv.transform(relax_data)
 
-   # Expect two peaks at τ ≈ 0.1 s and τ ≈ 10 s
+   # Inspect recovery of the two known time scales before interpreting peaks.
    import matplotlib.pyplot as plt
    plt.semilogx(spectrum_data.x, spectrum_data.y)
    plt.xlabel(r'$\tau$ (s)')
@@ -359,7 +363,7 @@ Diagnostic Checks
 **1. Residual norm:** Measures data fidelity
 
 - Low residual + smooth spectrum → good inversion
-- Low residual + oscillatory spectrum → under-regularized (reduce :math:`\lambda`)
+- Low residual + oscillatory spectrum → possible under-regularization (try increasing :math:`\lambda`)
 - High residual + smooth spectrum → over-regularized (increase :math:`n_\tau` or reduce :math:`\lambda`)
 
 **2. Back-calculation test:**
@@ -367,11 +371,11 @@ Diagnostic Checks
 .. code-block:: python
 
    # Verify: can H(τ) reproduce the original data?
-   from rheojax.transforms import PronyConversion
-   # Discretize H(τ) as Prony modes
-   G_i = H_tau * np.diff(np.log(tau), append=np.log(tau[-1]) - np.log(tau[-2]))
-   prony = PronyConversion(direction="time_to_freq")
-   # ... compare reconstructed G'(ω), G''(ω) with original
+   d_log_tau = np.log(tau[1] / tau[0])  # uniform log grid
+   G_i = H_tau * d_log_tau
+   z = 1j * omega[:, None] * tau
+   reconstructed = info["spectrum_result"].G_e + (z / (1 + z)) @ G_i
+   # Compare real and imaginary parts with the original oscillation data.
 
 Common Failure Modes
 ~~~~~~~~~~~~~~~~~~~~~

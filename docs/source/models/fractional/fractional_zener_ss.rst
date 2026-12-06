@@ -230,85 +230,28 @@ Fitting Guidance
 Governing Equations
 -------------------
 
-Mathematical Foundations
-~~~~~~~~~~~~~~~~~~~~~~~~
-
-The FZSS model is built on the **Mittag-Leffler function**, which plays the same role in fractional viscoelasticity as the exponential function does in classical models.
-
-**One-Parameter Mittag-Leffler Function:**
+A spring :math:`G_e` is in parallel with a Fractional Maxwell Liquid
+branch. With :math:`G_0=G_e+G_m` and
+:math:`\tau_r=\tau_\alpha(G_0/G_e)^{1/\alpha}`,
 
 .. math::
 
-   E_\alpha(z) = \sum_{k=0}^{\infty} \frac{z^k}{\Gamma(\alpha k + 1)}
+   G(t)=G_e+G_m E_\alpha[-(t/\tau_\alpha)^\alpha],\qquad
+   J(t)=\frac{1}{G_e}-\frac{G_m}{G_eG_0}E_\alpha[-(t/\tau_r)^\alpha].
 
-where :math:`\Gamma` is the gamma function. This function provides a smooth interpolation between exponential decay (:math:`\alpha` = 1) and power-law relaxation (0 < :math:`\alpha` < 1).
-
-**Key Properties:**
-   - :math:`E_1(z)` = exp(z) (recovers classical exponential)
-   - :math:`E_{\alpha(0)}` = 1 for all :math:`\alpha`
-   - :math:`E_{\alpha(-t^\alpha)}` exhibits initial power-law decay t^(-:math:`\alpha`) followed by stretched exponential for large t
-   - Captures broad relaxation spectra with a single parameter
-
-Time Domain
-~~~~~~~~~~~
-
-**Relaxation modulus:**
-
-.. math::
-   :nowrap:
-
-   \[
-   G(t) \;=\; G_e \;+\; G_m\, E_{\alpha}\!\left(-\left(\frac{t}{\tau_{\alpha}}\right)^{\alpha}\right).
-   \]
-
-**Physical interpretation:**
-   - At :math:`t = 0`: :math:`G(0) = G_e + G_m` (instantaneous modulus, glassy response)
-   - At :math:`t \to \infty`: :math:`G(\infty) = G_e` (equilibrium modulus, permanent network)
-   - Intermediate times: Power-law relaxation :math:`G(t) - G_e \sim t^{-\alpha}`
-
-**Creep compliance:**
-
-.. math::
-   :nowrap:
-
-   \[
-   J(t) \;=\; \frac{1}{G_e+G_m} \;+\;
-   \left(\frac{1}{G_e}-\frac{1}{G_e+G_m}\right)
-   \Big[1 - E_{\alpha}\!\big(- (t/\tau_{\alpha})^{\alpha}\big)\Big].
-   \]
-
-**Physical interpretation:**
-   - At :math:`t = 0`: :math:`J(0) = 1/(G_e + G_m)` (instantaneous compliance)
-   - At :math:`t \to \infty`: :math:`J(\infty) = 1/G_e` (equilibrium compliance)
-   - The material creeps from initial to equilibrium compliance following power-law kinetics
-
-Frequency Domain
-~~~~~~~~~~~~~~~~
-
-**Complex modulus:**
-
-.. math::
-   :nowrap:
-
-   \[
-   G^{*}(\omega) \;=\; G_e \;+\; \frac{G_m}{1 + (i\omega\tau_{\alpha})^{-\alpha}} .
-   \]
-
-Decomposing into storage and loss moduli reveals:
+The creep retardation time exceeds the relaxation time. With
+:math:`z=(\omega\tau_\alpha)^\alpha`,
+:math:`\theta=\pi\alpha/2`, and :math:`D=1+2z\cos\theta+z^2`,
 
 .. math::
 
-   G'(\omega) = G_e + G_m \frac{1 + (\omega\tau_\alpha)^\alpha \cos(\alpha\pi/2)}{1 + 2(\omega\tau_\alpha)^\alpha \cos(\alpha\pi/2) + (\omega\tau_\alpha)^{2\alpha}}
+   G'=G_e+G_m\frac{z\cos\theta+z^2}{D},
+   \qquad G''=G_m\frac{z\sin\theta}{D}.
 
-.. math::
-
-   G''(\omega) = G_m \frac{(\omega\tau_\alpha)^\alpha \sin(\alpha\pi/2)}{1 + 2(\omega\tau_\alpha)^\alpha \cos(\alpha\pi/2) + (\omega\tau_\alpha)^{2\alpha}}
-
-**Frequency-domain behavior:**
-   - Low :math:`\omega`: :math:`G' \to G_e` (elastic plateau), :math:`G'' \to 0`
-   - Transition region (:math:`\omega \sim 1/\tau_\alpha`): Power-law scaling :math:`G', G'' \sim \omega^\alpha` with slope :math:`\alpha` in log-log plot
-   - High :math:`\omega`: :math:`G' \to G_e + G_m` (second plateau), :math:`G''` decreases as :math:`\omega^{-\alpha}`
-   - Loss tangent :math:`\tan\delta = G''/G'` exhibits a maximum at the transition frequency
+The Mittag–Leffler function has a short-argument expansion beginning at
+:math:`1-u/\Gamma(1+\alpha)` for argument :math:`-u` and a power-law
+tail for interior orders. At :math:`\alpha=1` the response reduces to
+classical Zener.
 
 Parameters
 ----------

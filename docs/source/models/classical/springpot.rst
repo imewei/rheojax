@@ -10,7 +10,7 @@ Quick Reference
 - **Parameters:** 2 (:math:`c_\alpha`, :math:`\alpha`)
 - **Key equation:** :math:`G^*(\omega) = V (i\omega)^{\alpha}`, :math:`G'(\omega) \sim G''(\omega) \sim \omega^{\alpha}`
 - **Test modes:** Oscillation, relaxation, creep
-- **Material examples:** Critical gels (:math:`\alpha=0.5`), polymer melts near Tg, soft glassy materials, biological tissues
+- **Material examples:** Critical gels, polymer melts near Tg, soft glassy materials, biological tissues
 
 Notation Guide
 --------------
@@ -55,10 +55,10 @@ The SpringPot describes materials with **hierarchical or fractal structure** whe
    - Power-law rheology from structural disorder
    - Examples: Colloidal glasses, dense emulsions, concentrated suspensions
 
-**Critical Gels (** :math:`\alpha` **= 0.5):**
+**Critical Gels:**
    - Materials at the gel point (percolation threshold)
    - Self-similar network structure
-   - Winter-Chambon criterion: :math:`G' = G'' \propto \omega^{0.5}`
+   - Winter–Chambon scaling: both moduli follow :math:`\omega^\alpha` with frequency-independent :math:`\tan\delta = \tan(\pi\alpha/2)`. At :math:`\alpha=1/2` the moduli are equal.
 
 **Biological Tissues:**
    - Multi-component systems with distributed relaxation times
@@ -111,9 +111,9 @@ correlations (unlike exponential memory in Maxwell models).
 
 **Physical interpretation of** :math:`\alpha` **:**
 
-- :math:`\alpha \to 0`: Short-range memory (elastic, spring-like)
-- :math:`\alpha = 0.5`: Self-similar memory (critical gel)
-- :math:`\alpha \to 1`: Long-range memory (viscous, dashpot-like)
+- :math:`\alpha \to 0`: Spring limit, with a constant relaxation modulus.
+- :math:`\alpha = 0.5`: Equal storage and loss moduli.
+- :math:`\alpha \to 1`: Dashpot limit, with an impulse in the relaxation kernel and linear creep.
 
 Physical Foundation
 -------------------
@@ -136,14 +136,10 @@ where:
 
 **Physical Meaning of Fractional Order** :math:`\alpha`:
 
-The fractional order :math:`\alpha` quantifies the **width of the relaxation spectrum**:
-
-- :math:`\alpha \to 0`: Nearly elastic (spring-like), narrow spectrum
-- :math:`\alpha = 0.5`: Balanced viscoelastic behavior, **critical gel** signature
-- :math:`\alpha \to 1`: Nearly viscous (dashpot-like), narrow spectrum
-- :math:`0 < \alpha < 1`: Broad distribution of relaxation times, **power-law behavior**
-
-Materials with hierarchical structures, fractal networks, or significant polydispersity exhibit intermediate :math:`\alpha` values (:math:`0.2 < \alpha < 0.8`).
+The fractional order :math:`\alpha` sets the power-law slope and the phase
+lag. Its fitted value can describe the response over the measured window.
+Inferring microstructure or molecular-weight polydispersity requires
+independent evidence.
 
 Governing Equations
 -------------------
@@ -250,16 +246,9 @@ Parameter Interpretation
    *For researchers*: Compare :math:`V` across samples to track structural changes (crosslinking, aging, degradation).
 
 **alpha (Fractional Order)**:
-   Fitted :math:`\alpha` quantifies spectrum breadth and material state:
-
-   - **Low** :math:`\alpha` **(<0.2)**: Narrow spectrum, nearly elastic solid
-   - :math:`\alpha \approx 0.5`: Critical gel (Winter-Chambon criterion), self-similar structure
-   - **High** :math:`\alpha` **(>0.8)**: Broad spectrum, nearly viscous liquid
-
-   *For researchers*: :math:`\alpha` relates to structural complexity:
-      - Monodisperse systems: :math:`\alpha \to 0` or :math:`1` (single timescale)
-      - Polydisperse/hierarchical systems: :math:`0.2 < \alpha < 0.8` (broad spectrum)
-      - At gel point: :math:`\alpha = 0.5` exactly (percolation threshold)
+   Fitted :math:`\alpha` quantifies the slope and loss angle over the observed
+   power-law region. To locate a gel point, check for frequency-independent
+   :math:`\tan\delta` over the tested frequencies during gelation.
 
    *For quality control*: Track :math:`\alpha` to monitor gelation progress or structural degradation.
 
@@ -301,7 +290,7 @@ Diagnostic Indicators
 
 **Warning signs in fitted parameters:**
 
-- **If** :math:`\alpha < 0.1` **or** :math:`\alpha > 0.9`: Power-law regime too narrow; SpringPot not appropriate. Use Maxwell (:math:`\alpha \to 1`) or spring (:math:`\alpha \to 0`) instead.
+- **If** :math:`\alpha` approaches either endpoint, check whether a spring or dashpot fits within the measurement uncertainty.
 - **If fit quality poor (** :math:`R^2` **< 0.95)**: Material exhibits plateaus or terminal flow. Use Fractional Maxwell or Fractional Zener models.
 - **If** :math:`\alpha` **varies with temperature**: Material is thermorheologically complex. Cannot use simple time-temperature superposition.
 - **If tan** :math:`\delta` **not constant**: Pure SpringPot inadequate; mixture of relaxation processes. Use composite models.
@@ -353,10 +342,10 @@ Material Examples
 - **Laponite suspensions**: :math:`\alpha \approx 0.3-0.6` near jamming
 - **Concentrated emulsions**: :math:`\alpha \approx 0.4`
 
-**Critical Gels** (:math:`\alpha = 0.5`):
+**Critical Gels:**
 
-- Materials **at the gel point** exhibit :math:`G' = G'' \propto \omega^{0.5}`
-- This is the **Winter-Chambon criterion** for gelation
+- At the gel point, both moduli have a common power-law slope and :math:`\tan\delta` is frequency independent.
+- Equal moduli are the special case :math:`\alpha=1/2`.
 
 Experimental Design
 -------------------
@@ -452,7 +441,7 @@ Troubleshooting Common Fitting Problems
      - Solution
    * - :math:`\alpha` converges to bounds (0.05 or 0.95)
      - Power-law regime too narrow
-     - Use Maxwell (:math:`\alpha \to 1`) or spring (:math:`\alpha \to 0`) model instead
+     - Compare the observed response with the spring and dashpot limits
    * - Poor fit despite linear log-log plot
      - Transition regions at data edges
      - Restrict fitting to middle decade where slope is constant
@@ -700,7 +689,7 @@ See Also
 **Classical Models:**
 
 - :doc:`zener` — adds an equilibrium spring in parallel for finite creep recovery
-- :doc:`maxwell` — limiting case with :math:`\alpha = 1` (pure dashpot)
+- :doc:`maxwell` — spring in series with a dashpot, with a single relaxation time
 
 **Fractional Models (Built on SpringPot):**
 

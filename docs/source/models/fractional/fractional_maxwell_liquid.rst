@@ -9,7 +9,8 @@ Quick Reference
 - **Use when:** Viscoelastic liquid, power-law relaxation without terminal flow plateau
 - **Parameters:** 3 (:math:`G_m`, :math:`\alpha`, :math:`\tau_\alpha`)
 - **Key equation:** :math:`G(t) = G_m t^{-\alpha} E_{1-\alpha,1-\alpha}(-t^{1-\alpha}/\tau_\alpha)`
-- **Test modes:** Oscillation, relaxation, creep, flow curve
+- **Test modes:** Oscillation, relaxation and creep. The fractional liquid has
+  no finite steady shear viscosity for :math:`0 < \alpha < 1`.
 - **Material examples:** Polymer melts (linear/branched), concentrated polymer solutions, complex fluids
 
 .. include:: /_includes/fractional_seealso.rst
@@ -113,59 +114,31 @@ This power-law decay arises from the SpringPot constitutive equation and contras
 Governing Equations
 -------------------
 
-**Relaxation Modulus**:
-
-
-.. math::
-
-   G(t) = G_m t^{-\alpha} E_{1-\alpha,1-\alpha}\left(-\frac{t^{1-\alpha}}{\tau_\alpha}\right)
-
-where :math:`G_m` is the Maxwell modulus, :math:`E_{\alpha,\beta}(z)` is the two-parameter Mittag-Leffler function, and :math:`\tau_\alpha` is the characteristic relaxation time with units of s\ :sup:`alpha`.
-
-**Physical interpretation:**
-   - Short times (:math:`t \ll \tau_\alpha`): :math:`G(t) \approx G_m` (elastic plateau)
-   - Intermediate times: :math:`G(t) \sim t^{-\alpha}` (power-law relaxation)
-   - Long times: Stretched exponential decay toward zero
-
-**Complex Modulus**:
-
+For a spring :math:`G_m` in series with a springpot of order
+:math:`0<\alpha<1` and coefficient :math:`G_m\tau_\alpha^\alpha`,
+the time-domain material functions are
 
 .. math::
 
-   G^*(\omega) = G_m \frac{(i\omega\tau_\alpha)^\alpha}{1 + (i\omega\tau_\alpha)^\alpha}
+   G(t)=G_m E_\alpha[-(t/\tau_\alpha)^\alpha],\qquad
+   J(t)=\frac{1+(t/\tau_\alpha)^\alpha/\Gamma(1+\alpha)}{G_m}.
 
-Decomposing into storage and loss moduli:
-
-.. math::
-
-   G'(\omega) = G_m \frac{(\omega\tau_\alpha)^\alpha [1 + (\omega\tau_\alpha)^\alpha \cos(\alpha\pi/2)]}{1 + 2(\omega\tau_\alpha)^\alpha \cos(\alpha\pi/2) + (\omega\tau_\alpha)^{2\alpha}}
-
-.. math::
-
-   G''(\omega) = G_m \frac{(\omega\tau_\alpha)^\alpha \sin(\alpha\pi/2)}{1 + 2(\omega\tau_\alpha)^\alpha \cos(\alpha\pi/2) + (\omega\tau_\alpha)^{2\alpha}}
-
-**Frequency-Domain Behavior:**
-   - High :math:`\omega` (:math:`\omega \gg 1/\tau_\alpha`): :math:`G' \to G_m`, :math:`G'' \to 0` (elastic plateau)
-   - Intermediate :math:`\omega` (:math:`\omega \sim 1/\tau_\alpha`): :math:`G', G'' \sim \omega^\alpha` (power-law scaling, parallel slopes)
-   - Low :math:`\omega` (:math:`\omega \ll 1/\tau_\alpha`): :math:`G' \sim \omega^{2\alpha}`, :math:`G'' \sim \omega^\alpha` (liquid-like terminal regime)
-
-**Creep Compliance**:
-
+The harmonic modulus follows from adding series compliances. For
+:math:`z=(\omega\tau_\alpha)^\alpha`,
+:math:`\theta=\pi\alpha/2` and :math:`D=1+2z\cos\theta+z^2`,
 
 .. math::
 
-   J(t) = \frac{1}{G_m} + \frac{t^\alpha}{G_m \tau_\alpha^\alpha} E_{\alpha,1+\alpha}\left(-\left(\frac{t}{\tau_\alpha}\right)^\alpha\right)
+   G^*=G_m\frac{(i\omega\tau_\alpha)^\alpha}{1+(i\omega\tau_\alpha)^\alpha},
+   \quad G'=G_m\frac{z\cos\theta+z^2}{D},
+   \quad G''=G_m\frac{z\sin\theta}{D}.
 
-**Physical interpretation:**
-   - Short times: :math:`J(t) \approx 1/G_m` (elastic compliance)
-   - Long times: Unbounded growth :math:`J(t) \to \infty` (liquid-like flow)
-
-The Mittag-Leffler function provides a smooth interpolation between exponential decay (when alpha=1) and stretched exponential or power-law relaxation (when 0 < alpha < 1):
-
-
-.. math::
-
-   E_{\alpha,\beta}(z) = \sum_{k=0}^{\infty} \frac{z^k}{\Gamma(\alpha k + \beta)}
+Both low-frequency slopes equal :math:`\alpha` for interior orders.
+The loss peaks at :math:`\omega\tau_\alpha=1`. A nonzero crossover
+requires :math:`\alpha>1/2` and occurs at
+:math:`z=\sin\theta-\cos\theta`. Creep is unbounded and the slow
+relaxation tail is nonintegrable. At :math:`\alpha=1` the classical Maxwell
+response has a finite terminal viscosity :math:`G_m\tau_\alpha`.
 
 Parameters
 ----------

@@ -24,7 +24,7 @@ and power spectral density output.
    * - ``return_psd`` (``False``)
      - Return power spectral density instead of magnitude.
    * - ``normalize`` (``True``)
-     - Normalize FFT amplitude by sample count.
+     - Divide a magnitude spectrum by its largest bin. PSD is unaffected.
 
 .. autoclass:: rheojax.transforms.fft_analysis.FFTAnalysis
    :members:
@@ -35,8 +35,8 @@ Mastercurve
 ~~~~~~~~~~~
 
 :class:`rheojax.transforms.mastercurve.Mastercurve` | Handbook: :doc:`/transforms/mastercurve`
-Time-temperature superposition with WLF, Arrhenius, or manual shift factors plus optional
-vertical shifts and shift optimization.
+Time-temperature superposition with WLF, Arrhenius, or manual shift factors,
+optional vertical shifts, and a separate power-law intersection mode.
 
 .. list-table:: Parameters
    :header-rows: 1
@@ -56,8 +56,8 @@ vertical shifts and shift optimization.
      - Activation energy in J/mol for Arrhenius shifts (required when ``method='arrhenius'``).
    * - ``vertical_shift`` (``False``)
      - Apply vertical (modulus) shifting in addition to horizontal shifts.
-   * - ``optimize_shifts`` (``True``)
-     - Nonlinear least-squares refinement of supplied shift factors.
+   * - ``optimize_shifts`` (``False``)
+     - Passing ``True`` raises. Call ``optimize_wlf_parameters(datasets)`` explicitly.
 
 .. autoclass:: rheojax.transforms.mastercurve.Mastercurve
    :members:
@@ -68,8 +68,7 @@ MutationNumber
 ~~~~~~~~~~~~~~
 
 :class:`rheojax.transforms.mutation_number.MutationNumber` | Handbook: :doc:`/transforms/mutation_number`
-Computes the mutation number :math:`\Delta` from relaxation data to quantify viscoelastic
-character between perfectly elastic and perfectly viscous limits.
+Computes a plateau-subtracted moment ratio :math:`\Delta` from relaxation data.
 
 .. list-table:: Parameters
    :header-rows: 1
@@ -93,8 +92,8 @@ OWChirp
 ~~~~~~~
 
 :class:`rheojax.transforms.owchirp.OWChirp` | Handbook: :doc:`/transforms/owchirp`
-Optimal waveform chirp analysis for LAOS experiments, generating time-frequency maps,
-harmonic spectra, and nonlinear indicators.
+Gaussian-windowed analysis of one sampled signal, producing a magnitude
+spectrum, time-frequency coefficients, and optional harmonic amplitudes.
 
 .. list-table:: Parameters
    :header-rows: 1
@@ -109,7 +108,7 @@ harmonic spectra, and nonlinear indicators.
    * - ``wavelet_width`` (``5.0``)
      - Width parameter controlling wavelet localization (higher = smoother).
    * - ``extract_harmonics`` (``True``)
-     - Whether to compute discrete harmonic amplitudes (G1, G3, ...).
+     - Whether to compute amplitudes at integer multiples of a fixed fundamental.
    * - ``max_harmonic`` (``7``)
      - Highest harmonic order reported when ``extract_harmonics=True``.
 
@@ -122,8 +121,9 @@ SmoothDerivative
 ~~~~~~~~~~~~~~~~
 
 :class:`rheojax.transforms.smooth_derivative.SmoothDerivative` | Handbook: :doc:`/transforms/smooth_derivative`
-Noise-robust numerical differentiation with Savitzky-Golay, finite-difference, spline,
-or total-variation methods plus optional pre/post smoothing.
+Numerical differentiation with Savitzky–Golay, finite differences, or an
+interpolating spline, plus optional moving-average smoothing. The method
+named ``total_variation`` is a finite-difference and moving-average fallback.
 
 .. list-table:: Parameters
    :header-rows: 1
@@ -241,7 +241,8 @@ SpectrumInversion
 
 :class:`rheojax.transforms.spectrum_inversion.SpectrumInversion` | Handbook: :doc:`/transforms/spectrum_inversion`
 Recovers the continuous relaxation spectrum H(τ) from oscillation or relaxation data via
-regularized inversion (Tikhonov with L-curve/GCV selection, or maximum entropy).
+regularized inversion (Tikhonov with GCV on an unconstrained surrogate, or an
+iterative maximum-entropy method).
 
 .. list-table:: Parameters
    :header-rows: 1
@@ -260,7 +261,7 @@ regularized inversion (Tikhonov with L-curve/GCV selection, or maximum entropy).
    * - ``source`` (``'oscillation'``)
      - Input data type: ``'oscillation'`` or ``'relaxation'``.
    * - ``G_e`` (``0.0``)
-     - Equilibrium modulus (Pa); estimated from data when ``None``.
+     - Equilibrium modulus (Pa). Automatic estimation is unavailable.
 
 .. autoclass:: rheojax.transforms.spectrum_inversion.SpectrumInversion
    :members:
@@ -286,10 +287,10 @@ comparison against experimental startup data to reveal nonlinear strain hardenin
      - Prony mode strengths (Pa); read from data metadata when ``None``.
    * - ``tau_i`` (``None``)
      - Prony relaxation times (s); read from data metadata when ``None``.
-   * - ``G_e`` (``0.0``)
-     - Equilibrium modulus (Pa).
+   * - ``G_e`` (``None``)
+     - Equilibrium modulus (Pa). Reads metadata when present and otherwise uses zero.
    * - ``t_out`` (``None``)
-     - Output time array; auto-generated when ``None``.
+     - Output time array. If omitted, uses the input time axis or a generated grid.
 
 .. autoclass:: rheojax.transforms.lve_envelope.LVEEnvelope
    :members:

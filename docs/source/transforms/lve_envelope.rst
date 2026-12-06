@@ -21,7 +21,7 @@ theoretical stress growth response assuming linear viscoelasticity.
 
 The LVE envelope is a cornerstone of nonlinear rheology characterization. In a startup
 experiment, the material's stress growth follows the LVE envelope at early times but
-deviates at a characteristic strain—the **Hencky strain at onset of nonlinearity**—revealing
+deviates at a characteristic engineering shear strain :math:`\gamma=\dot\gamma_0t`, revealing
 the material's nonlinear response.
 
 
@@ -49,7 +49,8 @@ Substituting the Prony series :math:`G(t) = G_e + \sum_i G_i \exp(-t/\tau_i)`:
 - **Short time** (:math:`t \ll \tau_{\min}`): :math:`\sigma \approx \dot{\gamma}_0 \left(G_e + \sum G_i\right) t`
   (elastic response, slope = glassy modulus × rate)
 - **Long time** (:math:`t \gg \tau_{\max}`): :math:`\sigma \to \dot{\gamma}_0 \left(G_e \, t + \sum G_i \tau_i\right)`
-  (steady state for viscoelastic solids, or constant :math:`\eta_0 \dot{\gamma}_0` for liquids)
+  (linear growth at constant nonzero rate for :math:`G_e>0`, or a constant
+  :math:`\eta_0\dot{\gamma}_0` when :math:`G_e=0`)
 
 **Steady-state viscosity** (for liquids, :math:`G_e = 0`):
 
@@ -129,8 +130,9 @@ Input / Output Specifications
 -----------------------------
 
 - **Input**: Optional :class:`RheoData`. If ``G_i``/``tau_i`` were set at construction,
-  ``data`` can be ``None``. If ``data`` is provided, its ``x`` values are used as the time
-  array, and ``G_i``/``tau_i`` can be read from ``data.metadata``.
+  pass ``None`` explicitly. The time grid comes from ``t_out`` if set,
+  then input ``x``, then the generated grid. The Prony parameters and
+  equilibrium modulus can also be read from ``data.metadata``.
 - **Output**: :class:`RheoData` with ``x`` = time (s), ``y`` = :math:`\sigma_{\text{LVE}}^+(t)` (Pa).
   Metadata includes ``shear_rate``, ``n_modes``, and ``source_transform``.
 
@@ -152,7 +154,7 @@ Direct Parameter Input
 
    # Compute LVE envelope at γ̇ = 1 s⁻¹
    lve = LVEEnvelope(shear_rate=1.0, G_i=G_i, tau_i=tau_i)
-   envelope_data, info = lve.transform()
+   envelope_data, info = lve.transform(None)
 
    t = envelope_data.x
    sigma_lve = envelope_data.y
@@ -179,7 +181,7 @@ Rate Sweep for Nonlinear Comparison
    fig, ax = plt.subplots()
    for rate in rates:
        lve = LVEEnvelope(shear_rate=rate, G_i=G_i, tau_i=tau_i, t_out=t)
-       data, _ = lve.transform()
+       data, _ = lve.transform(None)
        ax.loglog(data.x, data.y, label=fr'$\dot{{\gamma}} = {rate}$ s$^{{-1}}$')
 
    ax.set_xlabel('Time (s)')
@@ -206,7 +208,7 @@ From Prony Conversion Output
        tau_i=prony_result.tau_i,
        G_e=prony_result.G_e,
    )
-   envelope_data, _ = lve.transform()
+   envelope_data, _ = lve.transform(None)
 
 From Data Metadata
 ~~~~~~~~~~~~~~~~~~~

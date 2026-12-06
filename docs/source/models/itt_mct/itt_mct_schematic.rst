@@ -11,7 +11,7 @@ materials showing glass transition behavior
 
 - **Parameters:** 5 (:math:`v_1`, :math:`v_2`, :math:`\Gamma`, :math:`\gamma_c`, :math:`G_\infty`) or equivalently (:math:`\varepsilon`, :math:`v_1`, :math:`\Gamma`, :math:`\gamma_c`, :math:`G_\infty`)
 
-- **Key equation:** Memory kernel :math:`m(\Phi) = v_1\Phi + v_2\Phi^2` with glass transition at :math:`v_2 = 4`
+- **Key equation:** Memory kernel :math:`m(\Phi) = v_1\Phi + v_2\Phi^2` with glass transition at :math:`v_2=(1+\sqrt{1-v_1})^2` for :math:`0\le v_1<1`
 
 - **Test modes:** Flow curve, oscillation, startup, creep, relaxation, LAOS
 
@@ -198,13 +198,13 @@ This happens when the self-consistent equation:
 
 .. math::
 
-   f = m(f) = v_1 f + v_2 f^2
+   \frac{f}{1-f} = m(f) = v_1 f + v_2 f^2
 
 has a non-zero solution, i.e., when:
 
 .. math::
 
-   v_2 > v_{2,c} = \frac{4}{(1-v_1)^2}
+   v_2 \ge v_{2,c} = (1+\sqrt{1-v_1})^2,\quad 0\le v_1<1.
 
 For :math:`v_1 = 0`: :math:`v_{2,c} = 4`.
 
@@ -711,7 +711,7 @@ Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 :math:`\varepsilon` **(Separation Parameter)**:
-   The distance from the glass transition, defined as :math:`\varepsilon = (v_2 - v_{2,c})/v_{2,c}` where :math:`v_{2,c} = 4` for the :math:`F_{12}` model.
+   The distance from the glass transition, defined as :math:`\varepsilon = (v_2 - v_{2,c})/v_{2,c}` where :math:`v_{2,c}=4` on the :math:`v_1=0` line.
 
    *For graduate students*: :math:`\varepsilon` is the control parameter in the MCT bifurcation analysis. At :math:`\varepsilon = 0`, the self-consistent equation :math:`f = v_1 f + v_2 f^2` undergoes a fold bifurcation, creating a non-zero long-time limit :math:`f > 0` for :math:`\varepsilon > 0`. The :math:`\alpha`-relaxation time diverges as :math:`\tau_\alpha \sim |\varepsilon|^{-\gamma}` with :math:`\gamma \approx 2.5` (MCT universal exponent). The power-law exponents :math:`a` and :math:`b` for :math:`\beta`-relaxation and :math:`\alpha`-relaxation are determined by the exponent parameter :math:`\lambda = \Gamma(1-a)^2 / \Gamma(1-2a)`.
 
@@ -729,7 +729,7 @@ Parameter Interpretation
 
    *For graduate students*: :math:`v_1` and :math:`v_2` arise from the :math:`k`-space convolution integral in the full MCT vertex :math:`V(k,q,|k-q|) \propto S(k)S(q)S(|k-q|)[\mathbf{k}\cdot\mathbf{q}\, c(q)/k^2 + \mathbf{k}\cdot\mathbf{p}\, c(p)/k^2]^2`. The :math:`F_{12}` schematic replaces this with a polynomial approximation. For pure :math:`F_{12}`, :math:`v_1 = 0` and :math:`v_2` controls the distance from the glass transition. Higher :math:`v_2` means stronger coupling :math:`\to` stronger caging :math:`\to` higher glass transition.
 
-   *For practitioners*: Usually keep :math:`v_1 = 0` (default) and fit only :math:`v_2` or equivalently :math:`\varepsilon`. If :math:`v_1 \neq 0`, the critical point shifts: :math:`v_{2,c} = 4/(1-v_1)^2`. Only adjust :math:`v_1` if the model fails with :math:`v_1 = 0`.
+   *For practitioners*: Usually keep :math:`v_1 = 0` (default) and fit only :math:`v_2` or equivalently :math:`\varepsilon`. If :math:`v_1 \neq 0`, the critical point shifts: :math:`v_{2,c}=(1+\sqrt{1-v_1})^2`. Only adjust :math:`v_1` if the model fails with :math:`v_1 = 0`.
 
 :math:`\Gamma` **(Bare Relaxation Rate)**:
    The inverse microscopic timescale, :math:`\Gamma = 1/\tau_0`.

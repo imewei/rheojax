@@ -78,22 +78,19 @@ The P-network stress :math:`\sigma_{P,xy} = (1-D) G_P \dot{\gamma} t` grows
 linearly with accumulated strain.  No true steady state exists for the
 P-network in simple shear (absent damage).
 
-**Step 2 -- Exchangeable network at steady state:**
+**Step 2 -- Exchangeable network at constant shear rate:**
 
-Set :math:`\dot{\mu}^E_{ij} = 0` and :math:`\dot{\mu}^{E,nat}_{ij} = 0`
-simultaneously.  From the natural-state equation:
+For initially relaxed tensors the shear difference
+:math:`\Delta_{xy}=\mu_{xy}^E-\mu_{xy}^{E,\mathrm{nat}}` obeys
 
 .. math::
 
-   0 = k_{BER}(\mu^E_{ij} - \mu^{E,nat}_{ij}) \implies \mu^E_{ij} = \mu^{E,nat}_{ij}
+   \dot\Delta_{xy}=\dot\gamma-2k_{BER}\Delta_{xy}.
 
-Therefore :math:`\sigma_E^{ss} = G_E(\boldsymbol{\mu}^E - \boldsymbol{\mu}^E_{nat}) = 0`.
-
-.. admonition:: Key result
-
-   **The exchangeable vitrimer network carries zero stress at steady state.**
-   The natural state fully catches up with the current deformation -- the
-   network "forgets" its original reference configuration.
+At constant :math:`k_{BER}`, the difference tends to
+:math:`\dot\gamma/(2k_{BER})`, even though both conformation tensors
+can continue evolving. When the rate is set to zero, the difference then
+decays to zero.
 
 **Step 3 -- Dissociative network at steady state:**
 
@@ -109,9 +106,9 @@ Set :math:`\dot{\mu}^D_{ij} = 0` (identical to VLB, see :ref:`vlb-flow-curve`):
 
 .. math::
 
-   \boxed{\sigma_{12}^{ss} = G_D \frac{\dot{\gamma}}{k_d^D} = \eta_D \dot{\gamma}}
+   \boxed{\sigma_{12}^{ss} = \left(\frac{G_E}{2k_{BER}}+\frac{G_D}{k_d^D}\right)\dot\gamma}
 
-For a pure vitrimer with :math:`G_D = 0`: :math:`\sigma_{12}^{ss} = 0`.
+For a pure vitrimer with :math:`G_D=0`, the exchangeable term remains. The public flow curve uses the quiescent BER rate and reports the transient branches.
 
 **Steady-state first normal stress difference:**
 
@@ -198,8 +195,8 @@ Two features distinguish this from the D-network:
 1. The effective relaxation time is :math:`\tau_E/2` -- both
    :math:`\boldsymbol{\mu}^E` and :math:`\boldsymbol{\mu}^E_{nat}` evolve,
    doubling the effective rate (:ref:`hvm-factor-of-2`).
-2. This is the quasi-steady state.  At very long times, the natural state
-   catches up and the E-network stress decays to zero.
+2. The exchangeable stress approaches a nonzero rate-dependent value during
+   continued shear and decays after cessation.
 
 Total Startup Stress
 --------------------

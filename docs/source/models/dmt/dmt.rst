@@ -214,14 +214,16 @@ of **fluidity** :math:`\phi = 1/\eta`, the inverse of viscosity:
 - High :math:`\lambda` (structured) → low :math:`\phi` (viscous, solid-like)
 - Low :math:`\lambda` (broken) → high :math:`\phi` (fluid, liquid-like)
 
-**Fluidity-based kinetics** provide an equivalent formulation:
+**Fluidity-based kinetics** provide an alternative closure:
 
 .. math::
 
    \frac{d\phi}{dt} = -\frac{\phi - \phi_{min}}{t_{age}} + c|\dot{\gamma}|^m(\phi_{max} - \phi)
 
-This is mathematically equivalent to the :math:`\lambda`-form after a monotone
-transformation. The fluidity approach is particularly natural for:
+For the exponential viscosity law the exact derivative is
+:math:`\dot\phi=-\phi\ln(\eta_0/\eta_\infty)\dot\lambda`.
+Using a first-order evolution law directly for :math:`\phi` changes the
+model. The fluidity approach is particularly natural for:
 
 - Spatial extensions (nonlocal fluidity models)
 - Connection to soft glassy rheology (SGR)

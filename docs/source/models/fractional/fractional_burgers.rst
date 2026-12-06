@@ -77,31 +77,27 @@ The Fractional Burgers model combines three distinct mechanical responses:
 Governing Equations
 -------------------
 
-**Time Domain (Creep Compliance):**
+The implemented network puts a classical Maxwell branch in series with
+a fractional Kelvin–Voigt branch. Under a step stress with zero prehistory,
 
 .. math::
 
-   J(t) = J_g + \frac{t^{\alpha}}{\eta_1\,\Gamma(1+\alpha)} + J_k\left[1 - E_{\alpha}\!\left(-\left(\frac{t}{\tau_k}\right)^{\alpha}\right)\right]
+   J(t)=J_g+t/\eta_1+J_k\{1-E_\alpha[-(t/\tau_k)^\alpha]\}.
 
-where :math:`E_{\alpha}(z)` is the **one-parameter Mittag-Leffler function**:
-
-.. math::
-
-   E_{\alpha}(z) = \sum_{k=0}^{\infty} \frac{z^k}{\Gamma(\alpha k + 1)}
-
-**Frequency Domain (Complex Compliance):**
+In harmonic shear series compliances add:
 
 .. math::
 
-   J^{*}(\omega) = J_g + \frac{(i\omega)^{-\alpha}}{\eta_1\,\Gamma(1-\alpha)} + \frac{J_k}{1 + (i\omega\tau_k)^{\alpha}}
+   J^*(\omega)=J_g+\frac{1}{i\omega\eta_1}
+                   +\frac{J_k}{1+(i\omega\tau_k)^\alpha},
+   \qquad G^*(\omega)=\frac{1}{J^*(\omega)}.
 
-**Complex Modulus:**
-
-.. math::
-
-   G^{*}(\omega) = \frac{1}{J^{*}(\omega)}
-
-Note: The inversion :math:`G^* = 1/J^*` is exact for linear viscoelastic materials.
+All three compliance terms have units Pa⁻¹. At short times the delayed
+compliance increment starts as
+:math:`J_k(t/\tau_k)^\alpha/\Gamma(1+\alpha)`. At long times the
+Maxwell dashpot gives linear creep for finite :math:`\eta_1`.
+Relaxation uses a finite-window nonnegative Prony approximation to the
+dynamic modulus.
 
 Parameters
 ----------
@@ -148,9 +144,9 @@ Regimes and Behavior
 
 .. math::
 
-   J(t) \approx J_g + \frac{t^{\alpha}}{\eta_1\,\Gamma(1+\alpha)}
+   J(t) \approx J_g + \frac{t}{\eta_1}+\frac{J_k(t/\tau_k)^\alpha}{\Gamma(1+\alpha)}
 
-Instantaneous glassy compliance plus early-time fractional flow from Maxwell arm.
+The Maxwell dashpot contributes linear creep. The fractional increment comes from the Kelvin–Voigt arm.
 
 **Intermediate Time** (:math:`t \sim \tau_k`):
 

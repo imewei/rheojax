@@ -81,11 +81,11 @@ The schematic MCT model uses a simplified memory kernel:
 
    m(\Phi) = v_1 \Phi + v_2 \Phi^2
 
-The glass transition occurs at the critical point :math:`v_2 = 4` (for :math:`F_{12}` model). The distance from the glass transition is:
+For :math:`0\le v_1<1`, the discontinuous transition occurs at :math:`v_{2,c}=(1+\sqrt{1-v_1})^2`. The distance from the glass transition is:
 
 .. math::
 
-   \epsilon = \frac{v_2 - 4}{4}
+   \epsilon = \frac{v_2-v_{2,c}}{v_{2,c}}
 
 - :math:`\epsilon > 0`: Glass state (permanent cages, yield stress)
 - :math:`\epsilon < 0`: Fluid state (transient cages, no yield stress)
@@ -113,7 +113,7 @@ The shear stress follows from the correlator through:
 
 .. math::
 
-   \sigma(t) = G_0 \int_{-\infty}^{t} \dot{\gamma}(t') \Phi(t,t') dt'
+   \sigma(t) = G_0 \int_{-\infty}^{t} \dot{\gamma}(t') \Phi(t,t')^2\,dt'
 
 where :math:`G_0` is the high-frequency elastic modulus. For oscillatory deformations :math:`\gamma(t) = \gamma_0 \sin(\omega t)`, this yields complex modulus :math:`G^*(\omega)`.
 

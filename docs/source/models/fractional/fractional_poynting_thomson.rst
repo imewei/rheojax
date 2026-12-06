@@ -84,16 +84,22 @@ Time domain (creep compliance; same functional form as FKVZ):
    J(t) \;=\; \frac{1}{G_e} \;+\; \frac{1}{G_k}\Big[1 - E_{\alpha}\!\big(-(t/\tau)^{\alpha}\big)\Big].
    \]
 
-Time domain (relaxation modulus; interpolative form):
+Time domain (analytical relaxation modulus):
 
 .. math::
    :nowrap:
 
    \[
    G(t) \;=\; G_{\mathrm{eq}} \;+\; \big(G_e - G_{\mathrm{eq}}\big)\,
-   E_{\alpha}\!\left(-\left(\frac{t}{\tau}\right)^{\alpha}\right),
+   E_{\alpha}\!\left(-\left(\frac{t}{\tau_{\rm rel}}\right)^{\alpha}\right),
    \quad G_{\mathrm{eq}} \equiv \frac{G_e G_k}{G_e + G_k}.
    \]
+
+Here :math:`\tau_{\rm rel}=\tau[G_k/(G_e+G_k)]^{1/\alpha}`.
+This is the same implementation as :doc:`fractional_kv_zener`.
+The equivalent fractional Zener Solid–Solid parameters are equilibrium
+modulus :math:`G_{\rm eq}`, Maxwell branch modulus
+:math:`G_e-G_{\rm eq}` and relaxation time :math:`\tau_{\rm rel}`.
 
 Frequency domain (via complex compliance):
 

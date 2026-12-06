@@ -9,7 +9,7 @@ Quick Reference
 
 - **Use when:** Mean-field modeling of soft glassy materials, yield-stress fluids, foams, emulsions, pastes
 - **Parameters:** 3 (:math:`\alpha`, :math:`\sigma_c`, :math:`\tau`)
-- **Key equation:** :math:`\partial_t P(\sigma, t) = -\dot{\gamma}(t) \partial_\sigma P + D(t) \partial^2_\sigma P - \frac{1}{\tau} \Theta(|\sigma|-\sigma_c) P + \Gamma(t) \delta(\sigma)`
+- **Key equation:** :math:`\partial_t P(\sigma, t) = -G_0\dot{\gamma}(t) \partial_\sigma P + D(t) \partial^2_\sigma P - \frac{1}{\tau} \Theta(|\sigma|-\sigma_c) P + \Gamma(t) \delta(\sigma)`
 - **Test modes:** Flow curve, creep, relaxation, startup, oscillation (SAOS/LAOS)
 - **Material examples:** Foams, emulsions, pastes, concentrated colloidal suspensions, soft glassy materials
 
@@ -117,11 +117,11 @@ The diffusivity :math:`D(t)` is **self-consistently** determined by the plastic 
 
 .. math::
 
-   D(t) = \alpha \Gamma(t)
+   D(t) = \alpha \sigma_c^2\Gamma(t)
 
 where:
 - :math:`\Gamma(t)` = plastic activity rate (fraction of blocks yielding per unit time)
-- :math:`\alpha` = noise coupling parameter (material-dependent constant)
+- :math:`\alpha` = dimensionless noise coupling. The package uses a single stress scale with :math:`G_0=\sigma_c`
 
 **Physical interpretation**:
 - Each yielding event redistributes stress to neighbors (via an Eshelby-like propagator).
@@ -142,11 +142,14 @@ The parameter :math:`\alpha` controls the stability of this feedback loop, leadi
 - **Yield stress** :math:`\sigma_y > 0` emerges.
 - **Aging**: Relaxation timescales grow with waiting time (simple aging, :math:`\mu=1`).
 
-:math:`\alpha \geq 0.5` **(Fluid phase)**:
+:math:`\alpha > 0.5` **(Fluid phase)**:
 - Noise is sufficient to maintain a steady distribution extending beyond :math:`\sigma_c`.
 - System flows at any non-zero stress.
 - **No yield stress** (:math:`\sigma_y = 0`).
-- **Finite viscosity**: :math:`\eta \sim 1/(\alpha - 0.5)` diverges as :math:`\alpha \to 0.5^+`.
+- **Finite viscosity** at fixed supercritical coupling. In the fixed-threshold model, :math:`\eta_0\propto(\alpha-0.5)^{-2}` as :math:`\alpha\to0.5^+`.
+
+At the critical coupling :math:`\alpha=0.5`, the small-rate flow stress
+scales as :math:`|\dot\gamma|^{1/5}` in magnitude.
 
 Governing Equations
 -------------------
@@ -189,7 +192,7 @@ Mechanical noise (Diffusion):
 
 .. math::
 
-   D(t) = \alpha \Gamma(t)
+   D(t) = \alpha \sigma_c^2\Gamma(t)
 
 Constraints
 ~~~~~~~~~~~
@@ -286,7 +289,9 @@ Simple vs. Complex Aging
 The HL model exhibits **simple aging** with an aging exponent :math:`\mu = 1`.
 
 - After a quench (or cessation of flow), the system evolves towards a "frozen" state.
-- The diffusion coefficient decays as :math:`D(t) \sim 1/t`.
+- Below critical coupling under quiescent aging, the diffusion coefficient
+  decays as :math:`D(t)\sim t^{-2}` and the limiting state depends on
+  the initial preparation.
 - Relaxation times grow linearly with the age of the system :math:`t_w`.
 
 Lifetime Distribution
@@ -1013,27 +1018,13 @@ in the wings of the distribution (near :math:`\sigma = \pm\sigma_c`).
 **Scaling argument**:
 
 At small :math:`\dot{\gamma}`, the distribution has tails extending just beyond :math:`\sigma_c`.
-The width of these tails scales as:
-
-.. math::
-
-   \delta\sigma \sim \sqrt{D \tau} \sim \sqrt{\alpha \Gamma \tau}
-
-The activity :math:`\Gamma` is proportional to the tail population:
-
-.. math::
-
-   \Gamma \sim \frac{\delta\sigma}{\tau}
-
-Self-consistently, this gives :math:`\delta\sigma \sim \sqrt{\alpha/\tau}`, independent of :math:`\dot{\gamma}`.
-
-The excess stress :math:`\Sigma - \Sigma_y` is proportional to the advective flux into the tail:
-
-.. math::
-
-   \Sigma - \Sigma_y \sim \dot{\gamma} \cdot (\text{time in tail}) \sim \dot{\gamma}^{1/2}
-
-This universal exponent :math:`n = 1/2` is a robust prediction of mean-field elastoplastic models.
+For fixed subcritical :math:`\alpha` the stationary activity is
+proportional to :math:`|\dot\gamma|` at small rate. The width is
+:math:`\delta\sigma\sim\sqrt{D\tau}
+=\sigma_c\sqrt{\alpha\Gamma\tau}\propto|\dot\gamma|^{1/2}`.
+For the fixed-threshold model this scale sets the leading correction to
+the one-sided yield stress. At critical coupling the small-rate
+exponent changes to :math:`1/5`.
 
 Viscosity Divergence
 ~~~~~~~~~~~~~~~~~~~~

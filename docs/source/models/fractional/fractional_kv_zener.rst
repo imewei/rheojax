@@ -81,6 +81,16 @@ Time domain (creep compliance):
    J(t) \;=\; \frac{1}{G_e} \;+\; \frac{1}{G_k}\Big[1 - E_{\alpha}\!\big(-(t/\tau)^{\alpha}\big)\Big].
    \]
 
+For relaxation, let :math:`G_{\mathrm{eq}}=G_eG_k/(G_e+G_k)` and
+:math:`\tau_r=\tau[G_k/(G_e+G_k)]^{1/\alpha}`. Then
+
+.. math::
+
+   G(t)=G_{\mathrm{eq}}+(G_e-G_{\mathrm{eq}})
+        E_\alpha[-(t/\tau_r)^\alpha].
+
+The parameterization is shared by :doc:`fractional_poynting_thomson`.
+
 Frequency domain (complex compliance and modulus):
 
 .. math::
