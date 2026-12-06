@@ -424,8 +424,8 @@ class TestBayesianInterface:
     def test_model_function_relaxation(self):
         """Test model_function for relaxation mode (TC-006).
 
-        Note: model_function passes sigma_0=None for relaxation,
-        which defaults to params['tau_y0'] inside _simulate_transient.
+        With no sigma_0/gamma_0 kwarg and nothing cached, the initial stress
+        defaults to params['tau_y0'] inside _simulate_transient.
         """
         model = FluiditySaramitoLocal(coupling="minimal")
         model._test_mode = "relaxation"
@@ -679,6 +679,87 @@ class TestFitPredictRoundtrip:
         assert pred.shape == stress.shape
         assert np.all(np.isfinite(pred))
         np.testing.assert_allclose(pred, stress, rtol=1e-4)
+
+    def test_relaxation_predict_honours_explicit_gamma_0(self, model_with_params):
+        """predict(..., gamma_0=) starts at G*gamma_0, not the tau_y0 fallback."""
+        t = np.linspace(0, 20, 30)
+        G = model_with_params.parameters.get_value("G")
+        pred = model_with_params.predict(t, test_mode="relaxation", gamma_0=0.05)
+        assert pred[0] == pytest.approx(G * 0.05, rel=1e-6)
+
+    def test_relaxation_explicit_condition_beats_cache(self, model_with_params):
+        """An explicit sigma_0 or gamma_0 in the call supersedes both cached values."""
+        t = np.linspace(0, 20, 30)
+        G = model_with_params.parameters.get_value("G")
+        params = [
+            model_with_params.parameters.get_value(k)
+            for k in model_with_params.parameters.keys()
+        ]
+        model_with_params._t_wait = 0.0
+
+        model_with_params._gamma_0 = 0.05
+        model_with_params._sigma_0 = None
+        pred = model_with_params.predict(t, test_mode="relaxation", sigma_0=300.0)
+        assert pred[0] == pytest.approx(300.0, rel=1e-6)
+        mf = model_with_params.model_function(
+            t, params, test_mode="relaxation", sigma_0=300.0
+        )
+        assert float(mf[0]) == pytest.approx(300.0, rel=1e-6)
+
+        model_with_params._gamma_0 = None
+        model_with_params._sigma_0 = 300.0
+        pred = model_with_params.predict(t, test_mode="relaxation", gamma_0=0.02)
+        assert pred[0] == pytest.approx(G * 0.02, rel=1e-6)
+
+    def test_relaxation_gamma_0_wins_when_both_given(self, model_with_params):
+        """Both supplied: gamma_0 wins everywhere (fit, predict, simulate)."""
+        t = np.linspace(0, 20, 30)
+        G = model_with_params.parameters.get_value("G")
+        stress, _ = model_with_params.simulate_relaxation(
+            t, gamma_0=0.05, sigma_0=300.0
+        )
+        assert stress[0] == pytest.approx(G * 0.05, rel=1e-6)
+        pred = model_with_params.predict(
+            t, test_mode="relaxation", gamma_0=0.05, sigma_0=300.0
+        )
+        np.testing.assert_allclose(pred, stress, rtol=1e-4)
+
+    def test_model_function_relaxation_uses_cached_conditions(self, model_with_params):
+        """Fit-then-NUTS path: model_function reads the cached relaxation IC."""
+        t = np.linspace(0, 20, 30)
+        G = model_with_params.parameters.get_value("G")
+        params = [
+            model_with_params.parameters.get_value(k)
+            for k in model_with_params.parameters.keys()
+        ]
+        model_with_params._t_wait = 0.0
+        model_with_params._sigma_0 = 500.0
+        model_with_params._gamma_0 = None
+        mf = model_with_params.model_function(t, params, test_mode="relaxation")
+        assert float(mf[0]) == pytest.approx(500.0, rel=1e-6)
+
+        model_with_params._sigma_0 = None
+        model_with_params._gamma_0 = 0.05
+        mf = model_with_params.model_function(t, params, test_mode="relaxation")
+        assert float(mf[0]) == pytest.approx(G * 0.05, rel=1e-6)
+
+    def test_model_function_relaxation_ic_differentiable_in_G(self, model_with_params):
+        """At fixed gamma_0 the initial stress G*gamma_0 has d/dG = gamma_0."""
+        t = np.linspace(0, 20, 30)
+        keys = list(model_with_params.parameters.keys())
+        params = np.array(
+            [model_with_params.parameters.get_value(k) for k in keys], dtype=float
+        )
+        i_G = keys.index("G")
+
+        def first_stress(p):
+            out = model_with_params.model_function(
+                t, p, test_mode="relaxation", gamma_0=0.05, t_wait=0.0
+            )
+            return out[0]
+
+        grad = jax.grad(first_stress)(jnp.asarray(params))
+        assert float(grad[i_G]) == pytest.approx(0.05, rel=1e-6)
 
 
 @pytest.mark.slow

@@ -405,11 +405,24 @@ class TestFluidityNonlocalModelFunction:
         model._test_mode = "relaxation"
         t = np.linspace(0, 50, 20)
         params = list(model.parameters.get_values())
-        # model_function passes sigma_0=None, so _simulate_pde defaults
-        # to tau_y for the initial stress
+        # No sigma_0 kwarg and no cached _sigma_0: initial stress is tau_y
         result = model.model_function(t, params, test_mode="relaxation")
         assert result.shape == t.shape
         assert np.all(np.isfinite(result))
+
+    def test_model_function_relaxation_honours_sigma_0(self):
+        """model_function (NUTS path) starts relaxation at sigma_0 like predict."""
+        model = FluidityNonlocal(N_y=16)
+        t = np.linspace(0, 50, 20)
+        params = list(model.parameters.get_values())
+        explicit = model.model_function(
+            t, params, test_mode="relaxation", sigma_0=500.0
+        )
+        assert explicit[0] == pytest.approx(500.0, rel=1e-6)
+        # Fit-then-NUTS path: no kwarg, initial stress comes from the fit cache
+        model._sigma_0 = 500.0
+        cached = model.model_function(t, params, test_mode="relaxation")
+        np.testing.assert_allclose(cached, explicit)
 
     def test_model_function_creep(self):
         """TC-002: Test model_function for creep protocol."""

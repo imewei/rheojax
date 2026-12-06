@@ -445,9 +445,12 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         sigma_applied : float, optional
             Applied stress (for creep)
         sigma_0 : float, optional
-            Initial stress (for relaxation)
+            Initial stress (for relaxation). Ignored when ``gamma_0`` is set.
         t_wait : float, default 0.0
             Waiting time for initial fluidity
+        gamma_0 : float, optional
+            Step strain (for relaxation); initial stress is ``G * gamma_0``.
+            Without either, the initial stress is ``tau_y0``.
 
         Returns
         -------
@@ -546,6 +549,23 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
 
         return result
 
+    def _resolve_relaxation_ic(
+        self, sigma_0: float | None, gamma_0: float | None
+    ) -> tuple[float | None, float | None]:
+        """Resolve the relaxation initial condition ``(sigma_0, gamma_0)``.
+
+        If either value is given explicitly, only the explicit pair is used
+        and both cached values are ignored; otherwise the pair cached by
+        ``fit`` / ``simulate_relaxation`` is used. When both are set,
+        ``_simulate_transient`` uses ``G * gamma_0`` (it tracks G during
+        fitting and sampling) and ignores ``sigma_0``.
+        """
+        # shortcut: _gamma_0 is shared with the LAOS amplitude, so a LAOS-cached
+        # value is read as a step strain here; split the attribute if that bites.
+        if sigma_0 is not None or gamma_0 is not None:
+            return sigma_0, gamma_0
+        return getattr(self, "_sigma_0", None), getattr(self, "_gamma_0", None)
+
     def _predict_transient(
         self,
         t: np.ndarray,
@@ -558,10 +578,11 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         """Predict transient response.
 
         Protocol inputs (``gamma_dot`` for startup, ``sigma_applied`` for
-        creep, ``sigma_0`` for relaxation) are read from keyword arguments
-        when supplied so ``predict()`` works without a prior ``fit()``.
-        Any argument left as ``_MISSING`` falls back to the instance
-        attribute populated by ``_fit_*`` (legacy path).
+        creep, ``sigma_0``/``gamma_0`` for relaxation) are read from keyword
+        arguments when supplied so ``predict()`` works without a prior
+        ``fit()``. Any argument left as ``_MISSING`` falls back to the
+        instance attribute populated by ``_fit_*`` (legacy path); the
+        relaxation pair follows :meth:`_resolve_relaxation_ic`.
         """
         t_jax = jnp.asarray(t, dtype=jnp.float64)
         p = self.get_parameter_dict()
@@ -574,10 +595,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             gamma_dot = getattr(self, "_gamma_dot_applied", None)
         if sigma_applied is _MISSING:
             sigma_applied = getattr(self, "_sigma_applied", None)
-        if sigma_0 is None:
-            sigma_0 = getattr(self, "_sigma_0", None)
-        if gamma_0 is None:
-            gamma_0 = getattr(self, "_gamma_0", None)
+        sigma_0, gamma_0 = self._resolve_relaxation_ic(sigma_0, gamma_0)
 
         result = self._simulate_transient(
             t_jax,
@@ -797,10 +815,10 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             Time array (s).
         gamma_0 : float, optional
             Step strain amplitude. The initial stress is taken as
-            ``G * gamma_0``. Mutually exclusive with ``sigma_0``.
+            ``G * gamma_0``. Takes precedence over ``sigma_0`` if both are
+            given (same rule as ``fit`` and ``predict``).
         sigma_0 : float, optional
             Initial shear stress (Pa) immediately after the step.
-            Takes precedence over ``gamma_0`` if both are given.
         t_wait : float, default 0.0
             Pre-relaxation aging time (s). Sets the initial fluidity
             via the same exponential schedule used by the other
@@ -822,15 +840,14 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         t_a = p["t_a"]
         G = p["G"]
 
-        # Resolve initial stress: explicit sigma_0 wins, else G*gamma_0.
-        if sigma_0 is None:
-            if gamma_0 is None:
-                raise ValueError(
-                    "simulate_relaxation requires either sigma_0 or gamma_0"
-                )
+        # Resolve initial stress: G*gamma_0 wins, else explicit sigma_0.
+        if gamma_0 is not None:
             sigma_init = float(G) * float(gamma_0)
-        else:
+            sigma_0 = None
+        elif sigma_0 is not None:
             sigma_init = float(sigma_0)
+        else:
+            raise ValueError("simulate_relaxation requires either sigma_0 or gamma_0")
 
         # Initial fluidity: post-flow material if t_wait==0, else aged.
         if t_wait > 0:
@@ -856,7 +873,8 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
 
         # Cache the IC so a downstream predict() reproduces this trace
         # (matching the FluidityLocal._fit_transient pattern).
-        self._sigma_0 = sigma_init
+        self._sigma_0 = sigma_0
+        self._gamma_0 = gamma_0
 
         self._trajectory = {
             "t": np.array(t),
@@ -1239,6 +1257,9 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             if gamma_0_raw is not _MISSING
             else getattr(self, "_gamma_0", None)
         )
+        relax_sigma_0, relax_gamma_0 = self._resolve_relaxation_ic(
+            kwargs.get("sigma_0"), kwargs.get("gamma_0")
+        )
 
         omega_raw = kwargs.get("omega", _MISSING)
         omega = (
@@ -1286,8 +1307,9 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
                 mode,
                 gamma_dot,
                 sigma_applied,
-                None,
+                relax_sigma_0,
                 t_wait,
+                gamma_0=relax_gamma_0,
             )
         elif mode == "laos":
             if gamma_0 is None or omega is None:
@@ -1347,6 +1369,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
                 sigma_0=kwargs.get("sigma_0"),
                 gamma_dot=kwargs.get("gamma_dot", _MISSING),
                 sigma_applied=kwargs.get("sigma_applied", _MISSING),
+                gamma_0=kwargs.get("gamma_0"),
             )
 
         elif test_mode == "laos":

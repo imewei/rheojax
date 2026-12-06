@@ -1033,6 +1033,10 @@ class FluidityNonlocal(FluidityBase):
         sigma_applied = kwargs.get("sigma_applied", _MISSING)
         if sigma_applied is _MISSING:
             sigma_applied = getattr(self, "_sigma_applied", None)
+        # Same resolution as _predict_transient: kwarg, else the fit cache.
+        sigma_0 = kwargs.get("sigma_0")
+        if sigma_0 is None:
+            sigma_0 = getattr(self, "_sigma_0", None)
         gamma_0 = kwargs.get("gamma_0", _MISSING)
         if gamma_0 is _MISSING:
             gamma_0 = getattr(self, "_gamma_0", None)
@@ -1064,7 +1068,7 @@ class FluidityNonlocal(FluidityBase):
                 mode,
                 gamma_dot,
                 sigma_applied,
-                None,
+                sigma_0,
             )
         elif mode == "laos":
             if gamma_0 is None or omega is None:
