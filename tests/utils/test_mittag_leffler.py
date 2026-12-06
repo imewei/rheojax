@@ -12,6 +12,8 @@ Tests validate:
 5. Edge cases and parameter validation
 """
 
+import math
+
 import numpy as np
 import pytest
 
@@ -508,3 +510,98 @@ class TestMittagLefflerRegimeDispatch:
         g = np.asarray(fmm.predict(t, test_mode="relaxation"))
         assert np.all(g > 0)
         assert np.all(np.diff(g) < 0)
+
+
+class TestMittagLefflerPoleDerivatives:
+    """d/d(beta) and d/d(alpha) where alpha*k + beta hits a pole of Gamma."""
+
+    @pytest.mark.parametrize(
+        "z,alpha,beta",
+        [
+            (0.0, 1.0, 0.0),
+            (0.0, 1.0, -1.0),
+            (0.0, 1.0, -2.0),
+            (-0.5, 0.5, -1.0),
+            (-0.5, 0.5, 0.0),
+            (0.7, 1.0, -1.0),
+            (-3.0, 0.5, -1.0),
+            (-20.0, 0.5, 0.0),
+            (-0.5, 0.5, 0.3),
+            (-2.0, 1.5, 1.0),
+        ],
+    )
+    def test_parameter_gradients_match_centered_differences(self, z, alpha, beta):
+        h = 1e-6
+
+        def f(a, b):
+            return mittag_leffler_e2(z, a, b)
+
+        ga, gb = jax.grad(f, argnums=(0, 1))(jnp.float64(alpha), jnp.float64(beta))
+        fd_b = (float(f(alpha, beta + h)) - float(f(alpha, beta - h))) / (2 * h)
+        fd_a = (float(f(alpha + h, beta)) - float(f(alpha - h, beta))) / (2 * h)
+        assert np.isfinite(float(ga)) and np.isfinite(float(gb))
+        np.testing.assert_allclose(float(gb), fd_b, rtol=1e-4, atol=1e-6)
+        np.testing.assert_allclose(float(ga), fd_a, rtol=1e-4, atol=1e-6)
+
+    def test_reciprocal_gamma_slope_at_poles(self):
+        # E_{1,b}(0) = 1/Gamma(b); d/db 1/Gamma(b) at b = -n is (-1)^n n!
+        for n in range(4):
+            g = jax.grad(lambda b: mittag_leffler_e2(0.0, 1.0, b))(jnp.float64(-n))
+            np.testing.assert_allclose(float(g), (-1) ** n * math.factorial(n))
+
+
+# alpha > 1 around the old Taylor/asymptotic crossover (x = 14-19), including
+# negative beta; references from a 60+ digit mpmath power series.
+_MPMATH_ALPHA_GT1 = [
+    (-32.08684424338806, 1.2, 1.2, -0.00023185147061351025),
+    (-76.36753236814714, 1.5, -2.0, -0.9055312873563836),
+    (-33.800150712639834, 1.3, 1.3, -0.0003014434945009446),
+    (-70.09279563550022, 1.5, -0.5, 0.009773224517146453),
+    (-200.33483917103592, 1.8, 2.5, 0.0033840098315053913),
+    (-256.0, 2.0, -2.0, -1179.2519850601075),
+    (-27.08070988374737, 1.25, 0.5, -0.00758145032608549),
+    (-19.58715533309475, 1.05, -1.0, -0.008072215935828688),
+]
+
+
+@pytest.mark.parametrize("z,alpha,beta,expected", _MPMATH_ALPHA_GT1)
+def test_alpha_above_one_crossover_accuracy(z, alpha, beta, expected):
+    got = float(mittag_leffler_e2(z, alpha, beta))
+    np.testing.assert_allclose(got, expected, rtol=1e-8, atol=1e-11)
+
+
+def test_concrete_parameters_outside_validated_envelope_warn(caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        mittag_leffler_e2(-1.0, 1e-4, 1.0)
+        mittag_leffler_e2(-1.0, 0.5, 3.5)
+    text = caplog.text
+    assert "alpha below the validated range" in text
+    assert "beta outside the validated range" in text
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        mittag_leffler_e2(-1.0, 0.5, 1.0)
+    assert "validated range" not in caplog.text
+
+
+@pytest.mark.parametrize("alpha", [0.5, 1.0, 1.5])
+def test_gradients_finite_at_origin_for_large_beta(alpha):
+    g = jax.grad(lambda z, a, b: mittag_leffler_e2(z, a, b), argnums=(0, 1, 2))(
+        0.0, alpha, 3.0
+    )
+    assert all(np.isfinite(float(v)) for v in g)
+    # dE/dz at 0 is 1/Gamma(alpha + beta)
+    np.testing.assert_allclose(float(g[0]), 1.0 / math.gamma(alpha + 3.0), rtol=1e-10)
+
+
+def test_parameter_gradients_finite_when_dispatch_heuristics_hit_gamma_poles():
+    # 1 + 200*alpha - beta = 0 and 299*alpha + beta = 0 put the dispatch
+    # estimates on poles of Gamma; the parameter gradients must stay finite.
+    z = jnp.array([-0.5, -2.0, -40.0])
+    for alpha, beta in ((0.01, 3.0), (0.001, -0.299)):
+        g = jax.grad(lambda a, b: jnp.sum(mittag_leffler_e2(z, a, b)), argnums=(0, 1))(
+            jnp.float64(alpha), jnp.float64(beta)
+        )
+        assert all(np.isfinite(float(v)) for v in g)

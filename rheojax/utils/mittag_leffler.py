@@ -84,6 +84,14 @@ def mittag_leffler_e2(
     with smooth blending at the boundaries for gradient stability.
     Complex z uses the Taylor / asymptotic blend only.
 
+    Validated envelope (real z <= 0, against 60+ digit mpmath references):
+    0.001 <= alpha <= 2 and -2 <= beta <= 3, with x = \|z\|^(1/alpha) up to
+    200 for alpha < 1 and up to 60 for alpha >= 1.  The error is absolute,
+    <= ~1e-9 (<= ~1e-11 for beta >= 0); where E itself is exponentially small
+    (alpha near 1, beta <= 1, x > 20) the relative error can reach 1e-3.
+    Positive real z and complex z are not covered by this validation.
+    Concrete (non-traced) alpha or beta outside the envelope log a warning.
+
     Parameters
     ----------
     z : float or jnp.ndarray
@@ -110,6 +118,18 @@ def mittag_leffler_e2(
                 valid_range="(0, 2]",
             )
             raise ValueError(f"alpha must satisfy 0 < alpha <= 2, got alpha={alpha}")
+        if np.any(np.asarray(alpha) < 1e-3):
+            logger.warning(
+                "Mittag-Leffler alpha below the validated range [0.001, 2]",
+                alpha=alpha,
+            )
+    if not isinstance(beta, (jax.core.Tracer, jnp.ndarray)):
+        b_np = np.asarray(beta)
+        if np.any((b_np < -2.0) | (b_np > 3.0)):
+            logger.warning(
+                "Mittag-Leffler beta outside the validated range [-2, 3]",
+                beta=beta,
+            )
 
     return _mittag_leffler_e2_jit(z, alpha, beta)
 
@@ -154,6 +174,29 @@ def _mittag_leffler_e2_jit(
     return result.reshape(z_shape)
 
 
+@jax.custom_jvp
+def _rgamma_pole_slope(g):
+    """Zero, with the derivative of 1/Gamma(g) at its poles.
+
+    The Taylor terms use gammaln, which has no finite value or slope at
+    g = -n; there 1/Gamma(g) = 0 but d/dg 1/Gamma(g) = (-1)^n n!.  Adding
+    z^k * _rgamma_pole_slope(a*k + b) restores the d/da and d/db terms
+    without changing the value.
+    """
+    return jnp.zeros_like(g)
+
+
+@_rgamma_pole_slope.defjvp
+def _rgamma_pole_slope_jvp(primals, tangents):
+    (g,), (g_dot,) = primals, tangents
+    pole = (g <= 0.0) & (g == jnp.round(g))
+    n = jnp.where(pole, -jnp.round(g), 0.0)
+    slope = jnp.where(n % 2 == 0, 1.0, -1.0) * jnp.exp(
+        jax.scipy.special.gammaln(n + 1.0)
+    )
+    return jnp.zeros_like(g), jnp.where(pole, slope, 0.0) * g_dot
+
+
 def _ml_taylor(z, alpha, beta, n_iter=300):
     r"""Taylor series: E_{a,b}(z) = \sum_{k=0}^{N} z^k / \Gamma(a k + b).
 
@@ -181,9 +224,9 @@ def _ml_taylor(z, alpha, beta, n_iter=300):
     # Fused into a single expression: avoids separate log_zpow and log_gamma arrays.
     # 1/Gamma vanishes at the poles a*k + b = 0, -1, ...; evaluate gammaln at a
     # safe point there so its derivative stays finite, and zero the term below.
-    g_arg = alpha * k + beta
-    at_pole = (g_arg <= 0.0) & (g_arg == jnp.round(g_arg))
-    g_arg = jnp.where(at_pole, 1.0, g_arg)
+    g_raw = alpha * k + beta
+    at_pole = (g_raw <= 0.0) & (g_raw == jnp.round(g_raw))
+    g_arg = jnp.where(at_pole, 1.0, g_raw)
     log_abs_terms = jnp.where(k == 0, 0.0, k * log_abs_z) - jax.scipy.special.gammaln(
         g_arg
     )
@@ -203,9 +246,28 @@ def _ml_taylor(z, alpha, beta, n_iter=300):
     # Fused sign computation — no separate neg_sign variable.
     sign = jnp.where(z >= 0, 1.0, jnp.where(k % 2 == 0, 1.0, -1.0))
     # gammaln drops the sign of Gamma for negative non-integer a*k + b.
+    z_sign = sign
     sign = sign * jax.scipy.special.gammasgn(g_arg)
+    z_pow = jnp.where(
+        (k > 0) & (abs_z < 1e-300),
+        0.0,
+        z_sign * jnp.exp(jnp.minimum(jnp.where(k == 0, 0.0, k * log_abs_z), 700.0)),
+    )
+    pole_part = jnp.sum(z_pow * _rgamma_pole_slope(g_raw))
 
-    return jnp.sum(sign * abs_terms)
+    # At z = 0 the log-space terms carry no z-derivative; supply the k = 1 term
+    # dE/dz(0) = 1/Gamma(a + b) without changing the value.
+    g1 = alpha + beta
+    g1_pole = (g1 <= 0.0) & (g1 == jnp.round(g1))
+    g1_safe = jnp.where(g1_pole, 1.0, g1)
+    rg1 = jnp.where(
+        g1_pole,
+        0.0,
+        jax.scipy.special.gammasgn(g1_safe)
+        * jnp.exp(-jax.scipy.special.gammaln(g1_safe)),
+    )
+    origin = jnp.where(abs_z < 1e-300, (z - jax.lax.stop_gradient(z)) * rg1, 0.0)
+    return jnp.sum(sign * abs_terms) + pole_part + origin
 
 
 def _ml_taylor_complex(z, alpha, beta, n_iter=300):
@@ -392,19 +454,42 @@ _TAL_W = jnp.asarray(
 
 
 def _ml_talbot_neg(x, alpha, beta):
-    """E_{a,b}(-x), x >= 0, 0 < a <= 1.2: invert s^(a-b)/(s^a + x) at t = 1.
+    """E_{a,b}(-x), x >= 0, 0 < a <= 2: invert s^(a-b)/(s^a + x) at t = 1.
 
     For a < 1 the transform has only the branch cut on the negative real
-    axis, which the contour avoids.  For 1 <= a <= 1.2 and x <= 30 the poles
-    x^(1/a) e^{+-i pi/a} lie well inside the contour.
+    axis, which the contour avoids.  For a > 1 it also has the poles
+    p = x^(1/a) e^{+-i pi/a}, residue p^(1-b)/a.  They are subtracted before
+    the inversion and their exact inverse, (1/a) p^(1-b) e^p each, is added
+    back, so poles close to the contour cost no accuracy.  The subtraction
+    is phased in over 1.02 < a < 1.05: at a = 1 the poles sit on the branch
+    cut, and up to a = 1.2 the plain inversion is already accurate.
     """
-    a = jnp.minimum(alpha, 1.2)  # guard: unselected beyond the scheme window
+    a = jnp.minimum(alpha, 2.0)
     s_a = jnp.exp(a * _TAL_LOG_S)
     s_ab = jnp.exp((a - beta) * _TAL_LOG_S)
-    body = jnp.sum(jnp.real(_TAL_W * s_ab / (s_a + x)))
     log_r = np.log(_TAL_R)
-    head = 0.5 * np.exp(_TAL_R) * jnp.exp((a - beta) * log_r) / (jnp.exp(a * log_r) + x)
-    return (_TAL_R / _TAL_N) * (head + body)
+    head = jnp.exp((a - beta) * log_r) / (jnp.exp(a * log_r) + x)
+    body_f = _TAL_W * s_ab / (s_a + x)
+
+    # Near the origin (|z| < 1) the poles are far inside the contour and the
+    # residue p^(1-b) can overflow, so the subtraction is phased out there.
+    w_sub = _step(a, 1.02, 1.05) * _step(
+        jnp.log(jnp.maximum(x, 1e-300)), np.log(0.5), 0.0
+    )
+    a_p = jnp.maximum(a, 1.02)  # guard: no poles on the principal sheet below 1
+    log_p = jnp.log(jnp.maximum(x, 0.5)) / a_p + 1j * (jnp.pi / a_p)
+    p = jnp.exp(log_p)
+    res = w_sub * jnp.exp((1.0 - beta) * log_p) / a_p
+    s_nodes = jnp.exp(_TAL_LOG_S)
+    body = jnp.sum(
+        jnp.real(
+            body_f
+            - _TAL_W * (res / (s_nodes - p) + jnp.conj(res) / (s_nodes - jnp.conj(p)))
+        )
+    )
+    head = head - jnp.real(res / (_TAL_R - p) + jnp.conj(res) / (_TAL_R - jnp.conj(p)))
+    head = 0.5 * np.exp(_TAL_R) * head
+    return (_TAL_R / _TAL_N) * (head + body) + 2.0 * jnp.real(res * jnp.exp(p))
 
 
 def _ml_neg_poles(x, alpha, beta):
@@ -436,16 +521,10 @@ def _step(t, lo, hi):
 
 
 # Real-axis regime boundaries in x = |z|^(1/alpha) (natural logs).
-_LN_TAY_HI = (np.log(4.0), np.log(5.0))  # Talbot scheme: Taylor -> Talbot
-_LN_ASY_TAL = (np.log(26.0), np.log(30.0))  # Talbot scheme: Talbot -> asymptotic
-_LN_ASY_POLE = (np.log(17.0), np.log(19.0))  # pole scheme: Taylor -> asymptotic
+_LN_TAY_HI = (np.log(4.0), np.log(5.0))  # negative z: Taylor -> Talbot
+_LN_ASY = (np.log(26.0), np.log(30.0))  # negative z: Talbot -> asymptotic
+_LN_TAL_MAX = np.log(40.0)  # Talbot input cap for a > 1 (asymptotic beyond 30)
 _LN_POS_GE1 = (np.log(20.0), np.log(22.0))  # alpha >= 1, z > 0
-# Talbot accuracy degrades for alpha > 1.2 (abs. error 2e-8 at 1.3, 4e-5 at
-# 1.5, poles approach the contour); the pole scheme takes over across 1.15-1.2.
-# shortcut: for alpha >= 1.2 the Taylor range ends at x = 17-19 with abs. error
-# up to ~3e-7 (relative ~1e-4 for beta = alpha); a pole-subtracted inversion
-# would be needed if alpha > 1.2 becomes a model parameter.
-_POLE_SCHEME_ALPHA = (1.15, 1.2)
 # Last series term exp(L): blend away from the series while L in (-45, -35).
 _TAY_TAIL = (35.0, 45.0)
 
@@ -453,13 +532,9 @@ _TAY_TAIL = (35.0, 45.0)
 def _ml_real(z, alpha, beta):
     """E_{a,b}(z) for scalar real z.
 
-    Negative axis, a <= 1.15 (Talbot scheme): Taylor where its 300 terms
-    converge and x <= 4, the asymptotic series for x >= 30 once it reaches
-    its optimal truncation, Talbot inversion everywhere else (abs. error
-    ~6e-12 against mpmath for 0.001 <= a <= 1.2).
-    Negative axis, a >= 1.2 (pole scheme): Taylor up to x = 17 (cancellation,
-    abs. error up to ~3e-7 near x = 17), asymptotic series beyond x = 19.
-    For a >= 0.9 the asymptotic series includes the pole terms.
+    Negative axis: Taylor where its 300 terms converge and x <= 4, the
+    asymptotic series (plus the pole terms for a >= 0.9) for x >= 30 once it
+    reaches its optimal truncation, Talbot inversion everywhere else.
     Positive axis: a >= 1 keeps Taylor up to x = 20 (all terms positive);
     a < 1 switches to the exponential asymptote at z = 8.
     Blends are C1 smoothsteps over windows where both sides are accurate.
@@ -476,43 +551,37 @@ def _ml_real(z, alpha, beta):
     z_pos_hi = jnp.where(lt1, CUTOFF_POS, jnp.exp(alpha * _LN_POS_GE1[1]))
     z_tay = jnp.where(
         neg,
-        jnp.maximum(z, -jnp.exp(alpha * _LN_ASY_POLE[1])),
+        jnp.maximum(z, -jnp.exp(alpha * _LN_TAY_HI[1])),
         jnp.minimum(z, z_pos_hi),
     )
     val_tay = _ml_taylor(z_tay, alpha, beta)
     log_tail = 299.0 * jnp.log(jnp.maximum(jnp.abs(z_tay), 1e-300)) - (
-        jax.scipy.special.gammaln(299.0 * alpha + beta)
+        jax.scipy.special.gammaln(jnp.maximum(299.0 * alpha + beta, 0.5))
     )
     w_conv = _step(-log_tail, *_TAY_TAIL)
 
     # Negative-axis asymptotic series (input clamped into its region).
-    x_asy = jnp.maximum(jnp.abs(z), jnp.exp(alpha * _LN_ASY_POLE[0]))
+    x_asy = jnp.maximum(jnp.abs(z), jnp.exp(alpha * _LN_ASY[0]))
     val_asy = _ml_asymptotic_neg(-x_asy, alpha, beta) + jnp.where(
         alpha >= 0.9, _ml_neg_poles(x_asy, alpha, beta), 0.0
     )
 
-    # Talbot scheme.  The 200-term asymptotic series is usable once it reaches
-    # its optimal truncation index x/a, or once its last term is negligible
-    # (small a, |z| well above 1); otherwise Talbot covers every x.
-    val_tal = _ml_talbot_neg(jnp.minimum(jnp.abs(z), 1e100), alpha, beta)
-    log_last = jax.scipy.special.gammaln(1.0 + 200.0 * alpha - beta) - 200.0 * (
-        jnp.log(x_asy)
-    )
+    # The 200-term asymptotic series is usable once it reaches its optimal
+    # truncation index x/a, or once its last term is negligible (small a,
+    # |z| well above 1); otherwise Talbot covers every x.
+    x_tal_max = jnp.where(alpha > 1.0, jnp.exp(alpha * _LN_TAL_MAX), 1e100)
+    val_tal = _ml_talbot_neg(jnp.minimum(jnp.abs(z), x_tal_max), alpha, beta)
+    log_last = jax.scipy.special.gammaln(
+        jnp.maximum(1.0 + 200.0 * alpha - beta, 0.5)
+    ) - 200.0 * (jnp.log(x_asy))
     w_asy_ok = 1.0 - (1.0 - _step(-log_last, *_TAY_TAIL)) * _step(
         ln_x - jnp.log(alpha), np.log(150.0), np.log(200.0)
     )
     w_tay_t = w_conv * (1.0 - _step(ln_x, *_LN_TAY_HI))
-    w_asy_t = _step(ln_x, *_LN_ASY_TAL) * w_asy_ok
-    neg_tal = w_asy_t * val_asy + (1.0 - w_asy_t) * (
+    w_asy_t = _step(ln_x, *_LN_ASY) * w_asy_ok
+    val_neg = w_asy_t * val_asy + (1.0 - w_asy_t) * (
         w_tay_t * val_tay + (1.0 - w_tay_t) * val_tal
     )
-
-    # Pole scheme.
-    w_asy_p = _step(ln_x, *_LN_ASY_POLE)
-    neg_pole = w_asy_p * val_asy + (1.0 - w_asy_p) * val_tay
-
-    w_scheme = _step(alpha, *_POLE_SCHEME_ALPHA)
-    val_neg = w_scheme * neg_pole + (1.0 - w_scheme) * neg_tal
 
     # Positive axis.
     val_apos = _ml_asymptotic_pos(jnp.maximum(z, 1.0), alpha, beta)
