@@ -123,3 +123,39 @@ def test_legacy_relaxation_grid_is_not_applied_to_physical_stresses():
         return np.asarray(m.predict(t, test_mode="startup", gdot=1.0))
 
     np.testing.assert_allclose(startup(), startup(_grid_mode="relaxation"), rtol=1e-12)
+
+
+def test_optimizer_controls_are_not_stored_as_protocol_state():
+    """Optimizer controls (a callback, iteration and tolerance limits) are not
+    protocol state: a callable in ``_last_fit_kwargs`` makes the GUI state
+    serializer drop the whole dict, and NUTS then runs a different forward
+    model than the NLSQ fit."""
+    m = HebraudLequeux()
+    g = np.logspace(-1, 1, 6)
+    y = np.asarray(m.predict(g, test_mode="steady_shear")) * 1.05
+    m.fit(
+        g,
+        y,
+        test_mode="steady_shear",
+        callback=lambda *a, **k: None,
+        max_iter=5,
+        ftol=1e-8,
+        xtol=1e-8,
+        gtol=1e-8,
+        workflow="auto",
+    )
+    lfk = m._last_fit_kwargs
+    assert not {"callback", "max_iter", "ftol", "xtol", "gtol", "workflow"} & set(lfk)
+    assert {"_stress_scale", "_precomputed_schedule", "_grid_mode"} <= set(lfk)
+
+    def leaves(v):
+        if isinstance(v, dict):
+            for x in v.values():
+                yield from leaves(x)
+        elif isinstance(v, list | tuple):
+            for x in v:
+                yield from leaves(x)
+        else:
+            yield v
+
+    assert not any(callable(v) for v in leaves(lfk))

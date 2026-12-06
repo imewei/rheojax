@@ -307,8 +307,10 @@ class HebraudLequeux(BaseModel):
             raise ValueError("test_mode must be specified for HL fitting")
 
         self._test_mode = test_mode
-        # Strip optimization meta-kwargs injected by BaseModel.fit() —
-        # these are consumed by _fit() and should not leak to model_function.
+        # Strip optimization meta-kwargs injected by BaseModel.fit() and
+        # optimizer controls (nlsq_optimize arguments, the GUI progress
+        # callback): they are consumed by _fit() and are not protocol state.
+        # A callable here also makes GUI state serialization drop the dict.
         _optimization_keys = {
             "use_log_residuals",
             "use_multi_start",
@@ -316,6 +318,20 @@ class HebraudLequeux(BaseModel):
             "perturb_factor",
             "_optimization_meta",
             "method",
+            "callback",
+            "max_iter",
+            "ftol",
+            "xtol",
+            "gtol",
+            "workflow",
+            "auto_bounds",
+            "stability",
+            "fallback",
+            "compute_diagnostics",
+            "compute_covariance",
+            "loss",
+            "x_scale",
+            "max_nfev",
         }
         self._last_fit_kwargs = _canonical_protocol_kwargs(
             {k: v for k, v in kwargs.items() if k not in _optimization_keys}

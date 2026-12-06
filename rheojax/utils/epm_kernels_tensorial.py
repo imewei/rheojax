@@ -6,7 +6,7 @@ enabling prediction of normal stress differences (N₁, N₂), anisotropic flow 
 and kinematic hardening.
 
 Key Components:
-- Tensorial elastic-coupling propagator G_ij(q) (simplified closed form, not the exact Eshelby operator)
+- Tensorial elastic-coupling propagator G_ij(q) (exact-form off-diagonal couplings, simplified normal-normal diagonal; not the full Eshelby operator)
 - Yield criteria: von Mises (isotropic) and Hill (anisotropic)
 - Component-wise Prandtl-Reuss flow rule for plastic strain evolution
 - Full tensorial EPM time-stepping kernel
@@ -41,14 +41,18 @@ def make_tensorial_propagator_q(L: int, nu: float, mu: float = 1.0) -> jax.Array
     The propagator G_ij(q) couples stress component i to plastic strain component j.
     For 2D plane strain with σ_zz = ν(σ_xx + σ_yy), we track [σ_xx, σ_yy, σ_xy].
 
-    NOTE: this is a simplified closed-form coupling, NOT the exact plane-strain
-    Eshelby (Green) operator. It is symmetric, zero at q=0 and its xy-xy entry equals
-    the scalar EPM quadrupolar propagator -2*mu*qx^2*qy^2/|q|^4 (xy -> xy only: a
-    pure xy plastic forcing also produces xx and yy stress through G_xxxy and G_yyxy,
-    so the tensorial model does not reduce to the scalar one in simple shear), but it does not
-    annihilate a compatible plastic strain sym(q_hat x a) (a true Eshelby operator
-    must) and its normal-stress entries differ from the exact operator by O(1)
-    factors. Treat normal-stress predictions as qualitative.
+    NOTE: this is NOT the full exact plane-strain Eshelby (Green) operator. It is
+    symmetric, zero at q=0 and its xy-xy entry equals the scalar EPM quadrupolar
+    propagator -2*mu*qx^2*qy^2/|q|^4. The off-diagonal entries (xx-yy, xx-xy,
+    yy-xy) are those of the exact 2D operator -E' w w^T with the amplitude E' = 2 mu
+    fixed by that xy-xy entry, so the stress driven by a shear event is divergence
+    free, has the correct mirror parity, and the xy row annihilates a compatible
+    plastic strain. A pure xy plastic forcing also produces xx and yy stress, so the
+    tensorial model does not reduce to the scalar one in simple shear. The
+    normal-normal diagonal is a simplified closed form, so the full operator does
+    not annihilate a compatible plastic strain sym(q_hat x a) and the normal-stress
+    response differs from the exact operator by O(1) factors. Treat normal-stress
+    predictions as qualitative.
 
     Args:
         L: Lattice size (assumes square lattice L x L).
@@ -85,8 +89,8 @@ def make_tensorial_propagator_q(L: int, nu: float, mu: float = 1.0) -> jax.Array
     propagator = jnp.zeros((3, 3, L, L // 2 + 1))
 
     # Compute the simplified coupling components
-    # Simplified coupling (not the exact Green operator; see docstring):
-    # G_ij = -(2μ) * [δ_ij + (λ+μ)/(λ+2μ) * q̂_i * q̂_j]
+    # Simplified normal-normal diagonal (not the exact Green operator; see
+    # docstring): G_ii = -(2μ) * [1 + (λ+μ)/(λ+2μ) * q̂_i^2]
 
     # Common factor
     prefactor = -2.0 * mu
@@ -97,8 +101,10 @@ def make_tensorial_propagator_q(L: int, nu: float, mu: float = 1.0) -> jax.Array
     # G_xxxx: Normal-normal coupling
     G_xxxx = prefactor * (1.0 + coupling_factor * qx_hat**2)
 
-    # G_xxyy: Cross normal coupling
-    G_xxyy = prefactor * coupling_factor * qx_hat * qy_hat
+    # G_xxyy: Cross normal coupling. sigma_xx and eps_yy are both unchanged by
+    # either mirror, so the kernel is even in qx and in qy (see the in-plane
+    # cross couplings below for the derivation).
+    G_xxyy = -2.0 * mu * qx_hat**2 * qy_hat**2
 
     # G_yyxx: Symmetric to G_xxyy
     G_yyxx = G_xxyy
@@ -115,16 +121,26 @@ def make_tensorial_propagator_q(L: int, nu: float, mu: float = 1.0) -> jax.Array
     # elastic feedback exactly 2x the scalar model's for identical parameters.
     G_xyxy = -2.0 * mu * (QX**2 * QY**2) / (safe_Q2**2)
 
-    # G_xxxy: Normal-shear coupling (σ_xx ↔ ε_xy)
-    # Normal-shear coupling with i=x, j=x, k=x, l=y:
-    #   G_xxxy ∝ C_xxkl * qk * ql / |q|² → qx_hat² * qy_hat
-    # (Budrikis & Zapperi 2013, Eq. 1; Picard et al. 2004)
-    G_xxxy = prefactor * coupling_factor * qx_hat * qx_hat * qy_hat
+    # G_xxxy, G_yyxy: Normal-shear couplings (sigma_xx, sigma_yy <- gamma_xy).
+    # In 2D the stress of an eigenstrain at q != 0 is
+    #   sigma(q) = -E' * eta(q) * t (x) t,  t = (-qy_hat, qx_hat),
+    #   eta = t . eps_p . t = qy_hat^2 eps_xx + qx_hat^2 eps_yy
+    #         - qx_hat qy_hat gamma_xy,
+    # which is divergence free (q . sigma = 0) and vanishes for a compatible
+    # eps_p = sym(q_hat x a). In Voigt form [xx, yy, xy] x [eps_xx, eps_yy,
+    # gamma_xy] this is -E' w w^T with w = (qy_hat^2, qx_hat^2, -qx_hat qy_hat).
+    # E' = 2 mu reproduces G_xyxy above (the scalar EPM amplitude), giving the
+    # entries below. They are odd under x -> -x and under y -> -y, as required
+    # since either mirror keeps sigma_xx, sigma_yy and flips gamma_xy.
+    G_xxxy = 2.0 * mu * qx_hat * qy_hat**3
+    G_yyxy = 2.0 * mu * qx_hat**3 * qy_hat
 
-    # G_yyxy: Normal-shear coupling (σ_yy ↔ ε_xy)
-    # Normal-shear coupling with i=y, j=y, k=x, l=y:
-    #   G_yyxy ∝ C_yykl * qk * ql / |q|² → qy_hat² * qx_hat
-    G_yyxy = prefactor * coupling_factor * qy_hat * qy_hat * qx_hat
+    # On an even lattice the Nyquist lines qx = -pi and qy = pi are their own
+    # mirror images, so a mirror-odd entry must vanish there (otherwise
+    # irfft2 keeps only its even part).
+    odd_ok = (jnp.abs(QX) < jnp.pi) & (QY < jnp.pi)
+    G_xxxy = jnp.where(odd_ok, G_xxxy, 0.0)
+    G_yyxy = jnp.where(odd_ok, G_yyxy, 0.0)
 
     # Assemble the propagator (ensuring symmetry)
     # Apply valid_mask to zero out invalid entries
