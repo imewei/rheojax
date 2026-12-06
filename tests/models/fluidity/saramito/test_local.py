@@ -456,7 +456,7 @@ class TestBayesianInterface:
         """Test model_function for LAOS mode (TC-006)."""
         model = FluiditySaramitoLocal(coupling="minimal")
         model._test_mode = "laos"
-        model._gamma_0 = 0.1
+        model._laos_gamma_0 = 0.1
         model._omega_laos = 1.0
 
         t = np.linspace(0, 2 * np.pi, 15)
@@ -483,12 +483,35 @@ class TestLAOSPredictKwargs:
     def test_predict_laos_kwargs_override_stale_state(self):
         model = FluiditySaramitoLocal(coupling="minimal")
         t = np.linspace(0, 2 * np.pi, 15)
-        model._gamma_0, model._omega_laos = 0.01, 5.0  # stale fit state
+        model._laos_gamma_0, model._omega_laos = 0.01, 5.0  # stale fit state
         out = model._predict(t, test_mode="laos", gamma_0=0.1, omega=1.0)
         fresh = FluiditySaramitoLocal(coupling="minimal")._predict(
             t, test_mode="laos", gamma_0=0.1, omega=1.0
         )
         np.testing.assert_allclose(out, fresh)
+
+    def test_relaxation_does_not_clobber_cached_laos_amplitude(self):
+        """Relaxation step strain and LAOS amplitude are cached separately."""
+        model = FluiditySaramitoLocal(coupling="minimal")
+        t_laos, _, stress = model.simulate_laos(
+            gamma_0=0.05, omega=2.0, n_cycles=1, n_points_per_cycle=24
+        )
+        before = model.predict(t_laos, test_mode="laos")
+        np.testing.assert_allclose(before, stress, rtol=1e-10)
+
+        t_relax = np.linspace(0, 20, 30)
+        model.simulate_relaxation(t_relax, sigma_0=500.0)
+        after = model.predict(t_laos, test_mode="laos")
+        np.testing.assert_allclose(after, before, rtol=1e-10)
+        # The cached relaxation IC is the one simulate_relaxation used
+        relax = model.predict(t_relax, test_mode="relaxation")
+        assert relax[0] == pytest.approx(500.0, rel=1e-6)
+
+        # Mirror order: a LAOS amplitude must not become a relaxation step strain
+        model.simulate_laos(gamma_0=0.05, omega=2.0, n_cycles=1, n_points_per_cycle=24)
+        params = [model.parameters.get_value(k) for k in model.parameters.keys()]
+        mf = model.model_function(t_relax, params, test_mode="relaxation")
+        np.testing.assert_allclose(mf, relax, rtol=1e-8, atol=1e-9)
 
 
 class TestNormalStressPredictions:

@@ -560,8 +560,6 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         ``_simulate_transient`` uses ``G * gamma_0`` (it tracks G during
         fitting and sampling) and ignores ``sigma_0``.
         """
-        # shortcut: _gamma_0 is shared with the LAOS amplitude, so a LAOS-cached
-        # value is read as a step strain here; split the attribute if that bites.
         if sigma_0 is not None or gamma_0 is not None:
             return sigma_0, gamma_0
         return getattr(self, "_sigma_0", None), getattr(self, "_gamma_0", None)
@@ -1007,7 +1005,9 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         if gamma_0 is None or omega is None:
             raise ValueError("LAOS fitting requires gamma_0 and omega")
 
-        self._gamma_0 = gamma_0
+        # LAOS amplitude is cached apart from the relaxation step strain
+        # (_gamma_0) so one protocol cannot overwrite the other.
+        self._laos_gamma_0 = gamma_0
         self._omega_laos = omega
 
         t_jax = jnp.asarray(t, dtype=jnp.float64)
@@ -1132,7 +1132,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         stress : np.ndarray
             Stress array (Pa)
         """
-        self._gamma_0 = gamma_0
+        self._laos_gamma_0 = gamma_0
         self._omega_laos = omega
 
         period = 2.0 * np.pi / omega
@@ -1255,7 +1255,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         gamma_0 = (
             gamma_0_raw
             if gamma_0_raw is not _MISSING
-            else getattr(self, "_gamma_0", None)
+            else getattr(self, "_laos_gamma_0", None)
         )
         relax_sigma_0, relax_gamma_0 = self._resolve_relaxation_ic(
             kwargs.get("sigma_0"), kwargs.get("gamma_0")
@@ -1375,7 +1375,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         elif test_mode == "laos":
             # Explicit predict(..., gamma_0=, omega=) wins over the values stored by
             # fit()/simulate_laos(); they were previously ignored.
-            gamma_0 = kwargs.get("gamma_0", getattr(self, "_gamma_0", None))
+            gamma_0 = kwargs.get("gamma_0", getattr(self, "_laos_gamma_0", None))
             omega = kwargs.get(
                 "omega", kwargs.get("omega_laos", getattr(self, "_omega_laos", None))
             )
