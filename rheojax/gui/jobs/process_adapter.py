@@ -309,7 +309,7 @@ class ProcessWorkerAdapter(QRunnable):
 
             # Terminal messages --------------------------------------------
             elif msg_type == "completed":
-                self.signals.completed.emit(msg.get("result"))
+                self._emit_completed(msg.get("result"))
                 return
             elif msg_type == "failed":
                 error = msg.get("error", "Unknown error")
@@ -323,6 +323,13 @@ class ProcessWorkerAdapter(QRunnable):
                 return
             else:
                 logger.warning("Unknown IPC message type: %s", msg_type)
+
+    def _emit_completed(self, result: Any) -> None:
+        """Publish *result*, unless Cancel was pressed while it was in flight."""
+        if self._cancel_token.is_cancelled():
+            self.signals.cancelled.emit()
+        else:
+            self.signals.completed.emit(result)
 
     def _drain_queue(self, result_queue: mp.Queue) -> bool:
         """Drain any remaining messages after the process has exited.
@@ -339,7 +346,7 @@ class ProcessWorkerAdapter(QRunnable):
 
             msg_type = msg.get("type", "")
             if msg_type == "completed":
-                self.signals.completed.emit(msg.get("result"))
+                self._emit_completed(msg.get("result"))
                 return True
             elif msg_type == "failed":
                 self.signals.failed.emit(msg.get("error", "Unknown error"))

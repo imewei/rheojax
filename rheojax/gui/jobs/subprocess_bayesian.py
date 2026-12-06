@@ -487,6 +487,9 @@ def run_bayesian_isolated(
             q.close()
             q.cancel_join_thread()
 
+    # Cancel may land during the graceful-exit join above; never return the payload.
+    if cancel_event.is_set():
+        raise CancellationError("Operation cancelled by user")
     if kind == "err":
         raise RuntimeError(payload)
     return payload

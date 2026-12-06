@@ -311,3 +311,73 @@ def test_worker_does_not_complete_when_cancelled_after_sampling(monkeypatch):
     )
     worker.run()
     assert events == ["cancelled"]
+
+
+def test_isolated_discards_result_when_cancel_lands_during_child_exit_wait(
+    monkeypatch,
+):
+    cancel = threading.Event()
+
+    class _CancelOnJoin(_FakeProc):
+        def join(self, timeout=None):
+            cancel.set()  # Cancel pressed while the finished child is exiting
+
+    import types
+
+    from rheojax.gui.jobs import subprocess_bayesian as sb
+
+    monkeypatch.setattr(
+        sb.mp,
+        "get_context",
+        lambda _m: types.SimpleNamespace(Queue=_FakeQueue, Process=_CancelOnJoin),
+    )
+    with pytest.raises(CancellationError):
+        run_bayesian_isolated(
+            "maxwell", _W, _G.real, "oscillation", 1, 1, 1, None, {}, 0,
+            queue.Queue(), cancel,
+        )  # fmt: skip
+
+
+class _ScriptedQueue:
+    """Result queue that replays *msgs* via get() or, if *drain*, get_nowait()."""
+
+    def __init__(self, msgs, drain=False):
+        self._msgs, self._drain = list(msgs), drain
+
+    def get(self, timeout=None):
+        if self._drain or not self._msgs:
+            raise queue.Empty
+        return self._msgs.pop(0)
+
+    def get_nowait(self):
+        if not self._msgs:
+            raise queue.Empty
+        return self._msgs.pop(0)
+
+
+def _adapter_events(drain):
+    from rheojax.gui.jobs.process_adapter import ProcessWorkerAdapter
+
+    worker = ProcessWorkerAdapter(lambda *_: None)
+    events: list[str] = []
+    worker.signals.completed.connect(lambda *_: events.append("completed"))
+    worker.signals.cancelled.connect(lambda: events.append("cancelled"))
+    # Cancel arrives (direct connection) while the result is already queued.
+    worker.signals.progress.connect(lambda *_: worker._cancel_token.cancel())
+    msgs = [
+        {"type": "progress", "percent": 1, "total": 2, "message": "x"},
+        {"type": "completed", "result": {"posterior_samples": {}}},
+    ]
+    if drain:
+        worker._process = type("P", (), {"is_alive": lambda s: False, "exitcode": 0})()
+        worker.signals.progress.emit(1, 2, "x")  # Cancel before the child is reaped
+        worker._poll_loop(_ScriptedQueue(msgs[1:], drain=True))
+    else:
+        worker._poll_loop(_ScriptedQueue(msgs))
+    return events
+
+
+@pytest.mark.usefixtures("qapp")
+@pytest.mark.parametrize("drain", [False, True])
+def test_adapter_does_not_complete_when_cancel_races_queued_result(drain):
+    assert _adapter_events(drain) == ["cancelled"]
