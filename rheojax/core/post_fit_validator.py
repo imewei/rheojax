@@ -45,7 +45,9 @@ class PostFitValidator:
             violations = check_fit_physics(model)
             for v in violations:
                 # passive_domain couples several parameters; it has no single value.
-                where = "" if v.check == "passive_domain" else f" ({v.parameter}={v.value})"
+                where = (
+                    "" if v.check == "passive_domain" else f" ({v.parameter}={v.value})"
+                )
                 warnings.warn(
                     f"{v.check}: {v.message}{where}",
                     RheoJaxPhysicsWarning,

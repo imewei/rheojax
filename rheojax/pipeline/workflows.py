@@ -35,7 +35,6 @@ jax, jnp = safe_import_jax()
 logger = get_logger(__name__)
 
 
-
 # Unit tags accepted for frequency and compliance axes. Unrecognized tags are
 # rejected instead of being reinterpreted as rad/s or 1/Pa.
 _RAD_PER_S_TAGS = frozenset({"", "rad/s", "rad/sec", "rad s^-1", "rad*s^-1"})
@@ -69,6 +68,7 @@ def _angular_frequency(data: RheoData) -> np.ndarray:
     if not np.all(np.isfinite(omega)):
         raise ValueError("Frequency data must be finite.")
     return omega
+
 
 class MastercurvePipeline(Pipeline):
     """Pipeline for time-temperature superposition analysis.
@@ -967,9 +967,10 @@ class FrequencyToTimePipeline(Pipeline):
                 t_max = 1.0 / w_min
             else:
                 t_min, t_max = time_range
-                if not (np.isfinite(t_min) and np.isfinite(t_max)) or min(
-                    t_min, t_max
-                ) <= 0:
+                if (
+                    not (np.isfinite(t_min) and np.isfinite(t_max))
+                    or min(t_min, t_max) <= 0
+                ):
                     raise ValueError("time_range must be finite and positive")
 
             t = np.logspace(np.log10(t_min), np.log10(t_max), n_points)

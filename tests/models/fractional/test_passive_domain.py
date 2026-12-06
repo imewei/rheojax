@@ -171,7 +171,9 @@ class TestJeffreysCreep:
 
     @classmethod
     def _creep(cls, eta1, eta2, alpha=0.5, tau1=1.0):
-        m = _set(FractionalJeffreysModel(), eta1=eta1, eta2=eta2, alpha=alpha, tau1=tau1)
+        m = _set(
+            FractionalJeffreysModel(), eta1=eta1, eta2=eta2, alpha=alpha, tau1=tau1
+        )
         return np.asarray(m.predict(cls.T, test_mode="creep"))
 
     @pytest.mark.parametrize("gap", [0.0, 1e-12, 1e-9, 1e-6, 1e-4, -1e-4])
@@ -190,7 +192,11 @@ class TestJeffreysCreep:
         r = np.sqrt(ratio)
         a = 1.0 / (r * np.sqrt(tau1))
         t = self.T
-        f = 2.0 * np.sqrt(t) / (a * np.sqrt(np.pi)) - 1.0 / a**2 + erfcx(a * np.sqrt(t)) / a**2
+        f = (
+            2.0 * np.sqrt(t) / (a * np.sqrt(np.pi))
+            - 1.0 / a**2
+            + erfcx(a * np.sqrt(t)) / a**2
+        )
         exact = t / eta1 + (1.0 - r) / (r * eta1) * f
         # The closed form cancels for tiny a*sqrt(t), so compare where it is stable.
         keep = a * np.sqrt(t) > 1e-2

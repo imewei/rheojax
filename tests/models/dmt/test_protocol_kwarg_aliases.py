@@ -82,7 +82,10 @@ def test_laos_fit_caches_the_amplitude_and_frequency_it_was_given():
     y = m.predict(t, test_mode="laos", gamma_0=0.5, omega=1.0)
     m2 = DMTLocal()
     m2.fit(t, y, test_mode="laos", gamma_0=0.5, omega=1.0, max_iter=1)
-    np.testing.assert_allclose(m2.predict(t, test_mode="laos"), m2.predict(t, test_mode="laos", gamma_0=0.5, omega=1.0))
+    np.testing.assert_allclose(
+        m2.predict(t, test_mode="laos"),
+        m2.predict(t, test_mode="laos", gamma_0=0.5, omega=1.0),
+    )
 
 
 def test_failed_fit_does_not_change_cached_state():

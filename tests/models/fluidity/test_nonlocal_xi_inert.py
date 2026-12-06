@@ -8,7 +8,14 @@ import pytest
 from rheojax.models import FluidityNonlocal
 
 
-@pytest.mark.parametrize("mode,kw", [("flow_curve", {}), ("startup", {"gamma_dot": 1.0}), ("creep", {"sigma_applied": 80.0})])
+@pytest.mark.parametrize(
+    "mode,kw",
+    [
+        ("flow_curve", {}),
+        ("startup", {"gamma_dot": 1.0}),
+        ("creep", {"sigma_applied": 80.0}),
+    ],
+)
 def test_predictions_do_not_depend_on_cooperativity_length(mode, kw):
     x = np.logspace(-2, 1, 8) if mode == "flow_curve" else np.linspace(0.05, 5.0, 40)
     out = []

@@ -49,7 +49,6 @@ _STZ_RESERVED = {
 }
 
 
-
 def _warn_if_nonfinite(out: np.ndarray, mode: str) -> None:
     """Warn when a transient/LAOS ODE prediction contains non-finite points.
 
@@ -67,6 +66,7 @@ def _warn_if_nonfinite(out: np.ndarray, mode: str) -> None:
             RuntimeWarning,
             stacklevel=3,
         )
+
 
 @ModelRegistry.register(
     "stz_conventional",

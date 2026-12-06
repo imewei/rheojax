@@ -146,7 +146,9 @@ def test_extract_harmonics_short_invalid_trace_returns_nan_for_every_amplitude()
     assert all(np.isnan(h[k]) for k in ("I_1", "I_3", "I_5", "I_3_I_1", "I_5_I_1"))
 
 
-@pytest.mark.parametrize("trace", [np.array([np.nan]), np.array([]), np.array([np.nan, 1.0])])
+@pytest.mark.parametrize(
+    "trace", [np.array([np.nan]), np.array([]), np.array([np.nan, 1.0])]
+)
 def test_extract_harmonics_singleton_and_empty_invalid_traces_return_nan(trace):
     m = _soft()
     with pytest.warns(RuntimeWarning, match="supplied stress trace"):

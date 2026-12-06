@@ -13,8 +13,10 @@ T = jnp.array([1e-6, 1e-3, 1.0, 1e2, 1e5])
 @pytest.mark.smoke
 def test_inverts_exponential_and_ramp():
     np.testing.assert_allclose(
-        talbot_invert(lambda s: 1.0 / (s + 2.0), T), np.exp(-2.0 * np.asarray(T)),
-        rtol=1e-9, atol=1e-12,
+        talbot_invert(lambda s: 1.0 / (s + 2.0), T),
+        np.exp(-2.0 * np.asarray(T)),
+        rtol=1e-9,
+        atol=1e-12,
     )
     np.testing.assert_allclose(
         talbot_invert(lambda s: 1.0 / s**2, T), np.asarray(T), rtol=1e-10

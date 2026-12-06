@@ -312,14 +312,23 @@ class TestCreepToRelaxationPipeline:
 
     @pytest.mark.parametrize(
         "unit, J, expected_G",
-        [("1/Pa", 1e-5, 1e5), ("1/kPa", 1e-2, 1e5), ("1/MPa", 10.0, 1e5), (None, 1e-5, 1e5)],
+        [
+            ("1/Pa", 1e-5, 1e5),
+            ("1/kPa", 1e-2, 1e5),
+            ("1/MPa", 10.0, 1e5),
+            (None, 1e-5, 1e5),
+        ],
     )
     def test_compliance_units_normalized_to_pa(self, unit, J, expected_G):
         """Equivalent elastic compliances in any reciprocal-pressure unit agree."""
         t = np.logspace(-2, 2, 5)
         data = RheoData(
-            x=t, y=np.full_like(t, J), x_units="s", y_units=unit,
-            domain="time", validate=False,
+            x=t,
+            y=np.full_like(t, J),
+            x_units="s",
+            y_units=unit,
+            domain="time",
+            validate=False,
         )
         pipeline = CreepToRelaxationPipeline().run(data)
         np.testing.assert_allclose(pipeline.data.y, expected_G)
@@ -329,8 +338,12 @@ class TestCreepToRelaxationPipeline:
     def test_non_compliance_unit_rejected(self, unit):
         t = np.logspace(-2, 2, 5)
         data = RheoData(
-            x=t, y=np.full_like(t, 1e-5), x_units="s", y_units=unit,
-            domain="time", validate=False,
+            x=t,
+            y=np.full_like(t, 1e-5),
+            x_units="s",
+            y_units=unit,
+            domain="time",
+            validate=False,
         )
         with pytest.raises(ValueError, match="compliance unit"):
             CreepToRelaxationPipeline().run(data)
@@ -387,21 +400,32 @@ class TestFrequencyToTimePipeline:
         G0, tau = 1e5, 1.0
         G_star = G0 * 1j * omega * tau / (1 + 1j * omega * tau)
         data = RheoData(
-            x=omega, y=G_star, x_units="rad/s", y_units="Pa",
-            domain="frequency", validate=False,
+            x=omega,
+            y=G_star,
+            x_units="rad/s",
+            y_units="Pa",
+            domain="frequency",
+            validate=False,
         )
         pipeline = FrequencyToTimePipeline()
         pipeline.run(data, time_range=(1e-2, 5.0), n_points=12)
 
         expected = G0 * np.exp(-np.asarray(pipeline.data.x) / tau)
-        np.testing.assert_allclose(np.asarray(pipeline.data.y), expected, rtol=0, atol=3e-2 * G0)
+        np.testing.assert_allclose(
+            np.asarray(pipeline.data.y), expected, rtol=0, atol=3e-2 * G0
+        )
 
     @staticmethod
     def _maxwell_sweep(omega, x_units, x):
         G_star = 1e5 * 1j * omega / (1 + 1j * omega)
         return RheoData(
-            x=x, y=G_star, x_units=x_units, y_units="Pa", domain="frequency",
-            metadata={"test_mode": "oscillation"}, validate=False,
+            x=x,
+            y=G_star,
+            x_units=x_units,
+            y_units="Pa",
+            domain="frequency",
+            metadata={"test_mode": "oscillation"},
+            validate=False,
         )
 
     def test_hz_tag_equals_rad_per_s(self):
@@ -437,9 +461,11 @@ class TestFrequencyToTimePipeline:
 
     def test_output_is_tagged_relaxation_modulus(self):
         omega = np.logspace(-3, 3, 400)
-        out = FrequencyToTimePipeline().run(
-            self._maxwell_sweep(omega, "rad/s", omega), n_points=10
-        ).data
+        out = (
+            FrequencyToTimePipeline()
+            .run(self._maxwell_sweep(omega, "rad/s", omega), n_points=10)
+            .data
+        )
         assert out.domain == "time"
         assert out.metadata["test_mode"] == "relaxation"
         assert out.metadata["source_test_mode"] == "oscillation"
@@ -459,8 +485,12 @@ class TestFrequencyToTimePipeline:
         """Without G'' the relaxation modulus is not determined."""
         omega = np.logspace(-2, 2, 20)
         data = RheoData(
-            x=omega, y=omega**2 / (1 + omega**2), x_units="rad/s", y_units="Pa",
-            domain="frequency", validate=False,
+            x=omega,
+            y=omega**2 / (1 + omega**2),
+            x_units="rad/s",
+            y_units="Pa",
+            domain="frequency",
+            validate=False,
         )
         with pytest.raises(ValueError, match="G'.*G''"):
             FrequencyToTimePipeline().run(data, n_points=5)
@@ -482,9 +512,13 @@ class TestMastercurveMerge:
         omega = np.logspace(-1, 1, 6)
         sweeps = [
             RheoData(
-                x=omega, y=1e3 * omega / (1 + omega) * (1 + 1j), x_units="rad/s",
-                y_units="Pa", domain="frequency",
-                metadata={"test_mode": "oscillation"}, validate=False,
+                x=omega,
+                y=1e3 * omega / (1 + omega) * (1 + 1j),
+                x_units="rad/s",
+                y_units="Pa",
+                domain="frequency",
+                metadata={"test_mode": "oscillation"},
+                validate=False,
             )
             for _ in range(2)
         ]

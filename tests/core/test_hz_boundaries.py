@@ -116,7 +116,10 @@ def test_fractional_predict_rheodata_matches_rad_s_and_keeps_axis(name):
 @pytest.mark.parametrize("tag", ["kHz", "MHz", "cycles/s", " GHz "])
 def test_unsupported_frequency_unit_is_rejected_not_read_as_rad_s(tag):
     data = RheoData(
-        x=F, y=G_STAR, x_units=tag, domain="frequency",
+        x=F,
+        y=G_STAR,
+        x_units=tag,
+        domain="frequency",
         metadata={"test_mode": "oscillation"},
     )
     with pytest.raises(ValueError, match="Unsupported frequency unit"):

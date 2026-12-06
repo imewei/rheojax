@@ -193,9 +193,9 @@ class TestLiveRegistryDeclarations:
             CarreauChild
         )
         try:
-            assert {
-                str(p) for p in ModelRegistry.declared_protocols(CarreauChild)
-            } == {"oscillation"}
+            assert {str(p) for p in ModelRegistry.declared_protocols(CarreauChild)} == {
+                "oscillation"
+            }
             # the parent's declaration is unchanged
             with pytest.raises(ValueError, match="does not support test_mode"):
                 Carreau().predict(X, test_mode="oscillation")
