@@ -73,6 +73,32 @@ def _hvm_initial_state() -> jnp.ndarray:
     )
 
 
+def _hvm_step_strain_state(gamma_step) -> jnp.ndarray:
+    """State immediately after an instantaneous step strain from equilibrium.
+
+    E and D networks deform affinely (mu_xy = gamma_step, mu_xx = 1 +
+    gamma_step^2, consistent with dmu_xx/dt = 2*gamma_dot*mu_xy); the
+    E-network natural state stays at equilibrium (no exchange during the step).
+    """
+    mu_xx = 1.0 + gamma_step**2
+    return jnp.array(
+        [
+            mu_xx,
+            1.0,
+            gamma_step,  # E-network (deformed)
+            1.0,
+            1.0,
+            0.0,  # E-network natural state (at equilibrium)
+            mu_xx,
+            1.0,
+            gamma_step,  # D-network (deformed)
+            gamma_step,  # gamma
+            0.0,  # D = 0
+        ],
+        dtype=jnp.float64,
+    )
+
+
 # =============================================================================
 # BER Rate Computation Helper
 # =============================================================================
@@ -431,33 +457,28 @@ def _make_creep_vector_field(
 ):
     """Create ODE vector field for creep.
 
-    Constant applied stress sigma_0. At each step, solve for gamma_dot
-    from the stress balance:
-    sigma_0 = (1-D)*G_P*gamma + G_E*(mu^E_xy - mu^E_nat_xy) + G_D*mu^D_xy
+    Constant applied stress sigma_0 with no solvent viscosity, so the
+    stress balance
 
-    The P-network acts as a spring, so the "viscous" contribution comes
-    from E and D network relaxation allowing strain accumulation.
+        sigma_0 = (1-D)*G_P*gamma + G_E*(mu^E_xy - mu^E_nat_xy) + G_D*mu^D_xy
+
+    is an algebraic constraint. gamma_dot is obtained from its time
+    derivative, d(sigma_elastic)/dt = 0. Every state rate is affine in
+    gamma_dot (upper-convected terms are linear in it, BER/dissociation and
+    damage rates depend on the state only), so with f(gamma_dot) = f0 +
+    gamma_dot*f1 and grad(sigma) the stress gradient,
+
+        gamma_dot = -(grad(sigma) . f0) / (grad(sigma) . f1).
+
+    The constraint holds from t=0 because ``hvm_solve_creep`` starts from the
+    instantaneous elastic jump gamma(0+) = sigma_0/G_tot.
 
     Uses Python ``if`` for compile-time constants (kinetics, include_*)
     to avoid tracing dead branches during NUTS reverse-mode AD.
-
-    Note (known limitation): this quasi-static feedback law starts from
-    gamma(0) = 0 (see ``_hvm_initial_state``) and only asymptotically
-    drives sigma toward sigma_0; it does *not* apply the instantaneous
-    elastic strain jump gamma(0+) = sigma_0 / G_tot that a standard
-    viscoelastic solid shows under a stress step (correspondence
-    principle, J(0) = 1/G(0) = 1/G_tot). It is therefore not valid at
-    very short times / high frequencies and disagrees at t=0 with the
-    closed-form ``hvm_creep_compliance_linear`` (which does include the
-    instantaneous jump but is otherwise unused elsewhere in this
-    module). Changing this behavior is a deliberate follow-up requiring
-    coordination with ``test_creep_initial_rate_uses_physical_viscosity``,
-    which currently pins gamma(0)=0 and gamma_dot(0)=sigma_0/eta_eff.
     """
     _k_ber_fn = _make_k_ber_fn(kinetics)
 
     def vector_field(t, y, args):
-        sigma_0 = args["sigma_0"]
         G_P = args["G_P"]
         G_E = args["G_E"]
         G_D = args["G_D"]
@@ -470,80 +491,11 @@ def _make_creep_vector_field(
         mu_E_xx, mu_E_yy, mu_E_xy = y[0], y[1], y[2]
         mu_E_nat_xx, mu_E_nat_yy, mu_E_nat_xy = y[3], y[4], y[5]
         mu_D_xx, mu_D_yy, mu_D_xy = y[6], y[7], y[8]
-        gamma = y[9]
         D_val = y[10]
 
-        # Solve stress balance for gamma_dot
-        # sigma_0 = (1-D)*G_P*gamma + G_E*(mu_E_xy - mu_E_nat_xy) + G_D*mu_D_xy
-        # + eta_eff * gamma_dot
-        #
-        # For a network with no explicit solvent viscosity, we need to
-        # construct an effective viscosity from the network dynamics.
-        # The total stress rate must equal zero (constant sigma_0), so:
-        # dsigma/dt = 0 => G_P*gamma_dot + G_E*d(mu_E_xy - mu_E_nat_xy)/dt + G_D*dmu_D_xy/dt = 0
-        #
-        # For stability, we use the quasi-static approximation:
-        # gamma_dot = sigma_residual / eta_eff
-        sigma_elastic = hvm_total_stress_shear(
-            gamma,
-            mu_E_xy,
-            mu_E_nat_xy,
-            mu_D_xy,
-            G_P,
-            G_E,
-            G_D,
-            D_val,
-        )
-        sigma_residual = sigma_0 - sigma_elastic
-
-        # Effective viscosity = sum of network viscosities
-        # eta_E = G_E / (2*k_BER), eta_D = G_D / k_d_D
         k_BER = _k_ber_fn(y, G_E, nu_0, E_a, V_act, T)
-        k_BER_safe = jnp.maximum(k_BER, 1e-30)
-        k_d_D_safe = jnp.maximum(k_d_D, 1e-30)
-
-        eta_E = G_E / (2.0 * k_BER_safe)
-        if include_dissociative:
-            eta_D = G_D / k_d_D_safe
-        else:
-            eta_D = 0.0
-        # Numerical floor only (not a physical viscosity contribution) to
-        # avoid divide-by-zero when eta_E == eta_D == 0; matches the
-        # k_BER_safe/k_d_D_safe clamp pattern above.
-        eta_eff = eta_E + eta_D
-
-        gamma_dot = sigma_residual / jnp.maximum(eta_eff, 1e-30)
-
-        dmu_E_xx, dmu_E_yy, dmu_E_xy, dmu_E_nat_xx, dmu_E_nat_yy, dmu_E_nat_xy = (
-            hvm_exchangeable_rhs_shear(
-                mu_E_xx,
-                mu_E_yy,
-                mu_E_xy,
-                mu_E_nat_xx,
-                mu_E_nat_yy,
-                mu_E_nat_xy,
-                gamma_dot,
-                k_BER,
-            )
-        )
-
-        if include_dissociative:
-            dmu_D_xx, dmu_D_yy, _dmu_D_zz, dmu_D_xy = vlb_mu_rhs_shear(
-                mu_D_xx,
-                mu_D_yy,
-                1.0,
-                mu_D_xy,
-                gamma_dot,
-                k_d_D,
-            )
-        else:
-            dmu_D_xx, dmu_D_yy, dmu_D_xy = 0.0, 0.0, 0.0
-
-        dgamma = gamma_dot
 
         if include_damage:
-            Gamma_0 = args["Gamma_0"]
-            lambda_crit = args["lambda_crit"]
             dD = hvm_damage_rhs(
                 mu_E_xx,
                 mu_E_yy,
@@ -555,27 +507,50 @@ def _make_creep_vector_field(
                 G_P,
                 G_E,
                 G_D,
-                Gamma_0,
-                lambda_crit,
+                args["Gamma_0"],
+                args["lambda_crit"],
             )
         else:
             dD = 0.0
 
-        return jnp.array(
-            [
-                dmu_E_xx,
-                dmu_E_yy,
-                dmu_E_xy,
-                dmu_E_nat_xx,
-                dmu_E_nat_yy,
-                dmu_E_nat_xy,
-                dmu_D_xx,
-                dmu_D_yy,
-                dmu_D_xy,
-                dgamma,
-                dD,
-            ]
-        )
+        def rates(gamma_dot):
+            dmu_E = hvm_exchangeable_rhs_shear(
+                mu_E_xx,
+                mu_E_yy,
+                mu_E_xy,
+                mu_E_nat_xx,
+                mu_E_nat_yy,
+                mu_E_nat_xy,
+                gamma_dot,
+                k_BER,
+            )
+            if include_dissociative:
+                dmu_D_xx, dmu_D_yy, _dmu_D_zz, dmu_D_xy = vlb_mu_rhs_shear(
+                    mu_D_xx,
+                    mu_D_yy,
+                    1.0,
+                    mu_D_xy,
+                    gamma_dot,
+                    k_d_D,
+                )
+            else:
+                dmu_D_xx, dmu_D_yy, dmu_D_xy = 0.0, 0.0, 0.0
+            return jnp.array(
+                [*dmu_E, dmu_D_xx, dmu_D_yy, dmu_D_xy, gamma_dot, dD],
+                dtype=jnp.float64,
+            )
+
+        def stress(state):
+            return hvm_total_stress_shear(
+                state[9], state[2], state[5], state[8], G_P, G_E, G_D, state[10]
+            )
+
+        f0, f1 = jax.jvp(rates, (0.0,), (1.0,))
+        _, s0 = jax.jvp(stress, (y,), (f0,))
+        _, s1 = jax.jvp(stress, (y,), (f1,))
+        # s1 is the instantaneous affine modulus (> 0 for any loaded network)
+        gamma_dot = -s0 / jnp.where(s1 > 0.0, s1, 1e-30)
+        return f0 + gamma_dot * f1
 
     return jax.checkpoint(vector_field)
 
@@ -592,6 +567,7 @@ def _solve_hvm_ode(
     args: dict,
     use_stiff_solver: bool = True,
     max_steps: int = 500_000,
+    auto_dt0: bool = False,
 ) -> diffrax.Solution:
     """Solve HVM ODE system with appropriate solver.
 
@@ -609,6 +585,9 @@ def _solve_hvm_ode(
         If True, use tighter tolerances (1e-8/1e-10); otherwise standard (1e-6/1e-8)
     max_steps : int
         Maximum ODE steps
+    auto_dt0 : bool
+        If True, let the step-size controller choose the first step instead
+        of (t1 - t0)/max(n, 1000)
 
     Returns
     -------
@@ -628,7 +607,7 @@ def _solve_hvm_ode(
 
     t0 = _protocol_origin(t)
     t1 = t[-1]
-    dt0 = (t1 - t0) / max(t.shape[0], 1000)
+    dt0 = None if auto_dt0 else (t1 - t0) / max(t.shape[0], 1000)
 
     saveat = diffrax.SaveAt(ts=t)
 
@@ -749,30 +728,7 @@ def hvm_solve_relaxation(
     """
     vf = _make_relaxation_vector_field(kinetics, include_damage, include_dissociative)
 
-    # Initial state: step strain applied to E and D networks
-    # mu_xy = gamma_step (from affine deformation)
-    # mu_xx = 1 + gamma_step^2 (affine/neo-Hookean kinematics; matches
-    # N1 = G*gamma_step^2 and this module's own dmu_xx/dt = 2*gamma_dot*mu_xy)
-    mu_xx_init = 1.0 + gamma_step**2
-    mu_yy_init = 1.0
-    mu_xy_init = gamma_step
-
-    y0 = jnp.array(
-        [
-            mu_xx_init,
-            mu_yy_init,
-            mu_xy_init,  # E-network (deformed)
-            1.0,
-            1.0,
-            0.0,  # E-network natural state (at equilibrium)
-            mu_xx_init,
-            mu_yy_init,
-            mu_xy_init,  # D-network (deformed)
-            gamma_step,  # gamma = gamma_step
-            0.0,  # D = 0
-        ],
-        dtype=jnp.float64,
-    )
+    y0 = _hvm_step_strain_state(gamma_step)
 
     args = {**params}
     args.setdefault("G_D", 0.0)
@@ -794,14 +750,9 @@ def hvm_solve_creep(
 ) -> diffrax.Solution:
     """Solve creep ODE under constant stress.
 
-    Starts from the equilibrium state (gamma=0) and drives gamma_dot via
-    a quasi-static feedback law toward sigma_0; it does not apply the
-    instantaneous elastic strain jump gamma(0+) = sigma_0/G_tot that a
-    real solid shows at t=0 (see ``_make_creep_vector_field`` docstring
-    for the full rationale and the reconciliation note against
-    ``hvm_creep_compliance_linear``). Treat outputs near t=0 as only
-    approximate; they become accurate once bond-exchange/dissociative
-    relaxation dominates.
+    Starts from the instantaneous elastic jump gamma(0+) = sigma_0/G_tot
+    (all networks deformed affinely, J(0) = 1/G_tot) and then enforces
+    sigma = sigma_0 exactly (see ``_make_creep_vector_field``).
 
     Parameters
     ----------
@@ -824,7 +775,6 @@ def hvm_solve_creep(
         ODE solution
     """
     vf = _make_creep_vector_field(kinetics, include_damage, include_dissociative)
-    y0 = _hvm_initial_state()
 
     args = {**params, "sigma_0": sigma_0}
     args.setdefault("G_D", 0.0)
@@ -832,8 +782,18 @@ def hvm_solve_creep(
     args.setdefault("Gamma_0", 0.0)
     args.setdefault("lambda_crit", 10.0)
 
-    # TST kinetics (stress/stretch) produce stiff BER rate changes
-    return _solve_hvm_ode(t, vf, y0, args, use_stiff_solver=(kinetics != "none"))
+    # Without a solvent viscosity the strain jumps at t=0: the shear stress is
+    # linear in an affine step (sigma = G_tot*gamma at D=0), so this is exact.
+    G_tot = args["G_P"] + args["G_E"] + args["G_D"]
+    y0 = _hvm_step_strain_state(sigma_0 / jnp.maximum(G_tot, 1e-30))
+
+    # TST kinetics (stress/stretch) produce stiff BER rate changes. A fixed
+    # first step of (t1-t0)/1000 overshoots the fast post-jump transient on
+    # long grids; the constrained gamma_dot then overflows the stress-activated
+    # BER rate, and the NaN error estimate stalls the PID controller.
+    return _solve_hvm_ode(
+        t, vf, y0, args, use_stiff_solver=(kinetics != "none"), auto_dt0=True
+    )
 
 
 def hvm_solve_laos(

@@ -770,12 +770,19 @@ def _make_hvnm_creep_vector_field(
 ):
     """Create ODE vector field for creep.
 
-    Constant applied stress sigma_0. At each step, solve for gamma_dot
-    from the 4-network stress balance.
+    Constant applied stress sigma_0 with no solvent viscosity: the
+    4-network stress balance sigma_elastic(y) = sigma_0 is an algebraic
+    constraint. gamma_dot follows from d(sigma_elastic)/dt = 0. All state
+    rates are affine in gamma_dot (BER, dissociation, diffusion and damage
+    rates depend on the state only), so with f = f0 + gamma_dot*f1,
+
+        gamma_dot = -(grad(sigma) . f0) / (grad(sigma) . f1).
+
+    The constraint holds from t=0 because ``hvnm_solve_creep`` starts from
+    the elastic jump gamma(0+) = sigma_0/G_tot.
     """
 
     def vector_field(t, y, args):
-        sigma_0 = args["sigma_0"]
         G_P = args["G_P"]
         G_E = args["G_E"]
         G_D = args["G_D"]
@@ -804,53 +811,27 @@ def _make_hvnm_creep_vector_field(
         mu_E_xx, mu_E_yy, mu_E_xy = y[0], y[1], y[2]
         mu_E_nat_xx, mu_E_nat_yy, mu_E_nat_xy = y[3], y[4], y[5]
         mu_D_xx, mu_D_yy, mu_D_xy = y[6], y[7], y[8]
-        gamma = y[9]
         D_val = y[10]
         mu_I_xx, mu_I_yy, mu_I_xy = y[11], y[12], y[13]
         mu_I_nat_xx, mu_I_nat_yy, mu_I_nat_xy = y[14], y[15], y[16]
         D_int_val = jnp.where(include_interfacial_damage, y[17], 0.0)
 
-        # Current total stress
-        sigma_elastic = hvnm_total_stress_shear(
-            gamma,
-            mu_E_xy,
-            mu_E_nat_xy,
-            mu_D_xy,
-            mu_I_xy,
-            mu_I_nat_xy,
-            G_P,
-            G_E,
-            G_D,
-            G_I_eff,
-            X_phi,
-            X_I,
-            D_val,
-            D_int_val,
-        )
-        sigma_residual = sigma_0 - sigma_elastic
-
-        # Compute dual BER rates for viscosity
+        # Dual BER rates (state-dependent only)
         k_BER_mat = _compute_k_ber_matrix(y, G_E, nu_0, E_a, V_act, T, kinetics)
         k_BER_int = _compute_k_ber_interphase(
             y, G_I_eff, X_I, nu_0_int, E_a_int, V_act_int, T, kinetics
         )
-        k_BER_mat_safe = jnp.maximum(k_BER_mat, 1e-30)
-        k_BER_int_safe = jnp.maximum(k_BER_int, 1e-30)
-        k_d_D_safe = jnp.maximum(k_d_D, 1e-30)
 
-        # Effective viscosity from all relaxing networks
-        eta_E = G_E / (2.0 * k_BER_mat_safe)
-        eta_D = jnp.where(include_dissociative, G_D / k_d_D_safe, 0.0)
-        eta_I = G_I_eff * X_I / (2.0 * k_BER_int_safe)
-        # Regularization: use a fixed small viscosity floor (1 Pa·s)
-        # independent of G_P to avoid decade-spanning corruption
-        eta_eff = eta_E + eta_D + eta_I + 1.0  # 1 Pa·s floor
-
-        gamma_dot = sigma_residual / jnp.maximum(eta_eff, 1e-30)
-
-        # E-network evolution
-        dmu_E_xx, dmu_E_yy, dmu_E_xy, dmu_E_nat_xx, dmu_E_nat_yy, dmu_E_nat_xy = (
-            hvm_exchangeable_rhs_shear(
+        def rates(gamma_dot):
+            # E-network evolution
+            (
+                dmu_E_xx,
+                dmu_E_yy,
+                dmu_E_xy,
+                dmu_E_nat_xx,
+                dmu_E_nat_yy,
+                dmu_E_nat_xy,
+            ) = hvm_exchangeable_rhs_shear(
                 mu_E_xx,
                 mu_E_yy,
                 mu_E_xy,
@@ -860,36 +841,41 @@ def _make_hvnm_creep_vector_field(
                 gamma_dot,
                 k_BER_mat,
             )
-        )
-        dmu_E_xx, dmu_E_yy, dmu_E_xy = _apply_diffusion_decay(
-            dmu_E_xx,
-            dmu_E_yy,
-            dmu_E_xy,
-            mu_E_xx,
-            mu_E_yy,
-            mu_E_xy,
-            mu_E_nat_xx,
-            mu_E_nat_yy,
-            mu_E_nat_xy,
-            k_diff_mat,
-        )
+            dmu_E_xx, dmu_E_yy, dmu_E_xy = _apply_diffusion_decay(
+                dmu_E_xx,
+                dmu_E_yy,
+                dmu_E_xy,
+                mu_E_xx,
+                mu_E_yy,
+                mu_E_xy,
+                mu_E_nat_xx,
+                mu_E_nat_yy,
+                mu_E_nat_xy,
+                k_diff_mat,
+            )
 
-        # D-network evolution
-        dmu_D_xx, dmu_D_yy, _, dmu_D_xy = vlb_mu_rhs_shear(
-            mu_D_xx,
-            mu_D_yy,
-            1.0,
-            mu_D_xy,
-            gamma_dot,
-            k_d_D,
-        )
-        dmu_D_xx = jnp.where(include_dissociative, dmu_D_xx, 0.0)
-        dmu_D_yy = jnp.where(include_dissociative, dmu_D_yy, 0.0)
-        dmu_D_xy = jnp.where(include_dissociative, dmu_D_xy, 0.0)
+            # D-network evolution
+            dmu_D_xx, dmu_D_yy, _, dmu_D_xy = vlb_mu_rhs_shear(
+                mu_D_xx,
+                mu_D_yy,
+                1.0,
+                mu_D_xy,
+                gamma_dot,
+                k_d_D,
+            )
+            dmu_D_xx = jnp.where(include_dissociative, dmu_D_xx, 0.0)
+            dmu_D_yy = jnp.where(include_dissociative, dmu_D_yy, 0.0)
+            dmu_D_xy = jnp.where(include_dissociative, dmu_D_xy, 0.0)
 
-        # I-network evolution
-        dmu_I_xx, dmu_I_yy, dmu_I_xy, dmu_I_nat_xx, dmu_I_nat_yy, dmu_I_nat_xy = (
-            hvnm_interphase_rhs_shear(
+            # I-network evolution
+            (
+                dmu_I_xx,
+                dmu_I_yy,
+                dmu_I_xy,
+                dmu_I_nat_xx,
+                dmu_I_nat_yy,
+                dmu_I_nat_xy,
+            ) = hvnm_interphase_rhs_shear(
                 mu_I_xx,
                 mu_I_yy,
                 mu_I_xy,
@@ -900,80 +886,104 @@ def _make_hvnm_creep_vector_field(
                 X_I,
                 k_BER_int,
             )
-        )
-        dmu_I_xx, dmu_I_yy, dmu_I_xy = _apply_diffusion_decay(
-            dmu_I_xx,
-            dmu_I_yy,
-            dmu_I_xy,
-            mu_I_xx,
-            mu_I_yy,
-            mu_I_xy,
-            mu_I_nat_xx,
-            mu_I_nat_yy,
-            mu_I_nat_xy,
-            k_diff_int,
-        )
-
-        dgamma = gamma_dot
-
-        dD = jnp.where(
-            include_damage,
-            hvm_damage_rhs(
-                mu_E_xx,
-                mu_E_yy,
-                mu_E_nat_xx,
-                mu_E_nat_yy,
-                mu_D_xx,
-                mu_D_yy,
-                D_val,
-                G_P,
-                G_E,
-                G_D,
-                Gamma_0,
-                lambda_crit,
-            ),
-            0.0,
-        )
-
-        # Interfacial damage (zero when not included)
-        dD_int = jnp.where(
-            include_interfacial_damage,
-            hvnm_interfacial_damage_rhs(
-                mu_I_xx,
-                mu_I_yy,
-                D_int_val,
-                Gamma_0_int,
-                lambda_crit_int,
-                h_0,
-                E_a_heal,
-                n_h,
-                T,
-            ),
-            0.0,
-        )
-
-        return jnp.array(
-            [
-                dmu_E_xx,
-                dmu_E_yy,
-                dmu_E_xy,
-                dmu_E_nat_xx,
-                dmu_E_nat_yy,
-                dmu_E_nat_xy,
-                dmu_D_xx,
-                dmu_D_yy,
-                dmu_D_xy,
-                dgamma,
-                dD,
+            dmu_I_xx, dmu_I_yy, dmu_I_xy = _apply_diffusion_decay(
                 dmu_I_xx,
                 dmu_I_yy,
                 dmu_I_xy,
-                dmu_I_nat_xx,
-                dmu_I_nat_yy,
-                dmu_I_nat_xy,
-                dD_int,
-            ]
-        )
+                mu_I_xx,
+                mu_I_yy,
+                mu_I_xy,
+                mu_I_nat_xx,
+                mu_I_nat_yy,
+                mu_I_nat_xy,
+                k_diff_int,
+            )
+
+            dgamma = gamma_dot
+
+            dD = jnp.where(
+                include_damage,
+                hvm_damage_rhs(
+                    mu_E_xx,
+                    mu_E_yy,
+                    mu_E_nat_xx,
+                    mu_E_nat_yy,
+                    mu_D_xx,
+                    mu_D_yy,
+                    D_val,
+                    G_P,
+                    G_E,
+                    G_D,
+                    Gamma_0,
+                    lambda_crit,
+                ),
+                0.0,
+            )
+
+            # Interfacial damage (zero when not included)
+            dD_int = jnp.where(
+                include_interfacial_damage,
+                hvnm_interfacial_damage_rhs(
+                    mu_I_xx,
+                    mu_I_yy,
+                    D_int_val,
+                    Gamma_0_int,
+                    lambda_crit_int,
+                    h_0,
+                    E_a_heal,
+                    n_h,
+                    T,
+                ),
+                0.0,
+            )
+
+            return jnp.array(
+                [
+                    dmu_E_xx,
+                    dmu_E_yy,
+                    dmu_E_xy,
+                    dmu_E_nat_xx,
+                    dmu_E_nat_yy,
+                    dmu_E_nat_xy,
+                    dmu_D_xx,
+                    dmu_D_yy,
+                    dmu_D_xy,
+                    dgamma,
+                    dD,
+                    dmu_I_xx,
+                    dmu_I_yy,
+                    dmu_I_xy,
+                    dmu_I_nat_xx,
+                    dmu_I_nat_yy,
+                    dmu_I_nat_xy,
+                    dD_int,
+                ]
+            )
+
+        def stress(state):
+            return hvnm_total_stress_shear(
+                state[9],
+                state[2],
+                state[5],
+                state[8],
+                state[13],
+                state[16],
+                G_P,
+                G_E,
+                G_D,
+                G_I_eff,
+                X_phi,
+                X_I,
+                state[10],
+                jnp.where(include_interfacial_damage, state[17], 0.0),
+            )
+
+        f0, f1 = jax.jvp(rates, (0.0,), (1.0,))
+        _, s0 = jax.jvp(stress, (y,), (f0,))
+        _, s1 = jax.jvp(stress, (y,), (f1,))
+        # s1 is the instantaneous affine modulus (> 0 for any loaded network)
+        gamma_dot = -s0 / jnp.where(s1 > 0.0, s1, 1e-30)
+        return f0 + gamma_dot * f1
 
     return jax.checkpoint(vector_field)
 
@@ -989,6 +999,7 @@ def _solve_hvnm_ode(
     y0: jnp.ndarray,
     args: dict,
     max_steps: int = 500_000,
+    auto_dt0: bool = False,
 ) -> diffrax.Solution:
     """Solve HVNM ODE system with Tsit5 solver.
 
@@ -1007,6 +1018,8 @@ def _solve_hvnm_ode(
         Parameters for the vector field
     max_steps : int
         Maximum ODE steps
+    auto_dt0 : bool
+        If True, let the step-size controller choose the first step
 
     Returns
     -------
@@ -1019,7 +1032,7 @@ def _solve_hvnm_ode(
 
     t0 = _protocol_origin(t)
     t1 = t[-1]
-    dt0 = (t1 - t0) / jnp.maximum(jnp.float64(t.shape[0]), 1000.0)
+    dt0 = None if auto_dt0 else (t1 - t0) / jnp.maximum(jnp.float64(t.shape[0]), 1000.0)
 
     saveat = diffrax.SaveAt(ts=t)
 
@@ -1188,7 +1201,8 @@ def hvnm_solve_creep(
 
     # Instantaneous elastic jump: gamma(0+) = sigma_0 / G_tot, matching the
     # documented J(0+) = 1/G_tot^NC (see hvnm_creep_compliance_linear) instead
-    # of relaxing smoothly from gamma=0 through an artificial viscosity floor.
+    # of relaxing smoothly from gamma=0; the vector field then keeps sigma at
+    # sigma_0 exactly.
     G_tot = (
         args["G_P"] * args["X_phi"]
         + args["G_E"]
@@ -1197,7 +1211,9 @@ def hvnm_solve_creep(
     )
     gamma_0_plus = sigma_0 / jnp.maximum(G_tot, 1e-30)
     y0 = _hvnm_relaxation_initial_state(gamma_0_plus, args["X_I"])
-    return _solve_hvnm_ode(t, vf, y0, args)
+    # Controller-chosen first step: see hvm_solve_creep (a coarse fixed first
+    # step can overflow the constrained gamma_dot and stall on a NaN error).
+    return _solve_hvnm_ode(t, vf, y0, args, auto_dt0=True)
 
 
 def hvnm_solve_laos(

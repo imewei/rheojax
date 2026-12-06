@@ -754,12 +754,10 @@ def hvm_creep_compliance_linear(
     J(t) ≈ 1/G_tot + (G_E/(G_P*G_tot)) * (1 - exp(-t/tau_ret_E))
             + (G_D/(G_P*G_tot)) * (1 - exp(-t/tau_ret_D))
 
-    Note: this closed-form includes the instantaneous elastic jump
-    J(0) = 1/G_tot, unlike the ODE-based ``hvm_solve_creep`` (in
-    ``_kernels_diffrax.py``), which starts from gamma(0)=0 and only
-    approaches sigma_0 asymptotically via a quasi-static feedback law
-    (see that module's docstring for the reconciliation rationale).
-    This function is not currently wired into any model prediction path.
+    Note: this closed form is approximate (G_P >> G_E, G_D); the ODE-based
+    ``hvm_solve_creep`` (in ``_kernels_diffrax.py``) has the same J(0) =
+    1/G_tot and solves the stress constraint exactly. This function is not
+    currently wired into any model prediction path.
 
     Parameters
     ----------

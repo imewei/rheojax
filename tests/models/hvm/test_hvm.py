@@ -24,6 +24,27 @@ from rheojax.core.jax_config import safe_import_jax
 jax, jnp = safe_import_jax()
 
 
+def _volterra_creep_compliance(model, t_end, dt):
+    """Creep compliance from the model's own relaxation modulus.
+
+    Solves J(0) = 1/G(0) and sum_k G(t_n - t_k + dt/2) dJ_k = 1 - G(t_n) J(0)
+    (midpoint rule on int_0^t G(t-s) dJ(s) = 1). Independent of the creep
+    ODE: uses only predict(test_mode="relaxation").
+    """
+    t = np.arange(0.0, t_end + dt / 2, dt)
+    G = np.asarray(model.predict(t, test_mode="relaxation"))
+    Gm = np.asarray(model.predict(t[1:] - dt / 2, test_mode="relaxation"))
+    J = np.empty_like(t)
+    dJ = np.zeros_like(t)
+    J[0] = 1.0 / G[0]
+    for n in range(1, t.size):
+        k = np.arange(1, n)
+        acc = G[n] * J[0] + np.dot(Gm[n - k], dJ[1:n])
+        dJ[n] = (1.0 - acc) / Gm[0]
+        J[n] = J[n - 1] + dJ[n]
+    return t, J
+
+
 # =============================================================================
 # Fixtures
 # =============================================================================
@@ -552,14 +573,12 @@ class TestHVMCreep:
         gamma_high = hvm_default.simulate_creep(t, sigma_0=200.0)
         assert gamma_high[-1] > gamma_low[-1]
 
-    def test_creep_initial_rate_uses_physical_viscosity(self):
-        """Initial gamma_dot must use the network's own eta_E (no hardcoded
-        +1 Pa*s floor dominating in the flow regime, P2 numerical fix).
+    def test_creep_pure_vitrimer_is_maxwell(self):
+        """Pure vitrimer (G_P=G_D=0) creeps as a Maxwell element.
 
-        G_E=100, k_BER_0~100 gives eta_E = G_E/(2*k_BER_0) = 0.5 Pa*s.
-        With no D-network, gamma_dot(0) = sigma_0/eta_E = 2*sigma_0. The
-        old hardcoded "+1.0" floor gave eta_eff=1.5, i.e. gamma_dot(0) =
-        sigma_0/1.5, a 3x-low bias.
+        G_E=100, k_BER_0~100 gives eta_E = G_E/(2*k_BER_0) = 0.5 Pa*s, so
+        at small stress gamma(0+) = sigma_0/G_E = 0.01 and the creep rate is
+        sigma_0/eta_E = 2.
         """
         from rheojax.models.hvm._kernels_diffrax import hvm_solve_creep
 
@@ -579,8 +598,37 @@ class TestHVMCreep:
             t, sigma_0, params, kinetics="stress", include_dissociative=False
         )
         gamma = np.asarray(sol.ys[:, 9])
-        initial_rate = gamma[1] / 1e-4
+        assert gamma[0] == pytest.approx(sigma_0 / 100.0, rel=1e-10)
+        initial_rate = (gamma[1] - gamma[0]) / 1e-4
         assert initial_rate == pytest.approx(2.0, rel=0.05)
+
+    def test_creep_matches_relaxation_volterra_inversion(self, hvm_default):
+        """Linear creep J(t) equals the inverse of the model's own G(t).
+
+        Oracle: solve int_0^t G(t-s) dJ(s) = 1 by midpoint quadrature using
+        predict(test_mode="relaxation"). sigma_0 = 100 Pa is linear at the
+        default moduli. Covers the D-network creep (k_d_D = 1/s) that a
+        parallel-dashpot penalty suppressed.
+        """
+        t, J_ref = _volterra_creep_compliance(hvm_default, t_end=20.0, dt=0.01)
+        idx = np.array([0, 10, 100, 500, 1000, 2000])
+        sigma_0 = 100.0
+        J = (
+            np.asarray(
+                hvm_default.predict(t[idx], test_mode="creep", sigma_applied=sigma_0)
+            )
+            / sigma_0
+        )
+        np.testing.assert_allclose(J, J_ref[idx], rtol=1e-5)
+
+    def test_creep_long_time_equilibrium_compliance(self, hvm_default):
+        """Once E and D networks relax, J -> 1/G_P (only P carries load)."""
+        t = np.logspace(-3, 5, 30)
+        gamma = hvm_default.simulate_creep(t, sigma_0=100.0)
+        assert np.all(np.diff(gamma) >= 0.0)
+        assert gamma[-1] / 100.0 == pytest.approx(
+            1.0 / hvm_default.parameters.get_value("G_P"), rel=1e-3
+        )
 
 
 # =============================================================================

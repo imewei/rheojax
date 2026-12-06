@@ -25,6 +25,27 @@ from rheojax.models.hvnm._kernels import (
 jax, jnp = safe_import_jax()
 
 
+def _volterra_creep_compliance(model, t_end, dt):
+    """Creep compliance from the model's own relaxation modulus.
+
+    Solves J(0) = 1/G(0) and sum_k G(t_n - t_k + dt/2) dJ_k = 1 - G(t_n) J(0)
+    (midpoint rule on int_0^t G(t-s) dJ(s) = 1). Independent of the creep
+    ODE: uses only predict(test_mode="relaxation").
+    """
+    t = np.arange(0.0, t_end + dt / 2, dt)
+    G = np.asarray(model.predict(t, test_mode="relaxation"))
+    Gm = np.asarray(model.predict(t[1:] - dt / 2, test_mode="relaxation"))
+    J = np.empty_like(t)
+    dJ = np.zeros_like(t)
+    J[0] = 1.0 / G[0]
+    for n in range(1, t.size):
+        k = np.arange(1, n)
+        acc = G[n] * J[0] + np.dot(Gm[n - k], dJ[1:n])
+        dJ[n] = (1.0 - acc) / Gm[0]
+        J[n] = J[n - 1] + dJ[n]
+    return t, J
+
+
 # =============================================================================
 # Fixtures
 # =============================================================================
@@ -593,6 +614,29 @@ class TestHVNMCreep:
         assert np.all(np.diff(gamma) >= -1e-15)
         # Late-time strain should be larger than early-time
         assert gamma[-1] > gamma[5]
+
+    @pytest.mark.parametrize(
+        ("t_end", "dt", "t_check"),
+        [(20.0, 0.01, [0.0, 0.1, 1.0, 5.0, 20.0]), (2000.0, 0.5, [100.0, 2000.0])],
+        ids=["short", "long"],
+    )
+    def test_creep_matches_relaxation_volterra_inversion(self, t_end, dt, t_check):
+        """Linear creep J(t) equals the inverse of the model's own G(t).
+
+        Oracle: midpoint-rule solution of int_0^t G(t-s) dJ(s) = 1 using
+        predict(test_mode="relaxation"); sigma_0 = 100 Pa is linear at the
+        defaults. A parallel-dashpot penalty suppressed the D-network creep
+        (-2.3% at 1 s, -3.9% at 20 s).
+        """
+        model = HVNMLocal()
+        t, J_ref = _volterra_creep_compliance(model, t_end=t_end, dt=dt)
+        idx = np.searchsorted(t, t_check)
+        sigma_0 = 100.0
+        J = (
+            np.asarray(model.predict(t[idx], test_mode="creep", sigma_applied=sigma_0))
+            / sigma_0
+        )
+        np.testing.assert_allclose(J, J_ref[idx], rtol=1e-5)
 
 
 # =============================================================================
