@@ -445,6 +445,14 @@ def build_numpyro_model(
                 if y is not None and y.ndim == 2 and y.shape[1] == 2:
                     y = jnp.sqrt(y[:, 0] ** 2 + y[:, 1] ** 2 + 1e-30)
 
+        # Real observations of a complex-valued model (single-column |G*| data):
+        # compare the prediction magnitude, as the NLSQ residual does. The
+        # epsilon keeps the gradient finite where |G*| would be exactly zero.
+        if not is_complex_data and jnp.iscomplexobj(predictions_raw):
+            predictions_raw = jnp.sqrt(
+                jnp.real(predictions_raw) ** 2 + jnp.imag(predictions_raw) ** 2 + 1e-30
+            )
+
         # Handle complex vs real predictions
         if is_complex_data:
             pred_real = jnp.real(predictions_raw)

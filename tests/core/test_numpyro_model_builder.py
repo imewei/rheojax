@@ -540,3 +540,27 @@ class TestInfiniteBoundsNUTS:
             initial_values={"G0": 1e3, "eta": 1e3},
         )
         assert np.isfinite(np.asarray(r.posterior_samples["G0"])).all()  # nosec B101
+
+
+def test_real_magnitude_data_against_complex_oscillation_model():
+    """Real |G*| observations compare against |prediction| (no complex grad)."""
+    import numpy as np
+
+    from rheojax.models import Maxwell
+
+    w = np.logspace(-2, 2, 40)
+    mag = 1e3 * np.abs(1j * w / (1 + 1j * w))
+    m = Maxwell()
+    m.fit(w, mag, test_mode="oscillation")
+    r = m.fit_bayesian(
+        w,
+        mag,
+        test_mode="oscillation",
+        num_warmup=50,
+        num_samples=50,
+        num_chains=1,
+        seed=0,
+    )
+    assert np.mean(np.asarray(r.posterior_samples["G0"])) == pytest.approx(  # nosec B101
+        1e3, rel=0.02
+    )

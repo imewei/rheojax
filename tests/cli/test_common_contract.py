@@ -123,3 +123,28 @@ def test_undetectable_mode_gives_actionable_error(ambiguous_csv, capsys, monkeyp
     out = json.loads(capsys.readouterr().out)
     assert rc != 0
     assert "Use --test-mode" in out[0]["error"]
+
+
+@pytest.fixture
+def csv_mag_bayes(tmp_path):
+    f = np.logspace(-2, 2, 40)
+    g = 1000.0 * np.abs(1j * f / (1 + 1j * f))
+    p = tmp_path / "mag_bayes.csv"
+    p.write_text("freq,Gmag\n" + "\n".join(f"{a},{b}" for a, b in zip(f, g)) + "\n")
+    return p
+
+
+@pytest.mark.unit
+def test_bayesian_explicit_magnitude_runs_nuts(csv_mag_bayes, capsys):
+    """Real NUTS run: |prediction| is compared to the real |G*| column."""
+    from rheojax.cli.bayesian import main as bayes_main
+
+    argv = ["--model", "maxwell", "--test-mode", "oscillation", "--x-col", "freq"]
+    argv += ["--y-col", "Gmag", "--warmup", "50", "--samples", "50"]
+    argv += ["--chains", "1", "--json"]
+    assert bayes_main([str(csv_mag_bayes), *argv]) == 1  # unlabeled: rejected
+    capsys.readouterr()
+    assert bayes_main([str(csv_mag_bayes), *argv, "--magnitude"]) == 0
+    summary = json.loads(capsys.readouterr().out)["summary"]
+    assert summary["G0"]["mean"] == pytest.approx(1000.0, rel=0.02)
+    assert summary["eta"]["mean"] == pytest.approx(1000.0, rel=0.05)
