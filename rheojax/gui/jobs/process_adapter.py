@@ -547,10 +547,14 @@ def _bayesian_work_entry(
     cancel_event: Any,
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Module-level entry point for Bayesian subprocess (picklable)."""
-    from rheojax.gui.jobs.subprocess_bayesian import run_bayesian_isolated
+    """Module-level entry point for Bayesian subprocess (picklable).
 
-    return run_bayesian_isolated(
+    Already runs in the adapter's daemon child, which owns cancel/kill and
+    cannot spawn children, so sample in-process (not run_bayesian_isolated).
+    """
+    from rheojax.gui.jobs.subprocess_bayesian import _run_bayesian_body
+
+    return _run_bayesian_body(
         progress_queue=progress_queue,
         cancel_event=cancel_event,
         **kwargs,

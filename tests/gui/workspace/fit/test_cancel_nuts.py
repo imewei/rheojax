@@ -132,3 +132,179 @@ def test_nuts_step_cancelled_run_applies_nothing(qtbot):
     assert app.fit.nuts_result is None
     assert step._result.text() == "Cancelled."
     assert step._run_btn.isEnabled()
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups for 333b56c4
+# ---------------------------------------------------------------------------
+
+
+def test_adapter_bayesian_entry_runs_in_daemon_child():
+    """ProcessWorkerAdapter's daemon child cannot spawn: sample in-process."""
+    from functools import partial
+
+    from rheojax.gui.jobs.process_adapter import (
+        _bayesian_work_entry,
+        _subprocess_entry,
+    )
+
+    ctx = mp.get_context("spawn")
+    result_q, cancel = ctx.Queue(), ctx.Event()
+    work = partial(
+        _bayesian_work_entry,
+        model_name="maxwell",
+        x_data=_W,
+        y_data=_G.real,
+        test_mode="oscillation",
+        num_warmup=20,
+        num_samples=20,
+        num_chains=1,
+        warm_start=None,
+        priors={},
+        seed=0,
+        y2_data=_G.imag,
+    )
+    proc = ctx.Process(
+        target=_subprocess_entry, args=(work, result_q, cancel), daemon=True
+    )
+    proc.start()
+    terminal = None
+    deadline = time.monotonic() + 240
+    while terminal is None and time.monotonic() < deadline:
+        try:
+            msg = result_q.get(timeout=1.0)
+        except queue.Empty:
+            continue
+        if msg["type"] != "progress":
+            terminal = msg
+    proc.join(10)
+    if proc.is_alive():
+        proc.kill()
+    assert terminal is not None and terminal["type"] == "completed", terminal
+    assert terminal["result"]["posterior_samples"]
+
+
+def test_run_bayesian_isolated_keeps_positional_signature():
+    import inspect
+
+    from rheojax.gui.jobs.subprocess_bayesian import _run_bayesian_body
+
+    assert list(inspect.signature(run_bayesian_isolated).parameters) == list(
+        inspect.signature(_run_bayesian_body).parameters
+    )
+
+
+def test_child_error_keeps_exception_type(monkeypatch):
+    from rheojax.gui.jobs import subprocess_bayesian as sb
+
+    def boom(*a, **k):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(sb, "_run_bayesian_body", boom)
+    result_q: queue.Queue = queue.Queue()
+    sb._child_main(result_q, queue.Queue(), (), {})
+    assert result_q.get_nowait() == ("err", "ValueError: boom")
+
+
+class _FakeProc:
+    exitcode = 0
+
+    def __init__(self, target, args, daemon):
+        args[0].put(("ok", {"posterior_samples": {}}))  # result already delivered
+        self.terminated = False
+
+    def start(self):
+        pass
+
+    def is_alive(self):
+        return False
+
+    def terminate(self):
+        self.terminated = True
+
+    kill = terminate
+
+    def join(self, timeout=None):
+        pass
+
+
+class _FakeQueue(queue.Queue):
+    def close(self):
+        pass
+
+    def cancel_join_thread(self):
+        pass
+
+
+class _SetAfterFirstCheck:
+    """Cancel that lands after the loop's first look, i.e. racing a result."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def is_set(self):
+        self.calls += 1
+        return self.calls > 1
+
+
+def _isolated_with_fake_child(monkeypatch, cancel_event):
+    import types
+
+    from rheojax.gui.jobs import subprocess_bayesian as sb
+
+    monkeypatch.setattr(
+        sb.mp,
+        "get_context",
+        lambda _m: types.SimpleNamespace(Queue=_FakeQueue, Process=_FakeProc),
+    )
+    return run_bayesian_isolated(
+        "maxwell", _W, _G.real, "oscillation", 1, 1, 1, None, {}, 0,
+        queue.Queue(), cancel_event,
+    )  # fmt: skip
+
+
+def test_isolated_discards_result_racing_with_cancel(monkeypatch):
+    with pytest.raises(CancellationError):
+        _isolated_with_fake_child(monkeypatch, _SetAfterFirstCheck())
+
+
+def test_isolated_returns_result_when_not_cancelled(monkeypatch):
+    out = _isolated_with_fake_child(monkeypatch, threading.Event())
+    assert out == {"posterior_samples": {}}
+
+
+@pytest.mark.usefixtures("qapp")
+def test_worker_does_not_complete_when_cancelled_after_sampling(monkeypatch):
+    import types
+
+    from rheojax.gui.jobs.bayesian_worker import BayesianWorker
+    from rheojax.gui.jobs.cancellation import CancellationToken
+    from rheojax.gui.services.bayesian_service import BayesianService
+
+    fake = types.SimpleNamespace(
+        posterior_samples={"G0": np.ones(8)},
+        summary={},
+        diagnostics={},
+        inference_data=None,
+    )
+    monkeypatch.setattr(BayesianService, "run_mcmc", lambda self, *a, **k: fake)
+
+    class _D:
+        x = _W
+        y = _G.real
+        test_mode = "oscillation"
+        metadata: dict = {}
+
+    token = CancellationToken()
+    worker = BayesianWorker(
+        "maxwell", _D(), num_warmup=1, num_samples=1, num_chains=1, cancel_token=token
+    )
+    events: list[str] = []
+    worker.signals.completed.connect(lambda *_: events.append("completed"))
+    worker.signals.cancelled.connect(lambda: events.append("cancelled"))
+    # Cancel in response to the "Sampling complete" progress signal.
+    worker.signals.progress.connect(
+        lambda _p, _t, msg: token.cancel() if msg == "Sampling complete" else None
+    )
+    worker.run()
+    assert events == ["cancelled"]

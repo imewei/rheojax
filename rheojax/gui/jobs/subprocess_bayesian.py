@@ -394,14 +394,30 @@ def _child_main(result_q, progress_q, args, kwargs) -> None:
             )
         )
     except BaseException as exc:  # noqa: BLE001 - reported to the parent
-        result_q.put(("err", str(exc) or type(exc).__name__))
+        result_q.put(("err", f"{type(exc).__name__}: {exc}"))
 
 
 def run_bayesian_isolated(
-    *args: Any,
+    model_name: str,
+    x_data: np.ndarray,
+    y_data: np.ndarray,
+    test_mode: str,
+    num_warmup: int,
+    num_samples: int,
+    num_chains: int,
+    warm_start: dict[str, float] | None,
+    priors: dict[str, Any],
+    seed: int,
     progress_queue: Any,
     cancel_event: Any,
-    **kwargs: Any,
+    y2_data: np.ndarray | None = None,
+    metadata: dict[str, Any] | None = None,
+    fitted_model_state: dict[str, Any] | None = None,
+    dataset_id: str = "",
+    target_accept: float = 0.8,
+    model_config: dict[str, Any] | None = None,
+    max_tree_depth: int | None = None,
+    param_bounds: dict[str, tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
     """Run :func:`_run_bayesian_body` in a spawned child process.
 
@@ -409,9 +425,15 @@ def run_bayesian_isolated(
     from Python, so the only way a Cancel request can stop sampling is to
     kill the process running it. The parent polls *cancel_event* and, once it
     is set, terminates (then kills) the child and raises
-    :class:`CancellationError`; the partial run is discarded. All other
-    arguments are those of :func:`_run_bayesian_body`.
+    :class:`CancellationError`; the partial run is discarded. Parameters are
+    those of :func:`_run_bayesian_body`. Not usable from a daemonic process
+    (which cannot have children): ``ProcessWorkerAdapter`` calls the body
+    directly instead.
     """
+    kwargs = {
+        k: v for k, v in locals().items() if k not in ("progress_queue", "cancel_event")
+    }
+    args = ()
     import queue as _queue
 
     from rheojax.gui.jobs.cancellation import CancellationError
@@ -430,6 +452,7 @@ def run_bayesian_isolated(
             except _queue.Empty:
                 return
 
+    got_result = False
     try:
         while True:
             if cancel_event.is_set():
@@ -447,8 +470,14 @@ def run_bayesian_isolated(
                         raise RuntimeError(
                             f"NUTS subprocess died (exit code {proc.exitcode})"
                         ) from None
+        got_result = True
         _forward_progress()
+        # A result racing with Cancel is discarded, never applied.
+        if cancel_event.is_set():
+            raise CancellationError("Operation cancelled by user")
     finally:
+        if got_result:  # let a finished child exit on its own
+            proc.join(5.0)
         if proc.is_alive():
             proc.terminate()
             proc.join(2.0)

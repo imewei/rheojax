@@ -528,6 +528,9 @@ class BayesianWorker(QRunnable):
                 divergences=num_divergences,
             )
 
+            # Cancel may land during diagnostics; never emit a cancelled run.
+            self.cancel_token.check()
+
             # Emit completion signal
             self.signals.completed.emit(result)
 
