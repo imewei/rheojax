@@ -1214,7 +1214,7 @@ Material Classification
    * - **:math:`1 < x < 1.5`**
      - Weak power-law fluid
      - Dilute emulsions, soft foams, near-critical suspensions
-     - No true yield stress; in equilibrium theory :math:`G' \approx G'' \approx \omega^{(x-1)}` (reproduced by the shipped oscillation kernel as :math:`\omega\to0`) with weak frequency dependence, :math:`\tan(\delta) \approx 0.5\text{--}1.0` (constant)
+     - No true yield stress; in equilibrium theory :math:`G', G'' \propto \omega^{x-1}` with :math:`x`-dependent prefactors (reproduced by the shipped oscillation kernel as :math:`\omega\to0`) with weak frequency dependence, constant :math:`\tan\delta=\tan((x-1)\pi/2)<1` (0.16 at :math:`x=1.1`, 0.51 at :math:`x=1.3`, 1 at :math:`x=1.5`)
    * - **:math:`1.5 < x < 2`**
      - Strong power-law fluid
      - Low-concentration surfactant solutions, polymer-colloid mixtures

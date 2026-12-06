@@ -93,7 +93,8 @@ classifications (S12); the S12 documentation requests are met by this section an
   closeout. One failure that predates this work and is unrelated:
   `tests/gui/test_visual_regression.py::TestArvizCanvasVisual::test_arviz_canvas_plot_type_renders[rank]`
   (image size mismatch).
-- Merge status. `origin/main` (`a27e97d1`, seven commits after the baseline) was merged
+- Merge status. `origin/main` (`a27e97d1`, seven commits after the merge base `a9e90579`; the audit
+  baseline `261a7b3d` is on the audit side and is not an ancestor of `a27e97d1`) was merged
   into this branch (`ddc80aa9`); wording and test fallout were then corrected (`dcdbedf0`,
   `0b7fd92e` and later). Main changed the SGR oscillation, relaxation and creep kernels,
   DMT time-axis handling, the STZ solver and the frequency-to-time pipeline (now a Prony
@@ -133,7 +134,7 @@ classifications (S12); the S12 documentation requests are met by this section an
   additive noise (main added a per-component floor for `normalize=True` when the sampling and
   detector gates identify additive noise; other weighting modes and gate misses are unchanged).
 - **Conventions and docs.** Start-up predictions (DMT, STZ, TNT) take the origin `min(t[0], 0)`:
-  the first output is 0 only for a zero start, and a positive `t[0]` is elapsed time since onset
+  the first output is 0 whenever `t[0] <= 0`, and a positive `t[0]` is elapsed time since onset
   (at `gamma_dot=2` the stress at 0.1 s is 19.96 Pa for DMT Local, 4,847 Pa for STZ Conventional
   and 190.33 Pa for TNT Single Mode). Casson is still mentioned in
   `herschel_bulkley.rst`, `bingham.rst` and `data_formats.rst`.
