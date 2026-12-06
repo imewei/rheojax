@@ -233,3 +233,23 @@ def test_conventional_nuts_on_mc_laos_fit_raises_explicit_error():
             gamma_0=G0_AMP,
             omega=OMEGA,
         )
+
+
+@pytest.mark.parametrize("cls", BOTH)
+def test_completed_fit_with_success_false_keeps_iterate(cls, monkeypatch):
+    """Only exceptions / structured errors roll back, not a finished fit."""
+    from types import SimpleNamespace
+
+    from rheojax.core.base import BaseModel
+
+    m = _fit(cls)
+    name = next(iter(m.parameters.keys()))
+    new = float(m.parameters.get_value(name)) * 1.01
+
+    def fake_fit(self, *a, **k):
+        self.parameters.set_value(name, new)
+        return SimpleNamespace(success=False, metadata={})
+
+    monkeypatch.setattr(BaseModel, "fit", fake_fit)
+    m.fit(T, _data())
+    assert m.parameters.get_value(name) == new

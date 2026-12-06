@@ -67,7 +67,10 @@ def _restore_model(model: Any, snap: tuple) -> None:
 
 
 class TransactionalFitMixin:
-    """A failed ``fit`` (exception or ``success=False``) leaves the model untouched.
+    """A failed ``fit`` (exception or structured error result) leaves the model untouched.
+
+    A completed optimisation that reports ``success=False`` keeps its best
+    iterate, as before.
 
     ``FitOrchestrator`` assigns X_data/y_data, auto-initialised parameter values
     and flags before ``_fit`` runs, so only the public boundary can undo them.
@@ -82,6 +85,7 @@ class TransactionalFitMixin:
         except BaseException:
             _restore_model(self, snap)
             raise
-        if getattr(out, "success", True) is False:
+        meta = getattr(out, "metadata", None)
+        if isinstance(meta, dict) and meta.get("error_type"):
             _restore_model(self, snap)
         return out
