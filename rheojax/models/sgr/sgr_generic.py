@@ -1183,7 +1183,11 @@ class SGRGeneric(BaseModel):
 
         # Fluid (x > 1): sigma = G0 * tau0 * gamma_dot * (gamma_dot * tau0)^(x-2)
         # = G0 * (gamma_dot * tau0)^(x-1)
-        sigma_fluid = G0_scale * G0_dim * jnp.power(gamma_dot_scaled, x - 1.0)
+        # Capped at exponent 1 for x >= 2: finite mean trap time means a
+        # Newtonian plateau (a clipped surrogate branch, continuous at x = 2).
+        sigma_fluid = (
+            G0_scale * G0_dim * jnp.power(gamma_dot_scaled, jnp.minimum(x - 1.0, 1.0))
+        )
 
         # Glass (x < 1): finite yield stress sigma_y plus a power-law
         # correction, so stress saturates instead of diverging as
@@ -1835,7 +1839,8 @@ class SGRGeneric(BaseModel):
 
         # Viscosity from power-law (SGR-like)
         gamma_dot_safe = np.maximum(np.abs(gamma_dot), 1e-12)
-        eta_factor = np.power(gamma_dot_safe * tau0, x - 2.0)
+        # exponent capped at 0: Newtonian plateau for x >= 2 (clipped surrogate)
+        eta_factor = np.power(gamma_dot_safe * tau0, np.minimum(x - 2.0, 0.0))
 
         # Stress = G_eff * gamma_dot * tau0 * eta_factor
         sigma = G_eff * gamma_dot * tau0 * eta_factor

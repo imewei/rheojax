@@ -62,7 +62,11 @@ def build_fit_result(
 
     Reads parameter values and units directly from the model's
     :class:`~rheojax.core.parameters.ParameterSet`, then generates the fitted
-    curve via ``model.predict(X)``.  The underlying ``OptimizationResult``
+    curve via ``model.predict(X)``.  ``test_mode`` is resolved for the result's
+    ``protocol`` label only and is **not** forwarded to ``predict``, so a model
+    whose default protocol differs from the fitted one (for example DMT fitted
+    on start-up data, whose default is ``flow_curve``) gets a ``fitted_curve``
+    for the wrong protocol.  The underlying ``OptimizationResult``
     (stored as ``model._nlsq_result``) is attached when available so that AIC,
     BIC, confidence intervals, and prediction intervals are fully functional.
 
@@ -281,7 +285,10 @@ def compare_models(
     and skipped rather than raising.
 
     Args:
-        X: Input array (e.g. time, frequency, shear rate).
+        X: Input array (e.g. time, frequency, shear rate). A raw array carries no
+            units: oscillation frequency must already be **angular frequency in
+            rad/s**. Pass a ``RheoData`` with ``x_units`` set to Hz to a model's
+            ``fit`` (or use the pipeline) if you need automatic Hz to rad/s conversion.
         y: Target array (e.g. G(t), G*, viscosity).
         models: List of model identifiers.  Each entry is either a registry
             name string (e.g. ``"maxwell"``) or an already-instantiated

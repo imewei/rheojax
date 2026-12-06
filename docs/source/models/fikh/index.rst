@@ -60,10 +60,11 @@ Experimental Signatures
 
 **Use FIKH when you observe**:
 
-1. **Power-law stress relaxation** at long times: :math:`G(t) \sim t^{-\alpha}`, not exp(-t/:math:`\tau`)
-2. **Stretched exponential recovery** after shear cessation
-3. **Broad relaxation spectrum** in frequency sweep (Cole-Cole depression)
-4. **Delayed yielding** in creep tests below apparent yield stress
+1. **Stretched exponential recovery** of structure after shear cessation
+2. **Structure-dependent yield stress** (thixotropic overshoot and decay) in start-up
+3. **Delayed yielding** through structure breakdown and rebuilding
+4. :math:`\alpha` **is identified by start-up and LAOS above yield**; frequency sweeps,
+   creep and relaxation are insensitive to it in this implementation
 5. **Temperature-dependent flow** with Arrhenius-like behavior
 6. **Stress overshoot with long tail** in startup (not sharp exponential decay)
 
@@ -212,9 +213,10 @@ Quick Start
    # Create 3-mode model with shared fractional order
    model = FMLIKH(n_modes=3, include_thermal=False, shared_alpha=True)
 
-   # Set per-mode parameters
-   for i, tau in enumerate([1.0, 10.0, 100.0], 1):
-       model.parameters.set_value(f"tau_thix_{i}", tau)
+   # Set per-mode parameters (modes are indexed 0..N-1): stiffness and viscosity
+   for i, tau in enumerate([1.0, 10.0, 100.0]):
+       model.parameters.set_value(f"G_{i}", 1e3 / 3)
+       model.parameters.set_value(f"eta_{i}", 1e3 / 3 * tau)
 
    # Fit to oscillation data
    model.fit(omega, G_star, test_mode='oscillation')

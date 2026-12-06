@@ -14,7 +14,7 @@ JAX-accelerated package for rheological data analysis. Provides 53 rheological m
 Rheological analysis toolkit with Bayesian inference and parameter optimization:
 
 ### Core Capabilities
-- **53 Rheological Models** across 22 families: Classical (3), Flow (6), Fractional Maxwell (4), Fractional Zener (4), Fractional Advanced (3), Multi-Mode (1), SGR (2), STZ (1), EPM (2), Fluidity (2), Fluidity-Saramito (2), IKH (2), FIKH (2), Hébraud-Lequeux (1), SPP LAOS (1), Giesekus (2), DMT (2), ITT-MCT (2), TNT (5), VLB (4), HVM (1), HVNM (1)
+- **53 Rheological Models** across 22 families: Classical (3), Flow (6), Fractional Maxwell (4), Fractional Zener (4), Fractional Advanced (3), Multi-Mode (1), SGR (2), STZ (1), EPM (2), Fluidity (2), Fluidity-Saramito (2), IKH (2), FIKH (2), Hébraud-Lequeux (1), SPP LAOS (1), Giesekus (2), DMT (2), ITT-MCT (2), TNT (5), VLB (4), HVM (1), HVNM (1). The registry lists 59 names for these 53 classes because six classes are registered under two names.
 - **11 Data Transforms**: FFT, Mastercurve (TTS), Mutation Number, OWChirp (LAOS), Smooth Derivative, SRFS (Strain-Rate Frequency Superposition), SPP (Sequence of Physical Processes), Cox-Merz, Prony Conversion, Spectrum Inversion, LVE Envelope
 - **Model-Data Compatibility Checking**: Detects when models are inappropriate for data based on physics (exponential vs power-law decay, material type classification)
 - **Bayesian Inference**: NumPyro NUTS with NLSQ warm-start for supported models and protocols. ITT-MCT Isotropic uses deterministic fitting.
@@ -24,52 +24,158 @@ Rheological analysis toolkit with Bayesian inference and parameter optimization:
 
 ### Model Protocol Support Matrix
 
+The matrix covers the registered model classes. The registry holds 59
+names for 53 classes, because six classes are registered under two names
+(`giesekus`/`giesekus_single`, `giesekus_multi`/`giesekus_multimode`,
+`vlb`/`vlb_local`, `hvm`/`hvm_local`, `hvnm`/`hvnm_local`,
+`tnt`/`tnt_single_mode`). The three Fractional Zener models share one row.
+
+**Legend.** ✅ means the registry declares the protocol and the public
+`predict` path returned finite output at default parameters, with the
+protocol arguments given below, in the 2026-12-04 smoke check. It shows that
+the path runs. It does not establish numerical convergence, parameter
+identifiability, physical accuracy or that the model can be fitted to your
+data. ✅ ⁴ means the registry declares the protocol but `predict` is not
+implemented; use the dedicated simulation methods named in note 4. ⚠ means
+the output was non-finite in the same check; the cause was not determined.
+❌ means the registry does not declare the protocol, and `predict` raises
+`ValueError` when you pass that `test_mode` explicitly. One exception:
+SPP Yield Stress accepts `oscillation` as a legacy spelling of its LAOS
+amplitude sweep (its registry declares both); that is not a linear SAOS
+prediction, which is why its SAOS cell is ❌.
+
 | Model Type | Model Name | Flow Curve (Steady Shear) | Creep | Relaxation | Start-up | SAOS (Oscillation) | LAOS (Large Amplitude) |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Classical** | **Maxwell** | ✅ (Newtonian) | ✅ | ✅ | ❌ | ✅ | ❌ |
-| | **Zener** (SLS) | Maxwell branch only | ✅ | ✅ | ❌ | ✅ | ❌ |
-| | **SpringPot** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
+|  | **Zener (SLS)** | Maxwell branch only | ✅ | ✅ | ❌ | ✅ | ❌ |
+|  | **SpringPot** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
 | **Flow** | **Carreau** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| | **Carreau–Yasuda** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| | **Power Law** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| | **Herschel-Bulkley** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| | **Bingham** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| | **Cross** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Fractional** | **Fractional Maxwell** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
-| | **Fractional Kelvin-Voigt**| ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
-| **Multi-mode** | **Generalized Maxwell** | ✅ (liquid limit) | ✅ | ✅ | ✅ (stress-growth coefficient) | ✅ | ✅ (linear response) |
-| **SGR** | **SGR Conventional** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **SGR Generic** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **STZ** | **STZ Conventional** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **EPM** | **Lattice EPM** | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
-| | **Tensorial EPM** | ✅ (+ N₁) | ✅ | ✅ | ❌ | ✅ | ✅ |
+|  | **Carreau–Yasuda** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+|  | **Power Law** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+|  | **Herschel-Bulkley** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+|  | **Bingham** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+|  | **Cross** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Fractional** | **Fractional Maxwell (Model)** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
+|  | **Fractional Maxwell Gel** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
+|  | **Fractional Maxwell Liquid** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
+|  | **Fractional Kelvin-Voigt** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
+|  | **Fractional KV-Zener** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
+|  | **Fractional Poynting-Thomson** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
+|  | **Fractional Zener SS / SL / LL** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
+|  | **Fractional Burgers** | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
+|  | **Fractional Jeffreys** | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| **Multi-mode** | **Generalized Maxwell** | ✅ (liquid limit, viscosity) | ✅ | ✅ | ✅ (stress-growth coefficient) | ✅ | ✅ (linear response) |
+| **SGR** | **SGR Conventional** | ✅ (viscosity) | ✅ | ✅ | ✅ | ✅ | ✅ |
+|  | **SGR Generic** | ✅ (stress) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **STZ** | **STZ Conventional** | ✅ | ✅ | ⚠ | ⚠ | ✅ | ⚠ |
+| **EPM** | **Lattice EPM** | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+|  | **Tensorial EPM** | ✅ (+ N₁) | ✅ | ✅ | ✅ | ✅ | ❌ |
 | **Fluidity** | **Fluidity Local** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **Fluidity Nonlocal** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **IKH** | **MIKH** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **ML-IKH** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+|  | **Fluidity Nonlocal** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **IKH** | **MIKH** | ✅ | ✅ | ✅ | ✅ | ✅ ² | ✅ ² |
+|  | **ML-IKH** | ✅ | ✅ | ✅ | ✅ | ✅ ² | ✅ ² |
 | **SPP** | **SPP Yield Stress** | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ (yield markers vs. strain amplitude) |
-| **Fluidity-Saramito** | **F-S Local** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **F-S Nonlocal** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **FIKH** | **FIKH** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **FMLIKH** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Fluidity-Saramito** | **F-S Local** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ ³ |
+|  | **F-S Nonlocal** | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ |
+| **FIKH** | **FIKH** | ✅ | ✅ | ✅ | ✅ ² | ✅ | ✅ ² |
+|  | **FMLIKH** | ✅ | ✅ | ✅ | ✅ ² | ✅ | ✅ ² |
 | **HL** | **Hébraud-Lequeux** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **Giesekus** | **Single-Mode** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **Multi-Mode** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+|  | **Multi-Mode** | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ |
 | **DMT** | **DMT Local** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **DMT Nonlocal** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+|  | **DMT Nonlocal** | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **ITT-MCT** | **F₁₂ Schematic** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **ISM Isotropic** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **TNT** | **Single-Mode** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **Loop-Bridge** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **Sticky Rouse** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **Cates** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **Multi-Species** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+|  | **ISM Isotropic** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **TNT** | **Single-Mode** | ✅ | ✅ | ✅ ¹ | ✅ | ✅ | ✅ |
+|  | **Loop-Bridge** | ✅ | ✅ | ✅ ¹ | ✅ | ✅ | ✅ |
+|  | **Sticky Rouse** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+|  | **Cates** | ✅ | ✅ | ✅ ¹ | ✅ | ✅ | ✅ |
+|  | **Multi-Species** | ✅ | ✅ | ✅ ¹ | ✅ | ✅ | ✅ |
 | **VLB** | **VLB Local** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **VLB Multi-Network** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **VLB Variant** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| | **VLB Nonlocal** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+|  | **VLB Multi-Network** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+|  | **VLB Variant** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+|  | **VLB Nonlocal** | ✅ ⁴ | ✅ ⁴ | ❌ | ✅ ⁴ | ❌ | ❌ |
 | **HVM** | **HVM Local** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **HVNM** | **HVNM Local** | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+**Quantity returned by each protocol.**
+
+- **Flow curve** (values returned directly by `predict`): steady shear stress
+  (Pa) against shear rate, except apparent viscosity (Pa·s) for Power Law, Carreau, Carreau–Yasuda, Cross, SGR
+  Conventional, Fractional Jeffreys and Generalized Maxwell. Zener and
+  Generalized Maxwell return the Maxwell-branch result, which is a finite
+  steady state only in the liquid limit (a solid with a non-zero equilibrium
+  modulus has stress that grows without bound under constant rate). SGR
+  steady flow uses a power-law approximation: viscosity proportional to
+  the rate to the power x − 2 on the fluid branch 1 < x < 2, a constant
+  (Newtonian) viscosity for x ≥ 2 (a clipped branch, continuous at x = 2),
+  and a yield-stress branch for x < 1. The
+  DMT Local steady stress with its default exponential closure is not
+  monotonic at the default parameters: it rises to a maximum near
+  0.085 s⁻¹, falls until about 11.7 s⁻¹ and then rises again (the S-shaped
+  curve of a viscosity bifurcation). In the homogeneous scalar structure
+  kinetics the decreasing branch is unstable under imposed stress, so a
+  stress-controlled test cannot follow it. The
+  `flow_quantity` attribute of Fractional Jeffreys and Generalized Maxwell
+  reads `viscosity`; do not use it to infer what their `predict` returns for
+  other protocols.
+- **Relaxation and creep:** relaxation is a stress response, returned either
+  as a modulus G(t) in Pa (a stress normalized by the strain step) or as a
+  stress; creep is a strain response, returned either as a compliance J(t) in
+  1/Pa (normalized by the applied stress) or as a strain. The Maxwell family,
+  SpringPot, the fractional models, Generalized Maxwell and SGR return G(t)
+  and J(t). Both EPM classes return a normalized relaxation modulus but an
+  unnormalized creep strain, so the returned quantity cannot be inferred from
+  a model being linear or nonlinear; check the model docstring. Creep takes
+  the applied stress as `sigma_applied`, `sigma_0` or `stress_target`,
+  whichever the model expects.
+- **Start-up:** stress growth at the imposed shear rate (`gamma_dot`), except
+  SGR Conventional, SGR Generic and Generalized Maxwell, whose default array
+  start-up path returns the stress-growth coefficient η⁺ in Pa·s (the SGR
+  variants can convert to stress when the fit records a stress layout).
+- **SAOS:** the complex modulus G* in Pa against angular frequency in rad/s,
+  or an (N, 2) array of G′ and G″, for most models, and a complex array on the
+  frequency grid for FIKH and FMLIKH. Both EPM classes, MIKH and ML-IKH
+  instead return the real time-domain shear stress on the time samples you
+  pass (note 2 and note 6 give their inputs).
+- **LAOS:** the time-domain stress response for the given `gamma_0` and
+  `omega`. SPP Yield Stress fits yield markers against strain amplitude; it
+  does not predict a raw waveform.
+
+**Notes.**
+
+1. Relaxation of TNT Single-Mode, Loop-Bridge, Cates and Multi-Species is
+   stress relaxation after steady shear at `gamma_dot`, which must be
+   supplied. Sticky Rouse relaxation needs no pre-shear: it starts from an
+   initial stress `sigma_0` shared across its modes, which defaults to
+   1000 Pa when none is stored or passed.
+2. The IKH-family models take the strain history with the time axis
+   (`X=time` and `strain=...`) for start-up and LAOS, and MIKH and ML-IKH take
+   it for SAOS as well, returning the time-domain stress; FIKH and FMLIKH
+   accept an angular-frequency grid for SAOS.
+3. F-S Local LAOS prediction takes `gamma_0` and `omega` from the call, or
+   from the values stored by `fit(..., test_mode='laos')` or `simulate_laos`;
+   without either it raises an error.
+4. VLB Nonlocal does not implement `predict`. Its flow, creep and start-up
+   cells refer to the dedicated simulation methods `simulate_steady_shear`,
+   `simulate_creep` and `simulate_startup`, which return a dictionary with the
+   stress time trace and the spatial fields at one imposed rate or stress. A
+   flow curve needs a rate sweep and a steady-state criterion that you supply.
+5. In the 2026-12-04 smoke check STZ relaxation, LAOS and (standard and full
+   variants) start-up returned non-finite values at default parameters, and
+   fitting the standard variant to a start-up curve did not complete (a JAX
+   forward-mode differentiation error followed by a stall). After the merge
+   with main's solver fix, `predict` at default parameters is finite for all
+   three variants in start-up, relaxation and LAOS on a 20-point grid; the
+   ⚠ cells record the historical check, and the fitting limitation was not
+   re-run.
+6. The EPM classes return a `RheoData`. Pass the time axis as a `RheoData`
+   with the protocol input in its metadata: `gamma0` and `omega` for
+   oscillation, `gamma_dot` for start-up, `gamma` for the relaxation step and
+   `stress` for creep. Tensorial EPM flow returns the shear stress in `.y` and
+   the first normal stress difference in `.metadata['N1']`. All five declared
+   protocols returned finite output with a 16×16 lattice at default
+   parameters.
 
 ### Data & I/O
 - **Data Support**: Automatic test mode detection (relaxation, creep, oscillation, rotation)
@@ -252,6 +358,44 @@ make install-jax-gpu
 
 ## Quick Start
 
+### Example Data
+
+The examples below run in order in one Python session. This block creates
+the small synthetic data they use: a relaxation modulus (also written to
+`stress_relaxation.txt` and `data.csv`), an oscillatory sweep, and a steady
+flow curve. It overwrites files with these names in the working directory.
+Replace the arrays with your own measurements.
+
+```python
+import numpy as np
+from rheojax.models import SGRConventional
+
+rng = np.random.default_rng(0)
+
+# Relaxation modulus G(t) = G0 exp(-t/tau), 2 % relative noise (s, Pa)
+t = np.logspace(-4, -1, 80)
+G_t = 1e5 * np.exp(-t / 0.01) * (1 + 0.02 * rng.standard_normal(t.size))
+with open("stress_relaxation.txt", "w") as f:
+    f.write("Time,Relaxation Modulus\n" + "\n".join(
+        f"{a:.8g},{b:.8g}" for a, b in zip(t, G_t)))
+with open("data.csv", "w") as f:
+    f.write("time,relaxation_modulus\n" + "\n".join(
+        f"{a:.8g},{b:.8g}" for a, b in zip(t, G_t)))
+
+# Oscillatory sweep: complex modulus G* (Pa) at angular frequency omega (rad/s)
+omega = np.logspace(-2, 2, 40)
+truth = SGRConventional()
+truth.parameters.set_values({"x": 1.5, "G0": 1e3, "tau0": 1e-2})
+G_exact = truth.predict(omega, test_mode="oscillation")
+G_star = (G_exact.real * (1 + 0.02 * rng.standard_normal(omega.size))
+          + 1j * G_exact.imag * (1 + 0.02 * rng.standard_normal(omega.size)))
+
+# Steady flow curve (Herschel-Bulkley-like): shear rate (1/s), stress (Pa)
+shear_rate = np.logspace(-2, 2, 30)
+stress = (10 + 5 * shear_rate ** 0.5) * (1 + 0.02 * rng.standard_normal(30))
+gamma_dot, sigma = shear_rate, stress
+```
+
 ### Loading and Visualizing Data
 
 ```python
@@ -384,8 +528,7 @@ print(format_compatibility_message(compat))
 #   Material type: viscoelastic_liquid
 #
 # Warnings:
-#   • FZSS model expects Mittag-Leffler (power-law) relaxation,
-#     but data shows exponential decay.
+#   • FZSS model expects Mittag-Leffler (power-law) relaxation, but data shows exponential decay.
 #
 # Recommended alternative models:
 #   • Maxwell
@@ -396,10 +539,15 @@ model.fit(t, G_t, check_compatibility=True)  # Warns if incompatible
 ```
 
 **Features:**
-- Detects decay type (exponential, power-law, stretched, Mittag-Leffler)
-- Classifies material type (solid, liquid, gel, viscoelastic)
-- Provides model recommendations when incompatible
+- Screens the decay type (exponential, power-law, stretched, Mittag-Leffler)
+- Classifies the material type (solid, liquid, gel, viscoelastic) from the data window
+- Suggests alternative models when the data look incompatible
 - Error messages explain physics mismatches
+
+The reported percentage is a heuristic score assigned by the classifier
+branch, not a statistical confidence. Treat the result as screening: a finite
+time window, or the limit between fractional and integer-order response, can
+make the decay type ambiguous.
 
 **Reference:** [Model Selection Guide](docs/source/user_guide/02_model_usage/model_selection.rst) for decision flowcharts and model characteristics.
 
@@ -422,6 +570,25 @@ params.set_value("tau", 2.5)
 
 ```python
 from rheojax.transforms import FFTAnalysis, Mastercurve, MutationNumber
+
+# Inputs: a 2 Hz sinusoid sampled at 100 Hz, relaxation data G(t), and
+# Maxwell sweeps at three temperatures (K) built with WLF shifts
+from rheojax.core.data import RheoData
+time = np.arange(0, 10, 0.01)
+time_signal = RheoData(x=time, y=np.sin(2 * np.pi * 2 * time), x_units="s",
+                       y_units="Pa", domain="time")
+relaxation_data = RheoData(x=t, y=1e5 * np.exp(-t / 0.01), x_units="s",
+                           y_units="Pa", domain="time",
+                           metadata={"test_mode": "relaxation"})
+
+def sweep(T):  # Maxwell sweep shifted by WLF a_T about 298.15 K
+    a_T = 10 ** (-17.44 * (T - 298.15) / (51.6 + (T - 298.15)))
+    w = np.logspace(-2, 2, 40)
+    return RheoData(x=w, y=1e5 * 1j * w * a_T / (1 + 1j * w * a_T),
+                    x_units="rad/s", y_units="Pa", domain="frequency",
+                    metadata={"temperature": T, "test_mode": "oscillation"})
+
+datasets = [sweep(T) for T in (288.15, 298.15, 308.15)]
 
 # Analyze a regularly sampled signal. The frequency axis is in Hz.
 fft = FFTAnalysis(window='hann', detrend=True)
@@ -456,8 +623,18 @@ from rheojax.models import SGRConventional, SGRGeneric
 sgr = SGRConventional()
 sgr.fit(omega, G_star, test_mode='oscillation')
 # Parameters: x (noise temp 0.5-3), G0 (modulus), tau0 (attempt time)
-# x < 1: glass, 1 < x < 2: power-law fluid, x > 2: finite zero-shear viscosity
-# x = 1 and x = 2 are marginal cases.
+# Canonical model: x < 1 glass, 1 < x < 2 power-law low-frequency response,
+# x > 2 finite zero-shear viscosity; x = 1 and x = 2 are marginal cases.
+# The oscillation kernel follows G' ~ G'' ~ omega^(x-1) at low frequency for
+# 1 < x < 2 and for x > 2 has G'' ~ omega and G' ~ omega^min(x-1, 2)
+# (logarithmic corrections at x = 2 and x = 3).
+# The steady-flow prediction is a clipped power-law surrogate: viscosity ~
+# rate^(x-2) for 1 < x < 2 and constant for x >= 2. For x < 1 (glass) the
+# surrogate returns a nearly constant, weakly rising stress (an apparent yield
+# stress: 815 to 1122 Pa over 1e-6 to 10 1/s at x = 0.8 with the default G0,
+# tau0; the default x is 1.5). Note that
+# SGRConventional flow_curve output is the viscosity (stress / rate), so it
+# falls as ~1/rate there; multiply by the rate to compare with a stress.
 
 # GENERIC framework SGR (thermodynamically consistent, Fuereder & Ilg 2013)
 sgr_gen = SGRGeneric()
@@ -468,42 +645,48 @@ sgr_gen.fit(omega, G_star, test_mode='oscillation')
 
 ```python
 from rheojax.models import LatticeEPM, TensorialEPM
-from rheojax.visualization.epm_plots import plot_lattice_fields, plot_normal_stress_field
 
 # Lattice EPM for amorphous solids (mesoscopic simulation)
 # Spatial heterogeneity, avalanches, shear banding
-epm = LatticeEPM(L=64)
+epm = LatticeEPM(L=32)
 
-# Fit steady-state flow curve
+# Fit steady-state flow curve (shear rate in 1/s, stress in Pa)
 epm.fit(shear_rate, stress, test_mode='rotation')
 
-# Transient creep simulation
-epm.fit(time, strain, test_mode='creep', stress_0=1.5)
-
-# Visualize stress and threshold fields
-state = epm.get_state()
-plot_lattice_fields(state)
+# Transient creep: simulate the strain response to an applied stress
+t_creep = np.linspace(0.1, 5.0, 30)
+strain = epm.predict(t_creep, test_mode='creep', sigma_applied=1.5).y
 
 # Tensorial EPM for normal stress predictions
 # Full stress tensor [σ_xx, σ_yy, σ_xy] with N₁, N₂ predictions
-tensorial = TensorialEPM(L=32, yield_criterion='von_mises')
+tensorial = TensorialEPM(L=16, yield_criterion='von_mises')
 
-# Predict flow curve with normal stresses
-result = tensorial.predict(data, smooth=True)
+# Predict a flow curve with normal stresses
+result = tensorial.predict(np.logspace(-1, 0, 4), test_mode='flow_curve')
 sigma_xy = result.y  # Shear stress
 N1 = result.metadata['N1']  # First normal stress difference
 
-# Visualize normal stress fields
-plot_normal_stress_field(stress_tensor, nu=0.48)
+# rheojax.visualization.epm_plots.plot_lattice_fields(stress, thresholds) and
+# plot_normal_stress_field(stress, nu) draw (L, L) field arrays taken from
+# your own simulation state.
 ```
 
 ### Strain-Rate Frequency Superposition (SRFS)
 
 ```python
+from rheojax.core.data import RheoData
 from rheojax.transforms import SRFS, detect_shear_banding
 
 # Each frequency sweep stores its fixed oscillatory rate amplitude (s^-1)
-# in metadata["reference_gamma_dot"].
+# in metadata["reference_gamma_dot"]. These synthetic sweeps are SGR data
+# (x = 1.5) shifted along frequency by (rate / reference rate)^(2 - x).
+sweeps = [
+    RheoData(x=omega,
+             y=truth.predict(omega * rate ** 0.5, test_mode="oscillation"),
+             x_units="rad/s", y_units="Pa", domain="frequency",
+             metadata={"reference_gamma_dot": rate, "test_mode": "oscillation"})
+    for rate in (0.1, 1.0, 10.0)
+]
 srfs = SRFS(reference_gamma_dot=1.0)
 master_curve, shifts = srfs.transform(sweeps, x=1.5, tau0=0.01, return_shifts=True)
 
@@ -536,18 +719,22 @@ from rheojax.models import MIKH, MLIKH
 
 # MIKH: Maxwell-Isotropic-Kinematic Hardening (Dimitriou & McKinley 2014)
 # For thixotropic elasto-viscoplastic materials: waxy crude oils, drilling fluids
+# Synthetic start-up curve at rate 1 1/s (time in s, stress in Pa)
+t_su = np.linspace(0.01, 10.0, 60)
+sigma_su = np.asarray(MIKH().predict_startup(t_su, gamma_dot=1.0))
+
 mikh = MIKH()
-mikh.fit(t, sigma, test_mode='startup', gamma_dot=1.0)
+mikh.fit(t_su, sigma_su, test_mode='startup', gamma_dot=1.0)
 # Parameters: G (modulus), eta (Maxwell viscosity), C (kinematic hardening),
 #             sigma_y0 (yield stress), tau_thix (thixotropic time), etc.
 
 # Predict stress overshoot in startup flow
-sigma_startup = mikh.predict_startup(t, gamma_dot=1.0)
+sigma_startup = mikh.predict_startup(t_su, gamma_dot=1.0)
 
 # ML-IKH: Multi-mode extension for distributed thixotropic timescales
 # Captures stretched-exponential recovery
 mlikh = MLIKH(n_modes=3, yield_mode='weighted_sum')
-mlikh.fit(t, sigma, test_mode='startup')
+mlikh.fit(t_su, sigma_su, test_mode='startup', gamma_dot=1.0)
 ```
 
 ### Shear Transformation Zone (STZ) Model
@@ -560,17 +747,19 @@ from rheojax.models import STZConventional
 stz = STZConventional(variant='standard')  # 'minimal', 'standard', or 'full'
 
 # Steady-state flow curve fitting
-stz.fit(gamma_dot, stress, test_mode='rotation')
+stz.fit(gamma_dot, sigma, test_mode='rotation')
 
-# Transient startup flow (stress overshoot)
-stz.fit(time, stress, test_mode='transient', gamma_dot=1.0)
+# Transient start-up flow (stress overshoot): the start-up prediction is
+# available, but fitting the 'standard' variant to a start-up curve did not
+# complete in the 2026-12-04 check (JAX forward-mode differentiation error),
+# so no start-up fit is shown here.
 
 # Small-amplitude oscillatory shear (SAOS)
 stz.fit(omega, G_star, test_mode='oscillation')
 
 # Large-amplitude oscillatory shear (LAOS) simulation
-result = stz.simulate_laos(gamma_0=0.1, omega=1.0, n_cycles=5)
-harmonics = stz.extract_harmonics(result)
+strain, stress_laos = stz.simulate_laos(gamma_0=0.1, omega=1.0, n_cycles=5)
+harmonics = stz.extract_harmonics(stress_laos)
 ```
 
 **Key Features:**
@@ -581,8 +770,15 @@ harmonics = stz.extract_harmonics(result)
 ### Sequence of Physical Processes (SPP) for LAOS Analysis
 
 ```python
+from rheojax.core.data import RheoData
 from rheojax.transforms import SPPDecomposer
 from rheojax.models import SPPYieldStress
+
+# A synthetic nonlinear stress waveform: 4 cycles at 1 rad/s, 200 points per cycle
+t_w = np.linspace(0.0, 8 * np.pi, 800, endpoint=False)
+rheo_data = RheoData(x=t_w, y=40.0 * np.tanh(3.0 * np.sin(t_w)),
+                     x_units="s", y_units="Pa", domain="time",
+                     metadata={"test_mode": "oscillation"})
 
 # Analyze a time-domain stress waveform using Fourier reconstruction.
 spp = SPPDecomposer(
@@ -598,10 +794,16 @@ G_cage = result["G_cage"]  # Time-resolved apparent cage modulus, Pa
 sigma_y_static = result["sigma_sy"]  # Operational stress marker, Pa
 sigma_y_dynamic = result["sigma_dy"]  # Operational stress marker, Pa
 
-# Fit yield stress model with Bayesian inference
+# Yield markers versus strain amplitude (synthetic values, Pa)
+gamma_0_array = np.logspace(-1, 1, 12)
+sigma_y_data = 20.0 + 5.0 * gamma_0_array ** 0.5
+
+# Fit the yield stress model, then a demonstration-sized Bayesian run
+# (one short chain: it shows the call, it does not establish convergence)
 model = SPPYieldStress()
 model.fit(gamma_0_array, sigma_y_data, test_mode='oscillation')
-bayes_result = model.fit_bayesian(gamma_0_array, sigma_y_data, num_samples=2000)
+bayes_result = model.fit_bayesian(gamma_0_array, sigma_y_data, num_warmup=200,
+                                  num_samples=200, num_chains=1, seed=0)
 ```
 
 ### TNT Transient Network Models
@@ -631,8 +833,8 @@ vlb = VLBLocal()
 vlb.fit(omega, G_star, test_mode='oscillation')
 
 # VLB Variant with Bell force-activated dissociation
-vlb_bell = VLBVariant(force_model="bell")
-vlb_bell.parameters.set_value("F_c", 10.0)  # Characteristic force
+vlb_bell = VLBVariant(breakage="bell")
+vlb_bell.parameters.set_value("nu", 3.0)  # Force sensitivity of the breakage rate
 
 # VLB Nonlocal for shear banding prediction
 vlb_nl = VLBNonlocal(n_points=51)

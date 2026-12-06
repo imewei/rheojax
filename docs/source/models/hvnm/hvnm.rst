@@ -360,7 +360,7 @@ Parameter Table
      - 120e3
      - (50e3, 400e3)
      - J/mol
-     - Reserved molar diffusion activation energy. The current prediction path does not use it.
+     - Reserved molar diffusion activation energy, kept for compatibility with saved parameter sets. No prediction path uses it, so it is not identifiable: do not fit it or read a posterior for it.
 
 
 .. _hvnm-protocol-summary:

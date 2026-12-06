@@ -353,6 +353,25 @@ Comparing Methods
    print(f"Tikhonov residual: {info_tik['spectrum_result'].residual_norm:.4g}")
    print(f"MaxEnt residual:   {info_mem['spectrum_result'].residual_norm:.4g}")
 
+.. warning::
+
+   **MaxEnt fidelity is limited.** On the noise-free two-mode modulus
+   :math:`5000\,e^{-t/0.1}+2000\,e^{-t/10}` (100 samples over 0.001–100 s),
+   Tikhonov with 80 grid points recovers peaks at 0.103 s and 9.16 s with a
+   relative residual of :math:`3.7\times10^{-4}` (:math:`10^{-2}` with 1 %
+   multiplicative noise), while MaxEnt reaches a relative residual of 0.51
+   (80 points) or 0.33 (40 points). In the 80-point relaxation case its two
+   largest local peaks lie at 0.056 and 0.084 s and there is no peak near
+   10 s; in the 40-point case the largest peak is at 0.014 s. On the
+   matching oscillation data the MaxEnt relative residual was 0.26–0.56 and
+   the 80-point spectrum has a local peak near 9.2 s among spurious ones. On
+   this benchmark the solver (a damped multiplicative update, capped at 200
+   iterations) therefore reconstructs the data poorly. Use Tikhonov to
+   resolve distinct relaxation times. When the residual exceeds 0.1 of the
+   norm of the plateau-subtracted target that the solver fits (``G_e`` is
+   subtracted from :math:`G'` only), the transform emits a ``UserWarning``;
+   treat MaxEnt peaks as unreliable whenever it appears.
+
 
 Validation and Quality Control
 -------------------------------

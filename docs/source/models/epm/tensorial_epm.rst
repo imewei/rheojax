@@ -51,7 +51,7 @@ Notation Guide
      - Plastic strain rate tensor (deviatoric)
    * - :math:`\mathcal{G}_{ij,kl}`
      - —
-     - Tensorial Eshelby propagator (4th-order)
+     - Tensorial elastic-coupling propagator (simplified closed form)
    * - :math:`\nu`
      - —
      - Poisson's ratio (plane strain constraint)
@@ -73,7 +73,7 @@ The scalar EPM models only the shear component :math:`\sigma_xy`. While this cap
 
 The Tensorial EPM tracks [:math:`\sigma_{xx}, \sigma_{yy}, \sigma_{xy}`] at each lattice site, with :math:`\sigma_{zz} = \nu(\sigma_{xx} + \sigma_{yy})` from the plane strain constraint.
 
-Tensorial Eshelby Propagator
+Tensorial Elastic Propagator
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 When a site yields plastically, the stress redistribution couples all components:
@@ -95,13 +95,40 @@ components instead.
 This is the tensorial extension of the scalar EPM evolution equation (see
 :ref:`Discrete State Variables <epm_model>` in :doc:`lattice_epm`).
 
-The tensorial propagator :math:`\mathcal{G}_{ij,kl}` derives from the Eshelby inclusion solution in plane strain:
+The exact plane-strain Eshelby operator is the Green operator of isotropic elasticity,
+:math:`\mathcal{G} = -\left[C - C\,\mathrm{sym}(\hat q\otimes A^{-1}\,\hat q\cdot C)\right]` with the acoustic
+tensor :math:`A = (\lambda+\mu)\hat q\hat q + \mu I`. The model does not use it:
+
+The implemented propagator is a simplified closed-form coupling, **not** the exact
+plane-strain Eshelby (Green) operator. With :math:`\hat q = \mathbf{q}/|\mathbf{q}|`,
+:math:`\lambda = 2\mu\nu/(1-2\nu)` and :math:`c = (\lambda+\mu)/(\lambda+2\mu)`, in the
+component order :math:`(xx, yy, xy)` it uses
 
 .. math::
 
-    \mathcal{G}_{ij,kl}(\mathbf{q}) = C_{ijmn} \frac{q_m q_n}{|\mathbf{q}|^2}
+   \tilde G_{xxxx} = -2\mu\,(1 + c\,\hat q_x^2),\quad
+   \tilde G_{yyyy} = -2\mu\,(1 + c\,\hat q_y^2),\quad
+   \tilde G_{xxyy} = -2\mu\,c\,\hat q_x\hat q_y,
 
-where C is the elastic stiffness tensor with shear modulus :math:`\mu` and Poisson ratio :math:`\nu`.
+.. math::
+
+   \tilde G_{xyxy} = -2\mu\,\frac{q_x^2 q_y^2}{|\mathbf{q}|^4},\quad
+   \tilde G_{xxxy} = -2\mu\,c\,\hat q_x^2\hat q_y,\quad
+   \tilde G_{yyxy} = -2\mu\,c\,\hat q_y^2\hat q_x,
+
+per wave vector, symmetric, with :math:`\tilde G(\mathbf{q}=0)=0`. The code stores these on the
+``rfft2`` half-spectrum (array shape ``(3, 3, L, L//2+1)``). Measured properties (see the tests in
+``tests/utils/test_epm_kernels_tensorial.py``): the shear-shear entry (xy\ :math:`\to`\ xy only) equals the scalar
+EPM quadrupolar propagator. A pure :math:`xy` plastic forcing also produces :math:`xx` and :math:`yy`
+stress through :math:`\tilde G_{xxxy}` and :math:`\tilde G_{yyxy}`, so the tensorial model does **not**
+reduce to the scalar model in simple shear. The operator has zero mean. It does **not** annihilate a compatible plastic strain
+:math:`\mathrm{sym}(\hat q\otimes\mathbf{a})` (a true Eshelby operator must, because a
+compatible eigenstrain is stress-free), and its normal-stress entries differ from the
+exact plane-strain operator by factors of order one (for example
+:math:`\tilde G_{xxxx}=-2.74` against :math:`-0.14` at :math:`\nu=0`, one wave vector).
+Treat normal-stress predictions of the tensorial model as qualitative. The strain-component
+convention of the :math:`xy` input is that of the plastic strain rate returned by the flow
+rule, and is not separately verified to be tensor or engineering shear.
 
 Yield Criteria
 ~~~~~~~~~~~~~~
@@ -159,22 +186,17 @@ The scalar EPM (:math:`\sigma_{xy}` only) misses these phenomena because:
 2. Yielding in one direction affects stress redistribution in all directions
 3. Anisotropic yield criteria (Hill) require full tensor
 
-Tensorial Eshelby Solution
+Tensorial Elastic Solution
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-When a site yields plastically with strain rate :math:`\dot{\gamma}^{pl}_{kl}`, the stress redistribution to site :math:`\mathbf{r}` is given by the 4th-order Eshelby tensor:
+When a site yields plastically with strain rate :math:`\dot{\gamma}^{pl}_{kl}`, the stress redistribution to site :math:`\mathbf{r}` is given by the propagator:
 
 .. math::
 
     \Delta \sigma_{ij}(\mathbf{r}) = \mathcal{G}_{ij,kl}(\mathbf{r}) \dot{\gamma}^{pl}_{kl}
 
-In Fourier space (plane strain, 2D):
-
-.. math::
-
-    \tilde{\mathcal{G}}_{ij,kl}(\mathbf{q}) = C_{ijmn} \frac{q_m q_n}{|\mathbf{q}|^2}
-
-where C is the elastic stiffness tensor. For isotropic elasticity with shear modulus :math:`\mu` and Poisson ratio :math:`\nu`:
+In Fourier space the exact plane-strain operator is built from the elastic stiffness
+tensor :math:`C` (see the note on the implemented simplified coupling above). For isotropic elasticity with shear modulus :math:`\mu` and Poisson ratio :math:`\nu`:
 
 .. math::
 

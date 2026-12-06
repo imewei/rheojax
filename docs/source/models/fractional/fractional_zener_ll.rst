@@ -82,7 +82,10 @@ Governing Equations
 The model has six parameters. A generalized series branch
 :math:`(c_1,\alpha,\beta,\tau)` is in parallel with an independent
 springpot :math:`(c_2,\gamma)`. Use :math:`0\le\alpha-\beta<\alpha\le1`
-and :math:`0<\gamma\le1` for the passive physical domain.
+and :math:`0<\gamma\le1` for the passive physical domain. The series-branch
+rule :math:`\beta\le\alpha` is flagged, not enforced: ``fit``, ``predict``
+and ``fit_bayesian`` emit a ``RheoJaxPhysicsWarning`` outside it, even though
+the parallel springpot can mask the nonphysical branch on a finite window.
 
 .. math::
 
@@ -227,8 +230,8 @@ Material Classification
    * - :math:`\alpha \approx \beta \approx \gamma`
      - Single relaxation mechanism
      - Use simpler FMG/FML instead
-   * - :math:`\alpha < \beta < \gamma` (ascending)
-     - Hierarchical fast-to-slow relaxation
+   * - :math:`0<\beta\le\alpha\le1` and :math:`0<\gamma\le1`, positive :math:`c_1,c_2`
+     - Passive series branch in parallel with a springpot; :math:`\beta>\alpha` is outside the passive domain
      - Polymer solutions, micellar systems
    * - :math:`\alpha > \gamma, \beta` intermediate
      - Two-scale relaxation

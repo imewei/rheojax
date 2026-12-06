@@ -6,9 +6,9 @@ Quick Reference
 
 - **Use when:** Hierarchical thixotropic materials with both distributed timescales AND power-law memory per mode
 
-- **Parameters:** 6 + 5N (shared :math:`\alpha`) or 6 + 6N (per-mode :math:`\alpha`)
+- **Parameters:** shared ``sigma_y0``, ``delta_sigma_y``, ``tau_thix``, ``Gamma``, ``m``, ``eta_inf``, ``mu_p`` (and the thermal set), plus per mode ``G_i``, ``eta_i``, ``C_i``, ``gamma_dyn_i`` for ``i = 0..N-1``, and ``alpha_i`` per mode when ``shared_alpha=False`` (otherwise one ``alpha_structure``)
 
-- **Key equation:** :math:`D_t^\alpha \lambda_i = \frac{1-\lambda_i}{\tau_{thix,i}} - \Gamma_i \lambda_i |\dot{\gamma}^p|` (N fractional structure equations)
+- **Key equation:** N parallel FIKH elements, each with :math:`D_t^\alpha \lambda_i = t_0^{1-\alpha}[(1-\lambda_i)/\tau_{thix} - \Gamma \lambda_i |\dot{\gamma}^p_i|]` using the shared :math:`\tau_{thix}`, :math:`\Gamma`, :math:`\sigma_{y0}` and :math:`\Delta\sigma_y`; the element stresses add. The mode weights :math:`w_i` and mode-specific :math:`\tau_{thix,i}`, :math:`\Gamma_i` used in the multi-timescale discussion below are a conceptual generalisation and are not parameters of the implementation
 
 - **Test modes:** flow_curve, startup, relaxation, creep, oscillation, laos
 
@@ -122,6 +122,12 @@ As in :doc:`fikh`, the fixed reference time
 :math:`t_0=1\,\mathrm s` gives the numerical seconds convention.
 The physical zero-flow rebuilding scale of mode :math:`i` is
 :math:`t_0(\tau_{thix,i}/t_0)^{1/\alpha_i}`.
+The parameter units and time-unit covariance of :doc:`fikh` apply to a model
+with a **shared** order (``shared_alpha=True``): ``tau_thix`` and ``Gamma`` are
+shared by all modes, so with per-mode orders :math:`\alpha_i` no single
+rescaling satisfies :math:`\tau'=k^{\alpha_i}\tau` for every mode and the
+fitted parameters are tied to the time unit used. With one mode FMLIKH
+reproduces FIKH exactly.
 
 Stretched Exponential vs Fractional Modes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -252,7 +258,8 @@ Mode Selection Guidelines
 
 1. **Start with N=2** and check improvement with N=3
 2. **Use time-domain data**: Count distinct recovery timescales
-3. **Use frequency-domain data**: Count shoulders/features in Cole-Cole plot
+3. **Frequency-domain data** below yield do not constrain the structure orders
+   (no plastic flow), so use start-up or LAOS transients
 4. :math:`\beta` **rule from ML-IKH**: :math:`N \sim (1/\beta)^2` where :math:`\beta` is stretch exponent
 
 **When to use shared vs per-mode** :math:`\alpha` **?**
@@ -270,12 +277,6 @@ Mode Selection Guidelines
    * - Fast modes recover exponentially, slow modes show power-law
      - shared_alpha=False
      - Different physics at each scale
-   * - Cole-Cole shows uniform depression
-     - shared_alpha=True
-     - Single :math:`\alpha` characterizes spectrum
-   * - Cole-Cole shows scale-dependent depression
-     - shared_alpha=False
-     - :math:`\alpha` varies with timescale
 
 
 Mathematical Formulation
@@ -330,8 +331,9 @@ Each structural mode evolves via fractional kinetics:
 
    D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix,i}-\Gamma_i\lambda_i|\dot\gamma^p|]
 
-The fractional derivative is computed via L1 scheme with mode-specific
-history buffers.
+The fractional derivative is computed via the general-grid L1 scheme of
+:doc:`fikh` with mode-specific history buffers; ``tau_thix`` and ``Gamma`` are
+shared by the modes.
 
 Stress and Backstress
 ~~~~~~~~~~~~~~~~~~~~~
@@ -491,23 +493,16 @@ structure benefit from FMLIKH's dual-spectrum approach:
    # 3-mode model for complex waxy crude
    model = FMLIKH(n_modes=3, shared_alpha=True, include_thermal=True)
 
-   # Mode 1: Primary crystal contacts (fast)
-   model.parameters.set_value("tau_thix_1", 1.0)
-   model.parameters.set_value("Gamma_1", 2.0)
-   model.parameters.set_value("w_1", 0.2)
-
-   # Mode 2: Crystal clusters (medium)
-   model.parameters.set_value("tau_thix_2", 10.0)
-   model.parameters.set_value("Gamma_2", 1.0)
-   model.parameters.set_value("w_2", 0.3)
-
-   # Mode 3: Space-spanning network (slow)
-   model.parameters.set_value("tau_thix_3", 100.0)
-   model.parameters.set_value("Gamma_3", 0.5)
-   model.parameters.set_value("w_3", 0.5)
-
-   # Shared fractional order
+   # Structure kinetics and yield are shared by all modes
+   model.parameters.set_value("tau_thix", 10.0)
+   model.parameters.set_value("Gamma", 1.0)
    model.parameters.set_value("alpha_structure", 0.55)
+
+   # Modes differ in stiffness and Maxwell viscosity (index 0..2):
+   # primary crystal contacts (fast), clusters (medium), network (slow)
+   for i, (G, eta) in enumerate([(2e3, 2e3), (1e3, 1e5), (5e2, 1e7)]):
+       model.parameters.set_value(f"G_{i}", G)
+       model.parameters.set_value(f"eta_{i}", eta)
 
 **Pipeline restart implications:**
 
@@ -528,16 +523,15 @@ Colloidal gels with particles aggregating at multiple scales:
    model = FMLIKH(n_modes=3, shared_alpha=False)
 
    # Fast mode: weak van der Waals (nearly exponential)
-   model.parameters.set_value("alpha_structure_1", 0.85)
-   model.parameters.set_value("tau_thix_1", 0.5)
+   model.parameters.set_value("alpha_0", 0.85)
 
    # Medium mode: moderate attraction
-   model.parameters.set_value("alpha_structure_2", 0.6)
-   model.parameters.set_value("tau_thix_2", 5.0)
+   model.parameters.set_value("alpha_1", 0.6)
 
    # Slow mode: strong covalent/depletion (glassy)
-   model.parameters.set_value("alpha_structure_3", 0.4)
-   model.parameters.set_value("tau_thix_3", 50.0)
+   model.parameters.set_value("alpha_2", 0.4)
+
+   # tau_thix and Gamma are shared by all modes
 
 Cement and Concrete Pastes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -715,27 +709,25 @@ Shared vs Per-Mode :math:`\alpha` Selection
 Initializing Parameters
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-**Timescale initialization:**
+**Timescale initialization.** Modes differ in their Maxwell relaxation time
+:math:`\eta_i/G_i`; the structure kinetics (``tau_thix``, ``Gamma``) are shared.
 
 .. code-block:: python
 
    import numpy as np
 
-   # Logarithmic distribution spanning experimental window
+   # Logarithmic distribution of Maxwell times spanning the experimental window
    n_modes = 3
    tau_min, tau_max = 0.1, 100.0
    tau_values = np.logspace(np.log10(tau_min), np.log10(tau_max), n_modes)
 
-   for i, tau in enumerate(tau_values, 1):
-       model.parameters.set_value(f"tau_thix_{i}", tau)
+   for i, tau in enumerate(tau_values):  # modes are indexed 0..N-1
+       G_i = 1e3 / n_modes
+       model.parameters.set_value(f"G_{i}", G_i)
+       model.parameters.set_value(f"eta_{i}", G_i * tau)
 
-**Weight initialization:**
-
-.. code-block:: python
-
-   # Equal weights as starting point
-   for i in range(1, n_modes + 1):
-       model.parameters.set_value(f"w_{i}", 1.0 / n_modes)
+**Stiffness initialization:** equal :math:`G_i` as a starting point, as above.
+There are no separate mode weights; the stiffness :math:`G_i` plays that role.
 
 **Per-mode** :math:`\alpha` **initialization (if used):**
 
@@ -864,10 +856,10 @@ For uncertainty quantification:
    )
 
    # Check per-mode convergence
-   for i in range(1, 4):
+   for i in range(3):
        print(f"Mode {i}:")
-       print(f"  τ_thix_{i}: {result.posterior_samples[f'tau_thix_{i}'].mean():.2f}")
-       print(f"  w_{i}: {result.posterior_samples[f'w_{i}'].mean():.3f}")
+       print(f"  G_{i}: {result.posterior_samples[f'G_{i}'].mean():.2f}")
+       print(f"  eta_{i}: {result.posterior_samples[f'eta_{i}'].mean():.2f}")
 
 
 Numerical Implementation
@@ -932,20 +924,20 @@ Basic Initialization
    # 3-mode model with shared α
    model = FMLIKH(n_modes=3, shared_alpha=True)
 
-   # Set global parameters
-   model.parameters.set_value("G", 1000.0)
+   # Set shared parameters (yield and structure kinetics are common to all modes)
    model.parameters.set_value("sigma_y0", 20.0)
    model.parameters.set_value("delta_sigma_y", 60.0)
+   model.parameters.set_value("tau_thix", 10.0)
+   model.parameters.set_value("Gamma", 0.5)
    model.parameters.set_value("alpha_structure", 0.55)
 
-   # Set per-mode parameters
+   # Set per-mode parameters: stiffness and Maxwell time eta_i / G_i
    timescales = [1.0, 10.0, 100.0]
-   weights = [0.2, 0.3, 0.5]
+   stiffness = [200.0, 300.0, 500.0]
 
-   for i, (tau, w) in enumerate(zip(timescales, weights), 1):
-       model.parameters.set_value(f"tau_thix_{i}", tau)
-       model.parameters.set_value(f"w_{i}", w)
-       model.parameters.set_value(f"Gamma_{i}", 0.5)
+   for i, (tau, G) in enumerate(zip(timescales, stiffness)):
+       model.parameters.set_value(f"G_{i}", G)
+       model.parameters.set_value(f"eta_{i}", G * tau)
 
 Per-Mode :math:`\alpha` Setup
 ~~~~~~~~~~~~~~~~
@@ -956,16 +948,13 @@ Per-Mode :math:`\alpha` Setup
    model = FMLIKH(n_modes=3, shared_alpha=False)
 
    # Fast mode: nearly exponential
-   model.parameters.set_value("alpha_structure_1", 0.85)
-   model.parameters.set_value("tau_thix_1", 0.5)
+   model.parameters.set_value("alpha_0", 0.85)
 
    # Medium mode: moderate memory
-   model.parameters.set_value("alpha_structure_2", 0.6)
-   model.parameters.set_value("tau_thix_2", 5.0)
+   model.parameters.set_value("alpha_1", 0.6)
 
    # Slow mode: strong memory (glassy)
-   model.parameters.set_value("alpha_structure_3", 0.35)
-   model.parameters.set_value("tau_thix_3", 50.0)
+   model.parameters.set_value("alpha_2", 0.35)
 
 Prediction
 ~~~~~~~~~~
@@ -1021,10 +1010,11 @@ Comparing Mode Effects
        model = FMLIKH(n_modes=n_modes, shared_alpha=True)
        model.parameters.set_value("alpha_structure", 0.5)
 
-       # Logarithmic timescale distribution
+       # Logarithmic Maxwell-time distribution, eta_i = G_i * tau_i
        taus = np.logspace(0, 2, n_modes)
-       for i, tau in enumerate(taus, 1):
-           model.parameters.set_value(f"tau_thix_{i}", tau)
+       for i, tau in enumerate(taus):
+           model.parameters.set_value(f"G_{i}", 1e3 / n_modes)
+           model.parameters.set_value(f"eta_{i}", 1e3 / n_modes * tau)
 
        sigma = model.predict_relaxation(t, sigma_0=100.0)
        plt.plot(t, sigma, label=f'N = {n_modes}')
@@ -1046,15 +1036,20 @@ FMLIKH with N=1 is equivalent to FIKH:
    model_fikh = FIKH(alpha_structure=0.6)
    model_fmlikh = FMLIKH(n_modes=1, shared_alpha=True)
    model_fmlikh.parameters.set_value("alpha_structure", 0.6)
-   model_fmlikh.parameters.set_value("w_1", 1.0)
+   # mode 0 carries the elastic/hardening parameters
+   for name in ("G", "eta", "C", "gamma_dyn"):
+       model_fmlikh.parameters.set_value(
+           f"{name}_0", model_fikh.parameters.get_value(name)
+       )
 
 **Parameter mapping:**
 
 - ``sigma_y0`` (FMLIKH) :math:`\leftrightarrow` ``sigma_y0`` (FIKH)
 - ``delta_sigma_y`` (FMLIKH) :math:`\leftrightarrow` ``delta_sigma_y`` (FIKH)
 - ``alpha_structure`` (shared) :math:`\leftrightarrow` ``alpha_structure`` (FIKH)
-- ``tau_thix_1``, ``Gamma_1`` :math:`\leftrightarrow` ``tau_thix``, ``Gamma``
-- ``w_1 = 1.0`` implicitly
+- ``tau_thix``, ``Gamma``, ``m``, ``eta_inf``, ``mu_p`` :math:`\leftrightarrow` the same names in FIKH
+- ``G_0``, ``eta_0``, ``C_0``, ``gamma_dyn_0`` :math:`\leftrightarrow` ``G``, ``eta``, ``C``, ``gamma_dyn``
+- there are no mode weights ``w_i``
 
 **When to use which:**
 

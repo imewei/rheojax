@@ -6,7 +6,7 @@ enabling prediction of normal stress differences (N₁, N₂), anisotropic flow 
 and kinematic hardening.
 
 Key Components:
-- Tensorial Eshelby propagator G_ij(q) for elastic stress redistribution
+- Tensorial elastic-coupling propagator G_ij(q) (simplified closed form, not the exact Eshelby operator)
 - Yield criteria: von Mises (isotropic) and Hill (anisotropic)
 - Component-wise Prandtl-Reuss flow rule for plastic strain evolution
 - Full tensorial EPM time-stepping kernel
@@ -15,7 +15,7 @@ References
 ----------
 Budrikis & Zapperi (2013) Universality and Localization in Classical and Quantum EPM.
 Phys. Rev. E 88, 062403.
-Eq. (1): tensorial Eshelby propagator G_ij(q) for 2D plane-strain redistribution.
+Eq. (1): tensorial redistribution kernel for 2D plane strain (the implementation is a simplified coupling; see make_tensorial_propagator_q).
 Eq. (3): von Mises yield criterion J_2 = (1/2)*s_ij*s_ij >= sigma_c^2/3.
 Eq. (5): Prandtl-Reuss plastic flow depsilon_ij = d_lambda * s_ij / (2*sigma_c).
 """
@@ -36,15 +36,19 @@ jax, jnp = safe_import_jax()
 
 @partial(jax.jit, static_argnames=("L",))
 def make_tensorial_propagator_q(L: int, nu: float, mu: float = 1.0) -> jax.Array:
-    """Create the tensorial Eshelby propagator in Fourier space for plane strain.
+    """Create the tensorial elastic-coupling propagator in Fourier space (plane strain).
 
     The propagator G_ij(q) couples stress component i to plastic strain component j.
     For 2D plane strain with σ_zz = ν(σ_xx + σ_yy), we track [σ_xx, σ_yy, σ_xy].
 
-    The Eshelby tensor for a circular inclusion in plane strain gives:
-    G_ij(q) = C_ijkl * q_k * q_l / |q|²
-
-    where C_ijkl is the elastic stiffness tensor.
+    NOTE: this is a simplified closed-form coupling, NOT the exact plane-strain
+    Eshelby (Green) operator. It is symmetric, zero at q=0 and its xy-xy entry equals
+    the scalar EPM quadrupolar propagator -2*mu*qx^2*qy^2/|q|^4 (xy -> xy only: a
+    pure xy plastic forcing also produces xx and yy stress through G_xxxy and G_yyxy,
+    so the tensorial model does not reduce to the scalar one in simple shear), but it does not
+    annihilate a compatible plastic strain sym(q_hat x a) (a true Eshelby operator
+    must) and its normal-stress entries differ from the exact operator by O(1)
+    factors. Treat normal-stress predictions as qualitative.
 
     Args:
         L: Lattice size (assumes square lattice L x L).
@@ -80,8 +84,8 @@ def make_tensorial_propagator_q(L: int, nu: float, mu: float = 1.0) -> jax.Array
     # Initialize propagator tensor (3, 3, L, L//2+1)
     propagator = jnp.zeros((3, 3, L, L // 2 + 1))
 
-    # Compute Eshelby tensor components
-    # For plane strain, the Eshelby propagator couples stress to strain
+    # Compute the simplified coupling components
+    # Simplified coupling (not the exact Green operator; see docstring):
     # G_ij = -(2μ) * [δ_ij + (λ+μ)/(λ+2μ) * q̂_i * q̂_j]
 
     # Common factor
@@ -112,13 +116,13 @@ def make_tensorial_propagator_q(L: int, nu: float, mu: float = 1.0) -> jax.Array
     G_xyxy = -2.0 * mu * (QX**2 * QY**2) / (safe_Q2**2)
 
     # G_xxxy: Normal-shear coupling (σ_xx ↔ ε_xy)
-    # From Eshelby tensor G_ijkl with i=x, j=x, k=x, l=y:
+    # Normal-shear coupling with i=x, j=x, k=x, l=y:
     #   G_xxxy ∝ C_xxkl * qk * ql / |q|² → qx_hat² * qy_hat
     # (Budrikis & Zapperi 2013, Eq. 1; Picard et al. 2004)
     G_xxxy = prefactor * coupling_factor * qx_hat * qx_hat * qy_hat
 
     # G_yyxy: Normal-shear coupling (σ_yy ↔ ε_xy)
-    # From Eshelby tensor G_ijkl with i=y, j=y, k=x, l=y:
+    # Normal-shear coupling with i=y, j=y, k=x, l=y:
     #   G_yyxy ∝ C_yykl * qk * ql / |q|² → qy_hat² * qx_hat
     G_yyxy = prefactor * coupling_factor * qy_hat * qy_hat * qx_hat
 

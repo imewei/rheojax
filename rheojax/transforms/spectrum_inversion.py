@@ -17,6 +17,7 @@ The kernel relations are:
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,6 +30,9 @@ from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import TransformRegistry
 from rheojax.io.readers._utils import normalize_units
 from rheojax.logging import get_logger
+
+# Relative reconstruction misfit above which a MaxEnt result is flagged.
+_MAXENT_FIDELITY_WARN = 0.1
 
 jax, jnp = safe_import_jax()
 
@@ -158,6 +162,29 @@ class SpectrumInversion(BaseTransform):
         else:
             raise ValueError(f"Unknown method: {self.method}")
 
+        if self.method == "max_entropy":
+            # Normalize by the target the solver fits (G_e subtracted), not the
+            # full modulus: a large known plateau would otherwise hide a misfit.
+            target_norm = float(
+                np.linalg.norm(_inversion_target(x, y, self.source, self.G_e))
+            )
+            # A pure plateau (G == G_e) leaves no transient to reconstruct; a
+            # relative misfit against a numerically zero target is meaningless.
+            has_transient = target_norm > 1e-9 * max(
+                float(np.linalg.norm(np.abs(y))), 1e-300
+            )
+            rel_res = res_norm / target_norm if has_transient else 0.0
+            if rel_res > _MAXENT_FIDELITY_WARN:
+                warnings.warn(
+                    "MaxEnt reconstruction misfit is "
+                    f"{rel_res:.2f} of the plateau-subtracted target norm "
+                    f"(threshold {_MAXENT_FIDELITY_WARN:g}); the spectrum peaks "
+                    "are not reliable. Use method='tikhonov' to resolve "
+                    "distinct relaxation modes.",
+                    UserWarning,
+                    stacklevel=3,
+                )
+
         self.result = SpectrumResult(
             tau=tau,
             H_tau=H_tau,
@@ -251,19 +278,29 @@ def _assemble_target(y: np.ndarray, source: str, G_e: float) -> np.ndarray:
         return y - G_e
 
 
-def _build_system(
-    x: np.ndarray, y: np.ndarray, tau: np.ndarray, source: str, G_e: float
-) -> tuple[np.ndarray, np.ndarray]:
-    """Assemble (A, b); real 1-D oscillation input is G' only, so drop G'' rows."""
-    A = _build_kernel(x, tau, source, G_e)
+def _inversion_target(
+    x: np.ndarray, y: np.ndarray, source: str, G_e: float
+) -> np.ndarray:
+    """Target vector the inverse problem fits (G_e subtracted from G' only).
+
+    Real 1-D oscillation input is G' only, so the G'' entries are dropped.
+    """
     b = _assemble_target(y, source, G_e)
     if (
         source == "oscillation"
         and not np.iscomplexobj(y)
         and not (y.ndim == 2 and y.shape[1] == 2)
     ):
-        n = len(x)
-        A, b = A[:n], b[:n]
+        b = b[: len(x)]
+    return b
+
+
+def _build_system(
+    x: np.ndarray, y: np.ndarray, tau: np.ndarray, source: str, G_e: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Assemble (A, b) with matching rows."""
+    b = _inversion_target(x, y, source, G_e)
+    A = _build_kernel(x, tau, source, G_e)[: len(b)]
     return A, b
 
 

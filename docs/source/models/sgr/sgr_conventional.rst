@@ -9,7 +9,7 @@ Quick Reference
 
 - **Use when:** Soft glassy materials (foams, emulsions, pastes, colloidal gels), yield stress fluids, aging materials
 - **Parameters:** 3 (:math:`x`, :math:`G_0`, :math:`\tau_0`)
-- **Key equation:** :math:`G'(\omega) \sim G''(\omega) \sim \omega^{x-1}` for :math:`1 < x < 2`
+- **Key equation:** :math:`G'(\omega) \sim G''(\omega) \sim \omega^{x-1}` for :math:`1 < x < 2` (the ``oscillation`` kernel reproduces this law as :math:`\omega\to0`; for :math:`x>2` the loss modulus is :math:`\propto\omega` and the storage modulus :math:`\propto\omega^{\min(x-1,\,2)}`, with logarithmic corrections at :math:`x=2` and :math:`x=3`)
 - **Test modes:** Oscillation, relaxation, creep, steady shear, LAOS
 - **Material examples:** Concentrated emulsions, colloidal suspensions, foams, pastes, mayonnaise, hair gel
 
@@ -262,7 +262,7 @@ The glass transition occurs at :math:`x_g = 1`:
      - :math:`G' \sim G'' \sim \omega^{x-1}`; viscoelastic liquid with infinite viscosity
    * - :math:`x > 2`
      - Newtonian liquid
-     - Finite viscosity; exponential stress relaxation
+     - Finite viscosity; stress relaxation with a :math:`t^{1-x}` tail (single-exponential only as :math:`x\to\infty`)
 
 Trap Distribution and Glass Transition
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1169,7 +1169,7 @@ Parameter Interpretation
 
    *For graduate students*: :math:`x` represents the dimensionless "configurational temperature" that governs the statistical mechanics of mesoscopic elements in an energy landscape. When :math:`x < x_g = 1`, the equilibrium Boltzmann distribution :math:`P_{eq}(E) \propto \rho(E)\exp(E/x)` is non-normalizable, meaning no steady state exists and the system must age. The glass transition at :math:`x = 1` is a genuine dynamical phase transition where the relaxation time diverges.
 
-   *For practitioners*: :math:`x < 1` means your material behaves as a solid (yield stress, aging, thixotropic recovery). :math:`1 < x < 2` means it flows but with infinite zero-shear viscosity and power-law rheology. :math:`x > 2` means conventional Newtonian behavior. Fitting :math:`x` from the slope of :math:`\log(G')` vs :math:`\log(\omega)` immediately classifies your material's phase.
+   *For practitioners*: :math:`x < 1` means your material behaves as a solid (yield stress, aging, thixotropic recovery). :math:`1 < x < 2` means it flows but with infinite zero-shear viscosity and power-law rheology. :math:`x > 2` means conventional Newtonian behavior. Fitting :math:`x` from the slope of :math:`\log(G')` vs :math:`\log(\omega)` immediately classifies your material's phase. For ``SGRConventional`` the flow prediction has a Newtonian viscosity plateau for :math:`x \ge 2`.
 
 **:math:`G_0` (Plateau Modulus)**:
    The characteristic elastic stress scale arising from local element deformation.
@@ -1214,15 +1214,15 @@ Material Classification
    * - **:math:`1 < x < 1.5`**
      - Weak power-law fluid
      - Dilute emulsions, soft foams, near-critical suspensions
-     - No true yield stress, :math:`G' \approx G'' \approx \omega^{(x-1)}` with weak frequency dependence, :math:`\tan(\delta) \approx 0.5\text{--}1.0` (constant)
+     - No true yield stress; in equilibrium theory :math:`G', G'' \propto \omega^{x-1}` with :math:`x`-dependent prefactors (reproduced by the shipped oscillation kernel as :math:`\omega\to0`) with weak frequency dependence, constant :math:`\tan\delta=\tan((x-1)\pi/2)<1` (0.16 at :math:`x=1.1`, 0.51 at :math:`x=1.3`, 1 at :math:`x=1.5`)
    * - **:math:`1.5 < x < 2`**
      - Strong power-law fluid
      - Low-concentration surfactant solutions, polymer-colloid mixtures
      - Fluid-like (:math:`G'' > G'` at low :math:`\omega`), stronger frequency dependence, :math:`\tan(\delta) > 1` (constant), infinite viscosity but fast equilibration
    * - :math:`x > 2`
-     - Newtonian/Maxwell liquid
+     - Liquid with finite zero-shear viscosity
      - Dilute suspensions, simple liquids, polymer solutions below overlap
-     - Exponential relaxation, finite viscosity, :math:`G'' \sim \omega` at low frequencies, single Maxwell time
+     - Power-law relaxation tail :math:`G(t)\sim t^{1-x}`, finite viscosity, :math:`G'' \sim \omega` at low frequencies; it approaches a single Maxwell mode only as :math:`x\to\infty`
 
 Connection to Aging and Rejuvenation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1268,15 +1268,17 @@ Predictive Power
 
 From a single parameter (:math:`x`) and two scales (:math:`G_0`, :math:`\tau_0`), the SGR model predicts:
 
-1. **Frequency-dependent moduli** with correct power-law exponents
-2. **Flow curve shape** (yield stress + power-law or shear thinning)
+1. **Frequency-dependent moduli**: power-law exponents in equilibrium theory; the shipped oscillation kernel reproduces them for :math:`1<x<2`; for :math:`x>2` the loss modulus is :math:`\propto\omega` and the storage modulus :math:`\propto\omega^{\min(x-1,\,2)}`, with logarithmic corrections at :math:`x=2` and :math:`x=3`
+2. **Flow curve shape** (yield stress, power-law shear thinning for :math:`x<2`, Newtonian plateau for :math:`x\ge2`; clipped surrogate)
 3. **Creep compliance** functional form
 4. **Stress relaxation after step strain** with aging dependence
 5. **LAOS nonlinearity** through Chebyshev coefficients
 
-**Fitting Strategy**: Start with oscillatory data to extract :math:`x` from the slope
-of :math:`\log(G')` vs :math:`\log(\omega)`. Then verify consistency with flow curve and transient
-experiments. Discrepancies indicate additional physics (e.g., thixotropy,
+**Fitting Strategy**: Oscillatory data give :math:`x` from the slope
+of :math:`\log(G')` vs :math:`\log(\omega)` for :math:`1<x<2`. Check the fitted :math:`x`
+against flow curve and transient experiments, because the steady-flow protocol uses a capped
+power-law surrogate (relaxation and creep follow the same trap spectrum as the
+oscillation kernel). Discrepancies indicate additional physics (e.g., thixotropy,
 shear banding) requiring extended models.
 
 ----
@@ -1416,13 +1418,13 @@ Scaling Predictions
      - :math:`G(t) \approx G_{\text{plateau}}` (aging plateau)
    * - **Creep**
      - Fluid (:math:`x > 1`)
-     - :math:`J(t) \sim t^{x-1}`
+     - :math:`J(t) \sim t^{x-1}` for :math:`1<x<2`; :math:`J(t) \sim t` (steady viscous flow) for :math:`x>2`, :math:`J(t)\sim t/\ln t` at :math:`x=2`
    * -
      - Glass (:math:`\sigma < \sigma_y`)
      - :math:`J(t) \to \text{const}` (solid-like)
    * - **Oscillation**
      - Fluid (:math:`x > 1`)
-     - :math:`G', G'' \sim \omega^{x-1}`, :math:`\tan\delta = \tan\left(\frac{(x-1)\pi}{2}\right)`
+     - Theory: :math:`G', G'' \sim \omega^{x-1}`, :math:`\tan\delta = \tan\left(\frac{(x-1)\pi}{2}\right)`; reproduced by the oscillation kernel as :math:`\omega\to0` for :math:`1<x<2`
 
 Aging Scaling (:math:`x < 1`)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1442,7 +1444,8 @@ Fitting Guidance
 Parameter Initialization
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Method 1: From Cole-Cole plot slope**
+**Method 1: From the measured** :math:`G'` **slope** (theory-side estimate of the data; the
+``SGRConventional`` oscillation kernel does not reproduce this slope, so treat the result as an initial guess only)
 
 The power-law exponent :math:`x - 1` can be estimated from the slope of log-log plots:
 
@@ -1452,7 +1455,7 @@ The power-law exponent :math:`x - 1` can be estimated from the slope of log-log 
 
 **Step 3**: :math:`x \approx m + 1`
 
-**Method 2: From loss tangent**
+**Method 2: From loss tangent** (same caveat)
 
 .. math::
 

@@ -7,9 +7,9 @@ Fluidity Nonlocal (Coussot-Ovarlez Cooperative Model) — Handbook
 Quick Reference
 ---------------
 
-- **Use when:** Shear banding, wall slip, non-homogeneous flows in yield-stress fluids
+- **Use when:** Modelling confinement and non-homogeneous flow in yield-stress fluids (the shipped protocols start from a uniform fluidity, see the scope note below)
 - **Parameters:** 10 (:math:`G`, :math:`\tau_y`, :math:`K`, :math:`n_{\text{flow}}`, :math:`f_{\text{eq}}`, :math:`f_\infty`, :math:`\theta`, :math:`a`, :math:`n_{\text{rejuv}}`, :math:`\xi`); gap_width is a constructor arg
-- **Key equation:** :math:`\partial_t f = (f_{\rm loc}(\sigma) - f)/\theta + \xi^2 \nabla^2 f`
+- **Key equation:** :math:`\partial_t f = (f_{\rm loc}(\sigma) - f)/\theta + (\xi^2/\theta) \nabla^2 f`
 - **Test modes:** Rotation, startup, creep, oscillation (with spatial profiles)
 - **Material examples:** Concentrated emulsions, Carbopol gels, colloidal pastes, suspensions in microchannels
 
@@ -52,6 +52,18 @@ The model resolves fundamental paradoxes in local rheology:
 2. **Wall slip**: Enhanced fluidity near boundaries
 3. **Confinement effects**: Gap-width dependence of flow curves
 4. **Finite shear rate in "unyielded" zones**: Due to fluidity diffusion
+
+.. note::
+
+   **Scope of the shipped implementation.** Every public protocol starts from a spatially
+   uniform fluidity with zero-flux (Neumann) walls and has no wall-fluidity, noise or
+   heterogeneity input. The field therefore stays uniform to round-off (a spread of about
+   :math:`2.5\times10^{-17}` in start-up with the default parameters), the diffusion term vanishes
+   identically, and :math:`\xi` has no effect on ``predict`` or ``fit`` beyond the ODE-solver tolerance (the model's identifiability map
+   lists ``xi`` as inactive in all six protocols). The banding, wall-nucleation and confinement behaviour
+   described below belongs to the nonlocal PDE class and appears only if a non-uniform initial fluidity is
+   supplied to the internal kernels; it is not an output of the public prediction paths.
+   ``detect_shear_banding`` is not implemented.
 
 Historical Context
 ~~~~~~~~~~~~~~~~~~
@@ -149,11 +161,11 @@ The nonlocal fluidity model consists of a reaction-diffusion equation for :math:
 .. math::
    :label: nonlocal-pde
 
-   \frac{\partial f}{\partial t} = \underbrace{\frac{f_{\rm loc}(\Sigma) - f}{\theta}}_{\text{local relaxation}} + \underbrace{\xi^2 \frac{\partial^2 f}{\partial y^2}}_{\text{cooperativity diffusion}}
+   \frac{\partial f}{\partial t} = \underbrace{\frac{f_{\rm loc}(\Sigma) - f}{\theta}}_{\text{local relaxation}} + \underbrace{\frac{\xi^2}{\theta} \frac{\partial^2 f}{\partial y^2}}_{\text{cooperativity diffusion}}
 
 where:
    - :math:`\theta` is the structural reorganization time (analogous to :math:`\tau_{\rm age}`)
-   - :math:`\xi^2` plays the role of a fluidity diffusivity :math:`D_f = \xi^2/\theta`
+   - :math:`\xi^2/\theta` is the fluidity diffusivity :math:`D_f` (equivalently :math:`\theta\,\partial_t f = f_{\rm loc}-f+\xi^2\partial_y^2 f`); a linear Neumann mode :math:`\cos(m\pi y/H)` decays at rate :math:`(1+\xi^2 m^2\pi^2/H^2)/\theta`
 
 Strain Rate Field
 ~~~~~~~~~~~~~~~~~
@@ -261,27 +273,14 @@ with boundary conditions (e.g., Neumann or Dirichlet).
 Shear Banding
 ~~~~~~~~~~~~~
 
-**When does banding occur?**
+**When can banding occur?** In the nonlocal PDE class, if the local constitutive curve
+:math:`\sigma_{\rm loc}(\dot{\gamma})` is **non-monotonic** and the fluidity field is non-uniform,
+coexisting bands with different local shear rates can form, with an interface of width
+:math:`\sim \xi` and no velocity discontinuity.
 
-If the underlying local constitutive curve :math:`\sigma_{\rm loc}(\dot{\gamma})` is **non-monotonic** (e.g., negative slope region), the system can exhibit coexisting bands with different local shear rates.
-
-The nonlocal term regularizes the interface:
-   - Interface width :math:`\sim \xi`
-   - Unique stress plateau selected by diffusion
-   - No discontinuity in velocity (smooth bands)
-
-**Detection:**
-
-.. code-block:: python
-
-   from rheojax.models import FluidityNonlocal
-
-   model = FluidityNonlocal(N_y=64, gap_width=1e-3)
-   is_banding, band_profile = model.detect_shear_banding(gamma_dot=0.1)
-
-   if is_banding:
-       print("Shear banding detected!")
-       print(f"Low-shear band: y < {band_profile['interface_position']:.2f}")
+The shipped model does not realise this: the local closure is Herschel-Bulkley (monotonic) and the
+initial fluidity is uniform, so the public protocols return homogeneous flow and no band
+detector is provided.
 
 Start-Up Shear
 ~~~~~~~~~~~~~~
@@ -292,17 +291,17 @@ Start-Up Shear
 
 .. math::
 
-   \partial_t f = \frac{f_{\rm loc}(\Sigma(t)) - f}{\theta} + \xi^2 \partial_y^2 f
+   \partial_t f = \frac{f_{\rm loc}(\Sigma(t)) - f}{\theta} + \frac{\xi^2}{\theta} \partial_y^2 f
 
 with :math:`\Sigma(t)` determined from the rate constraint at each time step.
 
 **Initial condition:** :math:`f(y, 0) = f_{\rm eq}` (uniform, solid-like)
 
 **Behavior:**
-   - Fluidity nucleates at walls (if :math:`f_w > f_{\rm eq}`) or in bulk (from thermal fluctuations)
-   - Diffuses inward from boundaries
+   - The shipped model keeps :math:`f(y,t)` uniform (uniform initial condition, no-flux walls), so this reduces
+     to the local fluidity ODE
    - **Stress overshoot** if :math:`\theta` is large
-   - Approach to steady heterogeneous profile
+   - A non-uniform initial fluidity would not give a heterogeneous steady profile either: every non-uniform mode decays (at least at :math:`1/\theta`). A steady heterogeneous profile needs spatially varying forcing (wall fluidity, a non-uniform local fluidity), which the shipped PDE does not include
 
 Stress Relaxation
 ~~~~~~~~~~~~~~~~~
@@ -313,7 +312,7 @@ Stress Relaxation
 
 .. math::
 
-   \partial_t f = -\frac{f}{\theta} + \xi^2 \partial_y^2 f \quad \text{(assuming } f_{\rm loc}(\sigma < \tau_y) = 0\text{)}
+   \partial_t f = -\frac{f}{\theta} + \frac{\xi^2}{\theta} \partial_y^2 f \quad \text{(assuming } f_{\rm loc}(\sigma < \tau_y) = 0\text{)}
 
 **Behavior:**
    - Fluidity decays (aging)
@@ -335,7 +334,7 @@ Creep
 
 .. math::
 
-   \partial_t f = \frac{f_{\rm loc}(\Sigma_0) - f}{\theta} + \xi^2 \partial_y^2 f
+   \partial_t f = \frac{f_{\rm loc}(\Sigma_0) - f}{\theta} + \frac{\xi^2}{\theta} \partial_y^2 f
 
 **Strain rate:**
 
@@ -347,8 +346,9 @@ Creep
    - **Bifurcation**:
       - :math:`\Sigma_0 < \tau_y`: :math:`f \to 0` everywhere (arrest)
       - :math:`\Sigma_0 > \tau_y`: :math:`f \to f_{\rm loc}(\Sigma_0)` (flow)
-   - **Delayed fluidization** near :math:`\tau_y`: Long induction time as fluidity diffuses from walls
-   - **Spatial heterogeneity**: Walls may yield while center remains solid-like
+   - **Delayed fluidization** near :math:`\tau_y`: long induction time from the local fluidity dynamics
+   - Spatial heterogeneity (walls yielding before the centre) needs a non-uniform initial fluidity and does
+     not occur in the shipped protocols
 
 Oscillatory Shear (SAOS and LAOS)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -367,8 +367,8 @@ Oscillatory Shear (SAOS and LAOS)
    - Plateau :math:`G'`, loss :math:`G'' \sim \sqrt{\omega}` at low frequency (diffusion signature)
 
 **LAOS (Large Amplitude):**
-   - Strong intracycle :math:`f(y, t)` variations
-   - **Intracycle banding**: Center may remain solid while walls yield during part of cycle
+   - Intracycle fluidity variations in time (uniform in :math:`y` in the shipped model)
+   - Intracycle banding would need a non-uniform fluidity field and is not produced by the shipped protocols
    - At high amplitudes: Cooperativity homogenizes flow
    - Higher harmonics in stress response
 
@@ -386,11 +386,11 @@ between two characteristic timescales:
    - Governs how fast the microstructure responds to stress changes
    - Typical values: :math:`\theta \sim 0.1-100` s
 
-2. **Diffusion time** :math:`t_{\rm diff} = H^2/\xi^2`:
+2. **Diffusion time** :math:`t_{\rm diff} = H^2/D_f = \theta\,(H/\xi)^2`:
 
    - Timescale for fluidity gradients to homogenize across the gap
    - Derived from the diffusivity :math:`D_f = \xi^2/\theta` acting over distance :math:`H`
-   - Note: The intrinsic diffusion time is :math:`H^2/(D_f) = \theta \cdot (H/\xi)^2`
+   - :math:`\xi` is a length, so :math:`\xi^2/\theta` has units :math:`\mathrm{m^2/s}`
 
 3. **Observation timescale** :math:`t_{\rm obs}`:
 
@@ -399,19 +399,29 @@ between two characteristic timescales:
 
 **Dimensionless Control Parameter:**
 
-The ratio of diffusion to thixotropic timescales controls the spatial character:
+Because the diffusivity :math:`D_f=\xi^2/\theta` carries the same :math:`1/\theta` as the local
+relaxation, :math:`\theta` cancels from every ratio of the two processes. The diffusion time is always
+:math:`t_{\rm diff} = \theta\,(H/\xi)^2`, and the spatial character is set by the gap in units of the
+cooperativity length alone:
 
 .. math::
 
-   \text{Péclet-like number:} \quad \text{Pe}_\xi = \frac{t_{\rm diff}}{t_{\rm thixo}} = \frac{H^2/\xi^2}{\theta} \cdot \theta = \left(\frac{H}{\xi}\right)^2
+   \frac{t_{\rm diff}}{\theta} = \left(\frac{H}{\xi}\right)^2
 
-More precisely, the relevant ratio for a given observation time is:
+**Linearised decay of a non-uniform profile.** At fixed stress a deviation
+:math:`\delta f = \sum_n a_n(t)\cos(n\pi y/H)` obeys
 
 .. math::
 
-   \alpha = \frac{\theta \cdot \xi^2}{H^2} = \frac{D_f \cdot \theta}{H^2}
+   \dot a_n = -\frac{1}{\theta}\left[1 + \left(\frac{n\pi\xi}{H}\right)^2\right] a_n ,
 
-**Regime Classification:**
+so every mode decays at least as fast as the local rate :math:`1/\theta`; diffusion only speeds up
+short wavelengths (the :math:`n`-th mode by the factor :math:`1+(n\pi\xi/H)^2`). A non-uniform initial
+profile therefore **decays** on a time of order :math:`\theta` and does not persist; sustained spatial
+structure needs forcing (a non-uniform local fluidity, wall fluidity), which the shipped protocols do not
+supply.
+
+**Regime Classification (by** :math:`H/\xi` **only):**
 
 .. list-table::
    :header-rows: 1
@@ -420,43 +430,32 @@ More precisely, the relevant ratio for a given observation time is:
    * - Regime
      - Condition
      - Physical Behavior
-   * - **Thixotropy-dominated**
-     - :math:`\theta \ll H^2/\xi^2`
-     - Local relaxation faster than diffusion. Fluidity responds locally;
-       spatial gradients build up and persist. Approaches local model behavior.
-   * - **Diffusion-dominated**
-     - :math:`\theta \gg H^2/\xi^2`
-     - Diffusion faster than local relaxation. Fluidity homogenizes rapidly;
-       quasi-uniform :math:`f(y) \approx \bar{f}` across gap.
-   * - **Coupled dynamics**
-     - :math:`\theta \sim H^2/\xi^2`
-     - Full PDE dynamics required. Complex spatiotemporal patterns during
-       transients. Shear bands form and evolve.
+   * - **Local (wide gap)**
+     - :math:`H/\xi \gg 1`
+     - Diffusion changes the fluidity only within :math:`\sim\xi` of boundaries or of imposed
+       inhomogeneities; the bulk follows the local model.
+   * - **Cooperative (narrow gap)**
+     - :math:`H/\xi \lesssim 1`
+     - Diffusion acts across the whole gap within one :math:`\theta`; the fluidity is quasi-uniform
+       and confinement alters the apparent flow curve.
 
 **Practical Implications:**
 
-For a typical experiment with :math:`\xi = 50~\mu\text{m}` and :math:`H = 1` mm:
-
-.. math::
-
-   \left(\frac{H}{\xi}\right)^2 = \left(\frac{1\text{ mm}}{50\text{ μm}}\right)^2 = 400
-
-- If :math:`\theta = 1` s: Diffusion time :math:`\sim 400` s → thixotropy dominates on short timescales
-- If :math:`\theta = 100` s: Diffusion time :math:`\sim 400` s → coupled regime
-- If :math:`\theta = 1000` s: Still thixotropy-dominated but approaching coupled behavior
+For a typical experiment with :math:`\xi = 50~\mu\text{m}` and :math:`H = 1` mm,
+:math:`H/\xi = 20` and :math:`t_{\rm diff} = 400\,\theta` for **any** :math:`\theta` (400 s for
+:math:`\theta = 1` s, 40 000 s for :math:`\theta = 100` s). The diffusive contribution to the
+decay rate of the slowest mode is :math:`(\pi\xi/H)^2 \approx 0.025` of the local rate
+:math:`1/\theta`, so the gap behaves as a wide-gap (local) system whatever the value of :math:`\theta`.
 
 **Protocol-Specific Considerations:**
 
-- **Startup at** :math:`t \ll \theta`: Fluidity evolves locally; spatial gradients from
-  initial conditions persist. Wall nucleation of yielding visible.
+- **Startup, creep, relaxation**: the shipped protocols start from a uniform fluidity, so there is
+  nothing for diffusion to act on and the evolution is that of the local fluidity ODE.
 
-- **Startup at** :math:`t \gg H^2/\xi^2`: Fluidity has homogenized; flow approaches
-  local model prediction with enhanced apparent fluidity.
+- **Oscillatory at** :math:`\omega \gg 1/\theta`: the fluidity cannot follow the oscillation and stays
+  near its previous value (uniform in the shipped protocols).
 
-- **Oscillatory at** :math:`\omega \gg \xi^2/H^2`: Fluidity cannot follow oscillations;
-  frozen heterogeneous profile from previous history.
-
-- **Oscillatory at** :math:`\omega \ll 1/\theta`: Fluidity tracks stress quasi-statically;
+- **Oscillatory at** :math:`\omega \ll 1/\theta`: the fluidity tracks the stress quasi-statically and
   approaches local equilibrium each cycle.
 
 ----
@@ -467,27 +466,31 @@ Numerical Implementation
 Spatial Discretization
 ~~~~~~~~~~~~~~~~~~~~~~
 
-The 1D PDE is discretized using finite volumes (FVM) or finite differences (FDM) with :math:`N_y` grid points:
+The implementation uses finite differences on a vertex-centred grid whose end nodes sit on the walls, with :math:`N_y` grid points:
 
 .. math::
 
-   y_i = (i - 0.5) \Delta y, \quad \Delta y = H / N_y
+   y_i = i\,\Delta y, \quad i = 0,\dots,N_y-1, \quad \Delta y = H / (N_y - 1)
 
 **Laplacian with Neumann BCs:**
 
 .. code-block:: python
 
    def laplacian_neumann(f, dy):
-       f_left = jnp.concatenate([f[0:1], f[:-1]])
-       f_right = jnp.concatenate([f[1:], f[-1:]])
-       return (f_left - 2*f + f_right) / (dy**2)
+       # interior: (f[i+1] - 2 f[i] + f[i-1]) / dy^2
+       lap = (jnp.roll(f, -1) - 2*f + jnp.roll(f, 1)) / dy**2
+       # walls (nodes 0 and N-1): ghost points reflect, f[-1]=f[1], f[N]=f[N-2]
+       lap = lap.at[0].set(2*(f[1] - f[0]) / dy**2)
+       return lap.at[-1].set(2*(f[-2] - f[-1]) / dy**2)
 
 **Resolution requirement:** :math:`\Delta y < \xi / 3` to resolve boundary layers.
 
 Time Integration
 ~~~~~~~~~~~~~~~~
 
-The PDE is integrated using `jax.lax.scan` for efficiency:
+The implementation integrates the stress and fluidity-field system with the adaptive explicit
+Diffrax ``Dopri5`` solver and a PID step-size controller (``rtol=1e-5``, ``atol=1e-7``). The
+fixed-step explicit Euler update below is illustrative only (it is not what the model runs):
 
 .. code-block:: python
 
@@ -495,11 +498,17 @@ The PDE is integrated using `jax.lax.scan` for efficiency:
    def step_nonlocal(f, dt, Sigma, params, dy):
        f_target = f_loc_bingham(Sigma, params)
        reaction = (f_target - f) / params.theta
-       diffusion = params.xi**2 * laplacian_neumann(f, dy)
+       diffusion = (params.xi**2 / params.theta) * laplacian_neumann(f, dy)
        f_new = f + dt * (reaction + diffusion)
        return f_new
 
-**Stability:** For explicit Euler, :math:`\Delta t < \Delta y^2 / (2 \xi^2)`.
+**Stability of the illustrative Euler update** at fixed stress: the reaction and diffusion terms add,
+the largest eigenvalue of the wall-reflected Laplacian is :math:`4/\Delta y^2`, so
+:math:`\Delta t < 2/\left(1/\theta + 4D_f/\Delta y^2\right) = 2\theta/(1 + 4\xi^2/\Delta y^2)`,
+which reduces to :math:`\theta\,\Delta y^2/(2\xi^2)` for :math:`\Delta y \ll \xi`. This bound belongs to the
+illustrative Euler update only. The shipped solver is adaptive Diffrax Dopri5, which has a different stability
+region and chooses its own steps from the error tolerances; the Euler bound is shown only to indicate the
+stiffness scale of the stencil.
 
 Self-Consistent Rate Control
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -526,7 +535,7 @@ The Nonlocal Fluidity Model is governed by a reaction-diffusion partial differen
 
 .. math::
 
-   \frac{\partial f(y, t)}{\partial t} = \frac{f_{\rm loc}(\Sigma(t)) - f(y, t)}{\theta} + \xi^2 \frac{\partial^2 f(y, t)}{\partial y^2}
+   \frac{\partial f(y, t)}{\partial t} = \frac{f_{\rm loc}(\Sigma(t)) - f(y, t)}{\theta} + \frac{\xi^2}{\theta} \frac{\partial^2 f(y, t)}{\partial y^2}
 
 **Momentum Balance (Stress Uniformity):**
 
@@ -552,7 +561,7 @@ The Nonlocal Fluidity Model is governed by a reaction-diffusion partial differen
 
    \bar{\dot{\gamma}}(t) = \frac{1}{H} \int_0^H \dot{\gamma}(y, t) \, dy = \Sigma(t) \bar{f}(t) \quad \Rightarrow \quad \Sigma(t) = \frac{\bar{\dot{\gamma}}(t)}{\bar{f}(t)}
 
-These equations couple spatial diffusion (:math:`\xi^2 \nabla^2 f`) with local relaxation dynamics, producing spatial heterogeneity in flow even under uniform stress.
+These equations couple spatial diffusion (:math:`(\xi^2/\theta) \nabla^2 f`) with local relaxation dynamics, producing spatial heterogeneity in flow even under uniform stress.
 
 ----
 
@@ -566,13 +575,13 @@ Parameter Interpretation
 
 :math:`\xi` **(Cooperativity Length)**:
    Characteristic length scale over which plastic rearrangements induce cooperative flow in neighboring regions.
-   *For graduate students*: :math:`\xi \sim 3`-10 × d_particle (colloidal cage size, droplet diameter). Governs fluidity diffusion via :math:`\partial f/\partial t = \ldots + \xi^2 \nabla^2 f`. Dimensionless confinement ratio :math:`H/\xi` controls bulk (:math:`H/\xi \gg 10`) vs nonlocal (:math:`H/\xi \sim 1`-10) regimes. Shear band interface width :math:`\sim \xi`. Relates to correlation length of yielding events.
+   *For graduate students*: :math:`\xi \sim 3`-10 × d_particle (colloidal cage size, droplet diameter). Governs fluidity diffusion via :math:`\partial f/\partial t = \ldots + (\xi^2/\theta) \nabla^2 f`. Dimensionless confinement ratio :math:`H/\xi` controls bulk (:math:`H/\xi \gg 10`) vs nonlocal (:math:`H/\xi \sim 1`-10) regimes. Shear band interface width :math:`\sim \xi`. Relates to correlation length of yielding events.
    *For practitioners*: Measure from gap-dependent flow curves: :math:`\sigma_{y,\text{app}}(H) = \sigma_{y,\text{bulk}} \cdot [1 - c(\xi/H)]`. Typical values: emulsions (10 :math:`\mu\text{m}` droplets) :math:`\xi \sim 30\text{--}50` :math:`\mu\text{m}`, colloidal glasses :math:`\xi \sim 1\text{--}10` :math:`\mu\text{m}`. Critical for microfluidic design (:math:`H < 10\xi` shows strong confinement).
 
 :math:`\theta` **(Reorganization Time)**:
    Timescale for local structural equilibration, analogous to :math:`\tau_{age}` in local model.
-   *For graduate students*: Competes with diffusive timescale :math:`t_{\text{diff}} \sim H^2/\xi^2`. Ratio :math:`\theta/t_{\text{diff}}` determines if spatial gradients persist (:math:`\theta \gg t_{\text{diff}}`) or homogenize (:math:`\theta \ll t_{\text{diff}}`) during transients. Fluidity diffusivity :math:`D_f = \xi^2/\theta`.
-   *For practitioners*: Extract from startup dynamics. Typical: :math:`\theta = 0.1\text{--}100` s. Fast relaxation (:math:`\theta < 1` s) = rapidly homogenizing flows, slow relaxation (:math:`\theta > 10` s) = persistent heterogeneity.
+   *For graduate students*: Competes with the diffusive timescale :math:`t_{\text{diff}} = H^2/D_f = \theta\,(H/\xi)^2`. Because :math:`D_f` carries the same :math:`1/\theta`, the ratio :math:`t_{\text{diff}}/\theta = (H/\xi)^2` does not depend on :math:`\theta`. Non-uniform modes decay at least at the local rate :math:`1/\theta`; diffusion adds a factor :math:`1+(n\pi\xi/H)^2`, which is negligible for :math:`H/\xi \gg 1` and substantial for :math:`H/\xi \lesssim 1`. Fluidity diffusivity :math:`D_f = \xi^2/\theta`.
+   *For practitioners*: Extract from startup dynamics. Typical: :math:`\theta = 0.1\text{--}100` s. Changing :math:`\theta` alone rescales every time (local relaxation and diffusion) by the same factor and does not change how far the profile homogenizes; the degree of homogenization is set by :math:`(\xi/H)^2` (and by the observation time measured in units of :math:`\theta`).
 
 **H (Gap Width)**:
    Geometric parameter controlling confinement effects via dimensionless ratio H/:math:`\xi`.
@@ -1026,19 +1035,8 @@ Transient Start-Up with Profiles
 Shear Banding Analysis
 ~~~~~~~~~~~~~~~~~~~~~~
 
-.. code-block:: python
-
-   from rheojax.models import FluidityNonlocal
-
-   model = FluidityNonlocal(N_y=64, gap_width=1e-3)
-
-   # Detect banding at multiple shear rates
-   for gdot in [0.01, 0.1, 1.0, 10.0]:
-       is_banding, profile = model.detect_shear_banding(gamma_dot=gdot)
-       if is_banding:
-           print(f"Shear banding at γ̇ = {gdot}: interface at y = {profile['interface']:.3f}")
-       else:
-           print(f"Homogeneous flow at γ̇ = {gdot}")
+There is no band detector in the shipped model. To check homogeneity, compare the predictions at several
+values of :math:`\xi`: because the fluidity stays uniform, the predictions do not depend on it.
 
 ----
 

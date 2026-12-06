@@ -264,6 +264,16 @@ class FractionalMaxwellModel(BaseModel):
 
         return G_star
 
+    _passive_domain = "0 < beta <= alpha <= 1"
+
+    def _admissible_mask(self, p):
+        tol = 1e-12
+        return (
+            (p["beta"] > 0.0)
+            & (p["beta"] <= p["alpha"] * (1.0 + tol))
+            & (p["alpha"] <= 1.0 + tol)
+        )
+
     def _fit(self, X: np.ndarray, y: np.ndarray, **kwargs) -> FractionalMaxwellModel:
         """Fit model parameters to data.
 
@@ -545,6 +555,7 @@ class FractionalMaxwellModel(BaseModel):
         Returns:
             RheoData with predicted y values
         """
+        self._warn_if_inadmissible()
         # Auto-detect test mode if not provided
         if test_mode is None:
             # Check for explicit test_mode in metadata first
@@ -566,7 +577,11 @@ class FractionalMaxwellModel(BaseModel):
         )
 
         # Convert input to JAX
-        x = jnp.asarray(rheo_data.x)
+        # Hz-tagged input is evaluated in rad/s; the result keeps the
+        # caller's own axis and units below.
+        from rheojax.core.data import angular_frequency_x
+
+        x = jnp.asarray(angular_frequency_x(rheo_data))
 
         # Route to appropriate prediction method
         if test_mode == "relaxation":
@@ -583,7 +598,7 @@ class FractionalMaxwellModel(BaseModel):
 
         # Create output RheoData
         result = RheoData(
-            x=np.array(x),
+            x=np.asarray(rheo_data.x),
             y=np.array(y_pred),
             x_units=rheo_data.x_units,
             y_units=rheo_data.y_units,

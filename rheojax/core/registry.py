@@ -705,6 +705,31 @@ class ModelRegistry:
         )
 
     @classmethod
+    def declared_protocols(cls, model_class: type) -> frozenset[Protocol]:
+        """Protocols declared by the current registrations of ``model_class``.
+
+        Returns the union over every name the class is registered under, read
+        from the live registry on each call (no caching, so late registration
+        and unregistering take effect). An unregistered subclass inherits the
+        declaration of its nearest registered base, so it cannot bypass the
+        protocol guard. A class with a *nonempty* declaration of its own overrides
+        its bases; a registration with ``protocols=[]`` or ``None`` declares
+        nothing and so still inherits. Returns an empty set when nothing in the
+        MRO declares a protocol. Does not import model modules.
+        """
+        # Iterate a snapshot: a concurrent register()/unregister() would
+        # otherwise resize the live dict mid-iteration (RuntimeError).
+        models = list(cls._get_registry()._models.copy().values())
+        for klass in model_class.__mro__:
+            found: set[Protocol] = set()
+            for info in models:
+                if info.plugin_class is klass:
+                    found.update(info.protocols)
+            if found:
+                return frozenset(found)
+        return frozenset()
+
+    @classmethod
     def get_info(cls, name: str) -> PluginInfo | None:
         """Get information about a registered model.
 
@@ -727,24 +752,6 @@ class ModelRegistry:
             _ensure_all_registered()
             info = registry.get_info(name, PluginType.MODEL)
         return info
-
-    @classmethod
-    def declared_protocols(cls, model_class: type) -> frozenset[Protocol]:
-        """Protocols declared at registration for ``model_class``.
-
-        Looks up the exact class first, then its bases (so an unregistered
-        subclass inherits its parent's declaration). Returns an empty set when
-        nothing is registered or no protocols were declared.
-        """
-        models = list(cls._get_registry()._models.values())
-        for klass in model_class.__mro__:
-            found: set[Protocol] = set()
-            for info in models:
-                if info.plugin_class is klass:
-                    found.update(info.protocols)
-            if found:
-                return frozenset(found)
-        return frozenset()
 
     @classmethod
     def for_protocol(cls, protocol: Protocol | str) -> list[PluginInfo]:

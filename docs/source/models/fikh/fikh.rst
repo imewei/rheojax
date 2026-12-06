@@ -85,10 +85,9 @@ The model combines:
 
 The FIKH model captures:
 
-- **Power-law stress relaxation** at long times (not just exponential)
-- **Stretched exponential recovery** after shear cessation
-- **Cole-Cole depression** in frequency sweeps
-- **Delayed yielding** in creep tests
+- **Stretched exponential recovery** of the structure after shear cessation
+  (start-up and LAOS above yield; see :ref:`what each protocol identifies <fikh-alpha-identifiability>`)
+- **Delayed yielding** through structure breakdown and rebuilding
 - **Thermal feedback** effects (shear heating, Arrhenius viscosity)
 
 
@@ -125,7 +124,10 @@ The fractional order :math:`\alpha \in (0, 1)` controls the **memory strength**:
 **Microstructural interpretation**: In complex fluids, :math:`\alpha` relates to the **breadth
 of the relaxation spectrum**. A single exponential relaxation (narrow spectrum)
 corresponds to :math:`\alpha = 1`. As the spectrum broadens (multiple timescales), effective
-:math:`\alpha` decreases. From Cole-Cole analysis, the depression angle :math:`\theta = (1-\alpha)\pi/2`.
+:math:`\alpha` decreases. The Cole-Cole depression angle :math:`\theta=(1-\alpha)\pi/2` belongs to a
+fractional-Maxwell spectrum; this model's small-amplitude response contains no
+plastic flow and is independent of :math:`\alpha`, so :math:`\alpha` cannot be
+read from a frequency sweep.
 
 **Connection to stretched exponentials**: The Mittag-Leffler function :math:`E_{\alpha(-x)}`
 that appears in FIKH solutions interpolates between:
@@ -352,19 +354,56 @@ accuracy of the L1 scheme approximation.
 Time convention
 ~~~~~~~~~~~~~~~
 
-The implementation evaluates the history weights on numerical time in
-seconds. A dimensionally consistent reading uses :math:`u=t/t_0`
-with fixed :math:`t_0=1\,\mathrm{s}`. Write the structure equation as
+The structure equation is written with a fixed reference time :math:`t_0`,
 
 .. math::
 
-   D_u^\alpha\lambda =
-   (t_0/\tau_{\mathrm{thix}})(1-\lambda)
-   -\Gamma\lambda|t_0\dot\gamma^p|.
+   D_t^\alpha\lambda=t_0^{1-\alpha}\left[(1-\lambda)/\tau_{\mathrm{thix}}
+   -\Gamma\lambda|\dot\gamma^p|\right],
 
-In this convention the physical zero-flow rebuilding scale is
-:math:`t_r=t_0(\tau_{\mathrm{thix}}/t_0)^{1/\alpha}`.
-Express times and rates in seconds and reciprocal seconds, respectively.
+with :math:`\tau_{\mathrm{thix}}` a time and :math:`\Gamma` dimensionless. The
+implementation has no :math:`t_0` setting. It takes :math:`t_0` equal to one unit
+of the time axis it is given, so the documented convention is time in seconds and
+rates in reciprocal seconds (:math:`t_0=1\,\mathrm s`). The zero-flow rebuilding
+scale is :math:`t_r=t_0(\tau_{\mathrm{thix}}/t_0)^{1/\alpha}`, which equals
+:math:`\tau_{\mathrm{thix}}` only at :math:`\alpha=1`.
+
+*Changing the time unit.* Passing the time axis in another unit :math:`t'=kt`
+silently changes :math:`t_0` to one new unit, which is a different material for
+the same numbers. The start-up prediction is unchanged when the parameters are
+re-expressed as
+
+.. math::
+
+   \tau'_{\mathrm{thix}}=k^{\alpha}\tau_{\mathrm{thix}},\quad
+   \Gamma'=k^{1-\alpha}\Gamma,\quad
+   \eta'=k\eta,\;\eta'_\infty=k\eta_\infty,\;\mu_p'=k\mu_p,\quad
+   \dot\gamma'=\dot\gamma/k,
+
+with ``stable_dt`` rescaled by :math:`k` (a coarser or finer internal substep
+changes the discretization). These are re-expressions relative to the new
+:math:`t_0`, not unit conversions of :math:`\tau_{\mathrm{thix}}` and
+:math:`\Gamma`. A fit made with the time axis in minutes therefore cannot be
+reused with the axis in seconds by changing only the data. The mapping is tested
+to round-off for isothermal start-up.
+
+.. _fikh-alpha-identifiability:
+
+*What each protocol identifies.* The structure kernel is the explicit L1
+scheme (written here for a uniform grid; see Numerical Implementation for the
+general-grid weights used on the start-up/LAOS grid) :math:`\lambda_{n+1}=\lambda_n+\Gamma(2-\alpha)\,\Delta t^\alpha
+f(\lambda_n)-\sum_{j\ge1}b_j(\lambda_{n+1-j}-\lambda_{n-j})`,
+:math:`b_j=(j+1)^{1-\alpha}-j^{1-\alpha}`; it reproduces the exact
+Mittag-Leffler recovery :math:`\lambda=1-E_\alpha(-t^\alpha/\tau_{\mathrm{thix}})`
+to the first-order accuracy of the scheme and the exponential as
+:math:`\alpha\to1`. Below yield there is no plastic flow, so small-amplitude
+oscillation is independent of :math:`\alpha`. Start-up and LAOS above yield
+are sensitive to :math:`\alpha`. Creep and relaxation use an ODE formulation
+in which :math:`\lambda` follows first-order kinetics with the rebuilding time
+:math:`\tau_{\mathrm{thix}}/\Gamma(1+\alpha)` (no flow:
+:math:`\lambda=1-(1-\lambda_0)\exp[-\Gamma(1+\alpha)t/\tau_{\mathrm{thix}}]`).
+They are nearly insensitive to :math:`\alpha` and do not follow the
+:math:`k^\alpha` law above, so fit :math:`\alpha` on start-up or LAOS data.
 
 Scaling Groups
 ~~~~~~~~~~~~~~
@@ -478,22 +517,19 @@ Stress Relaxation
 
 **Protocol**: Step strain :math:`\gamma_0` at t = 0, then :math:`\dot{\gamma}` = 0
 
-For strains below yield, structure rebuilds according to:
+For strains below yield, the fractional equation for the structure is
 
 .. math::
 
    D_t^\alpha\lambda=t_0^{1-\alpha}(1-\lambda)/\tau_{thix}
 
-**Solution:**
-
-.. math::
-
-   \lambda(t) = 1 - (1-\lambda_0) E_\alpha\left(-\left(\frac{t}{t_r}\right)^\alpha\right)
-
-**Asymptotics:**
-
-- Short time: :math:`\lambda(t) \approx \lambda_0 + (1-\lambda_0)(t/\tau)^\alpha / \Gamma(1+\alpha)`
-- Long time: :math:`\lambda(t) \approx 1 - (1-\lambda_0)(\tau/t)^\alpha / \Gamma(1-\alpha)` (power-law approach)
+with solution :math:`\lambda(t) = 1 - (1-\lambda_0) E_\alpha(-(t/t_r)^\alpha)`
+(short time :math:`\lambda_0+(1-\lambda_0)(t/\tau)^\alpha/\Gamma(1+\alpha)`,
+power-law approach to 1 at long time). That solution describes the start-up and
+LAOS solver. The ``relaxation`` and ``creep`` test modes integrate an ODE in
+which the structure follows first-order kinetics with the rebuilding time
+:math:`\tau_{thix}/\Gamma(1+\alpha)`, so :math:`\lambda` recovers
+exponentially there and the predictions are nearly independent of :math:`\alpha`.
 
 The stress may **increase** during relaxation (anti-thixotropic recovery) as
 :math:`\lambda \to 1` increases the modulus.
@@ -504,18 +540,14 @@ Creep (Step Stress)
 **Protocol**: Constant stress :math:`\sigma_0` applied at t = 0
 
 **Below fully-structured yield** (:math:`\sigma_0 < \sigma_y(\lambda=1`, T)):
-Only elastic deformation initially. Structure may slowly break due to
-thermal fluctuations, leading to **delayed yielding**.
+Only elastic deformation unless thermal softening or plastic flow lowers the
+yield stress.
 
 **Intermediate stress** (:math:`\sigma_y(\lambda=0) < \sigma_0 < \sigma_y(\lambda=1)`):
-**Viscosity bifurcation** — delay followed by avalanche-like yielding:
-
-.. math::
-
-   t_d \sim \tau_{thix} \left(\frac{\sigma_y(1) - \sigma_0}{\sigma_0}\right)^{1/\alpha}
-
-The 1/:math:`\alpha` exponent means **smaller** :math:`\alpha` **gives longer delays** (stronger memory
-resists yielding).
+yielding is delayed until structure breakdown lowers :math:`\sigma_y` below
+:math:`\sigma_0`. In this implementation the creep ODE uses first-order structure
+kinetics, so the delay is nearly independent of :math:`\alpha`; no
+:math:`\alpha`-dependent delay law is implemented or validated.
 
 **Above yield**: Immediate plastic flow with potential **thermal runaway** if
 dissipation exceeds heat loss.
@@ -543,7 +575,7 @@ introduces:
 
 - Power-law decay of higher harmonics
 - Asymmetric Lissajous figures from back-stress
-- Delayed yielding within cycle (fractional delay)
+- Delayed yielding within the cycle through structure breakdown
 - Cycle-by-cycle thermal softening at high amplitude/frequency
 
 
@@ -563,11 +595,11 @@ Parameter Interpretation
 - :math:`\alpha < 0.3`: "Glassy" dynamics with very long memory (aging-dominated)
 
 *Physical interpretation*: :math:`\alpha` relates to the breadth of the relaxation spectrum.
-From Cole-Cole analysis, depression angle :math:`\theta = (1-\alpha)\pi/2`. Materials with :math:`\alpha \approx 0.5`
-show :math:`45°` depression, indicating a very broad spectrum.
-
-*Practical measurement*: Fit Cole-Cole plot from frequency sweep, or fit
-recovery data to stretched exponential (:math:`\beta \approx \alpha` for moderate stretching).
+*Practical measurement*: fit :math:`\alpha` on start-up or LAOS stress above
+yield. Frequency sweeps below yield and creep/relaxation do not constrain it
+(see :ref:`what each protocol identifies <fikh-alpha-identifiability>`). A stretched-exponential fit to a
+measured recovery curve gives a descriptive exponent :math:`\beta`; use it only
+as a starting value, not as an estimate of :math:`\alpha`.
 
 **Thixotropic Timescale** :math:`\tau_{\text{thix}}` **:**
 
@@ -613,23 +645,21 @@ Derived Quantities
 
 **From Creep Analysis:**
 
-.. code-block:: python
-
-   # Delay time for yielding at stress σ₀ (fractional)
-   sigma_y_full = sigma_y0 + delta_sigma_y
-   t_delay = tau_thix * ((sigma_y_full - sigma_0) / sigma_0)**(1/alpha)
+The model has no closed-form yielding delay. Read the delay from a simulated
+creep curve at the applied stress (``model.predict_creep``). In this
+implementation creep uses first-order structure kinetics and is nearly
+independent of :math:`\alpha`, so the delay does not constrain it.
 
 **From Frequency Sweep:**
 
 .. code-block:: python
 
-   import numpy as np
+   # Maxwell relaxation time of the elastic backbone
+   tau_maxwell = eta / G
+   omega_c = 1 / tau_maxwell
 
-   # Cole-Cole depression angle
-   theta = (1 - alpha) * np.pi / 2  # radians
-
-   # Crossover frequency (where G' = G'')
-   omega_c = 1 / tau_maxwell  # where tau_maxwell = eta / G
+The small-amplitude response is independent of :math:`\alpha` (no plastic
+flow below yield), so a frequency sweep gives the backbone parameters only.
 
 **From Startup Overshoot:**
 
@@ -677,7 +707,7 @@ Process Design Insights
 - Fit FIKH to startup data at :math:`T_{\text{restart}}`
 - Compute restart pressure from steady-state stress at desired flow rate
 - Account for thermal effects: higher :math:`h` :math:`\to` less softening :math:`\to` higher restart pressure
-- Use delay time formula to estimate how long the pipeline can sit before gelation
+- The model does not predict how long a pipeline can sit before it gels: start-up and creep begin from a fully structured state (:math:`\lambda=1`), relaxation from :math:`\lambda=0.5`, and none takes a shutdown or rest history. Simulated creep at the restart stress shows the response after the stress is applied to that initial state, not the effect of the quiescent time; obtain the rest-time dependence of gel strength from separate measurements at each rest time
 
 **Product Stability:**
 
@@ -720,9 +750,12 @@ complex relaxation dynamics. Key parameter ranges:
 
 **Engineering implications:**
 
-- Restart pressure scales with :math:`\sigma_y(t_rest)` where t_rest follows fractional kinetics
-- The 1/:math:`\alpha` exponent in delay time formula means :math:`\alpha` = 0.5 gives **4× longer delays**
-  than :math:`\alpha` = 1 for same stress ratio
+- Restart pressure scales with the gel strength :math:`\sigma_y` at the end of the rest.
+  The model starts from :math:`\lambda=1` and has no rest-time input, so
+  :math:`\sigma_y(t_{rest})` is not computed: fit start-up data measured after each rest time
+  and compare the fitted :math:`\sigma_{y,0}+\Delta\sigma_y`. A supplied rest history is
+  not the same as starting a start-up run directly from :math:`\lambda=1`
+- No :math:`\alpha`-dependent delay-time law is implemented or validated here
 - Monitor thermokinematic memory: temperature cycling affects :math:`\alpha` through wax morphology
 
 Drilling Fluids
@@ -915,13 +948,14 @@ Fitting Guidance
 Initialization Strategy
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-1. **Estimate** :math:`\alpha` **from Cole-Cole**: Fit frequency sweep, measure depression angle :math:`\theta`,
-   compute :math:`\alpha = 1 - 2\theta/\pi`
+1. **Initialise** :math:`\alpha` at 0.5--0.9; it is fitted last, on start-up or LAOS
+   data above yield (frequency sweeps, creep and relaxation do not identify it)
 2. **Flow curve first**: Fit :math:`\sigma_{y0}, \Delta\sigma_y, \tau_{\text{thix}}, \Gamma, \eta_\infty` from steady-state data
 3. **Startup second**: Fix flow curve params, fit :math:`G`, :math:`C`, :math:`\gamma_{\text{dyn}}` from transient
-4. **Relaxation/creep**: Fine-tune :math:`\eta` (Maxwell viscosity) and verify :math:`\alpha`
+4. **Relaxation/creep**: Fine-tune :math:`\eta` (Maxwell viscosity); these protocols
+   do not constrain :math:`\alpha`
 
-:math:`\alpha` **estimation from recovery data:**
+**Starting value for** :math:`\alpha` **from recovery data (descriptive only):**
 
 .. code-block:: python
 
@@ -936,8 +970,9 @@ Initialization Strategy
                        p0=[10.0, 0.7], bounds=([0.1, 0.1], [1000, 1.0]))
    tau_c, beta = popt
 
-   # β ≈ α for moderate stretching
-   alpha_estimate = beta
+   # β is a descriptive stretching exponent, not an estimate of α: use it
+   # as a starting value, then fit α on start-up/LAOS data
+   alpha_start = beta
 
 Protocol Selection
 ~~~~~~~~~~~~~~~~~~
@@ -953,11 +988,11 @@ Protocol Selection
    * - ``startup``
      - Elasticity (:math:`G`), hardening (:math:`C`, :math:`\gamma_{\text{dyn}}`), transient :math:`\alpha` effects
    * - ``relaxation``
-     - Maxwell viscosity (:math:`\eta`), :math:`\alpha` verification from power-law tail
+     - Maxwell viscosity (:math:`\eta`); :math:`\alpha`-insensitive
    * - ``creep``
-     - Combined viscoelastic-plastic, delayed yielding (:math:`\alpha-dependent`)
+     - Combined viscoelastic-plastic response; :math:`\alpha`-insensitive
    * - ``oscillation``
-     - Cole-Cole depression (:math:`\alpha`), crossover frequency
+     - Linear elastic backbone and crossover; :math:`\alpha` not identifiable below yield
    * - ``laos``
      - Full nonlinear characterization, harmonic content
 
@@ -1016,9 +1051,9 @@ From startup stress overshoot :math:`\sigma(t`; :math:`\dot{\gamma}_0`), fit G a
    model.parameters.unfreeze(['G', 'C', 'gamma_dyn', 'alpha_structure'])
    model.fit(t_startup, sigma_startup, test_mode='startup')
 
-**Stage 3: Relaxation (** :math:`\alpha` **verification)**
+**Stage 3: Relaxation (** :math:`\eta` **refinement)**
 
-From stress relaxation, verify :math:`\alpha` from power-law tail:
+Stress relaxation refines :math:`\eta` and :math:`\mu_p`; it does not constrain :math:`\alpha`:
 
 .. code-block:: python
 
@@ -1065,13 +1100,25 @@ For uncertainty quantification, use NumPyro NUTS with NLSQ warm-start:
 Numerical Implementation
 ------------------------
 
-The Caputo fractional derivative is discretized using the **L1 scheme**:
+The Caputo fractional derivative is discretized using the **L1 scheme**. On a
+**uniform** grid:
 
 .. math::
 
    D_t^\alpha \lambda_n \approx \frac{1}{\Gamma(2-\alpha) \Delta t^\alpha} \sum_{k=0}^{n-1} b_k (\lambda_{n-k} - \lambda_{n-k-1})
 
-Where b_k = (k+1)^(1-:math:`\alpha`) - k^(1-:math:`\alpha`).
+where b_k = (k+1)^(1-:math:`\alpha`) - k^(1-:math:`\alpha`). The start-up/LAOS grid
+is uniform only within each user interval, so the implementation uses the
+general-grid form
+
+.. math::
+
+   D_t^\alpha \lambda_{n+1} \approx \frac{1}{\Gamma(2-\alpha)}\sum_{i=0}^{n} w_i
+   (\lambda_{i+1}-\lambda_i),\qquad
+   w_i=\frac{(t_{n+1}-t_i)^{1-\alpha}-(t_{n+1}-t_{i+1})^{1-\alpha}}{t_{i+1}-t_i},
+
+built from the stored step times (zero-width intervals carry no weight), which
+reduces to the uniform form when the steps are equal.
 
 L1 Scheme Details
 ~~~~~~~~~~~~~~~~~
@@ -1086,7 +1133,8 @@ The L1 scheme is a first-order accurate discretization of the Caputo derivative:
 
 where h = :math:`\Delta t`. **Important**: Lower :math:`\alpha` requires finer time steps for same accuracy.
 
-**Coefficient computation** (precomputed for efficiency):
+**Uniform-grid coefficients** (used by the implicit solver and as the reference
+scheme; the explicit start-up/LAOS step builds the weights above from the stored times):
 
 .. code-block:: python
 

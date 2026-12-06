@@ -623,13 +623,23 @@ thermodynamic consistency.
 Linear Response (Oscillatory)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Same as conventional SGR:
+Equilibrium-theory form (shared with conventional SGR; see the equilibrium
+integral and its low-frequency asymptote in :doc:`sgr_conventional`):
 
 .. math::
 
-   G^*(\omega) = G_0 \frac{\Gamma(1-x)(i\omega\tau_0)^{x-1}}{1 + \Gamma(1-x)(i\omega\tau_0)^{x-1}}
+   G^*(\omega) = G_0\int_{\tau_0}^\infty p(\tau)\,\frac{i\omega\tau}{1+i\omega\tau}\,d\tau,
+   \qquad p(\tau) = (x-1)\,\tau_0^{x-1}\tau^{-x},
 
-The GENERIC formulation allows verification that this response satisfies:
+which for :math:`1<x<2` has the positive-storage, positive-loss low-frequency
+asymptote :math:`G_0\Gamma(x)\Gamma(2-x)(i\omega\tau_0)^{x-1}`.
+
+This is the theory. The shipped ``SGRGeneric`` ``oscillation`` prediction uses the same
+kernel as ``SGRConventional`` (``rheojax.utils.sgr_kernels.Gp``), which reproduces
+this :math:`\omega^{x-1}` form as :math:`\omega\to0` for :math:`1<x<2` and, for
+:math:`x>2`, has loss :math:`\propto\omega` and storage
+:math:`\propto\omega^{\min(x-1,\,2)}`, with logarithmic corrections at :math:`x=2` and :math:`x=3`.
+In theory the GENERIC formulation allows verification that the response satisfies:
    - Kramers-Kronig relations (causality)
    - Fluctuation-dissipation theorem
    - Non-negative dissipation at all frequencies
@@ -733,14 +743,15 @@ Solid-like response below yield stress.
 Oscillatory Shear (SAOS)
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Fluid Regime** (:math:`1 < x < 2`):
+**Fluid Regime** (:math:`1 < x < 2`, equilibrium theory; the shipped kernel reproduces the exponent as :math:`\omega\to0`):
 
 .. math::
    G'(\omega) &\propto \omega^{x-1} \\
    G''(\omega) &\propto \omega^{x-1} \\
    \delta &= (x-1)\frac{\pi}{2}
 
-Constant loss angle (phase angle) across frequency.
+Constant loss angle (phase angle) across frequency in the low-frequency
+limit, for :math:`1<x<2` only.
 
 **Glass Regime** (:math:`x < 1`):
 
@@ -761,26 +772,29 @@ Scaling Summary Table
      - Regime
      - Scaling Prediction
    * - **Flow Curve**
-     - Fluid (:math:`x > 1`)
+     - Fluid (:math:`1 < x < 2`)
      - :math:`\sigma \sim \dot{\gamma}^{x-1}`
+   * -
+     - Fluid (:math:`x \ge 2`)
+     - Newtonian plateau: :math:`\sigma \sim \dot{\gamma}` (stress exponent :math:`\min(x-1, 1)`)
    * -
      - Glass (:math:`x < 1`)
      - :math:`\sigma = \sigma_y + A\dot{\gamma}^{1-x}`
    * - **Relaxation**
-     - Fluid (:math:`x > 1`)
+     - Fluid (:math:`1 < x < 2`)
      - :math:`G(t) \sim t^{-(x-1)}`
    * -
      - Glass (:math:`x < 1`)
      - :math:`G(t) \approx G_{\text{plateau}}`
    * - **Creep**
      - Fluid (:math:`x > 1`)
-     - :math:`J(t) \sim t^{x-1}`
+     - :math:`J(t) \sim t^{x-1}` for :math:`1<x<2`; :math:`J(t) \sim t` for :math:`x>2` (:math:`t/\ln t` at :math:`x=2`)
    * -
      - Glass (:math:`\sigma < \sigma_y`)
      - :math:`J(t) \to \text{const}`
    * - **Oscillation**
-     - Fluid (:math:`x > 1`)
-     - :math:`G', G'' \sim \omega^{x-1}`, :math:`\tan\delta = \tan((x-1)\pi/2)`
+     - Fluid (:math:`1 < x < 2`)
+     - Theory: :math:`G', G'' \sim \omega^{x-1}`, :math:`\tan\delta = \tan((x-1)\pi/2)`; the shipped kernel reproduces the exponent as :math:`\omega\to0`
 
 ----
 

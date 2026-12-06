@@ -6,6 +6,7 @@ supporting multiple protocols (Flow, Transient, SAOS, LAOS) via JAX and Diffrax.
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, cast
 
 import numpy as np
@@ -46,6 +47,25 @@ _STZ_RESERVED = {
     "n_starts",
     "perturb_factor",
 }
+
+
+def _warn_if_nonfinite(out: np.ndarray, mode: str) -> None:
+    """Warn when a transient/LAOS ODE prediction contains non-finite points.
+
+    A failed ODE solve (step limit reached, or a non-finite right-hand side) is
+    mapped to NaN inside the simulators; surface it instead of returning silent
+    NaNs. The cause is not diagnosed here.
+    """
+    bad = int((~np.isfinite(out)).sum())
+    if bad:
+        warnings.warn(
+            f"STZ {mode} prediction is non-finite ({bad} of {out.size} points): "
+            "the ODE solve failed (step limit or non-finite right-hand side). "
+            "Check the parameters and protocol amplitude, in particular tau0 and "
+            "tau_beta against the time span, and the stress scale sigma_y.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
 
 
 @ModelRegistry.register(
@@ -471,12 +491,7 @@ class STZConventional(STZBase):
             self.variant,
         )
         out = np.array(result)
-        if np.isnan(out).any():
-            logger.warning(
-                "STZ transient integration failed (solver step budget exhausted); "
-                "returning NaN",
-                mode=mode,
-            )
+        _warn_if_nonfinite(out, mode)
         return out
 
     # =========================================================================
@@ -818,19 +833,15 @@ class STZConventional(STZBase):
             t_jax, p_values, gamma_0, omega, self.variant
         )
 
-        stress_np = np.array(stress)
-        if np.isnan(stress_np).any():
-            logger.warning(
-                "STZ LAOS integration failed (solver step budget exhausted); "
-                "returning NaN"
-            )
-        return np.array(strain), stress_np
+        strain_np, stress_np = np.array(strain), np.array(stress)
+        _warn_if_nonfinite(stress_np, "laos")
+        return strain_np, stress_np
 
     def extract_harmonics(
         self,
         stress: np.ndarray,
         n_points_per_cycle: int = 256,
-    ) -> dict:
+    ) -> dict[str, float]:
         """Extract Fourier harmonics from LAOS stress response.
 
         Args:
@@ -842,32 +853,50 @@ class STZConventional(STZBase):
         """
         # Use last complete cycle
         stress_cycle = stress[-n_points_per_cycle:]
+        stress_cycle = np.asarray(stress_cycle)
+        bad = int((~np.isfinite(stress_cycle)).sum())
+        if bad or stress_cycle.size == 0:
+            warnings.warn(
+                f"extract_harmonics: the supplied stress trace has {bad} non-finite "
+                f"value(s) in its last {stress_cycle.size} points (or is empty); the "
+                "amplitudes and ratios are returned as NaN. Check the trace passed in.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            nan = float("nan")
+            return {
+                "I_1": nan,
+                "I_3": nan,
+                "I_5": nan,
+                "I_3_I_1": nan,
+                "I_5_I_1": nan,
+            }
 
         # FFT
         stress_fft = np.fft.fft(stress_cycle)
         n = len(stress_cycle)
 
-        harmonics = {}
+        harmonics: dict[str, float] = {}
 
         # Fundamental (n=1)
-        I_1 = 2.0 * np.abs(stress_fft[1]) / n
+        I_1 = float(2.0 * np.abs(stress_fft[1]) / n) if n > 1 else 0.0
         harmonics["I_1"] = I_1
 
         # Third harmonic
         if 3 < n // 2:
-            I_3 = 2.0 * np.abs(stress_fft[3]) / n
+            I_3 = float(2.0 * np.abs(stress_fft[3]) / n)
         else:
             I_3 = 0.0
         harmonics["I_3"] = I_3
 
         # Fifth harmonic
         if 5 < n // 2:
-            I_5 = 2.0 * np.abs(stress_fft[5]) / n
+            I_5 = float(2.0 * np.abs(stress_fft[5]) / n)
         else:
             I_5 = 0.0
         harmonics["I_5"] = I_5
 
-        # Ratios
+        # Ratios (a finite zero fundamental gives 0.0)
         if I_1 > 0:
             harmonics["I_3_I_1"] = I_3 / I_1
             harmonics["I_5_I_1"] = I_5 / I_1
@@ -1018,7 +1047,9 @@ class STZConventional(STZBase):
             _, stress = self._simulate_laos_internal(
                 X_jax, p_values, gamma_0, omega, self.variant
             )
-            return np.array(stress)
+            out = np.array(stress)
+            _warn_if_nonfinite(out, "laos")
+            return out
 
         raise ValueError(
             f"Unsupported or unset test_mode for prediction: {self._test_mode}"

@@ -24,6 +24,7 @@ import pandas as pd
 from rheojax.core._validation import reject_removed_options
 from rheojax.core.arviz_utils import arviz_figure, arviz_plot_kwargs, import_arviz
 from rheojax.core.base import BaseModel
+from rheojax.core.data import angular_frequency_x
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger, log_bayesian, log_fit
@@ -131,7 +132,7 @@ class BayesianPipeline(Pipeline):
             model_name = model_obj.__class__.__name__
 
         # Fit using model's fit method (uses NLSQ by default)
-        X = self.data.x
+        X = angular_frequency_x(self.data)
         y = self.data.y
 
         # Convert to numpy for fitting
@@ -272,7 +273,7 @@ class BayesianPipeline(Pipeline):
             raise ValueError("No data loaded. Call load() first.")
 
         # Get data — np.asarray is zero-copy for CPU-backed arrays (JAX or numpy)
-        X = np.asarray(self.data.x)
+        X = angular_frequency_x(self.data)
         y = np.asarray(self.data.y) if self.data.y is not None else None
 
         # Extract initial values from NLSQ fit for warm-start

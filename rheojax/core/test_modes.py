@@ -372,8 +372,12 @@ def check_test_mode_supported(
 ) -> None:
     """Reject a ``test_mode`` the model did not declare at registration.
 
-    No-op when ``test_mode`` is None/"unknown" or the model declares no
-    protocols (unregistered/custom models). Aliases ("rotation",
+    This validates the *declaration* only. The global aliases below are accepted
+    here, but a model's own ``predict`` dispatch may still reject a spelling it
+    does not implement (for example ``oscillation_laos`` on ``DMTLocal``).
+
+    No-op when ``test_mode`` is None/"unknown" or neither the model nor any
+    registered base declares a protocol (unregistered/custom models). Aliases ("rotation",
     "steady_shear", "saos", ...) resolve to their inventory protocol first.
     With ``strict=False`` (values read from RheoData metadata) a spelling that
     resolves to no known protocol is ignored so the caller's own mode

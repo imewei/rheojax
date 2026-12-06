@@ -117,8 +117,11 @@ def laplacian_1d_neumann(f: jnp.ndarray, dy: float) -> jnp.ndarray:
 
     ∂²f/∂y² ≈ (f[i+1] - 2f[i] + f[i-1]) / dy²
 
-    Neumann BCs: ∂f/∂y = 0 at boundaries
-    Implemented via ghost points: f[-1] = f[0], f[N] = f[N-1]
+    Neumann BCs: ∂f/∂y = 0 at the walls. The grid is vertex-centred: nodes
+    y_i = i*dy (i = 0..N-1, dy = H/(N-1)) with the end nodes on the walls, and the
+    ghost points reflect about them, f[-1] = f[1], f[N] = f[N-2], so the wall
+    Laplacian is 2 (f[1] - f[0]) / dy**2. The PDE right-hand side multiplies this
+    by D_f = xi**2 / theta.
 
     Args:
         f: Field array, shape (N_y,)

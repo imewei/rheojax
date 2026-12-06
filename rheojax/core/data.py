@@ -1238,3 +1238,35 @@ class RheoData:
             )
 
         return result
+
+
+_HZ_TAGS = frozenset({"hz", "hertz"})
+# Frequency tags that are neither rad/s nor Hz. Reading them as rad/s would be
+# silently wrong by 2*pi (cycles/s) or 2*pi*1e3 and more (kHz, MHz, GHz).
+_UNSUPPORTED_FREQUENCY_TAGS = frozenset(
+    {"khz", "mhz", "ghz", "cycles/s", "cycle/s", "cps"}
+)
+
+
+def is_hz_unit(units: Any) -> bool:
+    return isinstance(units, str) and units.strip().lower() in _HZ_TAGS
+
+
+def angular_frequency_x(data: Any) -> np.ndarray:
+    """Return ``data.x`` as the array a model should evaluate.
+
+    Models evaluate ``omega`` in rad/s. A container whose ``x_units`` is
+    ``Hz`` or ``hertz`` (case and surrounding spaces ignored) is converted
+    with x 2*pi so that a tagged container is never read as rad/s, which
+    shifts every frequency by a factor of 2*pi. kHz, MHz, GHz and cycles/s
+    raise ``ValueError`` (convert to Hz or rad/s first). Any other tag, or none, is
+    returned unchanged. Call this where a container is reduced to a raw
+    array that is fed to a model; keep ``data.x`` for the caller's own axis.
+    """
+    x = np.asarray(data.x)
+    units = getattr(data, "x_units", None)
+    if isinstance(units, str) and units.strip().lower() in _UNSUPPORTED_FREQUENCY_TAGS:
+        raise ValueError(
+            f"Unsupported frequency unit {units!r}; convert x to Hz or rad/s first."
+        )
+    return x * (2.0 * np.pi) if is_hz_unit(units) else x

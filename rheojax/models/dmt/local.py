@@ -14,7 +14,7 @@ Supports all standard rheological protocols:
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 
@@ -54,6 +54,10 @@ _CREEP_STRESS_NAMES = (
     "sigma_target",
 )
 _CREEP_SIGMA_DEFAULT = 10.0
+
+# Initial-stress aliases for relaxation (canonical name first), shared by fit,
+# predict and model_function so all three read the same amplitude.
+_RELAX_STRESS_NAMES = ("sigma_init", "sigma_0")
 
 
 def _first_kw(src: dict, names: tuple[str, ...]):
@@ -182,6 +186,36 @@ class DMTLocal(DMTBase):
     # =========================================================================
     # Required Abstract Methods
     # =========================================================================
+
+    def fit(self, *args: Any, **kwargs: Any) -> Any:
+        """Fit the model; a rejected fit leaves the previous fitted state intact.
+
+        ``BaseModel.fit`` and the fit orchestrator write ``_test_mode`` and the
+        stored ``X_data``/``y_data`` before ``_fit`` validates its inputs, so a
+        failed call would otherwise leave the instance half-updated and break
+        later ``model_function`` calls.
+        """
+        saved_state = dict(self.__dict__)
+        saved_values = {n: self.parameters.get_value(n) for n in self.parameters.keys()}
+
+        def restore() -> None:
+            self.__dict__.clear()
+            self.__dict__.update(saved_state)
+            for n, v in saved_values.items():
+                self.parameters.set_value(n, v)
+
+        try:
+            result = super().fit(*args, **kwargs)
+        except BaseException:
+            restore()
+            raise
+        # With return_result=True the orchestrator converts a caught exception into
+        # FitResult(success=False) whose metadata carries "error_type" (a
+        # non-converged optimizer instead returns its best iterate without it).
+        meta = getattr(result, "metadata", None)
+        if isinstance(meta, dict) and "error_type" in meta:
+            restore()
+        return result
 
     def _fit(self, X: np.ndarray, y: np.ndarray, **kwargs) -> DMTLocal:
         """Fit model to data.
@@ -742,7 +776,9 @@ class DMTLocal(DMTBase):
 
         if not self.include_elasticity:
             raise ValueError(_RELAX_NEEDS_ELASTICITY)
-        sigma_init = kwargs.get("sigma_init", float(stress[0]))
+        sigma_init = _first_kw(kwargs, _RELAX_STRESS_NAMES)
+        if sigma_init is None:
+            sigma_init = float(stress[0])
         lam_init = kwargs.get("lam_init", 0.5)
 
         # Cache for model_function (Bayesian inference bridge)
@@ -817,9 +853,9 @@ class DMTLocal(DMTBase):
         """Predict relaxation stress."""
         if not self.include_elasticity:
             raise ValueError(_RELAX_NEEDS_ELASTICITY)
-        _si = kwargs.get("sigma_init", _MISSING)
+        _si = _first_kw(kwargs, _RELAX_STRESS_NAMES)
         sigma_init = (
-            _si if _si is not _MISSING else getattr(self, "_relax_sigma_init", 100.0)
+            _si if _si is not None else getattr(self, "_relax_sigma_init", 100.0)
         )
         _li = kwargs.get("lam_init", _MISSING)
         lam_init = _li if _li is not _MISSING else getattr(self, "_relax_lam_init", 0.5)
@@ -1826,9 +1862,9 @@ class DMTLocal(DMTBase):
         """Stress relaxation prediction: σ(t) after cessation of shear."""
         if not self.include_elasticity:
             raise ValueError(_RELAX_NEEDS_ELASTICITY)
-        _si = kwargs.get("sigma_init", _MISSING)
+        _si = _first_kw(kwargs, _RELAX_STRESS_NAMES)
         sigma_init = (
-            _si if _si is not _MISSING else getattr(self, "_relax_sigma_init", 100.0)
+            _si if _si is not None else getattr(self, "_relax_sigma_init", 100.0)
         )
         lam_init = getattr(self, "_relax_lam_init", 0.5)
         dts = _step_sizes(X_jax)

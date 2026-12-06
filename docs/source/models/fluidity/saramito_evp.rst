@@ -135,7 +135,7 @@ Von Mises Yield Criterion
 -------------------------
 
 The plasticity parameter :math:`\alpha` activates plastic flow only when
-the Von Mises equivalent stress exceeds the yield stress:
+the shear-normalized stress invariant exceeds the yield stress (it equals |τ_xy| in pure shear; the engineering von Mises stress is √3 times larger):
 
 .. math::
 
@@ -202,7 +202,10 @@ essential for capturing specific physical behaviors.
 
      .. math::
 
-        \tau_y(f) = \tau_{y0} + a_y/(\max(f,f_{\rm floor}))^m
+        \tau_y(f) = \tau_{y0} + a_y/(\max(f,\,10^{-20}))^m
+
+     (the :math:`10^{-20}` Pa\ :sup:`-1`\ s\ :sup:`-1` floor is a fixed numerical guard against division
+     by zero, not a model parameter)
 
    - Captures wait-time dependent yield stress
    - Use when: Materials that strengthen significantly at rest (waxy crude oils,
@@ -392,7 +395,18 @@ passes through characteristic stages:
 6. **Steady state** (:math:`t \gg t_a, t_{\rm peak}`):
 
    - Aging = rejuvenation: :math:`(f_{\rm age} - f)/t_a = b|\dot{\gamma}|^{n_{\rm rej}}(f - f_{\rm flow})`
-   - Stress: :math:`\sigma_{ss} = \tau_y(f_{ss}) + K_{\rm HB}\dot{\gamma}^{n_{\rm HB}}`
+   - Stress: the long-time stress of the start-up ODE. It is **not** the value returned by the public
+     ``flow_curve`` closure (see :ref:`the note below <saramito-startup-vs-flow-curve>`).
+
+.. note::
+
+   The sub-/above-yield split below is the ideal (hard-yield) picture. The implemented plasticity
+   switch :math:`\alpha` is smooth (a softplus with a 1% transition width) and the fluidity
+   rejuvenates slowly, so stresses a few percent *below* the initial :math:`\tau_y(f_{\rm age})` can
+   still flow after a delay. With the default full-coupling parameters (:math:`\tau_y(f_{\rm age}) = 1100` Pa)
+   a 1050 Pa creep test holds :math:`\gamma = 0.105` for 10 s and has flowed (:math:`\gamma \approx 103`)
+   by 100 s, whereas 800 Pa and 1000 Pa stay arrested. Read the creep bifurcation as a narrow,
+   observation-time-dependent band rather than a sharp stress.
 
 **Creep Bifurcation Dynamics:**
 
@@ -497,13 +511,43 @@ At steady state in simple shear, this scales as :math:`N_1 \sim \lambda \dot{\ga
 Steady-State Flow Curve
 -----------------------
 
-At steady state, the model reduces to Herschel-Bulkley form:
+The public ``flow_curve`` protocol evaluates a Herschel-Bulkley **closure**:
 
 .. math::
 
-   \sigma = \tau_y + K_\text{HB}\dot{\gamma}^{n_\text{HB}}
+   \sigma = \tau_y + K_\text{HB}\dot{\gamma}^{n_\text{HB}} + \eta_s\dot{\gamma}
 
-with fluidity-dependent parameters when using full coupling.
+For ``coupling="minimal"`` :math:`\tau_y = \tau_{y0}` and the public ``flow_curve`` equals this
+expression exactly. For ``coupling="full"`` the yield stress is evaluated at the steady fluidity of
+the rate, :math:`\tau_y = \tau_{y0} + a_y/f_{ss}^m` with
+
+.. math::
+
+   f_{ss}(\dot\gamma) = \frac{f_{\rm age}/t_a + r f_{\rm flow}}{1/t_a + r}, \qquad
+   r = b\,\dot\gamma^{n_{\rm rej}}.
+
+Because :math:`f_{ss}` rises with rate, :math:`\tau_y(f_{ss})` falls from :math:`\tau_y(f_{\rm age})`
+at rest toward :math:`\tau_y(f_{\rm flow})` at high rate while the HB term grows, so the full-coupling
+flow curve can be **non-monotonic** (with the default parameters the stress falls from about 402 Pa at
+:math:`10^{-4}` s\ :sup:`-1` to about 129 Pa near :math:`3\times10^{-2}` s\ :sup:`-1` before rising again).
+The low-rate stress is therefore :math:`\tau_y(f_{ss})`, not :math:`\tau_{y0}`.
+
+.. _saramito-startup-vs-flow-curve:
+
+.. note::
+
+   **The closure is not the long-time limit of the start-up ODE.** With the default parameters the stress
+   after 1000 s of constant-rate start-up is well above the ``flow_curve`` value (minimal coupling:
+   111.0 vs 105.0 Pa at :math:`10^{-2}` s\ :sup:`-1`, 209.9 vs 150.0 Pa at 1 s\ :sup:`-1`, 1107.6 vs
+   258.1 Pa at 10 s\ :sup:`-1`; full coupling: 144.1 vs 138.2, 220.4 vs 160.5, 1117.4 vs 268.2 Pa).
+   Fit ``flow_curve`` data with ``flow_curve`` and start-up data with ``startup``; parameters fitted to one
+   protocol do not reproduce the steady stress of the other. Reconciling the two is an open model issue.
+
+.. note::
+
+   The solvent viscosity ``eta_s`` enters only the steady flow-curve protocol (``flow_curve`` predict, fit and
+   the Bayesian ``model_function``). The start-up, creep and relaxation ODEs of the Local model do not
+   include it (changing ``eta_s`` leaves their output identical), so fit ``eta_s`` from flow-curve data only.
 
 ----
 
@@ -568,7 +612,7 @@ Parameter Interpretation
 :math:`\tau_y` **(Yield Stress)**:
    Von Mises yield criterion threshold. In minimal coupling, constant. In full coupling: :math:`\tau_y(f) = \tau_{y0} + a_y/f^m` (aged materials are stronger).
    *For graduate students*: Plasticity parameter :math:`\alpha = \max(0, 1 - \tau_y/|\tau|)` controls plastic dissipation term. :math:`\alpha = 0` below yield (elastic), :math:`\alpha > 0` above yield (viscoplastic flow). Full coupling exponent :math:`m` typically 0.3-1.0 captures aging-induced hardening.
-   *For practitioners*: Measure from flow curve low-shear plateau or creep bifurcation stress. Full coupling appropriate if yield stress increases significantly after aging (wait-time dependent startup tests).
+   *For practitioners*: With minimal coupling, measure from the flow-curve low-shear plateau or the creep bifurcation stress. With full coupling the low-shear stress is :math:`\tau_y(f_{ss})` (not :math:`\tau_{y0}`) and the creep bifurcation stress depends on the aged starting state (:math:`\tau_y(f_{\rm age})`), as a narrow observation-time-dependent band because the plasticity switch is smooth. Full coupling appropriate if yield stress increases significantly after aging (wait-time dependent startup tests).
 
 **t_a, b, n_rej (Fluidity Evolution Parameters)**:
    Control aging (:math:`t_a`) and rejuvenation (:math:`b`, :math:`n_{\text{rej}}`) kinetics analogous to local fluidity model.
@@ -780,7 +824,7 @@ Fitting Guidance
 Recommended Workflow
 --------------------
 
-1. **Start with flow curve** to get :math:`\tau_y`, :math:`K_{\text{HB}}`, :math:`n_{\text{HB}}`
+1. **Start with flow curve** to get :math:`\tau_y`, :math:`K_{\text{HB}}`, :math:`n_{\text{HB}}` (minimal coupling; with full coupling these are confounded with :math:`a_y`, :math:`m`, :math:`f_{\rm age}`, :math:`f_{\rm flow}` and :math:`t_a`)
 2. **Add startup** to get :math:`G` and fluidity dynamics (:math:`t_a`, :math:`b`, :math:`n_{\text{rej}}`)
 3. **Use creep** to validate :math:`\tau_y` (bifurcation point)
 4. **Optionally use LAOS** for nonlinear validation

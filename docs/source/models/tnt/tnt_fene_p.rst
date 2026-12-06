@@ -28,7 +28,7 @@ Quick Reference
    * - **Material examples**
      - Rubber networks, highly extensible hydrogels, FENE polymers, silicone elastomers, polyacrylamide hydrogels, PDMS networks
    * - **Key characteristics**
-     - Strain stiffening, bounded chain extension, stress saturation at high strain rates, non-Gaussian chain statistics
+     - Strain stiffening, bounded chain extension, finite extensional viscosity, non-Gaussian chain statistics
 
 **When to choose FENE-P:**
 
@@ -129,8 +129,7 @@ The base Tanaka-Edwards model assumes **Hookean (Gaussian) springs**, valid only
 
 - **Nonlinear spring function** :math:`f(\mathbf{S})` that diverges as :math:`\text{tr}(\mathbf{S}) \to L_{\text{max}}^2`
 - **Strain stiffening** at large deformations (stress increases faster than linear)
-- **Bounded chain extension** preventing unphysical infinite stretch
-- **Stress saturation** at high strain rates due to maximum chain extension
+- **Bounded chain extension**: the steady shear stress keeps growing (as :math:`\text{Wi}^{1/3}` at high Wi) while :math:`\text{tr}\,\mathbf{S}` stays below :math:`L_{\text{max}}^2`
 
 **Comparison:**
 
@@ -326,46 +325,60 @@ For **oscillatory shear**, only the elastic contribution matters (assuming :math
 Steady Shear Flow
 -----------------
 
-In steady simple shear at rate :math:`\dot{\gamma}`, the components of :math:`\mathbf{S}` satisfy:
+In steady simple shear at rate :math:`\dot{\gamma}` (:math:`\text{Wi} = \tau_b\dot{\gamma}`), the
+components of :math:`\mathbf{S}` satisfy
 
 .. math::
 
-   \dot{\gamma} S_{yy} - \frac{1}{\tau_b} (f S_{xy} - 0) &= 0 \\
-   \dot{\gamma} (S_{xx} + S_{yy}) - \frac{1}{\tau_b} (f S_{xx} - 1) &= 0 \\
-   -\frac{1}{\tau_b} (f S_{yy} - 1) &= 0 \\
-   -\frac{1}{\tau_b} (f S_{zz} - 1) &= 0
+   -\frac{f S_{xy}}{\tau_b} + \dot{\gamma} S_{yy} &= 0, \qquad
+   2\dot{\gamma} S_{xy} - \frac{f S_{xx} - 1}{\tau_b} = 0, \\
+   S_{yy} = S_{zz} &= \frac{1}{f},
 
-where :math:`f = L_{\text{max}}^2 / (L_{\text{max}}^2 - (S_{xx} + S_{yy} + S_{zz}))`.
+where :math:`f = (L_{\text{max}}^2 - 3)/(L_{\text{max}}^2 - \text{tr}\,\mathbf{S})` is normalised so that
+:math:`f(\mathbf{I}) = 1`. Eliminating the components gives
+:math:`S_{xy} = \text{Wi}/f^2`, :math:`S_{xx} = 1/f + 2\,\text{Wi}^2/f^3`, and the single
+implicit equation (for the cubic root :math:`f \ge 1`)
 
-Unlike the Gaussian case, these equations are **implicit** and must be solved numerically (no closed-form solution exists).
+.. math::
+
+   f^2 (f - 1) = \frac{2\,\text{Wi}^2}{L_{\text{max}}^2}\,,
+
+and the shear stress and first normal-stress difference are
+
+.. math::
+
+   \sigma_{xy} = G\,\frac{\text{Wi}}{f}, \qquad N_1 = \frac{2 G\,\text{Wi}^2}{f^2}.
+
+These are the **polymer** contributions; a solvent viscosity adds :math:`\eta_s\dot\gamma` to :math:`\sigma_{xy}` and
+nothing to :math:`N_1`.
 
 **Limiting behavior:**
 
-- **Low Wi** (:math:`\text{Wi} = \tau_b \dot{\gamma} \ll 1`): :math:`f \approx f_{\text{eq}} = L_{\text{max}}^2/(L_{\text{max}}^2 - 3)`, recovers Newtonian :math:`\eta \approx G \tau_b f_{\text{eq}}`
-- **High Wi** (:math:`\text{Wi} \gg 1`): :math:`S_{xx}` grows, :math:`f` increases, **stress saturates** near :math:`G L_{\text{max}}^2`
+- **Low Wi**: :math:`f \to 1`, so :math:`\sigma_{xy} \to G\,\text{Wi}` and the viscosity is
+  :math:`\eta \to G\tau_b`. The finite extensibility does **not** change the zero-shear
+  viscosity.
+- **High Wi**: :math:`f \simeq (2\,\text{Wi}^2/L_{\text{max}}^2)^{1/3}`, so the stress grows as
+  :math:`\sigma_{xy} \propto \text{Wi}^{1/3}` (shear thinning with viscosity
+  :math:`\propto \dot\gamma^{-2/3}`) and :math:`N_1 \propto \text{Wi}^{2/3}`. The steady shear
+  stress does **not** saturate; it is the chain extension :math:`\text{tr}\,\mathbf{S}`
+  that is bounded by :math:`L_{\text{max}}^2`.
 
 Small Amplitude Oscillatory Shear (SAOS)
 -----------------------------------------
 
-For infinitesimal strain :math:`\gamma_0 \to 0`, linearize around equilibrium :math:`\mathbf{S} = \mathbf{I}`:
+For infinitesimal strain :math:`\gamma_0 \to 0`, linearize around equilibrium
+:math:`\mathbf{S} = \mathbf{I}`. A shear perturbation changes :math:`\text{tr}\,\mathbf{S}` only at
+second order, so :math:`f = 1` to first order and the linear response is exactly that of the
+Gaussian (Maxwell) model:
 
 .. math::
 
-   f_{\text{eq}} = \frac{L_{\text{max}}^2}{L_{\text{max}}^2 - 3}
+   G'(\omega) = G \, \frac{(\omega \tau_b)^2}{1 + (\omega \tau_b)^2}, \qquad
+   G''(\omega) = G \, \frac{\omega \tau_b}{1 + (\omega \tau_b)^2}.
 
-The linearized ODE gives:
-
-.. math::
-
-   G'(\omega) &= G \, f_{\text{eq}} \, \frac{(\omega \tau_b)^2}{1 + (\omega \tau_b)^2} \\
-   G''(\omega) &= G \, f_{\text{eq}} \, \frac{\omega \tau_b}{1 + (\omega \tau_b)^2}
-
-**Effect of finite extensibility:**
-
-- Moduli are scaled by :math:`f_{\text{eq}} > 1`
-- For :math:`L_{\text{max}} = 10`: :math:`f_{\text{eq}} = 100/97 \approx 1.03` (3% increase)
-- For :math:`L_{\text{max}} = 3`: :math:`f_{\text{eq}} = 9/6 = 1.5` (50% increase)
-- Relaxation time remains :math:`\tau_b` (to leading order)
+The linear moduli and the relaxation time :math:`\tau_b` are independent of
+:math:`L_{\text{max}}`; finite extensibility appears only at finite amplitude (start-up, creep,
+LAOS, steady shear at :math:`\text{Wi} \gtrsim 1`).
 
 Startup of Shear Flow
 ----------------------
@@ -380,10 +393,10 @@ where :math:`\mathbf{S}(t)` is obtained by numerically integrating the ODE.
 
 **Characteristic features:**
 
-1. **Initial linear growth**: :math:`\sigma \approx G f_{\text{eq}} \dot{\gamma} t` for :math:`t \ll \tau_b`
+1. **Initial linear growth**: :math:`\sigma \approx G \dot{\gamma} t` for :math:`t \ll \tau_b`
 2. **Strain stiffening**: As :math:`\text{tr}(\mathbf{S})` increases, :math:`f` increases, leading to an **upturn** in stress
 3. **Overshoot**: For :math:`\text{Wi} > 1`, stress peaks at :math:`t \sim \tau_b`, then relaxes
-4. **Steady state**: Approaches steady-shear solution with :math:`f > f_{\text{eq}}`
+4. **Steady state**: Approaches the steady-shear solution above, with :math:`f > 1` at finite Wi
 
 The **FENE-P overshoot** can be more pronounced than Gaussian due to stiffening before the peak.
 
@@ -402,7 +415,7 @@ where :math:`\mathbf{S}(t)` evolves under :math:`\boldsymbol{\kappa} = 0`:
 
    \frac{d\mathbf{S}}{dt} = -\frac{1}{\tau_b} (f(\mathbf{S}) \mathbf{S} - \mathbf{I})
 
-**Key feature:** The relaxation is **faster than exponential** initially (while :math:`f > f_{\text{eq}}`), then slows down as :math:`\mathbf{S} \to \mathbf{I}`.
+**Key feature:** The relaxation is **faster than exponential** initially (while :math:`f > 1`), then slows down as :math:`\mathbf{S} \to \mathbf{I}`.
 
 Effective relaxation time:
 
@@ -417,17 +430,18 @@ The step-strain damping function for the FENE-P TNT model is:
 
 .. math::
 
-   h(\gamma_0) \approx \frac{L_{\max}^2 - 3}{L_{\max}^2 - (2 + \gamma_0^2)}
+   h(\gamma_0) = \frac{\sigma_{xy}(0^+)}{G\gamma_0} = f_0 = \frac{L_{\max}^2 - 3}{L_{\max}^2 - 3 - \gamma_0^2}
 
 For small strains (:math:`\gamma_0 \ll L_{\max}`), :math:`h \to 1` (linear regime). As
-:math:`\gamma_0 \to \sqrt{L_{\max}^2 - 2}`, the damping function diverges — reflecting
+:math:`\gamma_0 \to \sqrt{L_{\max}^2 - 3}`, the damping function diverges — reflecting
 the stress stiffening as chains approach maximum extension.
 
 **Initial FENE factor after step strain:**
 
 .. math::
 
-   f_0 = \frac{L_{\max}^2}{L_{\max}^2 - (2 + \gamma_0^2)}
+   f_0 = \frac{L_{\max}^2 - 3}{L_{\max}^2 - 3 - \gamma_0^2}, \qquad
+   \text{tr}\,\mathbf{S}(0^+) = 3 + \gamma_0^2 .
 
 This produces a very fast initial relaxation for large :math:`\gamma_0` approaching
 :math:`L_{\max}`, because the high initial FENE force drives rapid stress decay.
@@ -441,7 +455,7 @@ Under constant stress :math:`\sigma_0`, the system evolves via 5 coupled ODEs (f
 
 .. math::
 
-   \gamma_e(0^+) = \frac{\sigma_0}{G f_{\text{eq}}}
+   \gamma_e(0^+) = \frac{\sigma_0}{G}
 
 **Viscous flow:** As :math:`\mathbf{S}` evolves, the strain rate :math:`\dot{\gamma}(t) = \sigma_0 / \eta(t)` depends on the instantaneous viscosity:
 
@@ -451,17 +465,15 @@ Under constant stress :math:`\sigma_0`, the system evolves via 5 coupled ODEs (f
 
 Unlike the Gaussian case (constant :math:`\eta = G\tau_b`), the FENE-P viscosity **increases** with extension.
 
-Creep Compliance Saturation
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Long-Time Creep
+^^^^^^^^^^^^^^^^^^^^^
 
-The FENE stress function prevents infinite chain extension, which manifests in creep as
-**compliance saturation**: the creep compliance :math:`J(t)` levels off sharply as chains
-approach :math:`L_{\max}`. Unlike the Hookean model where :math:`\gamma \to \infty` under
-constant stress, FENE chains have a maximum recoverable strain set by :math:`L_{\max}`.
-
-At high applied stress, the creep rate :math:`\dot{\gamma}(t)` shows a transient
-acceleration followed by saturation — the FENE spring hardens and resists further
-extension.
+The chain extension :math:`\text{tr}\,\mathbf{S}` is bounded by :math:`L_{\max}^2`, but the polymer
+steady-shear stress :math:`\sigma = G\,\text{Wi}/f` increases monotonically with :math:`\text{Wi}`
+(:math:`\propto \text{Wi}^{1/3}` at high Wi), so every applied stress has a finite steady shear rate.
+At long times the creep rate therefore approaches that steady rate and :math:`J(t)` grows linearly; the
+compliance does **not** level off. Stiffening only changes the transient approach (the strain at
+which :math:`f` departs from 1 is :math:`\gamma \sim L_{\max}/\sqrt{3}`, see below).
 
 Large Amplitude Oscillatory Shear (LAOS)
 -----------------------------------------
@@ -586,17 +598,17 @@ Relationship Between Parameters
 
 where :math:`\nu` is the network strand density (chains/m³) and :math:`M_c` is the molecular weight between crosslinks.
 
-**Zero-shear viscosity (Gaussian limit):**
+**Zero-shear viscosity:**
 
 .. math::
 
-   \eta_0 = G \tau_b f_{\text{eq}} + \eta_s \approx G \tau_b \left(1 + \frac{3}{L_{\text{max}}^2 - 3}\right)
+   \eta_0 = G \tau_b + \eta_s
 
-For large :math:`L_{\text{max}}`, :math:`f_{\text{eq}} \to 1`, giving :math:`\eta_0 \approx G\tau_b`.
+independent of :math:`L_{\text{max}}` because :math:`f(\mathbf{I}) = 1`.
 
 **Strain at onset of stiffening:**
 
-Heuristic estimate from :math:`f(\mathbf{S}) \approx 1.5 f_{\text{eq}}`:
+Heuristic estimate from :math:`f(\mathbf{S}) \approx 1.5` (that is, :math:`\text{tr}\,\mathbf{S} - 3 \approx (L_{\text{max}}^2 - 3)/3 \approx \gamma^2`):
 
 .. math::
 
@@ -706,15 +718,15 @@ In this regime:
 
 .. math::
 
-   f(\mathbf{S}) \approx f_{\text{eq}} = \frac{L_{\text{max}}^2}{L_{\text{max}}^2 - 3}
+   f(\mathbf{S}) \approx 1
 
 The stress response is **nearly Gaussian**:
 
 .. math::
 
-   \sigma_{xy} \approx G f_{\text{eq}} S_{xy}
+   \sigma_{xy} \approx G S_{xy}
 
-**Observable:** SAOS moduli are :math:`G' \approx G f_{\text{eq}} (\omega\tau_b)^2 / (1 + (\omega\tau_b)^2)`.
+**Observable:** SAOS moduli are :math:`G' \approx G (\omega\tau_b)^2 / (1 + (\omega\tau_b)^2)`.
 
 Moderate Strain Regime
 ----------------------
@@ -725,7 +737,7 @@ The FENE function begins to increase noticeably:
 
 .. math::
 
-   f(\mathbf{S}) \approx 2 f_{\text{eq}}
+   f(\mathbf{S}) \approx 2
 
 **Observable:** Onset of **strain stiffening** in startup experiments. The stress grows faster than :math:`t` (upward curvature in :math:`\sigma(t)`).
 
@@ -740,29 +752,37 @@ The FENE function diverges:
 
    f(\mathbf{S}) \sim \frac{L_{\text{max}}^2}{\epsilon}, \quad \epsilon \ll 1
 
-**Stress saturation:**
+**High-rate steady shear:** with :math:`f \gg 1`, :math:`f \simeq (2\,\text{Wi}^2/L_{\text{max}}^2)^{1/3}`
+(valid for :math:`\text{Wi} \gg L_{\text{max}}/\sqrt{2}`), so
 
 .. math::
 
-   \sigma_{\text{max}} \sim G L_{\text{max}}^2
+   \sigma_{xy} \simeq G\,\left(\frac{L_{\text{max}}^2\,\text{Wi}}{2}\right)^{1/3}, \qquad
+   \text{tr}\,\mathbf{S} \to L_{\text{max}}^2 \text{ from below}.
 
-**Observable:** Stress plateaus at high :math:`\text{Wi}` in steady shear. This is a **signature prediction** of finite extensibility.
+**Observable:** the polymer shear stress keeps growing as :math:`\text{Wi}^{1/3}` (viscosity
+:math:`\propto \text{Wi}^{-2/3}`); it does **not** plateau. Add :math:`\eta_s\dot\gamma` for the total stress.
+The bounded quantity is the chain extension, not the stress.
 
 **Warning:** In practice, sample failure (chain scission, network rupture) often occurs before reaching this limit.
 
 Extensional Viscosity Bound
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Unlike the upper-convected Maxwell (UCM) model which predicts divergent extensional
-viscosity at :math:`Wi = 1/2`, the FENE-P model gives a **bounded** extensional viscosity:
+Unlike the upper-convected Maxwell (UCM) model, whose steady extensional viscosity diverges at
+:math:`\text{Wi}_E = 1/2`, the FENE-P model gives a **finite** one. For uniaxial extension at rate
+:math:`\dot\epsilon` (:math:`\text{Wi}_E = \tau_b\dot\epsilon`) the steady state is
+:math:`S_{xx} = 1/(f - 2\text{Wi}_E)`, :math:`S_{yy} = S_{zz} = 1/(f + \text{Wi}_E)` with :math:`f` fixed by
+:math:`f = (L_{\max}^2-3)/(L_{\max}^2-\text{tr}\,\mathbf{S})`. The polymer extensional viscosity
+:math:`\eta_E = G f (S_{xx} - S_{yy})/\dot\epsilon` rises from the Trouton value :math:`3G\tau_b` and saturates at
 
 .. math::
 
-   \eta_E \leq 3\eta_0 \frac{L_{\max}^2}{L_{\max}^2 - 3}
+   \eta_E \to 2\,G\,\tau_b\,L_{\max}^2 \qquad (\text{Wi}_E \to \infty),
 
-This bound is approached as :math:`\dot{\epsilon} \to \infty`. For typical values
-:math:`L_{\max} = 10`, the maximum extensional viscosity is approximately :math:`3.1 \eta_0`
-— a physically realistic prediction.
+for example :math:`200\,G\tau_b` at :math:`L_{\max} = 10` (numerical solution: 102.9 at :math:`\text{Wi}_E = 1`,
+190.2 at 10, 199 at 100), about 66 times the Trouton value. The saturation value scales with
+:math:`L_{\max}^2`, so it is a large, finite strain-hardening ratio rather than a small correction.
 
 Steady Shear Regimes
 --------------------
@@ -776,22 +796,22 @@ Steady Shear Regimes
      - Viscosity
    * - :math:`\ll 1`
      - Isotropic (:math:`\mathbf{S} \approx \mathbf{I}`)
-     - Newtonian :math:`\eta \approx G\tau_b f_{\text{eq}}`
+     - Newtonian :math:`\eta \approx G\tau_b`
    * - :math:`\sim 1`
      - Moderate extension
      - Shear thinning begins
    * - :math:`\gg 1`
      - High extension (:math:`S_{xx} \gg 1`)
-     - Bounded :math:`\eta \sim G\tau_b L_{\text{max}}^2 / \text{Wi}`
+     - Shear thinning :math:`\eta \simeq G\tau_b\,(L_{\text{max}}^2/2)^{1/3}\,\text{Wi}^{-2/3}`
 
-**Key difference from Gaussian:** The FENE-P viscosity **saturates** at high :math:`\text{Wi}` rather than decreasing indefinitely.
+**Key difference from Gaussian:** the Gaussian (Tanaka-Edwards) model has constant :math:`\eta = G\tau_b`; FENE-P shear thins as :math:`\text{Wi}^{-2/3}` at :math:`\text{Wi} \gg L_{\text{max}}`. Viscosities here are the polymer contribution; add :math:`\eta_s` for the total.
 
 Startup Regimes
 ---------------
 
 For :math:`\text{Wi} > 1`, startup shows:
 
-1. **Linear growth** (:math:`t \ll \tau_b`): :math:`\sigma \approx G f_{\text{eq}} \dot{\gamma} t`
+1. **Linear growth** (:math:`t \ll \tau_b`): :math:`\sigma \approx G \dot{\gamma} t`
 2. **Strain stiffening** (:math:`t \sim \tau_b`): Stress curves upward as :math:`f` increases
 3. **Overshoot** (:math:`t \sim 2\tau_b`): Stress peaks at :math:`\sigma_{\text{max}} > \sigma_{\text{ss}}`
 4. **Relaxation to steady state** (:math:`t \gg \tau_b`): Stress decays to steady-shear value
@@ -848,13 +868,13 @@ From SAOS Data
    * - Observable
      - Extracted Parameter
    * - Plateau modulus :math:`G_0`
-     - :math:`G \times f_{\text{eq}}` (need to decouple :math:`L_{\text{max}}` from nonlinear data)
+     - :math:`G` (the linear modulus does not depend on :math:`L_{\text{max}}`)
    * - Crossover frequency :math:`\omega_c`
      - Relaxation time :math:`\tau_b \approx 1/\omega_c`
    * - Slope of :math:`\tan\delta` at low :math:`\omega`
      - No direct :math:`L_{\text{max}}` information (linearized model)
 
-**Limitation:** :math:`L_{\text{max}}` is **not identifiable** from SAOS alone (only appears via :math:`f_{\text{eq}} \approx 1` correction).
+**Limitation:** :math:`L_{\text{max}}` is **not identifiable** from SAOS: the linear response is exactly Maxwell.
 
 From Startup and Flow Curves
 -----------------------------
@@ -869,10 +889,10 @@ From Startup and Flow Curves
      - :math:`L_{\text{max}}` (via :math:`\gamma_{\text{stiff}} \sim L_{\text{max}}/\sqrt{3}`)
    * - Stress overshoot magnitude
      - Combined :math:`G, \tau_b, L_{\text{max}}` (stronger overshoot for low :math:`L_{\text{max}}`)
-   * - Steady-state stress saturation
-     - :math:`G \times L_{\text{max}}^2` (maximum network stress)
+   * - High-Wi steady stress amplitude
+     - :math:`\sigma \simeq G (L_{\text{max}}^2 \text{Wi}/2)^{1/3}` (:math:`L_{\text{max}}` from the :math:`\text{Wi}^{1/3}` prefactor)
    * - High-Wi viscosity
-     - Bounded value confirms FENE-P vs Gaussian
+     - Exponent :math:`-2/3` (vs 0 for Gaussian) confirms FENE-P
 
 From LAOS Data
 --------------
@@ -913,20 +933,17 @@ If molecular weight is known:
 
 **Example:** :math:`L_{\text{max}} = 10` from startup → :math:`N_K = 100` Kuhn segments.
 
-Stress Saturation Level
+Maximum Chain Extension
 ------------------------
 
-The maximum stress the network can sustain:
-
-.. math::
-
-   \sigma_{\text{max}} \approx G L_{\text{max}}^2
+The quantity bounded by the model is the chain extension, :math:`\text{tr}\,\mathbf{S} < L_{\text{max}}^2`
+(the polymer stress itself is not capped; see the steady-shear section).
 
 **Practical use:**
 
-- Predict failure stress (if chains break before full extension)
-- Estimate safe operating strain limits
-- Design formulations to avoid rupture
+- Relate the extensibility :math:`L_{\text{max}}^2 \approx N_K` to the chemistry
+- Estimate the strain at which stiffening starts, :math:`\gamma \sim L_{\text{max}}/\sqrt{3}`
+- Judge whether rupture is likely before the chains approach full extension
 
 ----
 
@@ -951,7 +968,7 @@ Best Protocols for Determining :math:`L_{\text{max}}`
      - Stiffening loops, higher harmonics
    * - Flow curve
      - :math:`\text{Wi} > 10`
-     - Stress saturation at high :math:`\dot{\gamma}`
+     - :math:`\text{Wi}^{1/3}` stress growth at high :math:`\dot{\gamma}`
 
 **Optimal strategy:** Combine SAOS (for :math:`G, \tau_b`) + Startup (for :math:`L_{\text{max}}`) + LAOS (for validation).
 
@@ -964,7 +981,7 @@ SAOS First
 
 - Frequency sweep: :math:`\omega = 10^{-2}` to :math:`10^2` rad/s
 - Strain amplitude: :math:`\gamma_0 = 0.01` (linear regime)
-- Extract :math:`G_0 \approx G f_{\text{eq}}` and :math:`\tau_b` from :math:`\omega_c`
+- Extract :math:`G_0 = G` and :math:`\tau_b` from :math:`\omega_c`
 
 Startup at Multiple Wi
 -----------------------
@@ -979,7 +996,7 @@ Startup at Multiple Wi
 
 **Analysis:**
 
-- Fit early-time slope to get :math:`G f_{\text{eq}}`
+- Fit early-time slope to get :math:`G`
 - Fit stiffening region to extract :math:`L_{\text{max}}`
 
 LAOS for Validation
@@ -1161,7 +1178,7 @@ Two-Stage Fitting Strategy
 1. **Stage 1: SAOS** → Fit :math:`G, \tau_b` using linearized model (fix :math:`L_{\text{max}} = \infty` or large value)
 2. **Stage 2: Nonlinear** → Fit startup/LAOS data with :math:`G, \tau_b` fixed, optimize :math:`L_{\text{max}}`
 
-**Rationale:** :math:`L_{\text{max}}` is weakly constrained by SAOS (only via :math:`f_{\text{eq}} \approx 1` correction), but strongly constrained by large-strain data.
+**Rationale:** :math:`L_{\text{max}}` is weakly constrained by SAOS (not at all in the linear regime), but strongly constrained by large-strain data.
 
 .. code-block:: python
 
@@ -1226,7 +1243,7 @@ NLSQ Convergence Issues
 **Common failure modes:**
 
 1. **Singularity divergence:** Optimizer drives :math:`\text{tr}(\mathbf{S}) \to L_{\text{max}}^2`, causing :math:`f \to \infty`
-2. **Poor initialization:** Starting :math:`L_{\text{max}}` too small leads to early saturation
+2. **Poor initialization:** Starting :math:`L_{\text{max}}` too small leads to early stiffening
 
 **Mitigations:**
 
@@ -1494,7 +1511,7 @@ Combine finite extensibility with **force-dependent bond kinetics**:
 
 **Physical scenario:** Rubber networks where bonds break faster under high tension (e.g., physical crosslinks with thermal activation).
 
-**Effect:** Stress saturation occurs at **lower** levels than pure FENE-P (bonds break before reaching maximum extension).
+**Effect:** Stress levels are **lower** than pure FENE-P (bonds break before reaching maximum extension).
 
 FENE + Non-Affine (Finite Extension with Slip)
 -----------------------------------------------

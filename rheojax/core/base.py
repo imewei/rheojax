@@ -43,6 +43,13 @@ jax, jnp = safe_import_jax()
 type ArrayLike = np.ndarray
 
 
+def _angular_x(data: Any) -> np.ndarray:
+    """Model-input x for a RheoData (Hz tags become rad/s); see core.data."""
+    from rheojax.core.data import angular_frequency_x
+
+    return angular_frequency_x(data)
+
+
 class BaseModel(BayesianMixin, ABC):
     """Abstract base class for all rheological models.
 
@@ -149,7 +156,7 @@ class BaseModel(BayesianMixin, ABC):
         # --- 1. Unpack RheoData vs raw arrays ---
         if isinstance(X, RheoData):
             rheo_data = X
-            x_np = np.asarray(rheo_data.x, dtype=float)
+            x_np = np.asarray(_angular_x(rheo_data), dtype=float)
             y_raw = _as_complex_if_two_column(np.asarray(rheo_data.y))
             if np.iscomplexobj(y_raw):
                 y_np = y_raw.astype(np.complex128)
@@ -489,6 +496,53 @@ class BaseModel(BayesianMixin, ABC):
             )
             return error
 
+    # ------------------------------------------------------------------
+    # Passive-domain flag (coupled parameter constraints)
+    # ------------------------------------------------------------------
+    # A model whose box bounds cannot express its passive domain (e.g. the
+    # order coupling beta <= alpha) overrides both members. The domain is
+    # flagged, not enforced: a stored fit outside it stays loadable.
+    _passive_domain: str | None = None
+    _passive_quiet: bool = False
+
+    def _admissible_mask(self, p: dict[str, Any]) -> Any:
+        """True where the parameters ``p`` (scalars or draws) are passive."""
+        return True
+
+    def _warn_if_inadmissible(self, draws: dict[str, Any] | None = None) -> None:
+        """Emit ``RheoJaxPhysicsWarning`` when parameters leave the passive domain.
+
+        With ``draws`` (posterior samples) the warning reports the fraction of
+        draws outside the domain; otherwise the current parameter values are
+        checked. Call only from public entry points, never from jitted kernels.
+        """
+        if self._passive_domain is None or self._passive_quiet:
+            return
+        import warnings
+
+        from rheojax.io._exceptions import RheoJaxPhysicsWarning
+
+        if draws is None:
+            p = {
+                k: float(v)
+                for k in self.parameters.keys()
+                if (v := self.parameters.get_value(k)) is not None
+            }
+            where = "parameters"
+        else:
+            p = {k: np.asarray(v) for k, v in draws.items()}
+            where = "posterior draws"
+        bad = 1.0 - float(np.mean(np.asarray(self._admissible_mask(p), dtype=float)))
+        if bad > 0.0:
+            share = "" if draws is None else f" ({bad:.0%} of the draws)"
+            warnings.warn(
+                f"{type(self).__name__} {where} are outside the passive domain "
+                f"{self._passive_domain}{share}; the predicted storage or loss "
+                "modulus can be negative.",
+                RheoJaxPhysicsWarning,
+                stacklevel=3,
+            )
+
     def fit(
         self,
         X: ArrayLike,
@@ -565,22 +619,31 @@ class BaseModel(BayesianMixin, ABC):
         if _tm is None and hasattr(X, "metadata"):
             _tm = X.metadata.get("test_mode")
         check_test_mode_supported(type(self), _tm, strict=_explicit)
-        return FitOrchestrator().execute(
-            self,
-            X,
-            y,
-            method=method,
-            check_compatibility=check_compatibility,
-            use_log_residuals=use_log_residuals,
-            use_multi_start=use_multi_start,
-            n_starts=n_starts,
-            perturb_factor=perturb_factor,
-            auto_init=auto_init,
-            return_result=return_result,
-            check_physics=check_physics,
-            uncertainty=uncertainty,
-            **kwargs,
-        )
+        # The orchestrator calls predict() to build a FitResult; silence the
+        # advisory there so a fit reports the domain once.
+        was_quiet, self._passive_quiet = self._passive_quiet, True
+        try:
+            fitted = FitOrchestrator().execute(
+                self,
+                X,
+                y,
+                method=method,
+                check_compatibility=check_compatibility,
+                use_log_residuals=use_log_residuals,
+                use_multi_start=use_multi_start,
+                n_starts=n_starts,
+                perturb_factor=perturb_factor,
+                auto_init=auto_init,
+                return_result=return_result,
+                check_physics=check_physics,
+                uncertainty=uncertainty,
+                **kwargs,
+            )
+        finally:
+            self._passive_quiet = was_quiet
+        if not check_physics:  # check_fit_physics reports the same domain
+            self._warn_if_inadmissible()
+        return fitted
 
     def precompile(
         self,
@@ -765,7 +828,7 @@ class BaseModel(BayesianMixin, ABC):
                 test_mode = X.test_mode
             if X.x is None:
                 raise ValueError("RheoData.x is None; cannot use as fit input")
-            X = jnp.array(X.x)
+            X = jnp.array(_angular_x(X))
 
         check_test_mode_supported(type(self), test_mode, strict=_explicit)
 
@@ -809,6 +872,7 @@ class BaseModel(BayesianMixin, ABC):
 
             # Store result for later access
             self._bayesian_result = result
+            self._warn_if_inadmissible(result.posterior_samples)
 
             # Log completion with diagnostics
             r_hat = result.diagnostics.get("r_hat") if result.diagnostics else None
@@ -888,8 +952,11 @@ class BaseModel(BayesianMixin, ABC):
                 if _declared is not None:
                     test_mode = _declared
 
+        # Reject an explicit protocol the model does not declare (see
+        # check_test_mode_supported); only an explicit or RheoData-declared mode
+        # is checked, never the mode stored by fit().
         check_test_mode_supported(type(self), test_mode, strict=_explicit)
-
+        self._warn_if_inadmissible()
         # Set test_mode if provided (for data generation without fitting)
         _had_test_mode = hasattr(self, "_test_mode")
         _old_test_mode = getattr(self, "_test_mode", None)
@@ -910,7 +977,7 @@ class BaseModel(BayesianMixin, ABC):
                 kwargs["_rheo_metadata"] = dict(X.metadata)
                 if X.x is None:
                     raise ValueError("RheoData.x is None; cannot use as predict input")
-                X = np.asarray(X.x)
+                X = _angular_x(X)
 
             # I/O boundary validation (CLAUDE.md #3): catch NaN/non-monotonic
             # input here, eagerly on the host, before it reaches _predict()'s

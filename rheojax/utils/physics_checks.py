@@ -592,6 +592,26 @@ def check_fit_physics(
                 exc_info=True,
             )
 
+    domain = getattr(model, "_passive_domain", None)
+    if domain is not None:
+        values = {k: v for k, (v, _b) in param_map.items()}
+        try:
+            passive = bool(model._admissible_mask(values))
+        except KeyError:  # a parameter of the domain is not in the map
+            passive = True
+        if not passive:
+            all_violations.append(
+                PhysicsViolation(
+                    parameter="passive_domain",
+                    value=float("nan"),
+                    check="passive_domain",
+                    message=(
+                        f"Parameters are outside the passive domain {domain}; "
+                        "the storage or loss modulus can be negative."
+                    ),
+                    severity="error",
+                )
+            )
     n_errors = sum(1 for v in all_violations if v.severity == "error")
     n_warnings = sum(1 for v in all_violations if v.severity == "warning")
 

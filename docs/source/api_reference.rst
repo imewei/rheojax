@@ -236,7 +236,7 @@ Pipeline API
 **Batch Processing**:
 
 - :class:`rheojax.pipeline.PipelineBuilder` - Programmatic pipeline construction
-- :class:`rheojax.pipeline.BatchPipeline` - Multi-file parallel processing
+- :class:`rheojax.pipeline.BatchPipeline` - Replay a template pipeline over many files (sequential by default)
 
 I/O (Input/Output)
 ~~~~~~~~~~~~~~~~~~
@@ -260,7 +260,8 @@ Utilities
 **Optimization**:
 
 - :func:`rheojax.utils.optimization.nlsq_optimize` - Nonlinear least squares with JAX
-- :func:`rheojax.utils.optimization.calculate_confidence_intervals` - Parameter uncertainty
+- :func:`rheojax.utils.uncertainty.hessian_ci` - Parameter intervals from the fit covariance
+- :func:`rheojax.utils.uncertainty.bootstrap_ci` - Parameter intervals by residual bootstrap
 
 **Mittag-Leffler Functions**:
 
@@ -295,45 +296,68 @@ API Design Principles
 Consistency
 ~~~~~~~~~~~
 
-All rheojax classes follow consistent patterns:
+All rheojax classes follow consistent patterns. The three examples below run in
+order: later blocks use objects created by earlier ones.
 
 **Models**:
 
 .. code-block:: python
 
-   model = ModelClass()              # Instantiate
-   model.fit(X, y)                   # Fit to data
-   predictions = model.predict(X)    # Make predictions
-   score = model.score(X, y)         # Calculate R^2
+   import numpy as np
+   from rheojax.models import Maxwell
+
+   X = np.logspace(-2, 2, 40)                       # angular frequency, rad/s
+   y = 1e5 * 1j * X / (1 + 1j * X)                  # complex G*, Pa
+
+   model = Maxwell()                                # Instantiate
+   model.fit(X, y, test_mode='oscillation')         # Fit to data
+   predictions = model.predict(X)                   # Make predictions
+   score = model.score(X, y)                        # Calculate R^2
 
 **Transforms**:
 
 .. code-block:: python
 
-   transform = TransformClass()      # Instantiate
-   result = transform.transform(data)           # Apply transform
-   result = transform.fit_transform(data)       # Fit and transform
-   original = transform.inverse_transform(result)  # Inverse (if available)
+   import numpy as np
+   from rheojax.core import RheoData
+   from rheojax.transforms import FFTAnalysis
+
+   t = np.arange(1000) / 100                                  # s
+   data = RheoData(x=t, y=np.sin(2 * np.pi * 2 * t), x_units="s",
+                   y_units="Pa", domain="time")
+
+   transform = FFTAnalysis(window='none', detrend=False)      # Instantiate
+   result = transform.transform(data)                         # Apply transform
+   result = transform.fit_transform(data)                     # Fit and transform
+   original = transform.inverse_transform(result)             # Inverse (if available)
 
 **Pipelines**:
 
 .. code-block:: python
 
-   pipeline = (Pipeline()
-       .load(source)
-       .transform(name, **params)
-       .fit(model, **kwargs)
-       .plot(**options)
-       .save(filepath))
+   from rheojax.pipeline import Pipeline
+
+   # load(path) reads a file; Pipeline(data=...) starts from a RheoData object.
+   # transform(name, **params) can follow the load step.
+   pipeline = (Pipeline(data=RheoData(x=X, y=y, x_units="rad/s", y_units="Pa",
+                                      domain="frequency",
+                                      initial_test_mode="oscillation"))
+       .fit("maxwell")
+       .plot(show=False)
+       .save("result.hdf5"))
+   print(pipeline.get_fitted_parameters())
 
 scikit-learn Compatibility
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-rheojax models are compatible with scikit-learn:
 
-- ``fit(X, y)``, ``predict(X)``, ``score(X, y)`` methods
-- ``get_params()``, ``set_params(**params)`` for hyperparameter access
-- Can be used in scikit-learn pipelines and GridSearchCV
+Models follow the ``fit(X, y)``, ``predict(X)``, ``score(X, y)`` convention but
+are **not** scikit-learn estimators: they do not derive from ``BaseEstimator``,
+``get_params()`` and ``set_params(**params)`` read and write the current
+parameter values (not constructor hyperparameters), and ``sklearn.base.clone``
+and ``GridSearchCV`` do not work on them directly. Use a small wrapper estimator
+(see :doc:`user_guide/04_practical_guides/modular_api`) to cross-validate with
+scikit-learn.
 
 JAX Integration
 ~~~~~~~~~~~~~~~
@@ -350,10 +374,11 @@ Type Hints
 
 All public APIs include type hints:
 
-.. code-block:: python
+.. code-block:: text
 
-   def fit(self, X: ArrayLike, y: ArrayLike, **kwargs) -> Self:
-       """Fit model to data."""
+   def fit(self, X: ArrayLike, y: ArrayLike | None = None, method: str = 'nlsq',
+           ..., **kwargs) -> BaseModel | Any:
+       """Fit model to data (abridged signature of ``BaseModel.fit``)."""
        ...
 
 Documentation Standards

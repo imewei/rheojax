@@ -934,7 +934,9 @@ class SGRConventional(BaseModel):
 
         Notes:
             - Uses Gp kernel from rheojax.utils.sgr_kernels
-            - Power-law scaling G' ~ G'' ~ omega^(x-1) for 1 < x < 2
+            - Low-frequency G' ~ G'' ~ omega^(x-1) for 1 < x < 2;
+              G'' ~ omega and G' ~ omega^min(x-1, 2) for x > 2, with
+              logarithmic corrections at x = 2 and x = 3 (see Gp)
         """
         # Compute dimensionless frequency
         omega_tau0 = omega * tau0
@@ -1048,7 +1050,7 @@ class SGRConventional(BaseModel):
             Viscosity eta(gamma_dot) with shape (M,)
 
         Notes:
-            - Shear-thinning exponent: x - 2
+            - Shear-thinning exponent: x - 2 for x < 2, 0 (Newtonian plateau) for x >= 2
             - Uses relationship: eta ~ G0 * tau0 * (gamma_dot * tau0)^(x-2)
             - Glass phase (x < 1) branch mirrors SGRGeneric's
               _predict_steady_shear_jit stress formula (sigma_glass =
@@ -1067,12 +1069,15 @@ class SGRConventional(BaseModel):
         # Compute equilibrium modulus factor
         G0_dim = G0(x)
 
-        # Viscosity power-law exponent
-        visc_exp = x - 2.0
+        # Viscosity power-law exponent. Capped at 0: for x >= 2 the equilibrium
+        # mean trap time is finite and the fluid is Newtonian, so eta is a
+        # constant (a clipped surrogate branch, continuous at x = 2). The
+        # uncapped x-2 > 0 would make eta grow with shear rate.
+        visc_exp = jnp.minimum(x - 2.0, 0.0)
 
-        # Fluid branch (x >= 1): eta = G0_scale * tau0 * G0_dim * (gamma_dot * tau0)^(x-2)
-        # For x = 2: eta = const (Newtonian)
-        # For x < 2: eta decreases with gamma_dot (shear-thinning)
+        # Fluid branch (x >= 1): eta = G0_scale * tau0 * G0_dim * (gamma_dot * tau0)^visc_exp
+        # For x >= 2: eta = const (Newtonian)
+        # For 1 < x < 2: eta decreases with gamma_dot (shear-thinning)
         eta_fluid = G0_scale * tau0 * G0_dim * jnp.power(gamma_dot_safe, visc_exp)
 
         # Glass branch (x < 1): finite yield stress sigma_y = G0_scale*G0_dim,
@@ -2237,7 +2242,8 @@ class SGRConventional(BaseModel):
 
         # Viscosity from power-law (SGR-like)
         gamma_dot_safe = np.maximum(np.abs(gamma_dot), 1e-12)
-        eta_factor = np.power(gamma_dot_safe * tau0, x - 2.0)
+        # exponent capped at 0: Newtonian plateau for x >= 2 (clipped surrogate)
+        eta_factor = np.power(gamma_dot_safe * tau0, np.minimum(x - 2.0, 0.0))
 
         # Stress = G_eff * gamma_dot * tau0 * eta_factor
         sigma = G_eff * gamma_dot * tau0 * eta_factor

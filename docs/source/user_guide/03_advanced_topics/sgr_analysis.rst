@@ -19,8 +19,9 @@ under a single theoretical picture.
 
    SGR treats soft materials as collections of mesoscopic **trapped elements** that can
    yield and rearrange via an activated hopping process. The single dimensionless parameter
-   :math:`x` (effective noise temperature) controls whether the material behaves as a glass
-   (:math:`x < 1`), a power-law fluid (:math:`1 < x < 2`), or a Newtonian liquid (:math:`x > 2`).
+   :math:`x` (effective noise temperature) controls whether the model is a non-ergodic
+   glass (:math:`x < 1`), shows power-law low-frequency response (:math:`1 < x < 2`), or
+   has a finite zero-shear viscosity and Newtonian low-rate flow (:math:`x > 2`).
 
 Unlike phenomenological models (Maxwell, Kelvin-Voigt) that describe material response
 without microscopic interpretation, SGR provides a **physical picture** connecting
@@ -60,17 +61,40 @@ The SGR framework classifies materials by their effective noise temperature :mat
      - :math:`x < 1`
      - Aging, yield stress, metastable, non-ergodic
    * - **Transition**
-     - :math:`x \approx 1`
-     - Critical behavior, :math:`G' \approx G''`, borderline yield
+     - :math:`x = 1`
+     - Marginal: the elastic dominance of the low-frequency response grows on
+       approaching :math:`x=1` from above
    * - **Power-law Fluid**
      - :math:`1 < x < 2`
-     - :math:`G' \sim G'' \sim \omega^{x-1}`, viscoelastic liquid
-   * - **Newtonian**
+     - Low-frequency :math:`G' \sim G'' \sim \omega^{x-1}` in equilibrium,
+       viscoelastic liquid
+   * - **Newtonian low-rate flow**
      - :math:`x > 2`
-     - Exponential relaxation, simple viscous flow
+     - Finite zero-shear viscosity (it diverges at :math:`x=2`) and a broad
+       relaxation spectrum, not a single exponential
 
 The **glass transition** at :math:`x = 1` is not a thermodynamic phase transition but a
 **dynamical arrest**: below :math:`x = 1`, the system cannot equilibrate on any finite timescale.
+
+.. note::
+
+   The table gives the behavior of the canonical SGR model with an unbounded
+   exponential trap distribution. ``get_phase_regime()`` is a labeling
+   convention of this library: it returns ``'glass'`` for :math:`x<1`,
+   ``'power-law'`` for :math:`1\le x<2` and ``'newtonian'`` for :math:`x\ge 2`,
+   so the endpoints :math:`x=1` and :math:`x=2` fall in the upper class. The
+   label is not a measurement of the regime. Moreover, the steady-flow
+   predictions of both ``SGRConventional`` and ``SGRGeneric`` are power-law
+   surrogates: viscosity :math:`\propto\dot\gamma^{x-2}` for :math:`x<2` and a
+   constant (Newtonian) viscosity for :math:`x\ge2`, a clipped branch that is
+   continuous at :math:`x=2` and does not represent the logarithmic
+   corrections there. Creep compliance grows as :math:`t^{x-1}` for
+   :math:`1<x<2` and asymptotically linearly for :math:`x>2` (with a subleading
+   :math:`t^{3-x}` term for :math:`2<x<3`; :math:`t/\log t` growth at :math:`x=2`). Both classes
+   compute the public oscillation prediction with the same shipped kernel, which
+   follows :math:`G'\sim G''\sim\omega^{x-1}` as :math:`\omega\to0` for
+   :math:`1<x<2` and, for :math:`x>2`, has loss :math:`\propto\omega` and storage
+   :math:`\propto\omega^{\min(x-1,\,2)}` (logarithmic corrections at :math:`x=2,3`).
 
 Theoretical Foundations
 =======================
@@ -114,25 +138,30 @@ temperature for soft materials). Instead, :math:`x` represents an **effective no
 arising from:
 
 - **Mechanical noise**: Rearrangements of neighbors creating local fluctuations
-- **Shear rejuvenation**: Applied deformation increasing :math:`x`
-- **Aging**: Gradual decrease of :math:`x` as system settles into deeper traps
+- **Shear rejuvenation**: applied deformation raising :math:`x` (in a dynamic-noise extension; the base models hold :math:`x` fixed)
+- **Aging**: in the fixed-:math:`x` model, aging is the evolution of the trap
+  population; a changing :math:`x` belongs to a dynamic-noise extension
 - **External perturbations**: Vibrations, stirring, etc.
 
 Connecting x to Rheology
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-The remarkable power of SGR is that :math:`x` **alone determines rheological character**:
+For given :math:`G_0` and :math:`\tau_0`, :math:`x` **alone determines the
+rheological character**. In the low-frequency, equilibrium regime:
 
 .. math::
 
    G'(\omega) \sim G''(\omega) \sim \omega^{x-1} \quad \text{for } 1 < x < 2
 
-This gives:
+This gives, in that regime:
    - Phase angle: :math:`\delta = \pi(x-1)/2` = constant (frequency-independent)
    - Flow index: :math:`n = x - 1` in Herschel-Bulkley-like steady shear
    - Loss tangent: :math:`\tan(\delta) = \tan(\pi(x-1)/2)` = constant
 
-**How to estimate** :math:`x` **from data**:
+**How to estimate** :math:`x` **from data** (valid only when the data are in the
+low-frequency power-law regime of an equilibrated, non-aging sample;
+the shipped ``SGRConventional`` oscillation kernel follows the same exponent
+for :math:`1<x<2`):
 
 1. Plot :math:`\log G'` vs :math:`\log \omega`
 2. Fit linear region to get slope :math:`m`
@@ -147,7 +176,32 @@ Or from loss tangent:
 SGR Model Variants
 ==================
 
-RheoJAX implements two SGR variants:
+RheoJAX implements two SGR variants.
+
+The examples below share one synthetic frequency sweep, generated from the
+model itself at :math:`x=1.5`, :math:`G_0=10^3` Pa and :math:`\tau_0=10^{-2}` s
+with 2 % relative noise on :math:`G'` and :math:`G''` separately. Replace
+``omega`` (angular frequency, rad/s) and ``G_star`` (complex modulus, Pa) with
+your own data. The block also writes the data to ``frequency_sweep.csv``,
+overwriting a file of that name in the working directory:
+
+.. code-block:: python
+
+   import numpy as np
+   from rheojax.models import SGRConventional
+
+   omega = np.logspace(-2, 2, 40)                       # rad/s
+   truth = SGRConventional()
+   truth.parameters.set_values({'x': 1.5, 'G0': 1e3, 'tau0': 1e-2})
+   G_exact = truth.predict(omega, test_mode='oscillation')   # complex G*, Pa
+
+   rng = np.random.default_rng(0)
+   G_star = (G_exact.real * (1 + 0.02 * rng.standard_normal(omega.size))
+             + 1j * G_exact.imag * (1 + 0.02 * rng.standard_normal(omega.size)))
+
+   with open('frequency_sweep.csv', 'w') as f:
+       f.write('omega,Gp,Gpp\n' + '\n'.join(
+           f'{w:.8g},{g.real:.8g},{g.imag:.8g}' for w, g in zip(omega, G_star)))
 
 SGRConventional (Sollich 1998)
 ------------------------------
@@ -163,9 +217,10 @@ The standard SGR model for rheological fitting:
 
    x = model.parameters.get_value('x')
    print(f"Effective temperature: x = {x:.3f}")
-   print(f"Phase: {'glass' if x < 1 else 'fluid'}")
+   print(f"Phase regime: {model.get_phase_regime()}")   # glass, power-law or newtonian
 
-**Parameters**: :math:`x` (noise temperature), :math:`G_0` (modulus scale), :math:`\tau_0` (attempt time)
+**Parameters**: :math:`x` (noise temperature, bounded to 0.5-3 in the fit),
+:math:`G_0` (modulus scale), :math:`\tau_0` (attempt time)
 
 **Use for**: Standard fitting, phase classification, steady shear flow curves
 
@@ -176,27 +231,46 @@ Thermodynamically consistent version satisfying the GENERIC framework:
 
 .. code-block:: python
 
+   import numpy as np
    from rheojax.models import SGRGeneric
 
    model = SGRGeneric()
    model.fit(omega, G_star, test_mode='oscillation')
 
-   # Access thermodynamic functions
-   S_prod = model.entropy_production(gamma_dot=1.0)
-   print(f"Entropy production: {S_prod:.4f} J/(K·m³·s)")
+   # Thermodynamic functions take a state vector [stress (Pa), lambda]
+   state = np.array([50.0, 0.5])
+   print(f"Entropy S = {model.entropy(state):.4f}")
+   print(f"Free energy F = {model.free_energy(state):.4f}")
+   print(f"Entropy production W = {model.compute_entropy_production(state):.4g}")
 
-**Additional features**:
-   - Entropy production calculation
-   - Free energy landscape
-   - Fluctuation-dissipation verification
-   - GENERIC structure validation
+   report = model.verify_thermodynamic_consistency(state)
+   print(report['thermodynamically_consistent'])   # True
+
+**Additional features** (all evaluated at a state vector):
+   - ``entropy``, ``internal_energy``, ``free_energy``
+   - ``compute_entropy_production`` and ``entropy_production_rate``
+   - ``poisson_bracket``, ``friction_matrix`` and the reversible and
+     irreversible dynamics
+   - ``verify_thermodynamic_consistency``: Poisson-bracket antisymmetry,
+     friction-matrix symmetry and positive semidefiniteness, and
+     non-negative entropy production
 
 **Use for**: Thermodynamic research, entropy analysis, theoretical validation
 
 .. note::
 
-   Both models give **identical rheological predictions**. Use SGRConventional for
-   standard fitting and SGRGeneric when you need thermodynamic information.
+   At identical parameters the two variants agree exactly on the oscillation,
+   relaxation and creep predictions that were checked. In steady shear the
+   outputs differ in kind: ``SGRConventional.predict(..., test_mode='steady_shear')``
+   returns the **viscosity** in Pa·s, whereas ``SGRGeneric`` returns the
+   **stress** in Pa; the stress equals :math:`\dot\gamma\,\eta` of the
+   conventional result. Use SGRConventional for standard fitting and SGRGeneric
+   when you need thermodynamic information. The thermodynamic check evaluates
+   the supplied state only (the default state is the two-component
+   ``[stress, lambda]``; a dynamic noise temperature adds a third component),
+   and ``compute_entropy_production`` is clamped to be non-negative, so a
+   passing check at one state does not certify other states or validate the
+   constitutive behavior.
 
 Practical Implementation
 ========================
@@ -210,7 +284,7 @@ Basic SGR Analysis Workflow
    from rheojax.models import SGRConventional
    from rheojax.io.readers import load_csv
 
-   # 1. Load oscillatory data
+   # 1. Load oscillatory data (written by the example-data block above)
    data = load_csv(
        "frequency_sweep.csv", x_col="omega", y_cols=["Gp", "Gpp"],
        x_units="rad/s", y_units="Pa", test_mode="oscillation",
@@ -231,15 +305,9 @@ Basic SGR Analysis Workflow
    print(f"Plateau modulus G₀ = {G0:.1f} Pa")
    print(f"Attempt time τ₀ = {tau0:.2e} s")
 
-   # 4. Phase classification
-   if x < 0.9:
-       print("Material is in GLASS phase (aging, yield stress)")
-   elif x < 1.1:
-       print("Material is near GLASS TRANSITION")
-   elif x < 2.0:
-       print("Material is a POWER-LAW FLUID")
-   else:
-       print("Material is near NEWTONIAN")
+   # 4. Phase classification from the fitted x
+   #    (x < 1 glass, 1 <= x < 2 power-law fluid, x >= 2 Newtonian)
+   print(f"Phase regime: {model.get_phase_regime()}")
 
    # 5. Predict other test modes
    t = np.logspace(-3, 3, 100)
@@ -253,10 +321,17 @@ Bayesian Inference for x
 ------------------------
 
 Since :math:`x` is the critical parameter determining phase behavior, **Bayesian inference
-is highly recommended** to quantify uncertainty:
+is highly recommended** to quantify uncertainty. The example below is a modest
+demonstration of the API (two chains, 500 warmup and 1000 retained draws each).
+The reported R-hat and effective sample size are the classical split
+Gelman-Rubin and classic ESS estimates, not rank-normalized or bulk/tail
+metrics. For inference you rely on, use at least four chains from independent
+starts, rank-normalized split R-hat with bulk and tail ESS (for example through
+ArviZ with ``result.to_inference_data()``), and posterior predictive checks:
 
 .. code-block:: python
 
+   import numpy as np
    from rheojax.models import SGRConventional
 
    model = SGRConventional()
@@ -266,24 +341,38 @@ is highly recommended** to quantify uncertainty:
    result = model.fit_bayesian(
        omega, G_star,
        test_mode='oscillation',
-       num_warmup=1000,
-       num_samples=2000
+       num_warmup=500,
+       num_samples=1000,
+       num_chains=2,
+       seed=0,
    )
+
+   # Always check convergence before using the intervals
+   diag = result.diagnostics
+   print(diag['r_hat'])              # split R-hat per parameter; want < 1.01
+   print(diag['ess'])                # effective sample size per parameter
+   print(diag['divergences'])        # want 0
+   print(diag['diagnostics_valid'])  # True when the checks above passed
 
    # Get credible intervals
    intervals = model.get_credible_intervals(result.posterior_samples, credibility=0.95)
    x_low, x_high = intervals['x']
 
-   print(f"x = {model.parameters.get_value('x'):.3f} "
-         f"[{x_low:.3f}, {x_high:.3f}] (95% CI)")
+   x_nlsq = model.parameters.get_value('x')      # the NLSQ point estimate
+   x_draws = np.asarray(result.posterior_samples['x'])
+   print(f"x: NLSQ {x_nlsq:.3f}, posterior mean {x_draws.mean():.3f}, "
+         f"95% credible interval [{x_low:.3f}, {x_high:.3f}]")
 
-   # Phase classification with uncertainty
-   if x_high < 1.0:
-       print("Material is DEFINITELY in glass phase (95% CI)")
-   elif x_low > 1.0:
-       print("Material is DEFINITELY in fluid phase (95% CI)")
+   # Posterior probability of each regime label, conditional on the model
+   print(f"P(x < 1) = {np.mean(x_draws < 1):.3f}, "
+         f"P(1 <= x < 2) = {np.mean((x_draws >= 1) & (x_draws < 2)):.3f}, "
+         f"P(x >= 2) = {np.mean(x_draws >= 2):.3f}")
+   if x_low > 1.0:
+       print("The 95% credible interval lies above x = 1 under this model")
+   elif x_high < 1.0:
+       print("The 95% credible interval lies below x = 1 under this model")
    else:
-       print("Material straddles glass transition (uncertain phase)")
+       print("The 95% credible interval contains x = 1")
 
 SRFS Transform
 --------------
@@ -318,14 +407,14 @@ Visualization
    from rheojax.models import SGRConventional
 
    model = SGRConventional()
-   model.fit(omega, G_star_data, test_mode='oscillation')
+   model.fit(omega, G_star, test_mode='oscillation')
 
    fig, axes = plt.subplots(2, 2, figsize=(12, 10))
 
    # 1. Frequency sweep with fit
    ax = axes[0, 0]
-   ax.loglog(omega, np.real(G_star_data), 'o', label="G' data")
-   ax.loglog(omega, np.imag(G_star_data), 's', label="G'' data")
+   ax.loglog(omega, np.real(G_star), 'o', label="G' data")
+   ax.loglog(omega, np.imag(G_star), 's', label="G'' data")
    G_fit = model.predict(omega, test_mode='oscillation')
    ax.loglog(omega, np.real(G_fit), '-', label="G' fit")
    ax.loglog(omega, np.imag(G_fit), '--', label="G'' fit")
@@ -336,7 +425,7 @@ Visualization
 
    # 2. Loss tangent and the low-frequency asymptote for 1 < x < 2
    ax = axes[0, 1]
-   tan_delta = np.imag(G_star_data) / np.real(G_star_data)
+   tan_delta = np.imag(G_star) / np.real(G_star)
    ax.semilogx(omega, tan_delta, 'o-')
    x = model.parameters.get_value('x')
    if 1.0 < x < 2.0:

@@ -262,6 +262,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
                 coupling,
                 tau_y_coupling,
                 m_yield,
+                p_map.get("eta_s", 0.0),
             )
 
         use_log_residuals = kwargs.pop("use_log_residuals", True)
@@ -313,6 +314,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             self.coupling,
             tau_y_coupling,
             m_yield,
+            p.get("eta_s", 0.0),
         )
         return np.array(result)
 
@@ -1269,6 +1271,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
                 self.coupling,
                 tau_y_coupling,
                 m_yield,
+                p_values.get("eta_s", 0.0),
             )
         elif mode == "oscillation":
             return self._predict_saos_jit(
@@ -1347,8 +1350,12 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             )
 
         elif test_mode == "laos":
+            # Explicit predict(..., gamma_0=, omega=) wins over the values stored by
+            # fit()/simulate_laos(); they were previously ignored.
             gamma_0 = kwargs.get("gamma_0", getattr(self, "_gamma_0", None))
-            omega = kwargs.get("omega", getattr(self, "_omega_laos", None))
+            omega = kwargs.get(
+                "omega", kwargs.get("omega_laos", getattr(self, "_omega_laos", None))
+            )
             if gamma_0 is None or omega is None:
                 raise ValueError("LAOS prediction requires gamma_0 and omega")
             _, stress = self._simulate_laos_internal(X_jax, p, gamma_0, omega)

@@ -346,3 +346,64 @@ class TestSpectrumInversionRealInput:
         assert A.shape == (20, 10) and b.shape == (20,)
         A2, b2 = _build_system(omega, np.ones(20) + 1j, tau, "oscillation", 0.0)
         assert A2.shape == (40, 10) and b2.shape == (40,)
+
+
+class TestMaxEntFidelityWarning:
+    """MaxEnt misfit is reported; Tikhonov resolves the two modes."""
+
+    @staticmethod
+    def _two_mode():
+        t = np.logspace(-3, 2, 100)
+        G = 5e3 * np.exp(-t / 0.1) + 2e3 * np.exp(-t / 10.0)
+        return RheoData(x=t, y=G, metadata={"test_mode": "relaxation"})
+
+    def test_max_entropy_warns_on_large_misfit(self):
+        inv = SpectrumInversion(source="relaxation", method="max_entropy", n_tau=80)
+        data = self._two_mode()
+        with pytest.warns(UserWarning, match="MaxEnt reconstruction misfit"):
+            _, info = inv.transform(data)
+        rel = info["spectrum_result"].residual_norm / np.linalg.norm(data.y)
+        assert rel > 0.1
+
+    def test_known_plateau_does_not_hide_the_warning(self):
+        t = np.logspace(-3, 2, 100)
+        G_e = 1.0e6
+        G = G_e + 5e3 * np.exp(-t / 0.1) + 2e3 * np.exp(-t / 10.0)
+        data = RheoData(x=t, y=G, metadata={"test_mode": "relaxation"})
+        inv = SpectrumInversion(
+            source="relaxation", method="max_entropy", n_tau=80, G_e=G_e
+        )
+        with pytest.warns(UserWarning, match="plateau-subtracted") as rec:
+            _, info = inv.transform(data)
+        # Reported against the plateau-subtracted target, as the solver fits it.
+        rel = info["spectrum_result"].residual_norm / np.linalg.norm(G - G_e)
+        assert rel > 0.1
+        # The warning points at the caller, not at the BaseTransform wrapper.
+        assert rec[0].filename == __file__
+
+    def test_pure_plateau_has_no_transient_to_warn_about(self):
+        import warnings
+
+        t = np.logspace(-3, 2, 60)
+        G_e = 1.0e6
+        data = RheoData(
+            x=t, y=np.full_like(t, G_e), metadata={"test_mode": "relaxation"}
+        )
+        inv = SpectrumInversion(
+            source="relaxation", method="max_entropy", n_tau=40, G_e=G_e
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            inv.transform(data)
+
+    def test_tikhonov_resolves_both_modes_without_warning(self):
+        import warnings
+
+        inv = SpectrumInversion(source="relaxation", method="tikhonov", n_tau=80)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            out, _ = inv.transform(self._two_mode())
+        tau, h = np.asarray(out.x), np.asarray(out.y)
+        for target in (0.1, 10.0):
+            near = np.abs(np.log10(tau / target)) < 0.3
+            assert tau[near][np.argmax(h[near])] == pytest.approx(target, rel=0.2)
