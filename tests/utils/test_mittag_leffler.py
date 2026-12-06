@@ -366,3 +366,145 @@ def test_array_alpha_one_uses_exact_exp_for_large_negative_z():
     z = jnp.array([-5.0, -10.0, -20.0, -50.0])
     out = np.asarray(mittag_leffler_e(z, np.ones(4)))
     np.testing.assert_allclose(out, np.exp(np.asarray(z)), rtol=1e-8)
+
+
+# Reference values from a 50-60 digit mpmath evaluation (power series where it
+# converges, high-precision Talbot inversion of s^(a-b)/(s^a - z) otherwise).
+_MPMATH_REFERENCE = [
+    (-200.0, 1.5, 1.0, -0.0014100242479369773),
+    (-400.0, 1.5, 1.0, -0.0007051791880701748),
+    (-50.0, 1.2, 1.2, -9.037444401548987e-05),
+    (-938.7403933595692, 1.2, 1.7, 0.0006012727812881211),
+    (10.5, 1.9, 1.0, 16.55615645082366),
+    (9.0, 1.5, 1.0, 50.493828456006064),
+    (-1.0, 0.01, 0.51, 0.2848643264222353),
+    (-1.0, 0.01, 1.0, 0.4985569555884718),
+    (-1.0772591369382687, 0.05, 1.0, 0.4741824783476731),
+    (-1.0772591369382687, 0.05, 0.05, 0.011584500544017202),
+    (-1.2417999799367758, 0.1, 0.6, 0.27381922168702416),
+    (-1.2820888539868154, 0.1, 1.0, 0.42377971026840355),
+    (-1.0299006632792393, 0.03, 0.53, 0.28600739627826555),
+    (-4.47213595499958, 0.5, 0.5, 0.013160091923529429),
+    (-13.966610165238238, 0.8, 1.8, 0.07037269115962666),
+    (-0.5, 0.001, 1.0, 0.6665384450993809),
+]
+
+
+# Points inside the blend windows (x = 4-5, 26-30; alpha = 1.15-1.2; z > 0
+# with x = 20-22 for alpha >= 1) and at Gamma poles of the series (beta < 0).
+_MPMATH_TRANSITIONS = [
+    (-0.5, 0.5, -1.0, 0.1090043444555274),
+    (-0.5, 0.5, -1.5, 0.3686400154330535),
+    (-1.570231748588672, 0.3, 1.0, 0.34456417914223464),
+    (-1.0781039213542563, 0.05, 0.55, 0.28433152721630767),
+    (-5.291502622129181, 0.5, 0.5, 0.009578070558036255),
+    (-20.065141567879003, 0.9, 1.0, 0.0057290236663080935),
+    (-14.791083881682072, 1.17, 1.0, -0.012149675490279099),
+    (-29.421772360233145, 1.17, 1.17, -0.00023948907662924403),
+    (-76.36753236814714, 1.5, 2.0, 0.007390959927842851),
+    (96.23408959407264, 1.5, 1.0, 879210489.658404),
+]
+
+
+class TestMittagLefflerRegimeDispatch:
+    """Accuracy across the Taylor / inversion / asymptotic regimes."""
+
+    @pytest.mark.parametrize("z,alpha,beta,expected", _MPMATH_TRANSITIONS)
+    def test_blend_windows_against_mpmath(self, z, alpha, beta, expected):
+        got = float(mittag_leffler_e2(z, alpha, beta))
+        np.testing.assert_allclose(got, expected, rtol=1e-5, atol=1e-9)
+
+    @pytest.mark.parametrize("z,alpha,beta,expected", _MPMATH_REFERENCE)
+    def test_against_mpmath_reference(self, z, alpha, beta, expected):
+        got = float(mittag_leffler_e2(z, alpha, beta))
+        np.testing.assert_allclose(got, expected, rtol=1e-6, atol=1e-12)
+
+    @pytest.mark.parametrize(
+        "z,alpha,beta,expected",
+        [
+            (-50.0, 1.0, 2.0, (1.0 - np.exp(-50.0)) / 50.0),
+            (-200.0, 1.0, 2.0, (1.0 - np.exp(-200.0)) / 200.0),
+            (-30.0, 1.0, 1.0, np.exp(-30.0)),
+            (-2500.0, 2.0, 1.0, np.cos(50.0)),
+            (-900.0, 2.0, 2.0, np.sin(30.0) / 30.0),
+            (-400.0, 2.0, 1.0, np.cos(20.0)),
+            (9.0, 2.0, 1.0, np.cosh(3.0)),
+            (9.5, 2.0, 2.0, np.sinh(np.sqrt(9.5)) / np.sqrt(9.5)),
+            (9.0, 1.0, 2.0, (np.exp(9.0) - 1.0) / 9.0),
+        ],
+    )
+    def test_closed_forms(self, z, alpha, beta, expected):
+        got = float(mittag_leffler_e2(z, alpha, beta))
+        np.testing.assert_allclose(got, expected, rtol=1e-8, atol=1e-13)
+
+    def test_array_alpha_path_matches_scalar_path(self):
+        z = np.array([-1.0, -1.0772591369382687, -2500.0, -200.0, 9.0])
+        a = np.array([0.01, 0.05, 2.0, 1.5, 2.0])
+        b = np.array([0.51, 1.0, 1.0, 1.0, 1.0])
+        got = np.asarray(mittag_leffler_e2(z, jnp.asarray(a), jnp.asarray(b)))
+        expected = [
+            0.2848643264222353,
+            0.4741824783476731,
+            np.cos(50.0),
+            -0.0014100242479369773,
+            np.cosh(3.0),
+        ]
+        np.testing.assert_allclose(got, expected, rtol=1e-6)
+
+    @pytest.mark.parametrize(
+        "alpha,beta",
+        [
+            (0.01, 0.51),
+            (0.05, 1.0),
+            (0.1, 0.6),
+            (0.5, 1.0),
+            (0.9, 1.0),
+            (1.0, 2.0),
+            (1.5, 1.0),
+            (2.0, 1.0),
+        ],
+    )
+    def test_z_derivative_identity(self, alpha, beta):
+        # dE_{a,b}/dz = (E_{a,b-1}(z) - (b-1) E_{a,b}(z)) / (a z)
+        for x in (0.5, 3.0, 12.0, 18.0, 25.0, 40.0):
+            z = -(x**alpha)
+            d = float(jax.grad(lambda zz: mittag_leffler_e2(zz, alpha, beta))(z))
+            rhs = (
+                float(mittag_leffler_e2(z, alpha, beta - 1.0))
+                - (beta - 1.0) * float(mittag_leffler_e2(z, alpha, beta))
+            ) / (alpha * z)
+            np.testing.assert_allclose(d, rhs, rtol=1e-4, atol=1e-8)
+
+    @pytest.mark.parametrize("alpha", [0.01, 0.05, 0.3, 0.99, 1.0, 1.01, 1.5])
+    def test_alpha_gradient_finite_and_consistent(self, alpha):
+        z = jnp.array([-0.5, -1.0, -3.0, -20.0])
+
+        def f(a):
+            return jnp.sum(mittag_leffler_e2(z, a, 1.0))
+
+        g = float(jax.grad(f)(jnp.float64(alpha)))
+        h = 1e-6 * max(alpha, 1e-3)
+        fd = (float(f(alpha + h)) - float(f(alpha - h))) / (2 * h)
+        assert np.isfinite(g)
+        np.testing.assert_allclose(g, fd, rtol=1e-3, atol=1e-6)
+
+    def test_small_order_relaxation_moduli_are_physical(self):
+        from rheojax.models import FractionalMaxwellLiquid, FractionalMaxwellModel
+
+        t = np.logspace(-3, 3, 25)
+        fml = FractionalMaxwellLiquid()
+        fml.parameters.set_value("alpha", 1e-3)
+        g = np.asarray(fml.predict(t, test_mode="relaxation"))
+        assert np.all(g > 0)
+        assert np.all(np.diff(g) <= 1e-12 * g[:-1])
+
+        fmm = FractionalMaxwellModel()
+        fmm.parameters.set_value("alpha", 0.5)
+        fmm.parameters.set_value("beta", 0.01)
+        fmm.parameters.set_value("tau", 1.0)
+        c1 = fmm.parameters.get_value("c1")
+        g1 = float(np.asarray(fmm.predict(np.array([1.0]), test_mode="relaxation"))[0])
+        np.testing.assert_allclose(g1, c1 * 0.2848643264222353, rtol=1e-6)
+        g = np.asarray(fmm.predict(t, test_mode="relaxation"))
+        assert np.all(g > 0)
+        assert np.all(np.diff(g) < 0)

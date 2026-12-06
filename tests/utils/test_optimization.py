@@ -1918,3 +1918,94 @@ def test_real_model_on_complex_data_weights_match_residuals_when_probe_fails():
     ps.add("a", value=1.0, bounds=(0, 10))
     ps.add("b", value=0.5, bounds=(0, 10))
     assert nlsq_optimize(obj, ps).r_squared > 0.99
+
+
+class TestLogResidualsMagnitudeBranches:
+    """Log residuals for complex or (N, 2) predictions against real |G*| data."""
+
+    @staticmethod
+    def _maxwell_complex(x, p):
+        return p[0] * (1j * x * p[1]) / (1.0 + 1j * x * p[1])
+
+    @staticmethod
+    def _maxwell_2col(x, p):
+        g = p[0] * (1j * x * p[1]) / (1.0 + 1j * x * p[1])
+        return jnp.stack([jnp.real(g), jnp.imag(g)], axis=-1)
+
+    @pytest.mark.parametrize("normalize", [True, False])
+    @pytest.mark.parametrize("which", ["complex", "2col"])
+    def test_log10_magnitude_residuals(self, normalize, which):
+        from rheojax.utils.optimization import create_least_squares_objective
+
+        fn = self._maxwell_complex if which == "complex" else self._maxwell_2col
+        w = np.array([0.1, 1.0, 10.0])
+        y = np.abs(1e3 * (1j * w) / (1.0 + 1j * w))
+        rf = create_least_squares_objective(
+            fn, w, y, normalize=normalize, use_log_residuals=True
+        )
+        r = np.asarray(rf(np.array([2e3, 1.0])))
+        np.testing.assert_allclose(r, np.log10(2.0), rtol=1e-12)
+        assert rf._use_log_residuals is True
+        assert rf._normalization_weights is None
+
+    def test_maxwell_fit_over_ten_decades_uses_log_residuals(self):
+        from rheojax.models import Maxwell
+
+        w = np.logspace(-4, 6, 40)
+        y = np.abs(1e3 * (1j * w) / (1.0 + 1j * w))
+        m = Maxwell()
+        m.fit(w, y, test_mode="oscillation")
+        np.testing.assert_allclose(m.parameters.get_value("G0"), 1e3, rtol=1e-4)
+        np.testing.assert_allclose(m.parameters.get_value("eta"), 1e3, rtol=1e-4)
+        res = m.get_nlsq_result()
+        assert res._use_log_residuals is True
+        assert res.r_squared == pytest.approx(1.0, abs=1e-6)
+
+
+class TestRmseMaeDataUnits:
+    """RMSE/MAE are reported in data units, not normalized units."""
+
+    def test_normalized_residuals_are_unscaled(self):
+        res = OptimizationResult(
+            x=np.array([1.0]),
+            fun=0.0,
+            success=True,
+            residuals=np.array([0.01, -0.02, 0.03]),
+            y_data=np.array([100.0, 200.0, 300.0]),
+            _normalization_weights=np.array([100.0, 200.0, 300.0]),
+        )
+        raw = np.array([1.0, -4.0, 9.0])
+        assert res.rmse == pytest.approx(np.sqrt(np.mean(raw**2)))
+        assert res.mae == pytest.approx(np.mean(np.abs(raw)))
+
+    @pytest.mark.parametrize("complex_data", [False, True])
+    def test_fit_rmse_matches_prediction_residuals(self, complex_data):
+        from rheojax.models import Maxwell
+
+        rng = np.random.default_rng(0)
+        if complex_data:
+            x = np.logspace(-1, 1, 40)
+            g = 1e3 * (1j * x) / (1.0 + 1j * x)
+            y = g + rng.normal(0, 10, x.size) + 1j * rng.normal(0, 10, x.size)
+            mode = "oscillation"
+        else:
+            x = np.linspace(0.01, 5, 60)
+            y = 1e3 * np.exp(-x) + rng.normal(0, 10, x.size)
+            mode = "relaxation"
+        m = Maxwell()
+        m.fit(x, y, test_mode=mode)
+        res = m.get_nlsq_result()
+        pred = np.asarray(m.predict(x, test_mode=mode))
+        if complex_data:
+            pred = pred[:, 0] + 1j * pred[:, 1] if pred.ndim == 2 else pred
+            raw = np.concatenate([(pred - y).real, (pred - y).imag])
+        else:
+            raw = pred - y
+        assert res.rmse == pytest.approx(np.sqrt(np.mean(raw**2)), rel=1e-6)
+        assert res.mae == pytest.approx(np.mean(np.abs(raw)), rel=1e-6)
+
+        from rheojax.utils.model_selection import build_fit_result
+
+        fr = build_fit_result(m, x, y, test_mode=mode)
+        assert fr.rmse == pytest.approx(res.rmse, rel=1e-9)
+        assert fr.mae == pytest.approx(res.mae, rel=1e-9)

@@ -890,14 +890,16 @@ class OptimizationResult:
         # SS_res(log) / SS_tot(linear) — dimensionally inconsistent — which
         # gives spurious R²≈1.0 for poor fits spanning multiple decades.
         use_log = getattr(self, "_use_log_residuals", False)
+        # Same clamp as the log residuals in create_least_squares_objective.
+        log_floor = max(float(np.max(np.abs(y_data), initial=0.0)) * 1e-15, 1e-300)
 
         if len(residuals) == 2 * len(y_data):
             half = len(y_data)
             ss_res = np.sum(residuals[:half] ** 2) + np.sum(residuals[half:] ** 2)
             if use_log:
                 if np.iscomplexobj(y_data):
-                    log_r = np.log10(np.maximum(np.abs(y_data.real), 1e-300))
-                    log_i = np.log10(np.maximum(np.abs(y_data.imag), 1e-300))
+                    log_r = np.log10(np.maximum(np.abs(y_data.real), log_floor))
+                    log_i = np.log10(np.maximum(np.abs(y_data.imag), log_floor))
                     # Center each component about its own mean (mirrors the
                     # non-log complex branch below). Concatenating and centering
                     # about one combined mean inflates SS_tot when G' and G''
@@ -906,7 +908,7 @@ class OptimizationResult:
                         (log_i - np.mean(log_i)) ** 2
                     )
                 else:
-                    log_y = np.log10(np.maximum(np.abs(y_data), 1e-300))
+                    log_y = np.log10(np.maximum(np.abs(y_data), log_floor))
                     ss_tot = np.sum((log_y - np.mean(log_y)) ** 2)
             elif np.iscomplexobj(y_data):
                 ss_tot = np.sum((y_data.real - np.mean(y_data.real)) ** 2) + np.sum(
@@ -919,7 +921,7 @@ class OptimizationResult:
             if use_log:
                 if np.iscomplexobj(y_data):
                     y_data = np.abs(y_data)
-                log_y = np.log10(np.maximum(np.abs(y_data), 1e-300))
+                log_y = np.log10(np.maximum(np.abs(y_data), log_floor))
                 ss_tot = np.sum((log_y - np.mean(log_y)) ** 2)
             else:
                 if np.iscomplexobj(y_data):
@@ -970,17 +972,29 @@ class OptimizationResult:
 
         RMSE = sqrt(mean(residuals²))
 
+        Units: data units for linear residuals (normalized residuals are
+        multiplied back by their weights); log10 decades when the objective
+        used log residuals.  For split complex data the mean runs over the
+        stacked real and imaginary components.
+
         Returns:
             RMSE value, or None if residuals not available
         """
+        residuals = self._raw_residuals()
+        if residuals is None:
+            return None
+        return float(np.sqrt(np.mean(residuals**2)))
+
+    def _raw_residuals(self) -> np.ndarray | None:
+        """Residuals in data units (or log10 decades in log-residual mode)."""
         if self.residuals is None:
             return None
-
         residuals = np.asarray(self.residuals)
         if np.iscomplexobj(residuals):
             residuals = np.abs(residuals)
-
-        return float(np.sqrt(np.mean(residuals**2)))
+        if self._normalization_weights is not None:
+            residuals = residuals * np.asarray(self._normalization_weights)
+        return residuals
 
     @property
     def mae(self) -> float | None:
@@ -988,15 +1002,14 @@ class OptimizationResult:
 
         MAE = mean(abs(residuals))
 
-        More robust to outliers than RMSE.
+        More robust to outliers than RMSE.  Same units as :attr:`rmse`.
 
         Returns:
             MAE value, or None if residuals not available
         """
-        if self.residuals is None:
+        residuals = self._raw_residuals()
+        if residuals is None:
             return None
-
-        residuals = np.asarray(self.residuals)
         return float(np.mean(np.abs(residuals)))
 
     @property
@@ -3065,6 +3078,11 @@ def create_least_squares_objective(
                         y_pred[:, 0] ** 2 + y_pred[:, 1] ** 2 + 1e-30
                     )
 
+                    if use_log_residuals:
+                        return jnp.log10(
+                            jnp.maximum(y_pred_magnitude, _data_floor)
+                        ) - jnp.log10(jnp.maximum(jnp.abs(y_data_jax), _data_floor))
+
                     _resid = y_pred_magnitude - y_data_jax
 
                     if normalize:
@@ -3108,6 +3126,10 @@ def create_least_squares_objective(
                 # Complex predictions, real data: fit to magnitude |G*|
                 # This is the common case for oscillation mode fitting
                 y_pred_magnitude = jnp.abs(y_pred)
+                if use_log_residuals:
+                    return jnp.log10(
+                        jnp.maximum(y_pred_magnitude, _data_floor)
+                    ) - jnp.log10(jnp.maximum(jnp.abs(y_data_jax), _data_floor))
                 _resid = y_pred_magnitude - y_data_jax
 
                 if normalize:
