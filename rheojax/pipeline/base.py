@@ -278,7 +278,9 @@ class _PipelineIO(_PipelineState):
                             "y": np.asarray(self.data.y),
                             "x_units": self.data.x_units,
                             "y_units": self.data.y_units,
-                        }
+                        },
+                        # Kept for readers that address the Predictions sheet
+                        "predictions": np.asarray(self.data.y),
                     }
                     if parameters:
                         excel_payload["parameters"] = parameters

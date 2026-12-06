@@ -265,6 +265,16 @@ class TestExcelData:
         ExportService().export_data(self._rd(), str(tmp_path / "g.xlsx"))
         assert "Data" in pd.ExcelFile(tmp_path / "g.xlsx").sheet_names
 
+    def test_pipeline_excel_keeps_predictions_sheet(self, tmp_path):
+        from rheojax.pipeline import Pipeline
+
+        p = Pipeline()
+        p.data = self._rd()
+        p.save(str(tmp_path / "q.xlsx"), format="excel")
+        df = pd.read_excel(tmp_path / "q.xlsx", sheet_name="Predictions")
+        assert list(df.columns) == ["Index", "Prediction"]
+        np.testing.assert_allclose(df["Prediction"], np.asarray(p.data.y))
+
     def test_pipeline_excel_keeps_x_and_units(self, tmp_path):
         from rheojax.pipeline import Pipeline
 
@@ -350,3 +360,43 @@ class TestHdf5Metadata:
             g.attrs["old2"] = "__rheojax_None__"
         md = load_hdf5(tmp_path / "l.h5").metadata
         assert md["old"] is None and md["old2"] is None
+
+
+class TestHdf5ReservedKeys:
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "__rheojax_none_keys__",
+            "__rheojax_v1_none_keys__",
+            "__rheojax_json_keys__",
+            "__rheojax_esc__x",
+        ],
+    )
+    def test_user_key_colliding_with_bookkeeping_name(self, tmp_path, key):
+        out = TestHdf5Metadata._roundtrip(
+            tmp_path, {key: "client key", "n": None, "s": "__None__"}
+        )
+        assert out[key] == "client key"
+        assert out["n"] is None and out["s"] == "__None__"
+
+    def test_user_dict_and_json_value_under_reserved_name(self, tmp_path):
+        out = TestHdf5Metadata._roundtrip(
+            tmp_path, {"__rheojax_none_keys__": {"a": 1.0}, "m": {1.5: "x"}}
+        )
+        assert out["__rheojax_none_keys__"] == {"a": 1.0}
+        assert out["m"] == {1.5: "x"}
+
+    def test_legacy_non_json_none_keys_attribute_does_not_raise(self, tmp_path):
+        import h5py
+
+        from rheojax.io.writers import load_hdf5
+
+        TestHdf5Metadata._roundtrip(tmp_path, {"keep": 1.0})
+        with h5py.File(tmp_path / "m.h5", "r+") as f:
+            g = next(g for g in f.values() if "keep" in g.attrs)
+            del g.attrs["__rheojax_v1_none_keys__"]  # legacy file: no marker
+            g.attrs["__rheojax_none_keys__"] = "ordinary text"
+            g.attrs["old"] = "__None__"
+        md = load_hdf5(tmp_path / "m.h5").metadata
+        assert md["__rheojax_none_keys__"] == "ordinary text"
+        assert md["old"] is None

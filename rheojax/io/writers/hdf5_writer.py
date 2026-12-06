@@ -32,7 +32,38 @@ _JSON_KEYS_ATTR = "__rheojax_json_keys__"
 # Attribute listing metadata keys whose value is None. Written for every
 # metadata group; when present, a string equal to the None sentinel is a
 # literal string rather than a None marker.
-_NONE_KEYS_ATTR = "__rheojax_none_keys__"
+_NONE_KEYS_ATTR = "__rheojax_v1_none_keys__"
+
+# Earlier name of the None-keys attribute; read only if it holds a JSON list
+# of strings, otherwise it is ordinary user metadata.
+_LEGACY_NONE_KEYS_ATTR = "__rheojax_none_keys__"
+
+# User metadata keys starting with the reserved "__rheojax_" prefix are stored
+# with this escape prefix so they cannot collide with bookkeeping attributes.
+_RESERVED_PREFIX = "__rheojax_"
+_ESCAPE_PREFIX = "__rheojax_esc__"
+
+
+def _escape_key(key: str) -> str:
+    return _ESCAPE_PREFIX + key if key.startswith(_RESERVED_PREFIX) else key
+
+
+def _unescape_key(key: str) -> str:
+    return key[len(_ESCAPE_PREFIX) :] if key.startswith(_ESCAPE_PREFIX) else key
+
+
+def _read_key_list(group: Any, attr: str) -> set[str] | None:
+    """Return the key list stored in ``attr``, or None if absent or not a JSON
+    list of strings (a malformed value is then treated as user metadata)."""
+    if attr not in group.attrs:
+        return None
+    try:
+        keys = json.loads(_safe_decode_hdf5_string(group.attrs[attr]))
+    except (ValueError, TypeError):
+        return None
+    if isinstance(keys, list) and all(isinstance(k, str) for k in keys):
+        return set(keys)
+    return None
 
 
 def _contains_dict(values: list[Any] | tuple[Any, ...]) -> bool:
@@ -228,6 +259,7 @@ def _write_metadata_recursive(
         # float temperature keys).
         key = str(key)
         full_key = f"{_path}/{key}" if _path else key
+        key = _escape_key(key)
         if key in seen_keys:
             # e.g. {1: a, "1": b}: str() collision would silently overwrite
             logger.warning("Metadata key collision after str(): %s dropped", full_key)
@@ -794,24 +826,26 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
     """
     metadata: dict[str, Any] = {}
 
-    json_keys: set[str] = set()
-    if _JSON_KEYS_ATTR in group.attrs:
-        json_keys = set(
-            json.loads(_safe_decode_hdf5_string(group.attrs[_JSON_KEYS_ATTR]))
-        )
+    markers: set[str] = set()
+    json_keys_read = _read_key_list(group, _JSON_KEYS_ATTR)
+    json_keys: set[str] = json_keys_read or set()
+    if json_keys_read is not None:
+        markers.add(_JSON_KEYS_ATTR)
 
     # Files that record their None keys distinguish a None value from a
     # literal string equal to the sentinel; older files do not.
     none_keys: set[str] | None = None
-    if _NONE_KEYS_ATTR in group.attrs:
-        none_keys = set(
-            json.loads(_safe_decode_hdf5_string(group.attrs[_NONE_KEYS_ATTR]))
-        )
+    for attr in (_NONE_KEYS_ATTR, _LEGACY_NONE_KEYS_ATTR):
+        none_keys = _read_key_list(group, attr)
+        if none_keys is not None:
+            markers.add(attr)
+            break
 
     # Read attributes
     for key, value in group.attrs.items():
-        if key in (_JSON_KEYS_ATTR, _NONE_KEYS_ATTR):
+        if key in markers:
             continue
+        name = _unescape_key(key)
         # h5py may return bytes instead of str on some platforms
         if isinstance(value, bytes):
             value = _safe_decode_hdf5_string(value)
@@ -838,16 +872,16 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
             except (AttributeError, UnicodeDecodeError):
                 pass
         if key in json_keys and isinstance(value, str):
-            metadata[key] = json.loads(value, object_hook=numpy_json_object_hook)
+            metadata[name] = json.loads(value, object_hook=numpy_json_object_hook)
         # Restore None values from sentinel (backward-compatible with old "__None__")
         elif isinstance(value, str) and (
             key in none_keys
             if none_keys is not None
             else value in (_NONE_SENTINEL, "__None__")
         ):
-            metadata[key] = None
+            metadata[name] = None
         else:
-            metadata[key] = value
+            metadata[name] = value
 
     # VIS-HDF-001: Move import to top of function (not inside for loop).
     # Python caches modules so repeated imports are cheap, but placing import
@@ -861,7 +895,8 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
     # metadata that was intentionally stored as a scalar attribute (e.g.
     # test_mode stored as belt-and-suspenders duplicates).
     for key in group.keys():
-        if key in metadata:
+        name = _unescape_key(key)
+        if name in metadata:
             # Attribute with the same name already loaded — skip the
             # dataset/subgroup to preserve the attribute's value.
             logger.debug(
@@ -871,9 +906,9 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
             )
             continue
         if isinstance(group[key], h5py.Group):
-            metadata[key] = _read_metadata_recursive(group[key])
+            metadata[name] = _read_metadata_recursive(group[key])
         elif key in json_keys:
-            metadata[key] = json.loads(
+            metadata[name] = json.loads(
                 _safe_decode_hdf5_string(group[key].asstr()[()]),
                 object_hook=numpy_json_object_hook,
             )
@@ -896,6 +931,6 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
                         ]
                 except (AttributeError, UnicodeDecodeError):
                     pass
-            metadata[key] = raw
+            metadata[name] = raw
 
     return metadata
