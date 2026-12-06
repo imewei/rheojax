@@ -38,8 +38,11 @@ def test_numerical_equivalence_with_stored_reference():
     out = compute_outputs()
     assert set(out) == set(ref)
     for name, val in out.items():
+        # The snapshot comes from an earlier jax/XLA build. Re-ordered float64
+        # reductions move the small saos G'' column by ~3e-10 relative, while an
+        # algorithmic change moves outputs by orders of magnitude more.
         np.testing.assert_allclose(
-            val, np.asarray(ref[name]), rtol=1e-12, atol=1e-14, err_msg=name
+            val, np.asarray(ref[name]), rtol=1e-8, atol=1e-11, err_msg=name
         )
 
 
