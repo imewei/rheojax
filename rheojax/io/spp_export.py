@@ -196,7 +196,7 @@ def export_spp_txt(
     num_mode: int | None = None,
     include_fsf: bool = True,
     precision: int = 7,
-) -> None:
+) -> list[Path]:
     """
     Export SPP results to MATLAB-compatible text format.
 
@@ -226,6 +226,12 @@ def export_spp_txt(
         If True, also export Frenet-Serret frame data
     precision : int
         Decimal precision for floating-point output
+
+    Returns
+    -------
+    list of Path
+        Paths of the files actually written (main file, then the FSFRAME file
+        when it was exported).
 
     Examples
     --------
@@ -311,6 +317,7 @@ def export_spp_txt(
         ctx["data_rows"] = len(spp_data_out)
         ctx["columns"] = 15
         ctx["analysis_type"] = analysis_type
+    written = [main_filename]
 
     # Write Frenet-Serret frame file if requested
     _fsf = _get_fsf_vectors(spp_results) if include_fsf else None
@@ -351,6 +358,9 @@ def export_spp_txt(
             ctx["data_rows"] = len(fsf_data_out)
             ctx["columns"] = 9
             ctx["analysis_type"] = analysis_type
+        written.append(fsf_filename)
+
+    return written
 
 
 @contextmanager

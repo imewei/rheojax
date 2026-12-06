@@ -168,7 +168,8 @@ _COMPRESSION_MODULUS_PATTERNS: list[re.Pattern] = [
 ]
 
 # Unit pattern for extraction
-_UNIT_PATTERN = re.compile(r"^(.+?)\s*\(([^)]+)\)$")
+# Matched "(unit)" or "[unit]" suffix (RheoCompass/Anton Paar use square brackets)
+_UNIT_PATTERN = re.compile(r"^(.+?)\s*(?:\(([^()\[\]]+)\)|\[([^()\[\]]+)\])$")
 
 # Domain detection patterns
 # Note: "1/s" is deliberately excluded -- it is the SI unit for shear rate
@@ -280,7 +281,8 @@ def extract_unit_from_header(header: str) -> tuple[str, str | None]:
     header = header.strip()
     match = _UNIT_PATTERN.match(header)
     if match:
-        name, unit = match.group(1).strip(), match.group(2).strip()
+        name = match.group(1).strip()
+        unit = (match.group(2) or match.group(3)).strip()
         logger.debug("Unit extracted successfully", name=name, unit=unit)
         return name, unit
     logger.debug("No unit found in header", name=header)
@@ -304,6 +306,10 @@ def infer_y_unit_from_name(name: str) -> str | None:
         column, or None if the name doesn't match either.
     """
     normalized = name.strip().lower()
+    # A bracket left over here is a unit that could not be parsed; the data
+    # are then in an unknown unit and labelling them SI would be a guess.
+    if any(ch in normalized for ch in "()[]"):
+        return None
     if "viscosity" in normalized:
         return "Pa.s"
     if "stress" in normalized:

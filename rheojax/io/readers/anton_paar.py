@@ -18,7 +18,7 @@ import math
 import re
 import warnings
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -48,12 +48,15 @@ class IntervalBlock:
         n_points: Number of data points (if specified in header)
         units: Column name to unit string mapping
         df: Parsed data as DataFrame
+        meta: ``key: value`` lines written inside the interval block before
+            ``Interval data:`` (e.g. a per-interval ``Temperature``)
     """
 
     interval_index: int
     n_points: int | None
     units: dict[str, str]
     df: pd.DataFrame
+    meta: dict[str, Any] = field(default_factory=dict)
 
 
 # =============================================================================
@@ -428,6 +431,7 @@ def _parse_single_interval(
     data_start_idx = None
     column_headers = []
     units_dict: dict[str, str] = {}
+    interval_meta: dict[str, Any] = {}
 
     for i, line in enumerate(interval_lines[1:], 1):
         if line.strip().startswith("Interval data:"):
@@ -436,6 +440,7 @@ def _parse_single_interval(
             # Skip "Interval data:" prefix
             column_headers = [p.strip() for p in parts[1:] if p.strip()]
             data_start_idx = i + 1
+            interval_meta = _extract_global_metadata(interval_lines[1:i])
             break
 
     if data_start_idx is None or not column_headers:
@@ -485,7 +490,18 @@ def _parse_single_interval(
             break
 
         # Parse numeric values
-        parts = line.split("\t")
+        parts = line.rstrip("\r\n").split("\t")
+        # Drop only superfluous EMPTY fields beyond the header count (a
+        # trailing tab); a terminal empty field within the header count is a
+        # genuinely missing measurement and stays NaN.
+        while len(parts) > len(column_headers) and not parts[-1].strip():
+            parts.pop()
+        if len(parts) > len(column_headers):
+            raise ValueError(
+                f"Row {len(data_rows) + 1} of interval {interval_idx} has "
+                f"{len(parts)} fields but the header declares "
+                f"{len(column_headers)} columns"
+            )
         row_values = []
         for p in parts:
             p = p.strip()
@@ -565,6 +581,7 @@ def _parse_single_interval(
         n_points=n_points,
         units=units_dict,
         df=df,
+        meta=interval_meta,
     )
 
 
@@ -1189,7 +1206,9 @@ def _interval_to_rheodata_creep(
         "interval_index": block.interval_index,
         "test_mode": "creep",
         **_extract_geometry_metadata(global_meta),
-        **_extract_temperature_metadata(global_meta, row_filtered_df, mapped_units),
+        **_extract_temperature_metadata(
+            {**global_meta, **block.meta}, row_filtered_df, mapped_units
+        ),
         **_extract_auxiliary_columns(row_filtered_df, mapped_units),
         "columns": list(mapped_df.columns),
         "global_metadata": global_meta,
@@ -1263,7 +1282,9 @@ def _interval_to_rheodata_relaxation(
         "interval_index": block.interval_index,
         "test_mode": "relaxation",
         **_extract_geometry_metadata(global_meta),
-        **_extract_temperature_metadata(global_meta, row_filtered_df, mapped_units),
+        **_extract_temperature_metadata(
+            {**global_meta, **block.meta}, row_filtered_df, mapped_units
+        ),
         **_extract_auxiliary_columns(row_filtered_df, mapped_units),
         "columns": list(mapped_df.columns),
         "global_metadata": global_meta,
@@ -1331,7 +1352,9 @@ def _interval_to_rheodata_oscillation(
         "interval_index": block.interval_index,
         "test_mode": "oscillation",
         **_extract_geometry_metadata(global_meta),
-        **_extract_temperature_metadata(global_meta, row_filtered_df, mapped_units),
+        **_extract_temperature_metadata(
+            {**global_meta, **block.meta}, row_filtered_df, mapped_units
+        ),
         **_extract_auxiliary_columns(row_filtered_df, mapped_units),
         "columns": list(mapped_df.columns),
         "global_metadata": global_meta,
@@ -1395,7 +1418,9 @@ def _interval_to_rheodata_rotation(
         "interval_index": block.interval_index,
         "test_mode": "rotation",
         **_extract_geometry_metadata(global_meta),
-        **_extract_temperature_metadata(global_meta, row_filtered_df, mapped_units),
+        **_extract_temperature_metadata(
+            {**global_meta, **block.meta}, row_filtered_df, mapped_units
+        ),
         **_extract_auxiliary_columns(row_filtered_df, mapped_units),
         "columns": list(mapped_df.columns),
         "global_metadata": global_meta,

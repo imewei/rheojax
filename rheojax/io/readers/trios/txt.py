@@ -63,6 +63,7 @@ from pathlib import Path
 import numpy as np
 
 from rheojax.core.data import RheoData
+from rheojax.io.readers._utils import normalize_temperature
 from rheojax.io.readers.trios.common import TRIOS_UNIT_CONVERSIONS, convert_unit
 from rheojax.logging import get_logger
 
@@ -445,6 +446,7 @@ def load_trios(filepath: str | Path, **kwargs) -> RheoData | list[RheoData]:
 
     # Extract metadata
     metadata = _extract_metadata(lines)
+    decimal_sep = _detect_txt_decimal(lines)
     logger.debug("Metadata extracted", metadata_fields=len(metadata))
 
     # Find all data segments
@@ -459,7 +461,7 @@ def load_trios(filepath: str | Path, **kwargs) -> RheoData | list[RheoData]:
     rheo_data_list = []
     for seg_start, seg_end in segments:
         try:
-            data = _parse_segment(lines, seg_start, seg_end, metadata)
+            data = _parse_segment(lines, seg_start, seg_end, metadata, decimal_sep)
             if data is not None:
                 rheo_data_list.append(data)
                 logger.debug(
@@ -598,6 +600,7 @@ def load_trios_chunked(
 
         # Extract metadata from header
         metadata = _extract_metadata(header_lines)
+        decimal_sep = _detect_txt_decimal(header_lines)
         logger.debug("Metadata extracted", metadata_fields=len(metadata))
 
         # Reset to beginning for segment detection
@@ -658,6 +661,7 @@ def load_trios_chunked(
             validate_data,
             progress_callback,
             encoding=detected_encoding,
+            decimal_sep=decimal_sep,
         )
 
 
@@ -675,10 +679,11 @@ def _extract_step_temperature(line: str) -> float | None:
     Returns:
         Temperature in Kelvin or None if not found
     """
-    temp_match = re.search(r"(-?\d+\.?\d*)\s*°C", line)
+    # Accept "," as well as "." (EU-locale exports write "25,0 °C")
+    temp_match = re.search(r"(-?\d+(?:[.,]\d+)?)\s*°C", line)
     if temp_match:
-        temp_c = float(temp_match.group(1))
-        return temp_c + 273.15  # Convert to Kelvin
+        temp_c = float(temp_match.group(1).replace(",", "."))
+        return normalize_temperature(temp_c, "C")
     return None
 
 
@@ -722,11 +727,45 @@ def _parse_headers_and_units(header_line: str, unit_line: str) -> tuple[list, li
     return columns, units
 
 
-def _parse_row_values(values: list[str]) -> list[float]:
+_COMMA_DECIMAL_RE = re.compile(r"^[+-]?\d+(?:\.\d{3})*,\d+(?:[eE][+-]?\d+)?$")
+_DOT_DECIMAL_RE = re.compile(r"^[+-]?\d*\.\d+(?:[eE][+-]?\d+)?$")
+
+
+def _detect_txt_decimal(lines) -> str:
+    """Return "," when tab fields use decimal commas and none use decimal dots.
+
+    Fields are tab-delimited, so a comma inside a numeric field can only be a
+    decimal (or EU-thousands) separator.
+    """
+    n_comma = n_dot = 0
+    for line in lines:
+        if "\t" not in line:
+            continue
+        for field in line.split("\t"):
+            field = field.strip()
+            if _COMMA_DECIMAL_RE.match(field):
+                n_comma += 1
+            elif _DOT_DECIMAL_RE.match(field):
+                n_dot += 1
+    return "," if n_comma and not n_dot else "."
+
+
+def _to_float(text: str, decimal_sep: str = ".") -> float:
+    """float() that also accepts EU decimal-comma ("1,5", "1.234,5")."""
+    if decimal_sep == ",":
+        try:
+            return float(text.replace(",", "."))
+        except ValueError:
+            return float(text.replace(".", "").replace(",", "."))
+    return float(text)
+
+
+def _parse_row_values(values: list[str], decimal_sep: str = ".") -> list[float]:
     """Convert tab-separated values to floats, skipping first column.
 
     Args:
         values: List of string values from a data row
+        decimal_sep: Decimal separator of the file ("." or ",")
 
     Returns:
         List of floats (np.nan for non-numeric values)
@@ -740,7 +779,7 @@ def _parse_row_values(values: list[str]) -> list[float]:
             row.append(np.nan)
         else:
             try:
-                row.append(float(v))
+                row.append(_to_float(v, decimal_sep))
             except ValueError:
                 # Handle hex values (status bits), dates, strings
                 row.append(np.nan)
@@ -930,7 +969,7 @@ def _create_rheodata_chunk(
 
 
 def _read_sample_rows(
-    file_handle, chunk_size: int, num_columns: int
+    file_handle, chunk_size: int, num_columns: int, decimal_sep: str = "."
 ) -> tuple[list[list[float]], int]:
     """Read and parse sample data rows to determine column structure.
 
@@ -938,6 +977,7 @@ def _read_sample_rows(
         file_handle: Open file handle positioned after header
         chunk_size: Chunk size to limit sample rows
         num_columns: Expected number of columns
+        decimal_sep: Decimal separator of the file
 
     Returns:
         Tuple of (sample_rows, lines_read)
@@ -953,7 +993,7 @@ def _read_sample_rows(
                 break
             values = line.split("\t")
             if len(values) == num_columns:
-                row = _parse_row_values(values)
+                row = _parse_row_values(values, decimal_sep)
                 if row:
                     sample_rows.append(row)
         except (StopIteration, ValueError):
@@ -971,6 +1011,7 @@ def _read_segment_chunked(
     validate_data: bool,
     progress_callback: Callable | None = None,
     encoding: str = "utf-8",
+    decimal_sep: str = ".",
 ):
     """Read a single segment in chunks (internal generator).
 
@@ -983,6 +1024,7 @@ def _read_segment_chunked(
         validate_data: Whether to validate each chunk
         progress_callback: Optional progress callback (current_points, total_points)
         encoding: File encoding (should match encoding detected by caller)
+        decimal_sep: Decimal separator of the file ("." or ",")
 
     Yields:
         RheoData: Chunks of segment data
@@ -1011,6 +1053,7 @@ def _read_segment_chunked(
             validate_data,
             progress_callback,
             step_name,
+            decimal_sep,
         )
 
 
@@ -1061,6 +1104,7 @@ def _process_data_section(
     validate_data: bool,
     progress_callback: Callable | None,
     step_name: str | None = None,
+    decimal_sep: str = ".",
 ):
     """Process the data section of a segment.
 
@@ -1095,7 +1139,9 @@ def _process_data_section(
     columns, units = _parse_headers_and_units(header_line, unit_line)
 
     # Read sample rows to determine column structure
-    sample_rows, lines_read = _read_sample_rows(file_handle, chunk_size, len(columns))
+    sample_rows, lines_read = _read_sample_rows(
+        file_handle, chunk_size, len(columns), decimal_sep
+    )
     line_num += lines_read
 
     if not sample_rows:
@@ -1184,6 +1230,7 @@ def _process_data_section(
         chunk_size,
         validate_data,
         x_units_orig,
+        decimal_sep,
     )
 
 
@@ -1243,6 +1290,7 @@ def _process_remaining_rows(
     chunk_size: int,
     validate_data: bool,
     x_units_orig: str | None = None,
+    decimal_sep: str = ".",
 ):
     """Process remaining data rows after sample rows.
 
@@ -1300,7 +1348,7 @@ def _process_remaining_rows(
             continue
 
         try:
-            row = _parse_row_values(values)
+            row = _parse_row_values(values, decimal_sep)
             if len(row) <= max_col_needed:
                 continue
 
@@ -1371,6 +1419,11 @@ def _process_remaining_rows(
         progress_callback(total_points_read, total_points)
 
 
+_HEADER_TEMPERATURE_RE = re.compile(
+    r"^Temperature\t\s*(-?\d+(?:[.,]\d+)?)\s*(°\s*[CFK]|[CFK])?\s*$", re.IGNORECASE
+)
+
+
 def _extract_metadata(lines: list[str]) -> dict:
     """Extract metadata from file header.
 
@@ -1400,6 +1453,18 @@ def _extract_metadata(lines: list[str]) -> dict:
             match = re.match(pattern, line, re.IGNORECASE)
             if match:
                 metadata[key] = match.group(1).strip()
+
+    # Header temperature (first "Temperature<TAB>value [unit]" line only; later
+    # lines starting with "Temperature" are data column headers).
+    for line in lines[:500]:
+        temp_match = _HEADER_TEMPERATURE_RE.match(line)
+        if temp_match:
+            value = float(temp_match.group(1).replace(",", "."))
+            unit = re.sub(r"[°\s]", "", temp_match.group(2) or "C")
+            metadata["temperature"] = normalize_temperature(value, unit)
+            if unit.upper() == "C":
+                metadata["temperature_celsius"] = value
+            break
 
     return metadata
 
@@ -1432,7 +1497,7 @@ def _find_data_segments(lines: list[str]) -> list[tuple]:
 
 def _is_float(text: str) -> bool:
     try:
-        float(text)
+        _to_float(text, ",")  # also accepts EU decimal commas
     except ValueError:
         return False
     return True
@@ -1448,7 +1513,7 @@ def _is_numeric_row(line: str) -> bool:
 
 
 def _parse_segment(
-    lines: list[str], start: int, end: int, metadata: dict
+    lines: list[str], start: int, end: int, metadata: dict, decimal_sep: str = "."
 ) -> RheoData | None:
     """Parse a single data segment.
 
@@ -1457,6 +1522,7 @@ def _parse_segment(
         start: Segment start index
         end: Segment end index
         metadata: File metadata
+        decimal_sep: Decimal separator of the file ("." or ",")
 
     Returns:
         RheoData object or None if segment can't be parsed
@@ -1472,21 +1538,24 @@ def _parse_segment(
         if "Step name" in line or line.startswith("Step name"):
             # Extract temperature from format: "Step name\tFrequency sweep (150.0 °C)"
             # Support negative temperatures with optional minus sign
-            temp_match = re.search(r"(-?\d+\.?\d*)\s*°C", line)
-            if temp_match:
-                temp_c = float(temp_match.group(1))
-                step_temperature = temp_c + 273.15  # Convert to Kelvin
+            step_temperature = _extract_step_temperature(line)
             # Extract angular frequency or frequency from step name
-            omega_match = re.search(r"(\d+\.?\d*)\s*(?:rad/s|rad s)", line)
+            omega_match = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:rad/s|rad s)", line)
             if omega_match:
-                step_protocol_meta["omega"] = float(omega_match.group(1))
-            freq_match = re.search(r"(\d+\.?\d*)\s*Hz", line, re.IGNORECASE)
+                step_protocol_meta["omega"] = float(
+                    omega_match.group(1).replace(",", ".")
+                )
+            freq_match = re.search(r"(\d+(?:[.,]\d+)?)\s*Hz", line, re.IGNORECASE)
             if freq_match and "omega" not in step_protocol_meta:
-                step_protocol_meta["omega"] = float(freq_match.group(1)) * 2 * math.pi
+                step_protocol_meta["omega"] = (
+                    float(freq_match.group(1).replace(",", ".")) * 2 * math.pi
+                )
             # Extract strain amplitude from step name (e.g. "1.0 %")
-            strain_match = re.search(r"(\d+\.?\d*)\s*%", line)
+            strain_match = re.search(r"(\d+(?:[.,]\d+)?)\s*%", line)
             if strain_match:
-                step_protocol_meta["gamma_0"] = float(strain_match.group(1)) * 0.01
+                step_protocol_meta["gamma_0"] = (
+                    float(strain_match.group(1).replace(",", ".")) * 0.01
+                )
             break
 
     # Look for "Number of points" line
@@ -1569,7 +1638,7 @@ def _parse_segment(
                     row.append(np.nan)
                 else:
                     try:
-                        row.append(float(v))
+                        row.append(_to_float(v, decimal_sep))
                     except ValueError:
                         # Handle hex values (status bits), dates, strings
                         row.append(np.nan)

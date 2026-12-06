@@ -273,8 +273,12 @@ class _PipelineIO(_PipelineState):
                         fit_quality["domain"] = self.data.domain
 
                     excel_payload: dict[str, Any] = {
-                        "x": np.asarray(self.data.x),
-                        "predictions": np.asarray(self.data.y),
+                        "data": {
+                            "x": np.asarray(self.data.x),
+                            "y": np.asarray(self.data.y),
+                            "x_units": self.data.x_units,
+                            "y_units": self.data.y_units,
+                        }
                     }
                     if parameters:
                         excel_payload["parameters"] = parameters

@@ -50,6 +50,21 @@ def sanitize_excel_cell(value: Any) -> Any:
     return value
 
 
+_SHEET_KEYS = ("parameters", "fit_quality", "data", "predictions", "residuals")
+
+
+def _rheodata_to_results(data: Any) -> dict[str, Any]:
+    """Wrap a RheoData-like object (``x``/``y`` attributes) as a ``data`` payload."""
+    return {
+        "data": {
+            "x": data.x,
+            "y": data.y,
+            "x_units": getattr(data, "x_units", None),
+            "y_units": getattr(data, "y_units", None),
+        }
+    }
+
+
 def save_excel(
     results: dict[str, Any], filepath: str | Path, include_plots: bool = False, **kwargs
 ) -> None:
@@ -58,22 +73,27 @@ def save_excel(
     Creates an Excel workbook with multiple sheets for different result types:
     - Parameters sheet: Model parameters and values
     - Fit Quality sheet: R², RMSE, and other metrics
+    - Data sheet: Measured x/y (complex y split into real/imag columns)
     - Predictions sheet: Model predictions
     - Residuals sheet: Fitting residuals
 
     Args:
-        results: Dictionary containing results
+        results: Dictionary containing results, or a RheoData-like object
+            (exported as the Data sheet)
             - 'parameters': dict of parameter names and values
             - 'fit_quality': dict of fit metrics (R2, RMSE, etc.)
+            - 'data': dict with 'x', 'y' and optional 'x_units', 'y_units'
             - 'predictions': array of model predictions (optional)
             - 'residuals': array of residuals (optional)
+            - 'plots': dict of figures (only written if include_plots=True)
         filepath: Output file path (.xlsx)
         include_plots: Include embedded plots (requires matplotlib)
         **kwargs: Additional arguments
 
     Raises:
         ImportError: If pandas or openpyxl not installed
-        ValueError: If results format is invalid
+        ValueError: If results holds no key that produces a sheet, or the
+            'data' payload is malformed
         IOError: If file cannot be written
     """
     try:
@@ -88,6 +108,30 @@ def save_excel(
         raise ImportError(
             "pandas is required for Excel writing. Install with: pip install pandas openpyxl"
         ) from exc
+
+    if not isinstance(results, dict):
+        if hasattr(results, "x") and hasattr(results, "y"):
+            results = _rheodata_to_results(results)
+        else:
+            raise ValueError(
+                "save_excel expects a results dict or a RheoData-like object, "
+                f"got {type(results).__name__}"
+            )
+
+    # Validate before any file or workbook is created
+    if results:
+        accepted = _SHEET_KEYS + (("plots",) if include_plots else ())
+        unknown = [k for k in results if k not in accepted]
+        if unknown:
+            logger.warning("Ignoring unrecognised results keys", keys=unknown)
+        if not any(k in results for k in accepted):
+            raise ValueError(
+                f"No exportable content: results keys {list(results)} match none "
+                f"of the accepted keys {list(accepted)}"
+                + ("" if include_plots else " ('plots' requires include_plots=True)")
+            )
+    if "data" in results:
+        data_df = _create_data_dataframe(results["data"])
 
     filepath = Path(filepath)
     filepath.parent.mkdir(parents=True, exist_ok=True)
@@ -155,6 +199,12 @@ def save_excel(
                     quality_df.to_excel(writer, sheet_name="Fit Quality", index=False)
                     sheets_written.append("Fit Quality")
                     logger.debug("Fit Quality sheet written", rows=len(quality_df))
+
+                # Write measured data sheet
+                if "data" in results:
+                    data_df.to_excel(writer, sheet_name="Data", index=False)
+                    sheets_written.append("Data")
+                    logger.debug("Data sheet written", rows=len(data_df))
 
                 # Write predictions sheet
                 if "predictions" in results:
@@ -270,6 +320,44 @@ def _create_quality_dataframe(fit_quality: dict[str, Any]) -> Any:
         )
 
     return pd.DataFrame(data)
+
+
+def _create_data_dataframe(data: dict[str, Any]) -> Any:
+    """Create DataFrame for measured data, keeping x, y and units.
+
+    Complex y is split into ``y_real``/``y_imag`` columns and 2D y into
+    numbered columns. Unit labels use the ``name (unit)`` header form that
+    ``load_excel`` parses.
+
+    Raises:
+        ValueError: If x/y are missing, not 1D/matching in length.
+    """
+    import pandas as pd
+
+    if not isinstance(data, dict) or "x" not in data or "y" not in data:
+        raise ValueError("'data' must be a dict with 'x' and 'y' entries")
+    x = np.asarray(data["x"])
+    y = np.asarray(data["y"])
+    if x.ndim != 1 or y.ndim not in (1, 2) or len(y) != len(x):
+        raise ValueError(
+            f"'data' x and y must have matching lengths (x shape {x.shape}, "
+            f"y shape {y.shape})"
+        )
+
+    def label(name: str, unit: Any) -> str:
+        return f"{name} ({unit})" if unit else name
+
+    x_units, y_units = data.get("x_units"), data.get("y_units")
+    cols: dict[str, Any] = {label("x", x_units): x}
+    if np.iscomplexobj(y):
+        cols[label("y_real", y_units)] = np.real(y)
+        cols[label("y_imag", y_units)] = np.imag(y)
+    elif y.ndim == 2:
+        for i in range(y.shape[1]):
+            cols[label(f"y_{i}", y_units)] = y[:, i]
+    else:
+        cols[label("y", y_units)] = y
+    return pd.DataFrame(cols)
 
 
 def _create_predictions_dataframe(

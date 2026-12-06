@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numbers
 import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -74,6 +75,16 @@ def _flatten_result(result: RheoData | list[RheoData]) -> RheoData:
     return result
 
 
+def _is_temperature_sweep(result: RheoData | list[RheoData]) -> bool:
+    """True if *result* is several segments whose temperatures all exist and differ."""
+    if not isinstance(result, list) or len(result) < 2:
+        return False
+    temps = [(r.metadata or {}).get("temperature") for r in result]
+    if any(not isinstance(t, numbers.Real) for t in temps):
+        return False
+    return len(set(temps)) > 1
+
+
 def load_tts(
     files: list[str | Path] | str,
     T_ref: float,
@@ -85,7 +96,9 @@ def load_tts(
 ) -> list[RheoData]:
     """Load multiple files for a Time-Temperature Superposition (TTS) workflow.
 
-    Each file corresponds to a single temperature. Files are loaded with
+    Each file corresponds to a single temperature, except a file whose
+    intervals carry distinct temperatures of their own (and no explicit
+    *temperatures* given), which contributes one curve per interval. Files are loaded with
     :func:`auto_load` and tagged with temperature metadata, then sorted by
     temperature (ascending).
 
@@ -132,6 +145,13 @@ def load_tts(
     for i, path in enumerate(paths):
         logger.debug("load_tts: loading file", filepath=str(path), index=i)
         raw = auto_load(path, format=format, **kwargs)
+        if temps_K[i] is None and _is_temperature_sweep(raw):
+            # One file holding several intervals at distinct temperatures
+            # (e.g. an Anton Paar temperature sweep): each interval is a curve.
+            for seg in raw:
+                seg.metadata["T_ref"] = T_ref
+                results.append(seg)
+            continue
         rd = _flatten_result(raw)
 
         # Assign or extract temperature

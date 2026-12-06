@@ -29,8 +29,10 @@ _NONE_SENTINEL = "__rheojax_None__"
 # Group attribute listing the keys whose value is stored as JSON text
 _JSON_KEYS_ATTR = "__rheojax_json_keys__"
 
-# Attribute listing metadata keys whose values were stored as JSON
-_JSON_KEYS_ATTR = "__rheojax_json_keys__"
+# Attribute listing metadata keys whose value is None. Written for every
+# metadata group; when present, a string equal to the None sentinel is a
+# literal string rather than a None marker.
+_NONE_KEYS_ATTR = "__rheojax_none_keys__"
 
 
 def _contains_dict(values: list[Any] | tuple[Any, ...]) -> bool:
@@ -218,6 +220,7 @@ def _write_metadata_recursive(
     """
     dropped_keys: list[str] = []
     json_keys: list[str] = []
+    none_keys: list[str] = []
 
     seen_keys: set[str] = set()
     for key, value in metadata.items():
@@ -235,6 +238,7 @@ def _write_metadata_recursive(
         if value is None:
             # None is not HDF5-storable; store as sentinel string
             group.attrs[key] = _NONE_SENTINEL
+            none_keys.append(key)
             continue
 
         # Convert enum values to their underlying Python type
@@ -271,11 +275,9 @@ def _write_metadata_recursive(
         if isinstance(value, (list, tuple)):
             try:
                 if value and all(isinstance(v, str) for v in value):
-                    import h5py
-
-                    group.attrs.create(key, value, dtype=h5py.string_dtype())
+                    _store_array(group, key, np.array(value, dtype=object))
                 else:
-                    group.attrs[key] = np.array(value)
+                    _store_array(group, key, np.array(value))
             except (TypeError, ValueError):
                 # Lists of mixed types — fall back to string
                 group.attrs[key] = str(value)
@@ -292,12 +294,7 @@ def _write_metadata_recursive(
             continue
 
         if isinstance(value, np.ndarray):
-            # HDF5 attributes have a 64 KB size limit; store large arrays
-            # as datasets within the metadata group instead.
-            if value.nbytes > 60_000:
-                group.create_dataset(key, data=value)
-            else:
-                group.attrs[key] = value
+            _store_array(group, key, value)
             continue
 
         if isinstance(value, _HDF5_SCALAR_TYPES):
@@ -329,8 +326,31 @@ def _write_metadata_recursive(
 
     if json_keys:
         group.attrs[_JSON_KEYS_ATTR] = json.dumps(json_keys)
+    group.attrs[_NONE_KEYS_ATTR] = json.dumps(none_keys)
 
     return dropped_keys
+
+
+def _store_array(group: Any, key: str, arr: np.ndarray) -> None:
+    """Store a metadata array as an attribute, or as a dataset if it is large.
+
+    HDF5 attributes are limited to 64 KB. Fixed-width numpy string arrays
+    (dtype ``U``/``S``) have no HDF5 equivalent and are stored as
+    variable-length strings.
+    """
+    import h5py
+
+    kwargs: dict[str, Any] = {}
+    if arr.dtype.kind in ("U", "S", "O"):
+        arr = arr.astype(object)
+        kwargs["dtype"] = h5py.string_dtype()
+        nbytes = sum(len(str(v).encode("utf-8")) + 16 for v in arr.flat)
+    else:
+        nbytes = arr.nbytes
+    if nbytes > 60_000:
+        group.create_dataset(key, data=arr, **kwargs)
+    else:
+        group.attrs.create(key, arr, **kwargs)
 
 
 def _contains_dict(value: Any) -> bool:
@@ -408,6 +428,14 @@ def save_fit_result_hdf5(
             params_grp = f.create_group("params")
             for name, value in result.params.items():
                 params_grp.attrs[name] = float(value)
+            # HDF5 attributes iterate alphabetically; persist the declared
+            # order so the covariance rows/columns can be matched on load.
+            f.attrs["param_names"] = json.dumps(list(result.params.keys()))
+            f.attrs["success"] = bool(result.success)
+
+            pcov = getattr(result.optimization_result, "pcov", None)
+            if pcov is not None:
+                f.create_dataset("covariance", data=np.asarray(pcov, dtype=np.float64))
 
             # Parameter units
             if result.params_units:
@@ -468,8 +496,9 @@ def load_fit_result_hdf5(filepath: str | Path) -> Any:
 
     This is the HDF5 counterpart of ``FitResult._load_npz``: it reconstructs
     a best-effort ``OptimizationResult`` from the stored ``y``/``fitted_curve``
-    arrays (statistics not stored directly, e.g. ``success``, are set to
-    their backward-compatible defaults, matching ``FitResult._load_npz``).
+    arrays (statistics not stored directly are set to backward-compatible defaults,
+    matching ``FitResult._load_npz``; ``success`` and the covariance matrix are
+    restored when present).
 
     Args:
         filepath: Path to the HDF5 file.
@@ -493,7 +522,7 @@ def load_fit_result_hdf5(filepath: str | Path) -> Any:
     if not filepath.exists():
         raise FileNotFoundError(f"File not found: {filepath}")
 
-    from rheojax.core.fit_result import FitResult
+    from rheojax.core.fit_result import FitResult, _align_covariance
     from rheojax.utils.optimization import OptimizationResult
 
     with h5py.File(filepath, "r") as f:
@@ -514,6 +543,13 @@ def load_fit_result_hdf5(filepath: str | Path) -> Any:
         params: dict[str, float] = {}
         if "params" in f:
             params = {name: float(val) for name, val in f["params"].attrs.items()}
+            # Restore the declared parameter order (attrs iterate alphabetically).
+            if "param_names" in f.attrs:
+                saved_order = json.loads(
+                    _safe_decode_hdf5_string(f.attrs["param_names"])
+                )
+                if sorted(saved_order) == sorted(params):
+                    params = {name: params[name] for name in saved_order}
 
         params_units: dict[str, str] = {}
         if "params_units" in f:
@@ -541,7 +577,14 @@ def load_fit_result_hdf5(filepath: str | Path) -> Any:
             opt_result = OptimizationResult(
                 x=np.array(list(params.values())),
                 fun=float(np.sum(residuals**2)),
-                success=True,
+                pcov=_align_covariance(
+                    f["covariance"][:] if "covariance" in f else None,
+                    None,
+                    list(params.keys()),
+                ),
+                # Archives written before "success" was persisted load as
+                # successful, matching FitResult._load_npz.
+                success=bool(f.attrs["success"]) if "success" in f.attrs else True,
                 y_data=y_np,
                 residuals=residuals,
                 # Persisted n_data wins; fallback is the 2N-real convention
@@ -757,9 +800,17 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
             json.loads(_safe_decode_hdf5_string(group.attrs[_JSON_KEYS_ATTR]))
         )
 
+    # Files that record their None keys distinguish a None value from a
+    # literal string equal to the sentinel; older files do not.
+    none_keys: set[str] | None = None
+    if _NONE_KEYS_ATTR in group.attrs:
+        none_keys = set(
+            json.loads(_safe_decode_hdf5_string(group.attrs[_NONE_KEYS_ATTR]))
+        )
+
     # Read attributes
     for key, value in group.attrs.items():
-        if key == _JSON_KEYS_ATTR:
+        if key in (_JSON_KEYS_ATTR, _NONE_KEYS_ATTR):
             continue
         # h5py may return bytes instead of str on some platforms
         if isinstance(value, bytes):
@@ -789,7 +840,11 @@ def _read_metadata_recursive(group: Any) -> dict[str, Any]:
         if key in json_keys and isinstance(value, str):
             metadata[key] = json.loads(value, object_hook=numpy_json_object_hook)
         # Restore None values from sentinel (backward-compatible with old "__None__")
-        elif isinstance(value, str) and value in (_NONE_SENTINEL, "__None__"):
+        elif isinstance(value, str) and (
+            key in none_keys
+            if none_keys is not None
+            else value in (_NONE_SENTINEL, "__None__")
+        ):
             metadata[key] = None
         else:
             metadata[key] = value
