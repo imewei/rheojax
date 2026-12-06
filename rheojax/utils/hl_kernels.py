@@ -109,6 +109,7 @@ def _physics_step(
     tau: float,
     sigma_c: float,
     dt: float,
+    modulus: float,
 ) -> HLState:
     """Single explicit Euler step for HL model physics."""
     P, _, _, _, t = state
@@ -124,20 +125,17 @@ def _physics_step(
     Gamma = yield_pop / tau
 
     # 2. Calculate Diffusion (Closure)
-    # D must have units stress^2/time. sigma_c is the model's single stress
-    # scale (it plays the role of both the yield threshold and, per the HL
-    # 1998 non-dimensionalization, the local elastic modulus), so the
-    # mechanical-noise amplitude scales as sigma_c^2. Without this factor,
-    # stress/sigma_c is not scale invariant under a change of sigma_c.
+    # D must have units stress^2/time. The mechanical-noise amplitude scales
+    # as sigma_c^2 (HL 1998: D = alpha * sigma_c^2 * Gamma). Without this
+    # factor, stress/sigma_c is not scale invariant under a change of sigma_c.
     D = alpha * sigma_c**2 * Gamma
 
     # 3. Evolution Operator (Operator Splitting)
 
     # A. Advection (drift due to shear)
-    # Elastic loading: dsigma/dt = sigma_c * gdot (same single-stress-scale
-    # convention as the diffusion term above), so the drift velocity is
-    # v = sigma_c * gdot, not gdot alone.
-    v = sigma_c * gdot
+    # Elastic loading: dsigma/dt = G0 * gdot with the explicit elastic
+    # modulus G0 (``modulus``), kept separate from the yield threshold.
+    v = modulus * gdot
 
     P_left = jnp.concatenate([jnp.zeros(1), P[:-1]])
     P_right = jnp.concatenate([P[1:], jnp.zeros(1)])
@@ -223,6 +221,7 @@ def step_hl(
     tau: float,
     sigma_c: float,
     dt: float,
+    modulus: float | None = None,
 ) -> HLState:
     """Advance HL model by one time step with fixed conservative sub-stepping.
 
@@ -231,9 +230,10 @@ def step_hl(
     Uses a fixed number of sub-steps (not a dynamically computed CFL bound —
     see KRN-002 below) chosen to satisfy the advection CFL condition
     ``dt_sub * |sigma_c * gdot| / ds < 1`` for typical (alpha, tau, sigma_c,
-    gdot) combinations. Callers that derive dt from a CFL estimate (e.g.
-    ``_compute_dt_and_steps_for_rate``) must use the effective advection
-    velocity ``sigma_c * gdot``, not ``gdot`` alone. This function does not
+    gdot) combinations (the advection velocity is ``modulus * gdot``; with
+    the default ``modulus = sigma_c`` it is ``sigma_c * gdot``). Callers that
+    derive dt from a CFL estimate (e.g. ``_compute_dt_and_steps_for_rate``)
+    must use that effective velocity, not ``gdot`` alone. This function does not
     separately verify the diffusion stability limit
     ``D * dt_sub / ds**2 <= 0.5``; for very small tau (near its 1e-6 s lower
     bound) combined with large sigma_c/alpha, callers should reduce the
@@ -247,10 +247,14 @@ def step_hl(
         tau: Yield timescale (s)
         sigma_c: Yield stress threshold (Pa)
         dt: Time step (s)
+        modulus: Elastic modulus G0 (Pa) of the drift ``G0 * gdot``.
+            ``None`` uses ``sigma_c`` (single-stress-scale convention).
 
     Returns:
         Updated HLState
     """
+    if modulus is None:
+        modulus = sigma_c
     # KRN-002: Use fixed conservative sub-stepping instead of dynamic
     # fori_loop bound. Dynamic n_sub from traced dt/dt_stable is invalid
     # inside lax.scan — the bound must be static. Use 25 sub-steps which
@@ -262,7 +266,9 @@ def step_hl(
 
     # Execute sub-steps
     def body_fun(i, current_state):
-        return _physics_step(current_state, gdot, grid, alpha, tau, sigma_c, dt_sub)
+        return _physics_step(
+            current_state, gdot, grid, alpha, tau, sigma_c, dt_sub, modulus
+        )
 
     final_state = lax.fori_loop(0, n_sub_fixed, body_fun, state)
 
@@ -314,8 +320,9 @@ def startup_kernel(
     dt: float,
     sigma_max: float,
     n_bins: int,
+    modulus: float | None = None,
 ) -> tuple[Array, Array]:
-    """Core startup simulation kernel."""
+    """Core startup simulation kernel (``modulus=None`` uses ``sigma_c``)."""
     grid = make_grid(sigma_max, n_bins)
     sigma, ds, _ = grid
 
@@ -328,7 +335,7 @@ def startup_kernel(
     init_state = HLState(P0, 0.0, 0.0, 0.0, 0.0)
 
     def body(state, _):
-        new_state = step_hl(state, gdot, grid, alpha, tau, sigma_c, dt)
+        new_state = step_hl(state, gdot, grid, alpha, tau, sigma_c, dt, modulus)
         return new_state, new_state.stress
 
     _, stress_history = lax.scan(body, init_state, None, length=n_steps)
@@ -347,16 +354,24 @@ def relaxation_kernel(
     dt: float,
     sigma_max: float,
     n_bins: int,
+    modulus: float | None = None,
 ) -> tuple[Array, Array]:
-    """Core relaxation simulation kernel."""
+    """Core relaxation simulation kernel.
+
+    The step strain loads every block elastically by ``modulus * gamma0``
+    (``modulus=None`` uses ``sigma_c``, the same modulus as the drift in
+    the loading protocols), so ``stress / gamma0`` starts at the modulus.
+    """
     grid = make_grid(sigma_max, n_bins)
     sigma, ds, _ = grid
+    if modulus is None:
+        modulus = sigma_c
 
-    # Initial state: Relaxed P0 shifted by gamma0. Width scales with sigma_c
+    # Initial state: Relaxed P0 shifted by G0*gamma0. Width scales with sigma_c
     # (clipped to the grid) so the "relaxed" P0 doesn't already have
     # substantial mass beyond the yield threshold at t=0.
     ic_scale = jnp.clip(sigma_c, 1e-6, sigma_max) ** 2
-    P0 = jnp.exp(-((sigma - gamma0) ** 2) / (0.05 * ic_scale))
+    P0 = jnp.exp(-((sigma - modulus * gamma0) ** 2) / (0.05 * ic_scale))
     P0 = P0 / (jnp.sum(P0) * ds)
     init_stress = jnp.sum(P0 * sigma) * ds
     init_state = HLState(P0, init_stress, 0.0, 0.0, 0.0)
@@ -383,8 +398,9 @@ def creep_kernel(
     dt: float,
     sigma_max: float,
     n_bins: int,
+    modulus: float | None = None,
 ) -> tuple[Array, Array]:
-    """Core creep simulation kernel."""
+    """Core creep simulation kernel (``modulus=None`` uses ``sigma_c``)."""
     grid = make_grid(sigma_max, n_bins)
     sigma, ds, _ = grid
 
@@ -403,7 +419,7 @@ def creep_kernel(
         state, gdot, gamma = carry
 
         # 1. Step Physics
-        new_state = step_hl(state, gdot, grid, alpha, tau, sigma_c, dt)
+        new_state = step_hl(state, gdot, grid, alpha, tau, sigma_c, dt, modulus)
 
         # 2. Update total strain
         new_gamma = gamma + gdot * dt
@@ -431,8 +447,9 @@ def laos_kernel(
     dt: float,
     sigma_max: float,
     n_bins: int,
+    modulus: float | None = None,
 ) -> tuple[Array, Array]:
-    """Core LAOS simulation kernel."""
+    """Core LAOS simulation kernel (``modulus=None`` uses ``sigma_c``)."""
     grid = make_grid(sigma_max, n_bins)
     sigma, ds, _ = grid
 
@@ -449,7 +466,7 @@ def laos_kernel(
         # the rate at the midpoint removes a -omega*dt/2 phase lag (G'' < 0).
         t_curr = (step_idx + 0.5) * dt
         gdot = gamma0 * omega * jnp.cos(omega * t_curr)
-        new_state = step_hl(state, gdot, grid, alpha, tau, sigma_c, dt)
+        new_state = step_hl(state, gdot, grid, alpha, tau, sigma_c, dt, modulus)
         return new_state, new_state.stress
 
     _, stress_history = lax.scan(body, init_state, jnp.arange(n_steps))
@@ -609,6 +626,7 @@ def run_startup(
     dt: float = 0.005,
     sigma_max: float = 5.0,
     n_bins: int = 501,
+    modulus: float | None = None,
 ) -> Array:
     """Simulate startup shear flow."""
     # Ensure t is accessible and calculate steps
@@ -616,7 +634,7 @@ def run_startup(
     n_steps = int(t_max / dt) + 1
 
     time_hist, stress_hist = startup_kernel(
-        n_steps, gdot, alpha, tau, sigma_c, dt, sigma_max, n_bins
+        n_steps, gdot, alpha, tau, sigma_c, dt, sigma_max, n_bins, modulus
     )
 
     time_full = jnp.concatenate([jnp.array([0.0]), time_hist])
@@ -634,20 +652,23 @@ def run_relaxation(
     dt: float = 0.005,
     sigma_max: float = 5.0,
     n_bins: int = 501,
+    modulus: float | None = None,
 ) -> Array:
-    """Simulate stress relaxation after step strain."""
+    """Simulate stress relaxation after step strain; returns G(t)."""
     t_max = float(t[-1]) if hasattr(t[-1], "item") else float(t[-1])
     n_steps = int(t_max / dt) + 1
 
     time_hist, stress_hist = relaxation_kernel(
-        n_steps, gamma0, alpha, tau, sigma_c, dt, sigma_max, n_bins
+        n_steps, gamma0, alpha, tau, sigma_c, dt, sigma_max, n_bins, modulus
     )
+    if modulus is None:
+        modulus = sigma_c
 
     # Initial stress for t=0
     # Duplicating init logic for correct interpolation at t=0
     grid = make_grid(sigma_max, n_bins)
     sigma, ds, _ = grid
-    P0 = jnp.exp(-((sigma - gamma0) ** 2) / 0.05)
+    P0 = jnp.exp(-((sigma - modulus * gamma0) ** 2) / 0.05)
     P0 = P0 / (jnp.sum(P0) * ds)
     init_stress = jnp.sum(P0 * sigma) * ds
 
@@ -670,13 +691,14 @@ def run_creep(
     dt: float = 0.005,
     sigma_max: float = 5.0,
     n_bins: int = 501,
+    modulus: float | None = None,
 ) -> Array:
     """Simulate creep."""
     t_max = float(t[-1]) if hasattr(t[-1], "item") else float(t[-1])
     n_steps = int(t_max / dt) + 1
 
     time_hist, gamma_hist = creep_kernel(
-        n_steps, stress_target, alpha, tau, sigma_c, kp, dt, sigma_max, n_bins
+        n_steps, stress_target, alpha, tau, sigma_c, kp, dt, sigma_max, n_bins, modulus
     )
 
     time_full = jnp.concatenate([jnp.array([0.0]), time_hist])
@@ -698,13 +720,14 @@ def run_laos(
     dt: float = 0.005,
     sigma_max: float = 5.0,
     n_bins: int = 501,
+    modulus: float | None = None,
 ) -> Array:
     """Simulate LAOS."""
     t_max = float(time[-1]) if hasattr(time[-1], "item") else float(time[-1])
     n_steps = int(t_max / dt) + 1
 
     time_hist, stress_hist = laos_kernel(
-        n_steps, gamma0, omega, alpha, tau, sigma_c, dt, sigma_max, n_bins
+        n_steps, gamma0, omega, alpha, tau, sigma_c, dt, sigma_max, n_bins, modulus
     )
 
     time_full = jnp.concatenate([jnp.array([0.0]), time_hist])
@@ -723,6 +746,7 @@ def saos_kernel(
     dt: float | None = None,
     sigma_max: float = 5.0,
     n_bins: int = 501,
+    modulus: float | None = None,
 ) -> tuple[float, float]:
     """Extract G'(omega) and G''(omega) from small-amplitude LAOS.
 
@@ -753,6 +777,7 @@ def saos_kernel(
         dt: Time step (auto-computed if None)
         sigma_max: Stress grid maximum
         n_bins: Number of grid bins
+        modulus: Elastic modulus G0 (``None`` uses ``sigma_c``)
 
     Returns:
         (G_prime, G_double_prime) tuple
@@ -766,7 +791,7 @@ def saos_kernel(
     n_steps = int(t_max / dt) + 1
 
     time_hist, stress_hist = laos_kernel(
-        n_steps, gamma0, omega_val, alpha, tau, sigma_c, dt, sigma_max, n_bins
+        n_steps, gamma0, omega_val, alpha, tau, sigma_c, dt, sigma_max, n_bins, modulus
     )
 
     # Extract last cycle
@@ -797,6 +822,7 @@ def run_saos(
     n_cycles: int = 10,
     sigma_max: float = 5.0,
     n_bins: int = 501,
+    modulus: float | None = None,
 ) -> Array:
     """Compute G'(omega) and G''(omega) over a frequency array.
 
@@ -809,6 +835,7 @@ def run_saos(
         n_cycles: Number of cycles per frequency
         sigma_max: Stress grid maximum
         n_bins: Number of grid bins
+        modulus: Elastic modulus G0 (``None`` uses ``sigma_c``)
 
     Returns:
         Array of shape (M, 2) with columns [G', G'']
@@ -834,6 +861,7 @@ def run_saos(
             dt=dt_i,
             sigma_max=sigma_max,
             n_bins=n_bins,
+            modulus=modulus,
         )
         G_prime_list.append(Gp)
         G_double_prime_list.append(Gpp)

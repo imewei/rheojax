@@ -5,6 +5,7 @@ tensorial, etc.), extracting common parameters, initialization logic, and protoc
 runner templates.
 """
 
+import math
 import time as time_module
 from abc import abstractmethod
 from functools import partial
@@ -201,7 +202,7 @@ def _jit_startup_kernel(
     propagator_q: jax.Array,
     params_array: jax.Array,
     gamma_dot: float,
-    dt: float,
+    dt: jax.Array | float,
     n_steps: int,
     L: int,
     fluidity_form: str = "overstress",
@@ -218,7 +219,8 @@ def _jit_startup_kernel(
         propagator_q: Propagator in Fourier space
         params_array: [mu, tau_pl, sigma_c_mean, sigma_c_std, n_fluid, smoothing_width]
         gamma_dot: Applied shear rate
-        dt: Time step
+        dt: Per-step intervals ``diff(time)`` (shape ``(n_steps,)``); a scalar
+            is broadcast to a uniform grid.
         n_steps: Number of time points minus 1
         L: Lattice size
         fluidity_form: Constitutive law for the plastic strain rate.
@@ -241,8 +243,9 @@ def _jit_startup_kernel(
     thresholds = sigma_c_mean + sigma_c_std * jax.random.normal(k2, (L, L))
     thresholds = jnp.maximum(thresholds, 1e-4)
     strain = 0.0
+    dts = jnp.broadcast_to(jnp.asarray(dt, dtype=stress.dtype), (n_steps,))
 
-    def body_fn(carrier, _):
+    def body_fn(carrier, dt):
         stress_curr, thresholds_curr, strain_curr, key_curr = carrier
 
         # Smooth activation (matches epm_kernels.plastic_strain_rate)
@@ -297,7 +300,7 @@ def _jit_startup_kernel(
 
     initial_stress = jnp.mean(stress)
     _, stresses_scan = jax.lax.scan(
-        body_fn, (stress, thresholds, strain, k2), None, length=n_steps
+        body_fn, (stress, thresholds, strain, k2), dts, length=n_steps
     )
 
     return jnp.concatenate([jnp.array([initial_stress]), stresses_scan])
@@ -310,7 +313,7 @@ def _jit_relaxation_kernel(
     propagator_q: jax.Array,
     params_array: jax.Array,
     strain_step: float,
-    dt: float,
+    dt: jax.Array | float,
     n_steps: int,
     L: int,
     fluidity_form: str = "overstress",
@@ -325,12 +328,9 @@ def _jit_relaxation_kernel(
     step strains because the JIT kernel would use the linear Bingham form
     while the predict path uses the HB overstress default.
 
-    Note: the kernel assumes a *uniformly-spaced* time grid. The caller
-    passes ``dt = time[1] - time[0]`` and the scan runs ``n_steps`` fixed
-    Euler steps of size ``dt``. Log-spaced or piecewise-uniform data will
-    silently be simulated only up to ``n_steps * dt`` physical seconds and
-    mapped back onto the non-uniform ``time`` array incorrectly. Resample
-    to uniform spacing before fitting.
+    The scan takes one Euler step per data interval ``dt[i] = time[i+1] -
+    time[i]``, matching ``_run_relaxation``, so non-uniform grids are
+    simulated over their actual span.
 
     Args:
         time: Time array (only its shape is used).
@@ -338,7 +338,8 @@ def _jit_relaxation_kernel(
         propagator_q: Propagator in Fourier space.
         params_array: [mu, tau_pl, sigma_c_mean, sigma_c_std, n_fluid, smoothing_width].
         strain_step: Applied step strain.
-        dt: Time step (must equal ``time[1] - time[0]`` for correct mapping).
+        dt: Per-step intervals ``diff(time)`` (shape ``(n_steps,)``); a scalar
+            is broadcast to a uniform grid.
         n_steps: Number of time points minus 1.
         L: Lattice size.
         fluidity_form: Constitutive law for the plastic strain rate.
@@ -367,8 +368,9 @@ def _jit_relaxation_kernel(
     strain = strain + strain_step
 
     g_0 = jnp.mean(stress) / strain_step
+    dts = jnp.broadcast_to(jnp.asarray(dt, dtype=stress.dtype), (n_steps,))
 
-    def body_fn(carrier, _):
+    def body_fn(carrier, dt):
         stress_curr, thresholds_curr, strain_curr, key_curr = carrier
 
         # Smooth activation (matches epm_kernels.plastic_strain_rate)
@@ -420,7 +422,7 @@ def _jit_relaxation_kernel(
         ) / strain_step
 
     _, moduli_scan = jax.lax.scan(
-        body_fn, (stress, thresholds, strain, k2), None, length=n_steps
+        body_fn, (stress, thresholds, strain, k2), dts, length=n_steps
     )
 
     return jnp.concatenate([jnp.array([g_0]), moduli_scan])
@@ -433,7 +435,7 @@ def _jit_creep_kernel(
     propagator_q: jax.Array,
     params_array: jax.Array,
     target_stress: float,
-    dt_sub: float,
+    dt_sub: jax.Array | float,
     n_steps: int,
     L: int,
     n_sub: int,
@@ -442,9 +444,11 @@ def _jit_creep_kernel(
     """JIT-compiled creep simulation with exact (deadbeat) stress control.
 
     The controller/integrator run at ``dt_sub`` (≤ ``self.dt``). Between
-    adjacent data points the kernel takes ``n_sub`` substeps so the ODE step
-    stays stable and the controller has enough iterations to drive the lattice
-    stress to the target even when the data cadence is coarse.
+    adjacent data points ``i, i+1`` the kernel takes ``n_sub`` substeps of
+    ``dt_sub[i]`` so the ODE step stays stable and the controller has enough
+    iterations to drive the lattice stress to the target even when the data
+    cadence is coarse. ``dt_sub[i] * n_sub`` equals the interval length, so
+    non-uniform grids are simulated over their actual span.
 
     ``fluidity_form`` selects the plastic-strain-rate constitutive law, matching
     ``rheojax.utils.epm_kernels.plastic_strain_rate``:
@@ -461,7 +465,8 @@ def _jit_creep_kernel(
         propagator_q: Propagator in Fourier space.
         params_array: [mu, tau_pl, sigma_c_mean, sigma_c_std, n_fluid, smoothing_width].
         target_stress: Target stress for creep.
-        dt_sub: ODE substep (stable step for the explicit integrator).
+        dt_sub: Per-interval ODE substep ``diff(time) / n_sub`` (shape
+            ``(n_steps,)``); a scalar is broadcast to a uniform grid.
         n_steps: Number of outer steps = len(time) - 1.
         L: Lattice size.
         n_sub: Number of substeps between adjacent data points.
@@ -488,8 +493,9 @@ def _jit_creep_kernel(
     strain = target_stress / mu
 
     initial_strain = strain
+    dt_subs = jnp.broadcast_to(jnp.asarray(dt_sub, dtype=thresholds.dtype), (n_steps,))
 
-    def sub_step(carrier, _):
+    def sub_step(carrier, dt_sub):
         stress_curr, thresholds_curr, strain_curr, key_curr, gdot = carrier
 
         # Smooth activation (matches epm_kernels.plastic_strain_rate)
@@ -529,9 +535,12 @@ def _jit_creep_kernel(
         # Exact stress control: the redistribution term has zero spatial mean
         # (G(q=0)=0), so <sigma>_dot = mu*(gdot - <pdot>).  Choosing
         # gdot = <pdot> + (sigma* - <sigma>)/(mu dt) holds <sigma> = sigma*.
+        # A zero-length interval (repeated timestamp) is a no-op step; keep
+        # the controller denominator finite so it does not produce NaN.
+        dt_ctrl = jnp.where(dt_sub > 0, dt_sub, 1.0)
         gdot_new = jnp.mean(plastic_strain_rate) + (
             target_stress - jnp.mean(stress_curr)
-        ) / (mu * dt_sub)
+        ) / (mu * dt_ctrl)
         loading_rate = mu * gdot_new
         relaxation_rate = -mu * plastic_strain_rate
         plastic_strain_q = jnp.fft.rfft2(plastic_strain_rate)
@@ -546,13 +555,15 @@ def _jit_creep_kernel(
 
         return (new_stress, thresholds_curr, new_strain, key_curr, gdot_new), None
 
-    def outer_step(carrier, _):
-        carrier_next, _ = jax.lax.scan(sub_step, carrier, None, length=n_sub)
+    def outer_step(carrier, dt_interval):
+        carrier_next, _ = jax.lax.scan(
+            sub_step, carrier, jnp.full((n_sub,), dt_interval)
+        )
         strain_sampled = carrier_next[2]
         return carrier_next, strain_sampled
 
     _, strains_scan = jax.lax.scan(
-        outer_step, (stress, thresholds, strain, k2, 0.0), None, length=n_steps
+        outer_step, (stress, thresholds, strain, k2, 0.0), dt_subs, length=n_steps
     )
 
     return jnp.concatenate([jnp.array([initial_strain]), strains_scan])
@@ -566,7 +577,7 @@ def _jit_oscillation_kernel(
     params_array: jax.Array,
     gamma0: float,
     omega: float,
-    dt: float,
+    dt: jax.Array | float,
     n_steps: int,
     L: int,
     fluidity_form: str = "overstress",
@@ -584,7 +595,8 @@ def _jit_oscillation_kernel(
         params_array: [mu, tau_pl, sigma_c_mean, sigma_c_std, n_fluid, smoothing_width]
         gamma0: Strain amplitude
         omega: Angular frequency
-        dt: Time step
+        dt: Per-step intervals ``diff(time)`` (shape ``(n_steps,)``); a scalar
+            is broadcast to a uniform grid.
         n_steps: Number of time points minus 1
         L: Lattice size
         fluidity_form: Constitutive law for the plastic strain rate.
@@ -610,9 +622,11 @@ def _jit_oscillation_kernel(
 
     initial_stress = jnp.mean(stress)
     scan_time = time[:-1]
+    dts = jnp.broadcast_to(jnp.asarray(dt, dtype=stress.dtype), (n_steps,))
 
-    def body_fn(carrier, t):
+    def body_fn(carrier, xs):
         stress_curr, thresholds_curr, strain_curr, key_curr = carrier
+        t, dt = xs
 
         # Time-varying shear rate
         gdot = gamma0 * omega * jnp.cos(omega * t)
@@ -668,7 +682,7 @@ def _jit_oscillation_kernel(
         return (new_stress, thresholds_curr, new_strain, key_curr), jnp.mean(new_stress)
 
     _, stresses_scan = jax.lax.scan(
-        body_fn, (stress, thresholds, strain, k2), scan_time, length=n_steps
+        body_fn, (stress, thresholds, strain, k2), (scan_time, dts), length=n_steps
     )
 
     return jnp.concatenate([jnp.array([initial_stress]), stresses_scan])
@@ -1135,10 +1149,8 @@ class EPMBase(BaseModel):
         if time is None:
             raise ValueError("data.x (time array) must not be None")
 
-        # Outer cadence from data; substep the controller at self.dt inside.
-        dt_data = float(time[1] - time[0]) if len(time) > 1 else self.dt
-        dt_sub = min(self.dt, dt_data) if dt_data > 0 else self.dt
-        n_sub = max(1, int(round(dt_data / dt_sub))) if dt_sub > 0 else 1
+        # Outer cadence from data; substep the controller at <= self.dt inside.
+        dt_subs, n_sub = self._creep_substep_schedule(time)
 
         # Target stress: metadata is canonical (predict-time shape uses
         # y=dummy_zeros + metadata['stress']). Fall back to mean(y) for the
@@ -1160,19 +1172,23 @@ class EPMBase(BaseModel):
 
         n_steps = max(0, len(time) - 1)
 
-        def sub_body(carrier, _):
+        def sub_body(carrier, dt_sub):
             curr_epm, gdot = carrier
             new_epm = self._creep_substep(
                 curr_epm, propagator_q, target_stress, dt_sub, params, smooth
             )
             return (new_epm, gdot), None
 
-        def outer_body(carrier, _):
-            carrier_next, _ = jax.lax.scan(sub_body, carrier, None, length=n_sub)
+        def outer_body(carrier, dt_sub):
+            carrier_next, _ = jax.lax.scan(
+                sub_body, carrier, jnp.full((n_sub,), dt_sub)
+            )
             return carrier_next, carrier_next[0][2]  # sampled strain
 
         if n_steps > 0:
-            _, strains_scan = jax.lax.scan(outer_body, aug_state, None, length=n_steps)
+            _, strains_scan = jax.lax.scan(
+                outer_body, aug_state, dt_subs, length=n_steps
+            )
             strains = jnp.concatenate([jnp.array([initial_strain]), strains_scan])
         else:
             strains = jnp.array([initial_strain])
@@ -1308,15 +1324,15 @@ class EPMBase(BaseModel):
         self._cached_omega = kwargs.get("omega", 1.0)
 
         # Creep substep cache: the P-controller must run at dt ≤ self.dt for
-        # stable integration. We compute the data cadence here (outside any
-        # JIT trace) so _model_creep_jit can derive dt_sub and n_sub as
-        # Python scalars.
+        # stable integration. The largest data interval is computed here
+        # (outside any JIT trace) so _creep_substep_schedule can derive the
+        # static n_sub when model_function is traced.
         if test_mode == "creep":
             import numpy as _np
 
             _X_np = _np.asarray(X)
             if _X_np.ndim >= 1 and _X_np.shape[0] > 1:
-                self._creep_dt_data = float(_X_np[1] - _X_np[0])
+                self._creep_dt_data = float(_np.max(_np.diff(_X_np)))
             else:
                 self._creep_dt_data = self.dt
 
@@ -1640,10 +1656,9 @@ class EPMBase(BaseModel):
     ) -> jax.Array:
         """JIT-friendly startup simulation."""
         n_steps = max(0, int(time.shape[0]) - 1)
-        dt = self.dt
-        if n_steps > 0:
-            # Use JAX-compatible array difference (avoids float() on traced arrays)
-            dt = time[1] - time[0]
+        # Actual per-step intervals (traceable), so non-uniform grids are
+        # integrated over their true span exactly like predict().
+        dt = jnp.diff(time)
 
         return self._run_startup_kernel(
             time,
@@ -1672,10 +1687,9 @@ class EPMBase(BaseModel):
         predict path (which routes through ``epm_step``).
         """
         n_steps = max(0, int(time.shape[0]) - 1)
-        dt = self.dt
-        if n_steps > 0:
-            # Use JAX-compatible array difference (avoids float() on traced arrays)
-            dt = time[1] - time[0]
+        # Actual per-step intervals (traceable), so non-uniform grids are
+        # integrated over their true span exactly like predict().
+        dt = jnp.diff(time)
 
         return self._run_relaxation_kernel(
             time,
@@ -1706,14 +1720,10 @@ class EPMBase(BaseModel):
         from a 20-point creep curve). See
         tests/models/epm/test_lattice_epm.py::test_lattice_epm_creep_coarse_dt_matches_fine_dt.
 
-        ``dt_data`` is taken from ``self._creep_dt_data``, cached in ``_fit``
-        before any JIT tracing, so slicing a traced ``time`` array here is
-        unnecessary and we avoid ConcretizationTypeError.
+        See ``_creep_substep_schedule`` for the per-interval substep sizes.
         """
         n_steps = max(0, int(time.shape[0]) - 1)
-        dt_data = float(getattr(self, "_creep_dt_data", self.dt))
-        dt_sub = min(self.dt, dt_data) if dt_data > 0 else self.dt
-        n_sub = max(1, int(round(dt_data / dt_sub))) if dt_sub > 0 else 1
+        dt_sub, n_sub = self._creep_substep_schedule(time)
 
         return self._run_creep_kernel(
             time,
@@ -1739,10 +1749,9 @@ class EPMBase(BaseModel):
     ) -> jax.Array:
         """JIT-friendly oscillation simulation."""
         n_steps = max(0, int(time.shape[0]) - 1)
-        dt = self.dt
-        if n_steps > 0:
-            # Use JAX-compatible array difference (avoids float() on traced arrays)
-            dt = time[1] - time[0]
+        # Actual per-step intervals (traceable), so non-uniform grids are
+        # integrated over their true span exactly like predict().
+        dt = jnp.diff(time)
 
         return self._run_oscillation_kernel(
             time,
@@ -1969,6 +1978,29 @@ class EPMBase(BaseModel):
 
         return jax.vmap(scan_fn)(shear_rates)
 
+    def _creep_substep_schedule(self, time) -> tuple[jax.Array, int]:
+        """Per-interval controller substeps for creep on any time grid.
+
+        ``n_sub = ceil(max interval / self.dt)`` is static (scan length) and
+        keeps every substep ≤ ``self.dt``; interval ``i`` is split into
+        ``n_sub`` steps of ``(time[i+1] - time[i]) / n_sub`` so the simulated
+        span equals the data span. Under tracing the largest interval is
+        read from ``self._creep_dt_data``, cached by ``_fit``.
+        """
+        time = jnp.asarray(time)
+        if time.shape[0] < 2:
+            return jnp.zeros((0,), dtype=time.dtype), 1
+        try:
+            dt_max = float(jnp.max(jnp.diff(time)))
+        except (
+            jax.errors.ConcretizationTypeError,
+            jax.errors.TracerArrayConversionError,
+        ):
+            dt_max = float(getattr(self, "_creep_dt_data", self.dt))
+        # 1e-9 absorbs float noise so dt_max == k*self.dt gives exactly k substeps.
+        n_sub = max(1, math.ceil(dt_max / self.dt - 1e-9)) if dt_max > 0 else 1
+        return jnp.diff(time) / n_sub, n_sub
+
     def _creep_init_state(self, key: jax.Array, target_stress, mu):
         """Initial EPM state after the instantaneous elastic jump to sigma*."""
         stress, thresh, strain, k = self._init_state(key)
@@ -1988,8 +2020,11 @@ class EPMBase(BaseModel):
         (<sigma> = sigma* for all t; strain = sigma*/mu + int <gamma_dot_p>).
         """
         trial = self._epm_step(curr_epm, propagator_q, 0.0, dt_sub, params, smooth)
+        # A zero-length interval (repeated timestamp) is a no-op step; keep
+        # the controller denominator finite so it does not produce NaN.
+        dt_ctrl = jnp.where(dt_sub > 0, dt_sub, 1.0)
         gdot = (target_stress - self._mean_shear_stress(trial[0])) / (
-            params["mu"] * dt_sub
+            params["mu"] * dt_ctrl
         )
         return self._epm_step(curr_epm, propagator_q, gdot, dt_sub, params, smooth)
 
@@ -2014,15 +2049,11 @@ class EPMBase(BaseModel):
         params: dict,
         gamma_dot: float,
     ) -> jax.Array:
-        """JAX-pure startup simulation."""
-        dt = self.dt
-        if len(time) > 1:
-            dt = time[1] - time[0]
-
+        """JAX-pure startup simulation (one Euler step per data interval)."""
         n_steps = max(0, len(time) - 1)  # static int for lax.scan length
         state = self._init_state(key)
 
-        def body(carrier, _):
+        def body(carrier, dt):
             curr_state = carrier
             new_state = self._epm_step(
                 curr_state, propagator_q, gamma_dot, dt, params, smooth=True
@@ -2032,7 +2063,7 @@ class EPMBase(BaseModel):
         initial_stress = self._mean_shear_stress(state[0])
 
         if n_steps > 0:
-            _, stresses_scan = jax.lax.scan(body, state, None, length=n_steps)
+            _, stresses_scan = jax.lax.scan(body, state, jnp.diff(time), length=n_steps)
             stresses = jnp.concatenate([jnp.array([initial_stress]), stresses_scan])
         else:
             stresses = jnp.array([initial_stress])
@@ -2047,11 +2078,7 @@ class EPMBase(BaseModel):
         params: dict,
         strain_step: float,
     ) -> jax.Array:
-        """JAX-pure relaxation simulation."""
-        dt = self.dt
-        if len(time) > 1:
-            dt = time[1] - time[0]
-
+        """JAX-pure relaxation simulation (one Euler step per data interval)."""
         state = self._init_state(key)
         stress, thresh, strain, k = state
 
@@ -2067,7 +2094,7 @@ class EPMBase(BaseModel):
         g_0 = self._mean_shear_stress(stress) / strain_step
         n_steps = max(0, len(time) - 1)  # static int for lax.scan length
 
-        def body(carrier, _):
+        def body(carrier, dt):
             curr_state = carrier
             new_state = self._epm_step(
                 curr_state, propagator_q, 0.0, dt, params, smooth=True
@@ -2075,7 +2102,7 @@ class EPMBase(BaseModel):
             return new_state, self._mean_shear_stress(new_state[0]) / strain_step
 
         if n_steps > 0:
-            _, moduli_scan = jax.lax.scan(body, state, None, length=n_steps)
+            _, moduli_scan = jax.lax.scan(body, state, jnp.diff(time), length=n_steps)
             moduli = jnp.concatenate([jnp.array([g_0]), moduli_scan])
         else:
             moduli = jnp.array([g_0])
@@ -2098,28 +2125,30 @@ class EPMBase(BaseModel):
         Lattice fit path does in ``_model_creep_jit`` — see that method's
         docstring for the coarse-cadence regression this avoids.
         """
-        dt_data = float(time[1] - time[0]) if len(time) > 1 else self.dt
-        dt_sub = min(self.dt, dt_data) if dt_data > 0 else self.dt
-        n_sub = max(1, int(round(dt_data / dt_sub))) if dt_sub > 0 else 1
+        dt_subs, n_sub = self._creep_substep_schedule(time)
 
         state = self._creep_init_state(key, target_stress, params["mu"])
         aug_state = (state, 0.0)
         initial_strain = state[2]
         n_steps = max(0, len(time) - 1)  # static int for lax.scan length
 
-        def sub_body(carrier, _):
+        def sub_body(carrier, dt_sub):
             curr_epm, gdot = carrier
             new_epm = self._creep_substep(
                 curr_epm, propagator_q, target_stress, dt_sub, params, True
             )
             return (new_epm, gdot), None
 
-        def outer_body(carrier, _):
-            carrier_next, _ = jax.lax.scan(sub_body, carrier, None, length=n_sub)
+        def outer_body(carrier, dt_sub):
+            carrier_next, _ = jax.lax.scan(
+                sub_body, carrier, jnp.full((n_sub,), dt_sub)
+            )
             return carrier_next, carrier_next[0][2]  # sampled strain
 
         if n_steps > 0:
-            _, strains_scan = jax.lax.scan(outer_body, aug_state, None, length=n_steps)
+            _, strains_scan = jax.lax.scan(
+                outer_body, aug_state, dt_subs, length=n_steps
+            )
             strains = jnp.concatenate([jnp.array([initial_strain]), strains_scan])
         else:
             strains = jnp.array([initial_strain])
@@ -2135,18 +2164,15 @@ class EPMBase(BaseModel):
         gamma0: float,
         omega: float,
     ) -> jax.Array:
-        """JAX-pure oscillation simulation."""
-        dt = self.dt
-        if len(time) > 1:
-            dt = time[1] - time[0]
-
+        """JAX-pure oscillation simulation (one Euler step per data interval)."""
         state = self._init_state(key)
         initial_stress = self._mean_shear_stress(state[0])
         n_steps = max(0, len(time) - 1)  # static int for lax.scan length
         scan_time = time[:-1] if n_steps > 0 else jnp.array([])
 
-        def body(carrier, t):
+        def body(carrier, xs):
             curr_state = carrier
+            t, dt = xs
             gdot = gamma0 * omega * jnp.cos(omega * t)
             new_state = self._epm_step(
                 curr_state, propagator_q, gdot, dt, params, smooth=True
@@ -2154,7 +2180,9 @@ class EPMBase(BaseModel):
             return new_state, self._mean_shear_stress(new_state[0])
 
         if n_steps > 0:
-            _, stresses_scan = jax.lax.scan(body, state, scan_time, length=n_steps)
+            _, stresses_scan = jax.lax.scan(
+                body, state, (scan_time, jnp.diff(time)), length=n_steps
+            )
             stresses = jnp.concatenate([jnp.array([initial_stress]), stresses_scan])
         else:
             stresses = jnp.array([initial_stress])

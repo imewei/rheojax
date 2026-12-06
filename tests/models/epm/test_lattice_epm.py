@@ -563,3 +563,53 @@ def test_fit_creep_stress_aliases_cached(alias):
     m = LatticeEPM(L=8, dt=0.05)
     m.fit(t, y, test_mode="creep", max_iter=3, **{alias: 2.0})
     assert m._cached_stress == 2.0
+
+
+# Non-uniform (log-spaced) time grids: the fit path (model_function, used by
+# NLSQ and NUTS) must integrate over the actual intervals, like predict().
+_LOG_GRID = np.concatenate([[0.0], np.logspace(-2, 1, 30)])
+_LOG_GRID_PROTOCOLS = [
+    ("startup", {"gamma_dot": 0.5}),
+    ("relaxation", {"gamma": 2.0}),
+    ("oscillation", {"gamma0": 0.5, "omega": 1.0}),
+    ("creep", {"stress": 1.5}),
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_cls", [LatticeEPM, TensorialEPM])
+@pytest.mark.parametrize("mode,kw", _LOG_GRID_PROTOCOLS)
+def test_model_function_matches_predict_on_log_grid(model_cls, mode, kw):
+    m = model_cls(L=8)
+    p = np.array([m.parameters.get_value(k) for k in m.parameters.keys()])
+    pred = np.asarray(
+        m.predict(_LOG_GRID, test_mode=mode, smooth=True, seed=42, **kw).y
+    )
+    fit_path = np.asarray(m.model_function(_LOG_GRID, p, test_mode=mode, **kw))
+    np.testing.assert_allclose(fit_path, pred, rtol=1e-6, atol=1e-9)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_cls", [LatticeEPM, TensorialEPM])
+def test_creep_predict_log_grid_matches_uniform_grid(model_cls):
+    """Creep strain at t=10 s must not depend on how the samples are spaced."""
+    m = model_cls(L=8)
+    t_lin = np.linspace(0.0, 10.0, 1001)
+    lin = np.asarray(m.predict(t_lin, test_mode="creep", stress=1.5).y)
+    log = np.asarray(m.predict(_LOG_GRID, test_mode="creep", stress=1.5).y)
+    np.testing.assert_allclose(log[-1], lin[-1], rtol=0.05)
+    np.testing.assert_allclose(log, np.interp(_LOG_GRID, t_lin, lin), rtol=0.05)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_cls", [LatticeEPM, TensorialEPM])
+def test_creep_model_function_traced_time_on_log_grid(model_cls):
+    """Traced time (NLSQ/NUTS) takes the substep count from the fit cache."""
+    m = model_cls(L=8)
+    p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
+    m._creep_dt_data = float(np.max(np.diff(_LOG_GRID)))  # as _fit caches it
+    concrete = m.model_function(_LOG_GRID, p, test_mode="creep", stress=1.5)
+    traced = jax.jit(
+        lambda t, q: m.model_function(t, q, test_mode="creep", stress=1.5)
+    )(jnp.asarray(_LOG_GRID), p)
+    np.testing.assert_allclose(np.asarray(traced), np.asarray(concrete), rtol=1e-10)

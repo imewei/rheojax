@@ -775,10 +775,8 @@ class TensorialEPM(EPMBase):
         if time is None:
             raise ValueError("data.x (time array) must not be None")
 
-        # Outer cadence from data; substep the controller at self.dt inside.
-        dt_data = float(time[1] - time[0]) if len(time) > 1 else self.dt
-        dt_sub = min(self.dt, dt_data) if dt_data > 0 else self.dt
-        n_sub = max(1, int(round(dt_data / dt_sub))) if dt_sub > 0 else 1
+        # Outer cadence from data; substep the controller at <= self.dt inside.
+        dt_subs, n_sub = self._creep_substep_schedule(time)
 
         # Target stress: metadata is canonical; fall back to mean(y) only when
         # the caller passed y=constant (legacy pattern). See the matching
@@ -800,19 +798,23 @@ class TensorialEPM(EPMBase):
 
         n_steps = max(0, len(time) - 1)
 
-        def sub_body(carrier, _):
+        def sub_body(carrier, dt_sub):
             curr_epm, gdot = carrier
             new_epm = self._creep_substep(
                 curr_epm, propagator_q, target_stress, dt_sub, params, smooth
             )
             return (new_epm, gdot), None
 
-        def outer_body(carrier, _):
-            carrier_next, _ = jax.lax.scan(sub_body, carrier, None, length=n_sub)
+        def outer_body(carrier, dt_sub):
+            carrier_next, _ = jax.lax.scan(
+                sub_body, carrier, jnp.full((n_sub,), dt_sub)
+            )
             return carrier_next, carrier_next[0][2]  # sampled strain
 
         if n_steps > 0:
-            _, strains_scan = jax.lax.scan(outer_body, aug_state, None, length=n_steps)
+            _, strains_scan = jax.lax.scan(
+                outer_body, aug_state, dt_subs, length=n_steps
+            )
             strains = jnp.concatenate([jnp.array([initial_strain]), strains_scan])
         else:
             strains = jnp.array([initial_strain])

@@ -546,12 +546,12 @@ def test_run_creep_target_stress_fallbacks():
 
 @pytest.mark.unit
 def test_run_creep_guards_nonpositive_dt_data():
-    """A duplicated leading timestamp (dt_data<=0) must fall back to self.dt
-    rather than collapsing the P-controller substep to dt_sub=0.
+    """A duplicated leading timestamp (zero-length interval) must be a no-op
+    step that leaves the rest of the trajectory intact.
 
-    Regression: without the ``dt_data > 0`` guard (present in the matching
-    fit-path helper ``_model_creep_jit``), dt_sub == 0 for the whole
-    trajectory and strain never accumulates despite a nonzero shear rate.
+    Regression: the substep was once derived from ``time[1] - time[0]`` alone,
+    so dt_sub == 0 for the whole trajectory and strain never accumulated; the
+    controller must also not divide by the zero interval (NaN).
     """
     model = _small_lattice()
     key = jax.random.PRNGKey(0)

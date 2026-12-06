@@ -43,8 +43,10 @@ def compute_outputs(hk=hk) -> dict[str, np.ndarray]:
     t = jnp.linspace(0.1, 3.0, 12)
     out["startup"] = np.asarray(hk.run_startup(t, 1.0, 0.3, 0.37, 2.0, 0.01, SM, NB))
     out["creep"] = np.asarray(hk.run_creep(t, 1.0, 0.3, 0.37, 2.0, 1.0, 0.01, SM, NB))
+    # modulus=1.0: the normalized (sigma/G0) units the model's relaxation path
+    # uses; the kernel default modulus is sigma_c.
     out["relaxation"] = np.asarray(
-        hk.run_relaxation(t, 0.1, 0.3, 0.37, 0.1, 0.01, 5.0, NB)
+        hk.run_relaxation(t, 0.1, 0.3, 0.37, 0.1, 0.01, 5.0, NB, modulus=1.0)
     )
     out["laos"] = np.asarray(hk.run_laos(t, 0.5, 2.0, 0.3, 0.37, 2.0, 0.01, SM, NB))
     out["saos"] = np.asarray(

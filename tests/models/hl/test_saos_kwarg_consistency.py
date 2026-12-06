@@ -84,6 +84,10 @@ def _fit_then_osc_predict(mode, **fit_kw):
         {k: m.parameters.get_value(k) for k in m.parameters.keys()}
     )
     ref._test_mode = "oscillation"
+    # The elastic modulus a relaxation fit measures is model state shared by
+    # every protocol; it is restored with the parameters.
+    if "_G0_relax" in m._last_fit_kwargs:
+        ref._last_fit_kwargs["_G0_relax"] = m._last_fit_kwargs["_G0_relax"]
     return got, np.asarray(ref.predict(W, test_mode="oscillation"))
 
 

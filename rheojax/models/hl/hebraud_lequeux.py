@@ -46,6 +46,12 @@ _GDOT_NAMES = ("gdot", "gamma_dot")
 # SAOS defaults shared by _fit_oscillation, _predict and model_function.
 _SAOS_N_CYCLES_DEFAULT = 10
 _SAOS_GAMMA0_DEFAULT = 0.01
+# Protocol aliases that share one simulation grid.
+_GRID_FAMILY = {
+    "saos": "oscillation",
+    "rotation": "flow_curve",
+    "steady_shear": "flow_curve",
+}
 
 
 def _saos_amplitude(call_kw: dict, last_fit_kw: dict) -> tuple[float, int]:
@@ -210,6 +216,33 @@ class HebraudLequeux(BaseModel):
         sigma_max = max(5.0, sigma_c_num * self.grid_sigma_factor)
         return sigma_max, self.grid_n_bins
 
+    def _fit_grid(self, mode: str, default: tuple[float, int]) -> tuple[float, int]:
+        """(sigma_max, n_bins) the fit of ``mode`` stored, else ``default``.
+
+        predict() and model_function() reuse the fit grid so both evaluate
+        the curve that was fitted. A grid stored by a fit of a different
+        protocol is ignored (relaxation stores a sigma/G0-normalized grid).
+        States saved without ``_grid_mode`` are treated as matching.
+        """
+        lfk = self._last_fit_kwargs
+        stored_mode = lfk.get("_grid_mode")
+        if lfk.get("_sigma_max") is None or (
+            stored_mode is not None
+            and _GRID_FAMILY.get(stored_mode, stored_mode)
+            != _GRID_FAMILY.get(mode, mode)
+        ):
+            return default
+        return lfk["_sigma_max"], int(lfk.get("_n_bins", default[1]))
+
+    def _modulus(self, sigma_c):
+        """Elastic modulus G0 shared by every protocol.
+
+        A relaxation fit measures G0 from the data (``_G0_relax``); otherwise
+        G0 = sigma_c, the single-stress-scale convention of the kernels.
+        """
+        g0 = self._last_fit_kwargs.get("_G0_relax")
+        return sigma_c if g0 is None else g0
+
     def _adaptive_dt(self, t_max: float) -> tuple[float, int]:
         """Compute adaptive dt and n_steps to cap scan length.
 
@@ -284,6 +317,7 @@ class HebraudLequeux(BaseModel):
             else:
                 raise ValueError(f"Unsupported test mode: {test_mode}")
 
+            self._last_fit_kwargs["_grid_mode"] = test_mode
             self.fitted_ = True
         return self
 
@@ -616,6 +650,7 @@ class HebraudLequeux(BaseModel):
                     dt,
                     sigma_max_norm,
                     n_bins,
+                    1.0,  # modulus in sigma/G0 units
                 )
                 init_stress = gamma0_float
                 time_full = jnp.concatenate([jnp.array([0.0]), time_hist])
@@ -967,8 +1002,12 @@ class HebraudLequeux(BaseModel):
         alpha = self.parameters.get_value("alpha")
         tau = self.parameters.get_value("tau")
         sigma_c = self.parameters.get_value("sigma_c")
+        sigma_c_f = float(1.0 if sigma_c is None else sigma_c)
 
-        sigma_max, n_bins = self._get_grid_params(sigma_c)
+        sigma_max, n_bins = self._fit_grid(
+            self._test_mode, self._get_grid_params(sigma_c)
+        )
+        modulus = float(self._modulus(sigma_c_f))
 
         def _kw(names: tuple[str, ...], default: float) -> float:
             # call kwargs (any alias) > fit kwargs (any alias) > default
@@ -1032,15 +1071,18 @@ class HebraudLequeux(BaseModel):
                     dt_pred,
                     float(sigma_max),
                     int(n_bins),
+                    modulus,
                 )
             )
         elif self._test_mode == "relaxation":
             gamma0 = _kw(_GAMMA0_NAMES, 1.0)
-            G0 = self._last_fit_kwargs.get("_G0_relax", 1.0)
-            # Use normalized grid stored during fit (kernel works in σ/G0 units)
-            sigma_max_norm = self._last_fit_kwargs.get("_sigma_max", 5.0)
-            n_bins_rel = self._last_fit_kwargs.get("_n_bins", int(n_bins))
-            sigma_c_norm = float(1.0 if sigma_c is None else sigma_c) / G0
+            G0 = modulus
+            # Kernel works in σ/G0 units (modulus 1) on the normalized grid
+            # stored during fit.
+            sigma_max_norm, n_bins_rel = self._fit_grid(
+                "relaxation", (5.0, self.grid_n_bins)
+            )
+            sigma_c_norm = sigma_c_f / G0
             t_max = float(X_jax[-1])
             dt_pred, _ = self._adaptive_dt(t_max)
             return (
@@ -1054,6 +1096,7 @@ class HebraudLequeux(BaseModel):
                         dt_pred,
                         float(sigma_max_norm),
                         int(n_bins_rel),
+                        1.0,
                     )
                 )
                 * G0
@@ -1072,6 +1115,7 @@ class HebraudLequeux(BaseModel):
                     dt_pred,
                     float(sigma_max),
                     int(n_bins),
+                    modulus,
                 )
             )
         elif self._test_mode == "laos":
@@ -1090,6 +1134,7 @@ class HebraudLequeux(BaseModel):
                     dt_pred,
                     float(sigma_max),
                     int(n_bins),
+                    modulus,
                 )
             )
         elif self._test_mode in ("oscillation", "saos"):
@@ -1104,6 +1149,7 @@ class HebraudLequeux(BaseModel):
                     n_cycles=n_cycles_p,
                     sigma_max=float(sigma_max),
                     n_bins=int(n_bins),
+                    modulus=modulus,
                 )
             )
             # Convert (N,2) [G', G''] to complex G* for consistent API
@@ -1142,11 +1188,17 @@ class HebraudLequeux(BaseModel):
             return default
 
         # Use fixed grid for Bayesian (sigma_c is dynamic tracer, can't resize
-        # in JIT). Use the grid stored by fit; unfitted/hand-set state falls back
-        # to the same grid predict() derives from the current parameters.
-        _sm0, _nb0 = self._get_grid_params()
-        sigma_max = _kw("_sigma_max", _sm0)
-        n_bins = _kw("_n_bins", _nb0)
+        # in JIT). Call kwargs win; else the grid stored by the fit of this
+        # protocol (as predict() uses); else the grid predict() derives from
+        # the current parameters (normalized 5.0 for relaxation).
+        _grid_default = (
+            (5.0, self.grid_n_bins) if mode == "relaxation" else self._get_grid_params()
+        )
+        _sm0, _nb0 = self._fit_grid(mode, _grid_default)
+        sigma_max = kwargs.get("_sigma_max", _sm0)
+        n_bins = kwargs.get("_n_bins", _nb0)
+        _g0 = kwargs.get("_G0_relax")
+        modulus = self._modulus(sigma_c) if _g0 is None else _g0
 
         # Helper to get adaptive dt and n_steps safely.
         # Bayesian uses a coarser cap because forward-mode AD through
@@ -1242,7 +1294,16 @@ class HebraudLequeux(BaseModel):
             stress_target = _kw(_STRESS_NAMES, 1.0)
 
             time_hist, gamma_hist = creep_kernel(
-                n_steps, stress_target, alpha, tau, sigma_c, 1.0, dt, sigma_max, n_bins
+                n_steps,
+                stress_target,
+                alpha,
+                tau,
+                sigma_c,
+                1.0,
+                dt,
+                sigma_max,
+                n_bins,
+                modulus,
             )
             time_full = jnp.concatenate([jnp.array([0.0]), time_hist])
             gamma_full = jnp.concatenate([jnp.array([0.0]), gamma_hist])
@@ -1251,11 +1312,11 @@ class HebraudLequeux(BaseModel):
         elif mode == "relaxation":
             dt, n_steps = get_dt_and_n_steps(X_jax)
             gamma0 = _kw(_GAMMA0_NAMES, 1.0)
-            G0 = _kw("_G0_relax", 1.0)
-            sigma_c_norm = sigma_c / G0  # Kernel works in σ/G0 units
+            G0 = modulus
+            sigma_c_norm = sigma_c / G0  # Kernel works in σ/G0 units (modulus 1)
 
             time_hist, stress_hist = relaxation_kernel(
-                n_steps, gamma0, alpha, tau, sigma_c_norm, dt, sigma_max, n_bins
+                n_steps, gamma0, alpha, tau, sigma_c_norm, dt, sigma_max, n_bins, 1.0
             )
             # Init stress approx
             init_stress = gamma0
@@ -1268,7 +1329,7 @@ class HebraudLequeux(BaseModel):
             gdot = _kw(_GDOT_NAMES, 1.0)
 
             time_hist, stress_hist = startup_kernel(
-                n_steps, gdot, alpha, tau, sigma_c, dt, sigma_max, n_bins
+                n_steps, gdot, alpha, tau, sigma_c, dt, sigma_max, n_bins, modulus
             )
             time_full = jnp.concatenate([jnp.array([0.0]), time_hist])
             stress_full = jnp.concatenate([jnp.array([0.0]), stress_hist])
@@ -1280,7 +1341,16 @@ class HebraudLequeux(BaseModel):
             omega = _kw("omega", 1.0)
 
             time_hist, stress_hist = laos_kernel(
-                n_steps, gamma0, omega, alpha, tau, sigma_c, dt, sigma_max, n_bins
+                n_steps,
+                gamma0,
+                omega,
+                alpha,
+                tau,
+                sigma_c,
+                dt,
+                sigma_max,
+                n_bins,
+                modulus,
             )
             time_full = jnp.concatenate([jnp.array([0.0]), time_hist])
             stress_full = jnp.concatenate([jnp.array([0.0]), stress_hist])
@@ -1300,6 +1370,7 @@ class HebraudLequeux(BaseModel):
                 n_cycles=n_cycles_bayes,
                 sigma_max=sigma_max,
                 n_bins=n_bins,
+                modulus=modulus,
             )
 
         else:
