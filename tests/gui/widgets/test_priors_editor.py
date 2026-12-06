@@ -135,3 +135,65 @@ def test_load_numpyro_priors_round_trips_through_to_numpyro_priors(qtbot):
     editor.load_numpyro_priors(suggested)
 
     assert editor.to_numpyro_priors() == suggested
+
+
+def test_reseed_with_reused_name_reloads_editor_and_apply_keeps_new_values(qtbot):
+    editor = PriorsEditor()
+    qtbot.addWidget(editor)
+    editor.load_numpyro_priors({"G0": {"type": "lognormal", "loc": 2.0, "scale": 1.0}})
+    editor._table.selectRow(0)
+    editor.load_numpyro_priors({"G0": {"type": "lognormal", "loc": 7.0, "scale": 1.0}})
+
+    assert editor._param_spinboxes["loc"].value() == 7.0
+    editor._param_spinboxes["scale"].setValue(0.5)
+    editor._apply_btn.click()
+
+    assert editor.to_numpyro_priors()["G0"]["loc"] == 7.0
+    assert editor.to_numpyro_priors()["G0"]["scale"] == 0.5
+
+
+def test_reseed_with_changed_parameter_list_drops_stale_selection(qtbot):
+    editor = PriorsEditor()
+    qtbot.addWidget(editor)
+    editor.load_numpyro_priors(
+        {
+            "G0": {"type": "lognormal", "loc": 2.0, "scale": 1.0},
+            "eta": {"type": "lognormal", "loc": 5.0, "scale": 1.0},
+        }
+    )
+    editor._table.selectRow(1)
+    assert editor._current_param == "eta"
+    editor.load_numpyro_priors(
+        {
+            "tau": {"type": "lognormal", "loc": -3.0, "scale": 1.0},
+            "k": {"type": "lognormal", "loc": 0.5, "scale": 1.0},
+        }
+    )
+
+    assert editor._current_param is None
+    assert editor._table.selectedIndexes() == []
+    editor._apply_btn.click()
+    assert set(editor.to_numpyro_priors()) == {"tau", "k"}
+    assert editor.to_numpyro_priors()["tau"]["loc"] == -3.0
+
+
+def test_reseed_keeps_selection_on_surviving_parameter_at_new_row(qtbot):
+    editor = PriorsEditor()
+    qtbot.addWidget(editor)
+    editor.load_numpyro_priors(
+        {
+            "a": {"type": "lognormal", "loc": 1.0, "scale": 1.0},
+            "b": {"type": "lognormal", "loc": 2.0, "scale": 1.0},
+        }
+    )
+    editor._table.selectRow(1)
+    editor.load_numpyro_priors(
+        {
+            "b": {"type": "lognormal", "loc": 9.0, "scale": 1.0},
+            "a": {"type": "lognormal", "loc": 1.0, "scale": 1.0},
+        }
+    )
+
+    assert editor._current_param == "b"
+    assert editor._table.selectedIndexes()[0].row() == 0
+    assert editor._param_spinboxes["loc"].value() == 9.0

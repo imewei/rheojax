@@ -30,24 +30,50 @@ from rheojax.logging import get_logger
 logger = get_logger(__name__)
 
 
-def _filter_degenerate_vars(idata: Any) -> list[str] | None:
-    """Filter out degenerate parameters (range < 1e-10) to prevent ArviZ KDE crashes.
+# A series is treated as constant when its spread is within this many units of
+# its own magnitude, i.e. a few thousand float64 ulps. Relative, so parameters
+# on a 1e-21 scale (kBT) are judged the same way as ones on a 1e3 scale (G0).
+_CONSTANT_RTOL = 1e-12
 
-    Returns filtered var_names list, or None if no posterior data available.
-    """
+
+def _is_degenerate_series(vals: Any) -> bool:
+    """True if a posterior series has no resolvable spread (scale-invariant)."""
     import numpy as np
 
+    vals = np.asarray(vals, dtype=float).ravel()
+    vals = vals[np.isfinite(vals)]
+    if vals.size == 0:
+        return True
+    return bool(np.ptp(vals) <= _CONSTANT_RTOL * np.max(np.abs(vals)))
+
+
+def _partition_degenerate_vars(idata: Any) -> tuple[list[str], list[str]] | None:
+    """Split posterior variables into (plottable, constant-or-invalid).
+
+    Returns None if no posterior data is available.
+    """
     if not hasattr(idata, "posterior") or idata.posterior is None:
         return None
-    var_names = list(idata.posterior.data_vars)
-    filtered = []
-    for v in var_names:
-        vals = idata.posterior[v].values.ravel()
-        if np.ptp(vals) > 1e-10:
-            filtered.append(v)
-        else:
+    kept: list[str] = []
+    dropped: list[str] = []
+    for v in list(idata.posterior.data_vars):
+        if _is_degenerate_series(idata.posterior[v].values):
             logger.debug("Skipping degenerate parameter in ArviZ plot", param=v)
-    return filtered if filtered else None
+            dropped.append(str(v))
+        else:
+            kept.append(str(v))
+    return kept, dropped
+
+
+def _filter_degenerate_vars(idata: Any) -> list[str] | None:
+    """Filter out constant parameters to prevent ArviZ KDE crashes.
+
+    Returns filtered var_names list, or None if no plottable parameter exists.
+    """
+    parts = _partition_degenerate_vars(idata)
+    if parts is None or not parts[0]:
+        return None
+    return parts[0]
 
 
 # Available ArviZ plot types
@@ -106,6 +132,7 @@ class ArvizCanvas(BaseArviZWidget):
         self._inference_data: Any | None = None
         self._current_plot_type = "trace"
         self._hdi_prob = 0.94
+        self._omitted_vars: list[str] = []
 
         self._setup_ui()
         self._connect_signals()
@@ -273,6 +300,7 @@ class ArvizCanvas(BaseArviZWidget):
             return
 
         self._status_label.hide()
+        self._omitted_vars = []
 
         # Generate plot based on type.
         # Each plot function calls _arviz_plot → _copy_arviz_figure which:
@@ -295,7 +323,14 @@ class ArvizCanvas(BaseArviZWidget):
         if func:
             try:
                 self.timed_render(self._current_plot_type, func)
-                self._status_label.hide()
+                if self._omitted_vars:
+                    self._status_label.setText(
+                        "Not plotted (no posterior spread): "
+                        + ", ".join(self._omitted_vars)
+                    )
+                    self._status_label.show()
+                else:
+                    self._status_label.hide()
             except Exception as e:
                 logger.error(
                     "Plot generation failed",
@@ -532,12 +567,20 @@ class ArvizCanvas(BaseArviZWidget):
         self._copy_arviz_figure(fig)
         self._close_new_figures(pre)
 
+    def _plottable_vars(self) -> list[str] | None:
+        """Plottable variable names; records the constant ones that are omitted."""
+        parts = _partition_degenerate_vars(self._inference_data)
+        self._omitted_vars = parts[1] if parts else []
+        if parts is None or not parts[0]:
+            return None
+        return parts[0]
+
     def _plot_trace(self) -> None:
         """Generate trace plot."""
         try:
             import arviz as az
 
-            var_names = _filter_degenerate_vars(self._inference_data)
+            var_names = self._plottable_vars()
             if var_names is None:
                 self._plot_fallback("No non-degenerate parameters to plot")
                 return
@@ -561,7 +604,7 @@ class ArvizCanvas(BaseArviZWidget):
         try:
             import arviz as az
 
-            var_names = _filter_degenerate_vars(self._inference_data)
+            var_names = self._plottable_vars()
             if var_names is None:
                 self._plot_fallback("No non-degenerate parameters to plot")
                 return
@@ -601,7 +644,7 @@ class ArvizCanvas(BaseArviZWidget):
         try:
             import arviz as az
 
-            var_names = _filter_degenerate_vars(self._inference_data)
+            var_names = self._plottable_vars()
             if var_names is None:
                 self._plot_fallback("No non-degenerate parameters to plot")
                 return
@@ -633,7 +676,7 @@ class ArvizCanvas(BaseArviZWidget):
         try:
             import arviz as az
 
-            var_names = _filter_degenerate_vars(self._inference_data)
+            var_names = self._plottable_vars()
             if var_names is None:
                 self._plot_fallback("No non-degenerate parameters to plot")
                 return

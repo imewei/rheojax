@@ -390,3 +390,73 @@ def test_multistart_change_marks_project_dirty_without_clearing_nuts_result(qtbo
         step._ms_enabled.setChecked(True)
 
     assert st.nuts_result == {"params": {"G0": 1000.0}}
+
+
+def test_refresh_display_labels_pcov_in_declaration_order(qtbot):
+    # pcov rows follow the model's declaration order (dict insertion order of
+    # the result params), not alphabetical order.
+    st = FitState(
+        protocol="flow_curve",
+        model_key="herschel_bulkley",
+        data_ref="d",
+        column_map={"x": 0},
+    )
+    st.nlsq_result = {
+        "params": {"sigma_y": 1.0, "K": 2.0, "n": 0.5},
+        "r_squared": 0.99,
+        "pcov": [[4.0, 0.0, 0.0], [0.0, 9.0, 0.0], [0.0, 0.0, 16.0]],
+    }
+    step = NlsqStep(st)
+    qtbot.addWidget(step)
+
+    step.refresh_display()
+
+    text = step._result.text()
+    assert "sigma_y=±2" in text
+    assert "K=±3" in text
+    assert "n=±4" in text
+
+
+def test_refresh_display_normal_termination_message_has_no_warning_glyph(qtbot):
+    st = FitState(
+        protocol="oscillation", model_key="maxwell", data_ref="d", column_map={"x": 0}
+    )
+    st.nlsq_result = {
+        "success": True,
+        "params": {"G0": 1000.0},
+        "r_squared": 0.995,
+        "message": "Both `ftol` and `xtol` termination conditions are satisfied.",
+    }
+    step = NlsqStep(st)
+    qtbot.addWidget(step)
+
+    step.refresh_display()
+
+    assert "⚠" not in step._result.text()
+
+
+def test_refresh_display_warns_on_poor_fit_flag_and_on_failure(qtbot):
+    st = FitState(
+        protocol="oscillation", model_key="maxwell", data_ref="d", column_map={"x": 0}
+    )
+    step = NlsqStep(st)
+    qtbot.addWidget(step)
+
+    st.nlsq_result = {
+        "success": True,
+        "params": {"G0": 1.0},
+        "r_squared": 0.2,
+        "message": "converged (poor fit: R²=0.2)",
+        "metadata": {"poor_fit": True},
+    }
+    step.refresh_display()
+    assert "⚠ converged (poor fit" in step._result.text()
+
+    st.nlsq_result = {
+        "success": False,
+        "params": {"G0": 1.0},
+        "r_squared": 0.2,
+        "message": "max iterations",
+    }
+    step.refresh_display()
+    assert "⚠ max iterations" in step._result.text()

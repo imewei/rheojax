@@ -12,7 +12,7 @@ Following Technical Guidelines §6.2 for GPU-accelerated visualization.
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -150,7 +150,11 @@ class PyQtGraphCanvas(QWidget):
 
         # Track plot items for management
         self._data_items: list[pg.PlotDataItem] = []
+        self._item_data: list[tuple[np.ndarray, np.ndarray]] = []
         self._color_index = 0
+        # Axis scales follow the plotted data until the user picks one.
+        self._user_scale = False
+        self._syncing_scale = False
 
         # Setup crosshair
         self._crosshair_v = pg.InfiniteLine(
@@ -198,7 +202,11 @@ class PyQtGraphCanvas(QWidget):
         # before currentTextChanged is connected above, so that initial
         # selection never actually applied setLogMode -- the plot stayed
         # lin-lin while the combo claimed log-log. Sync once, explicitly.
-        self._on_scale_changed(self._scale_combo.currentText())
+        self._syncing_scale = True
+        try:
+            self._on_scale_changed(self._scale_combo.currentText())
+        finally:
+            self._syncing_scale = False
 
         # Auto-range button
         auto_btn = QPushButton("Auto Range")
@@ -226,13 +234,17 @@ class PyQtGraphCanvas(QWidget):
         return toolbar
 
     def _on_scale_changed(self, scale_text: str) -> None:
-        """Handle scale selection change."""
+        """Handle scale selection change (user choice unless synced from data)."""
+        if not self._syncing_scale:
+            self._user_scale = True
         log_x = "Log" in scale_text.split("-")[0]
         log_y = "Log" in scale_text.split("-")[1]
-        self.set_log_scale(x=log_x, y=log_y)
+        self._plot_item.setLogMode(x=log_x, y=log_y)
+        logger.debug("Scale set", log_x=log_x, log_y=log_y)
 
     def set_log_scale(self, x: bool = True, y: bool = True) -> None:
-        """Set logarithmic scale for axes.
+        """Set logarithmic scale for axes (an explicit choice; data no longer
+        changes it).
 
         Parameters
         ----------
@@ -241,8 +253,47 @@ class PyQtGraphCanvas(QWidget):
         y : bool
             Use log scale for Y axis
         """
+        self._user_scale = True
+        self._scale_combo.setCurrentText(
+            f"{'Log' if x else 'Lin'}-{'Log' if y else 'Lin'}"
+        )
+        # The combo does not re-emit when the text is unchanged
         self._plot_item.setLogMode(x=x, y=y)
         logger.debug("Scale set", log_x=x, log_y=y)
+
+    def _auto_scale(self) -> None:
+        """Pick log/linear axes the plotted data can be shown on.
+
+        A log axis drops non-positive samples (zero time, oscillating
+        stress), so an axis is logarithmic only if every finite value on it,
+        across all curves, is positive. No-op once the user chose a scale.
+        """
+        if self._user_scale or not self._item_data:
+            return
+
+        def _all_positive(values: list[np.ndarray]) -> bool:
+            finite = [v[np.isfinite(v)] for v in values]
+            finite = [v for v in finite if v.size]
+            return bool(finite) and all(np.all(v > 0) for v in finite)
+
+        log_x = _all_positive([x for x, _ in self._item_data])
+        log_y = _all_positive([y for _, y in self._item_data])
+        self._syncing_scale = True
+        try:
+            self._scale_combo.setCurrentText(
+                f"{'Log' if log_x else 'Lin'}-{'Log' if log_y else 'Lin'}"
+            )
+        finally:
+            self._syncing_scale = False
+        self._plot_item.setLogMode(x=log_x, y=log_y)
+
+    def _track(self, item: Any, x: np.ndarray, y: np.ndarray) -> None:
+        """Register a plotted item and re-evaluate the axis scales."""
+        self._data_items.append(item)
+        self._item_data.append(
+            (np.asarray(x, dtype=float).ravel(), np.asarray(y, dtype=float).ravel())
+        )
+        self._auto_scale()
 
     def plot_data(
         self,
@@ -301,7 +352,7 @@ class PyQtGraphCanvas(QWidget):
             symbolPen=mkPen(color),
             symbolBrush=brush,
         )
-        self._data_items.append(item)
+        self._track(item, x, y)
 
         logger.debug(
             "Data plotted",
@@ -366,7 +417,7 @@ class PyQtGraphCanvas(QWidget):
 
         pen = mkPen(color, width=line_width, style=style)
         item = self._plot_widget.plot(x, y, name=name, pen=pen)
-        self._data_items.append(item)
+        self._track(item, x, y)
 
         logger.debug(
             "Line plotted",
@@ -381,6 +432,7 @@ class PyQtGraphCanvas(QWidget):
         for item in self._data_items:
             self._plot_widget.removeItem(item)
         self._data_items.clear()
+        self._item_data.clear()
         self._color_index = 0
         self._legend.clear()
         logger.debug("Plot cleared")

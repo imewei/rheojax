@@ -124,3 +124,51 @@ def test_plot_autocorr_below_minimum_points_shows_message_not_bars(qtbot):
     assert len(ax.patches) == 0
     assert len(ax.texts) >= 1
     assert "not enough data" in ax.texts[0].get_text().lower()
+
+
+def _autocorr_heights(panel, residuals):
+    panel.set_plot_type("autocorr")
+    panel.set_residuals(residuals)
+    ax = panel._figure.axes[0]
+    return np.array([p.get_height() for p in ax.patches])
+
+
+@pytest.mark.parametrize("scale", [1e-30, 1e-12, 1.0, 1e9, 1e100])
+def test_plot_autocorr_is_independent_of_residual_units(qtbot, scale):
+    """The same systematic misfit expressed in different units (1/Pa vs
+    1/GPa, or tiny compliance residuals) must give the same autocorrelation.
+    """
+    t = np.logspace(-2, 2, 200)
+    base = 2e-3 * np.sin(np.log(t) * 3)
+    max_lag = min(40, len(t) // 4)
+
+    panel = ResidualsPanel()
+    qtbot.addWidget(panel)
+    heights = _autocorr_heights(panel, base * scale)
+
+    expected = _reference_autocorr(base, max_lag)
+    np.testing.assert_allclose(heights, expected, rtol=1e-9, atol=1e-9)
+    assert heights[1] > 0.9  # strongly autocorrelated, not flattened to zeros
+
+
+@pytest.mark.parametrize("scale", [1e-30, 1e-12, 1.0, 1e9])
+def test_plot_qq_is_independent_of_residual_units(qtbot, scale):
+    rng = np.random.default_rng(3)
+    base = rng.normal(0, 1, size=80)
+
+    panel = ResidualsPanel()
+    qtbot.addWidget(panel)
+    panel.set_plot_type("qq")
+    panel.set_residuals(base * scale)
+    ax = panel._figure.axes[0]
+    assert not any("Perfect fit" in t.get_text() for t in ax.texts)
+    assert len(ax.lines) >= 2
+
+
+def test_plot_qq_constant_residuals_still_reports_perfect_fit(qtbot):
+    panel = ResidualsPanel()
+    qtbot.addWidget(panel)
+    panel.set_plot_type("qq")
+    panel.set_residuals(np.full(40, 3.5e-20))
+    ax = panel._figure.axes[0]
+    assert any("Perfect fit" in t.get_text() for t in ax.texts)

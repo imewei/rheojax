@@ -101,6 +101,7 @@ class PriorsEditor(QWidget):
         self._parameters: list[str] = []
         self._priors: dict[str, dict[str, Any]] = {}
         self._current_param: str | None = None
+        self._defer_resync = False
 
         self._setup_ui()
         self._connect_signals()
@@ -266,6 +267,29 @@ class PriorsEditor(QWidget):
             }
 
         self._rebuild_table()
+        self._resync_editor()
+
+    def _resync_editor(self) -> None:
+        """Re-point the editor and table selection at the current parameter.
+
+        Called after the stored priors are replaced programmatically so the
+        editor panel cannot keep showing (and Apply cannot write back) values
+        or a parameter name from before the replacement.
+        """
+        if self._defer_resync:
+            return
+        self._apply_error_label.hide()
+        self._table.blockSignals(True)
+        try:
+            if self._current_param in self._parameters:
+                self._table.selectRow(self._parameters.index(self._current_param))
+            else:
+                self._current_param = None
+                self._table.clearSelection()
+        finally:
+            self._table.blockSignals(False)
+        if self._current_param is not None:
+            self._load_prior_to_editor(self._current_param)
 
     def _rebuild_table(self) -> None:
         """Rebuild the parameter table."""
@@ -638,6 +662,7 @@ class PriorsEditor(QWidget):
 
         self._priors[param] = {"distribution": dist, "params": params}
         self._rebuild_table()
+        self._resync_editor()
 
     def get_prior(self, param: str) -> dict[str, Any] | None:
         """Get prior for a parameter.
@@ -692,11 +717,18 @@ class PriorsEditor(QWidget):
             ``{param_name: {"type": <dist>, **params}}``, e.g. the output of
             ``foundation.priors.map_centered_priors()``.
         """
-        self.set_parameters(list(priors.keys()))
-        for name, prior in priors.items():
-            dist = prior.get("type", "normal")
-            params = {k: v for k, v in prior.items() if k != "type"}
-            self.set_prior(name, dist, **params)
+        # Resync once after all entries are in, not per entry (each resync
+        # re-renders the preview).
+        self._defer_resync = True
+        try:
+            self.set_parameters(list(priors.keys()))
+            for name, prior in priors.items():
+                dist = prior.get("type", "normal")
+                params = {k: v for k, v in prior.items() if k != "type"}
+                self.set_prior(name, dist, **params)
+        finally:
+            self._defer_resync = False
+        self._resync_editor()
 
     def clear(self) -> None:
         """Clear all priors."""

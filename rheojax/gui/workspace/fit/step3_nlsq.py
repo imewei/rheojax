@@ -474,23 +474,22 @@ class NlsqStep(QWidget):
         if fit_time is not None:
             lines.append(f"time={float(fit_time):.2f}s")
 
-        # ModelService.fit() appends a poor-fit note to `message` when
-        # r_squared < 0.5 despite nlsq reporting success (model_service.py) --
-        # without surfacing it here, that's the only place the warning was
-        # ever written, and nothing else in the GUI reads it. A plain
-        # "Fit successful" is the boring default and not worth a line.
+        # A warning glyph is reserved for a failed fit or one ModelService
+        # flagged as poor (metadata["poor_fit"], R² < 0.5 despite optimizer
+        # success). Routine optimizer termination text is shown plainly.
         message = result.get("message")
         if message and message != "Fit successful":
-            lines.append(f"⚠ {message}")
+            poor_fit = bool((result.get("metadata") or {}).get("poor_fit"))
+            warn = poor_fit or result.get("success") is False
+            lines.append(f"⚠ {message}" if warn else message)
 
-        # Recompute locally from pcov (sorted param names + shape-checked
-        # sqrt(diag)) rather than trusting a precomputed uncertainties list's
-        # ordering against params -- mirrors the legacy shell's existing,
-        # working pattern (rheojax/gui/pages/fit_page.py:1095-1122).
+        # pcov rows/cols follow the order of ``params`` (the model's declaration
+        # order, preserved by the JSON round-trip), so label by insertion order
+        # rather than a re-sorted name list.
         params = result.get("params") or {}
         pcov = result.get("pcov")
         if pcov is not None and params:
-            param_names = sorted(params.keys())
+            param_names = list(params.keys())
             try:
                 pcov_arr = np.asarray(pcov)
                 if pcov_arr.ndim == 2 and pcov_arr.shape[0] == len(param_names):

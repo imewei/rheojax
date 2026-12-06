@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from rheojax.core.data import RheoData
+from rheojax.core.parameters import Parameter
 from rheojax.core.registry import Registry
 from rheojax.gui.foundation.state import FitResult
 from rheojax.gui.jobs.cancellation import CancellationError
@@ -270,6 +271,69 @@ def _is_placeholder_model(model_name: str | None) -> bool:
 
     key = model_name.strip().lower()
     return key == "" or key.startswith("select model")
+
+
+class _PinnedParameter(Parameter):
+    """Parameter whose value is held constant: writes are ignored.
+
+    Models re-seed or clamp parameters inside their own ``_fit`` and the
+    optimizer writes its result back through ``set_values``; neither may move a
+    parameter the user fixed. Same slot layout as ``Parameter`` so an existing
+    instance can be re-classed in place.
+    """
+
+    __slots__ = ()
+
+    @property
+    def value(self) -> float | None:
+        return self._value
+
+    @value.setter
+    def value(self, val: float | None) -> None:
+        return None
+
+    def validate(self, value: float, context: dict[str, float] | None = None) -> bool:
+        # Seeding code (e.g. data-driven initial guesses) may propose any value;
+        # the write is ignored, so rejecting it would only abort the fit.
+        return True
+
+
+def _pin_parameter(param: Parameter, value: float) -> None:
+    """Hold ``param`` at ``value`` for the duration of an NLSQ fit.
+
+    The optimizer rejects zero-width bounds, so the bounds are a span of
+    1e-12 relative width around the value (the optimizer cannot move the
+    parameter more than that), while the stored value stays exactly ``value``.
+    shortcut: not a reduced parameter vector (that needs core/NLSQ support);
+    the fixed parameter still occupies a slot in the optimizer's vector.
+    """
+    value = float(value)
+    eps = 1e-12 * max(abs(value), 1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # bounds setter clamps
+        param.bounds = (value - eps, value + eps)
+    param.value = value
+    param.__class__ = _PinnedParameter
+
+
+def _condition_pcov(pcov: Any, fixed: np.ndarray) -> Any:
+    """Covariance of the free parameters conditional on the fixed ones.
+
+    ``pcov`` is the full-vector covariance (inverse information matrix); the
+    free block with the fixed parameters held is the inverse of the free
+    sub-block of the information matrix. Fixed rows/columns are zero.
+    """
+    if pcov is None or not fixed.any():
+        return pcov
+    p = np.asarray(pcov, dtype=float)
+    if p.shape != (fixed.size, fixed.size) or not np.all(np.isfinite(p)):
+        return pcov
+    out = np.zeros_like(p)
+    free = ~fixed
+    if free.any():
+        info = np.linalg.pinv(p)
+        out[np.ix_(free, free)] = np.linalg.pinv(info[np.ix_(free, free)])
+    return out
 
 
 class ModelService:
@@ -842,9 +906,10 @@ class ModelService:
                             # CURRENT bounds, so a value legal under the user's
                             # widened bounds was rejected by the model defaults.
                             if value.get("fixed"):
-                                # Lock parameter by setting bounds to (value, value)
-                                model.parameters[name].bounds = (param_val, param_val)
-                            elif "bounds" in value:
+                                # Zero-width bounds are rejected by the optimizer.
+                                _pin_parameter(model.parameters[name], param_val)
+                                continue
+                            if "bounds" in value:
                                 model.parameters[name].bounds = value["bounds"]
                             # Use set_value() to enforce bounds validation (F-007 fix)
                             model.parameters.set_value(name, param_val)
@@ -1081,6 +1146,13 @@ class ModelService:
                     "njev": model._nlsq_result.njev,
                 }
 
+            pcov = _condition_pcov(
+                pcov,
+                np.array(
+                    [isinstance(p, _PinnedParameter) for p in model.parameters.values()]
+                ),
+            )
+
             # Propagate convergence status from NLSQ result (F-013 fix)
             fit_success = True
             fit_message = "Fit successful"
@@ -1119,6 +1191,7 @@ class ModelService:
                     stacklevel=2,
                 )
                 fit_message = f"{fit_message} (poor fit: R²={r_squared:.3g})"
+                metadata["poor_fit"] = True
 
             logger.info(
                 "Model fit complete",

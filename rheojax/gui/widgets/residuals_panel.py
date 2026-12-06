@@ -27,6 +27,22 @@ from rheojax.logging import get_logger
 
 logger = get_logger(__name__)
 
+# Spread below this fraction of the residual magnitude is float round-off, not
+# signal. Relative so the verdict does not depend on the data's units.
+_CONSTANT_RTOL = 1e-12
+
+
+def _is_constant_series(values: np.ndarray) -> bool:
+    """True if ``values`` has no resolvable spread (scale-invariant test)."""
+    values = np.asarray(values, dtype=float)
+    if values.size == 0:
+        return True
+    peak = np.max(np.abs(values))
+    if not np.isfinite(peak):
+        return False
+    return bool(np.ptp(values) <= _CONSTANT_RTOL * peak)
+
+
 # Available plot types for residual analysis
 PLOT_TYPES = [
     ("residuals", "Residuals vs Fitted", "Residuals plotted against fitted values"),
@@ -443,7 +459,7 @@ class ResidualsPanel(QWidget):
             )
 
         # VIS-017: Guard against zero std (perfect fit) across all parts
-        if all(np.std(r) < 1e-15 for _, r in parts):
+        if all(_is_constant_series(r) for _, r in parts):
             ax.text(
                 0.5,
                 0.5,
@@ -456,9 +472,9 @@ class ResidualsPanel(QWidget):
             return
 
         for label, residuals in parts:
-            std = np.std(residuals)
-            if std < 1e-15:
+            if _is_constant_series(residuals):
                 continue
+            std = np.std(residuals)
             if stats is not None:
                 standardized = (residuals - np.mean(residuals)) / std
                 stats.probplot(standardized, dist="norm", plot=ax)
@@ -626,6 +642,15 @@ class ResidualsPanel(QWidget):
         width = 0.8 / len(parts)
         for i, (label, residuals) in enumerate(parts):
             centered = residuals - np.mean(residuals)
+            # Scale to unit peak before the products so the result does not
+            # depend on residual units (1/GPa vs 1/Pa products underflow or
+            # fall under an absolute cutoff); constant residuals have no
+            # resolvable variance and report zero autocorrelation.
+            peak = np.max(np.abs(centered))
+            if _is_constant_series(residuals):
+                centered = np.zeros_like(centered)
+            else:
+                centered = centered / peak
             # Only max_lag (<=40) lags are ever plotted, so compute those
             # directly (O(max_lag * n)) instead of the full 2n-1 lag
             # np.correlate(mode="full") output (O(n^2)), which froze the
@@ -634,7 +659,7 @@ class ResidualsPanel(QWidget):
                 [np.dot(centered[: n - k], centered[k:]) for k in range(max_lag)]
             )
             # VIS-018: Guard against zero normalization (perfect fit / constant residuals)
-            if autocorr[0] < 1e-15:
+            if autocorr[0] <= 0:
                 autocorr = np.zeros_like(autocorr)
             else:
                 autocorr = autocorr / autocorr[0]  # Normalize

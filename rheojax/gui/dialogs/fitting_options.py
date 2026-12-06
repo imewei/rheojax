@@ -24,6 +24,7 @@ from rheojax.gui.compat import (
     QWidget,
 )
 from rheojax.gui.widgets import RheoComboBox
+from rheojax.gui.widgets.scientific_spinbox import ScientificDoubleSpinBox
 from rheojax.logging import get_logger
 
 logger = get_logger(__name__)
@@ -36,7 +37,6 @@ class FittingOptionsDialog(QDialog):
         - Optimization algorithm
         - Convergence tolerances
         - Multi-start parameters
-        - Bounds usage
 
     Example
     -------
@@ -82,8 +82,20 @@ class FittingOptionsDialog(QDialog):
         algo_layout = QFormLayout()
 
         self.algo_combo = RheoComboBox()
+        # Only methods the fit backend dispatches on: nlsq_optimize() runs NLSQ
+        # trust-region for every value except "scipy". Global search is the
+        # Workflow control below; other optimizers are not wired.
         self.algo_combo.set_items_safely(
-            ["NLSQ (default)", "NLSQ Global", "L-BFGS-B", "Trust Region"]
+            [
+                ("NLSQ (default)", "auto"),
+                ("SciPy least_squares", "scipy"),
+            ]
+        )
+        self.algo_combo.setToolTip(
+            "NLSQ: GPU-accelerated trust-region fit. "
+            "SciPy least_squares: for models whose ODE solvers are "
+            "incompatible with NLSQ autodiff. Global search is the Workflow "
+            "setting."
         )
         self.algo_combo.setAccessibleName("Optimization method")
         self.algo_combo.currentTextChanged.connect(self._on_algorithm_changed)
@@ -182,11 +194,9 @@ class FittingOptionsDialog(QDialog):
         conv_layout.addRow("Max Iterations:", self.max_iter_spin)
 
         # Function tolerance
-        self.ftol_spin = QDoubleSpinBox()
-        self.ftol_spin.setDecimals(10)
+        self.ftol_spin = ScientificDoubleSpinBox()
         self.ftol_spin.setRange(1e-15, 1e-3)
         self.ftol_spin.setValue(1e-8)
-        self.ftol_spin.setSingleStep(1e-9)
         self.ftol_spin.setStepType(QDoubleSpinBox.StepType.AdaptiveDecimalStepType)
         self.ftol_spin.setAccessibleName("Function tolerance")
         self.ftol_spin.setAccessibleDescription(
@@ -198,11 +208,9 @@ class FittingOptionsDialog(QDialog):
         conv_layout.addRow("Function Tolerance (ftol):", self.ftol_spin)
 
         # Parameter tolerance
-        self.xtol_spin = QDoubleSpinBox()
-        self.xtol_spin.setDecimals(10)
+        self.xtol_spin = ScientificDoubleSpinBox()
         self.xtol_spin.setRange(1e-15, 1e-3)
         self.xtol_spin.setValue(1e-8)
-        self.xtol_spin.setSingleStep(1e-9)
         self.xtol_spin.setStepType(QDoubleSpinBox.StepType.AdaptiveDecimalStepType)
         self.xtol_spin.setAccessibleName("Parameter tolerance")
         self.xtol_spin.setAccessibleDescription(
@@ -256,14 +264,6 @@ class FittingOptionsDialog(QDialog):
         other_group = QGroupBox("Other Options")
         other_layout = QVBoxLayout()
 
-        # Use bounds
-        self.use_bounds_check = QCheckBox("Use parameter bounds")
-        self.use_bounds_check.setChecked(True)
-        self.use_bounds_check.stateChanged.connect(
-            lambda s: self._on_option_changed("use_bounds", s != 0)
-        )
-        other_layout.addWidget(self.use_bounds_check)
-
         # Verbose output
         self.verbose_check = QCheckBox("Verbose output")
         self.verbose_check.setChecked(False)
@@ -301,8 +301,7 @@ class FittingOptionsDialog(QDialog):
         self.setTabOrder(self.ftol_spin, self.xtol_spin)
         self.setTabOrder(self.xtol_spin, self.multistart_check)
         self.setTabOrder(self.multistart_check, self.num_starts_spin)
-        self.setTabOrder(self.num_starts_spin, self.use_bounds_check)
-        self.setTabOrder(self.use_bounds_check, self.verbose_check)
+        self.setTabOrder(self.num_starts_spin, self.verbose_check)
         self.setTabOrder(self.verbose_check, reset_button)
 
         self.setLayout(layout)
@@ -315,10 +314,12 @@ class FittingOptionsDialog(QDialog):
         # Algorithm
         if "algorithm" in self.current_options:
             algo = self.current_options["algorithm"]
-            # Use MatchStartsWith so "NLSQ" matches "NLSQ (default)"
-            idx = self.algo_combo.findText(algo, flags=Qt.MatchFlag.MatchStartsWith)
-            if idx >= 0:
-                self.algo_combo.setCurrentIndex(idx)
+            if not self.algo_combo.set_current_data(algo):
+                self.algo_combo.setCurrentIndex(0)
+                # Options saved before the method list was trimmed: the old
+                # "NLSQ Global" choice is the auto_global workflow.
+                if algo == "NLSQ Global" and "workflow" not in self.current_options:
+                    self.workflow_combo.setCurrentText("auto_global")
 
         # Max iterations
         if "max_iter" in self.current_options:
@@ -338,10 +339,6 @@ class FittingOptionsDialog(QDialog):
 
         if "num_starts" in self.current_options:
             self.num_starts_spin.setValue(self.current_options["num_starts"])
-
-        # Use bounds
-        if "use_bounds" in self.current_options:
-            self.use_bounds_check.setChecked(self.current_options["use_bounds"])
 
         # Verbose
         if "verbose" in self.current_options:
@@ -430,7 +427,6 @@ class FittingOptionsDialog(QDialog):
         self.xtol_spin.setValue(1e-8)
         self.multistart_check.setChecked(False)
         self.num_starts_spin.setValue(5)
-        self.use_bounds_check.setChecked(True)
         self.verbose_check.setChecked(False)
         self.jacobian_combo.setCurrentIndex(0)  # Auto
 
@@ -462,24 +458,22 @@ class FittingOptionsDialog(QDialog):
             - xtol: Parameter tolerance
             - multistart: Whether to use multi-start
             - num_starts: Number of starts (if multistart)
-            - use_bounds: Whether to use parameter bounds
             - verbose: Whether to print verbose output
         """
-        algo_text = self.algo_combo.currentText()
-        # Extract algorithm name (remove " (default)" suffix if present)
-        algorithm = algo_text.split(" (")[0]
-
         options = {
-            "algorithm": algorithm,
             "workflow": self.workflow_combo.currentText(),
             "auto_bounds": self.auto_bounds_check.isChecked(),
             "max_iter": self.max_iter_spin.value(),
             "ftol": self.ftol_spin.value(),
             "xtol": self.xtol_spin.value(),
             "multistart": self.multistart_check.isChecked(),
-            "use_bounds": self.use_bounds_check.isChecked(),
             "verbose": self.verbose_check.isChecked(),
         }
+
+        # "auto" is the backend default; omit it so only a real choice is sent
+        algorithm = self.algo_combo.currentData()
+        if algorithm and algorithm != "auto":
+            options["algorithm"] = algorithm
 
         # Add num_starts only if multistart is enabled
         if options["multistart"]:

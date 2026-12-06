@@ -78,11 +78,16 @@ class PipelineBatchRunner(QRunnable):
                             "status": "running"
                         }
                 self._service.dataset_run_started.emit(dataset_id)
-                ctx = pipeline_context_from_library(self._library, [dataset_id])
-                steps_for_dataset = self._substitute_dataset_id(self._steps, dataset_id)
                 fatal = False
                 error_msg = None
                 try:
+                    # Inside the try: a failure here must mark only this dataset
+                    # failed and still emit dataset_run_finished (which clears its
+                    # active_jobs entry).
+                    ctx = pipeline_context_from_library(self._library, [dataset_id])
+                    steps_for_dataset = self._substitute_dataset_id(
+                        self._steps, dataset_id
+                    )
                     result = self._service.execute(
                         steps=steps_for_dataset,
                         initial_context=ctx,
@@ -162,7 +167,7 @@ class PipelineBatchRunner(QRunnable):
         for step in steps:
             new_config = dict(step.config)
             if "path" in new_config and "{id}" in new_config["path"]:
-                new_config["path"] = new_config["path"].format(id=dataset_id)
+                new_config["path"] = new_config["path"].replace("{id}", dataset_id)
             substituted.append(
                 type(step)(id=step.id, step_type=step.step_type, config=new_config)
             )

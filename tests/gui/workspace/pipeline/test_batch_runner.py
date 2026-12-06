@@ -326,3 +326,68 @@ def test_batch_runner_transform_step_record_round_trips_output_as_rheodata(
     import numpy as np
 
     np.testing.assert_array_equal(loaded_step["output"].x, step_record["output"].x)
+
+
+class _RecordingService:
+    """Minimal stand-in for PipelineExecutionService (signals + execute)."""
+
+    def __init__(self):
+        from PySide6.QtCore import QObject, Signal
+
+        class _Sig(QObject):
+            dataset_run_started = Signal(str)
+            dataset_run_finished = Signal(str, object)
+
+        self._sig = _Sig()
+        self.dataset_run_started = self._sig.dataset_run_started
+        self.dataset_run_finished = self._sig.dataset_run_finished
+        self.executed_paths = []
+        self.finished = []
+        self.dataset_run_finished.connect(lambda d, r: self.finished.append((d, r)))
+
+    def execute(self, steps, **_kw):
+        from types import SimpleNamespace
+
+        self.executed_paths.append([s.config.get("path") for s in steps])
+        return SimpleNamespace(status="completed", error=None, step_results={})
+
+
+def test_substitute_dataset_id_leaves_other_braces_literal():
+    steps = [
+        PipelineStepConfig(
+            id="e", step_type="export", config={"path": "out/{id}_{model}/{0}.csv"}
+        )
+    ]
+    out = PipelineBatchRunner._substitute_dataset_id(steps, "ds1")
+    assert out[0].config["path"] == "out/ds1_{model}/{0}.csv"
+
+
+def test_batch_runner_context_failure_marks_dataset_failed_and_continues(monkeypatch):
+    import rheojax.gui.workspace.pipeline.batch_runner as br
+
+    def _ctx(lib, ids):
+        if ids == ["ds1"]:
+            raise RuntimeError("context boom")
+        return {}
+
+    monkeypatch.setattr(br, "pipeline_context_from_library", _ctx)
+    svc = _RecordingService()
+    state = AppState()
+    state.active_jobs.by_id["batch"] = {"status": "starting"}
+    steps = [
+        PipelineStepConfig(id="e", step_type="export", config={"path": "{id}.csv"})
+    ]
+    runner = PipelineBatchRunner(
+        svc,
+        steps,
+        ["ds1", "ds2"],
+        state.library,
+        threading.Event(),
+        app_state=state,
+        batch_job_id="batch",
+    )
+    runner.run()
+    statuses = {d: r["status"] for d, r in svc.finished}
+    assert statuses == {"ds1": "failed", "ds2": "completed"}
+    assert "context boom" in dict(svc.finished)["ds1"]["error"]
+    assert "batch" not in state.active_jobs.by_id

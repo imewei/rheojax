@@ -173,3 +173,83 @@ def test_optional_float_below_advertised_minimum_is_clamped(qapp):
     form = ParameterFormBuilder(specs)
     form._widgets["C1"].setValue(0.05)
     assert form.get_values()["C1"] >= 0.1
+
+
+@pytest.mark.parametrize("lo", [1e-12, 1e-9, 1e-3, 0.1])
+def test_small_positive_minimum_is_not_rounded_to_zero(qapp, lo):
+    specs = {
+        "p": {"type": "float", "default": lo * 10, "range": (lo, 1e3), "label": "p"}
+    }
+    form = ParameterFormBuilder(specs)
+    widget = form._widgets["p"]
+    assert widget.minimum() == pytest.approx(lo, rel=1e-12)
+    widget.setValue(lo)
+    assert form.get_values()["p"] == pytest.approx(lo, rel=1e-12)
+    widget.setValue(0.0)  # positive-only parameter: 0 is clamped to the minimum
+    assert form.get_values()["p"] == pytest.approx(lo, rel=1e-12)
+
+
+def test_small_value_typed_in_scientific_notation_round_trips(qapp):
+    specs = {
+        "p": {"type": "float", "default": 1.0, "range": (1e-12, 1e3), "label": "p"}
+    }
+    form = ParameterFormBuilder(specs)
+    widget = form._widgets["p"]
+    widget.lineEdit().setText("2.5e-9")
+    widget.interpretText()
+    assert form.get_values()["p"] == pytest.approx(2.5e-9, rel=1e-12)
+    assert widget.text() == "2.5e-09"
+
+
+def test_optional_small_positive_minimum_is_a_value_not_auto(qapp):
+    specs = {
+        "tau0": {
+            "type": "float",
+            "default": None,
+            "optional": True,
+            "label": "tau0",
+            "range": (1e-9, 1e3),
+        }
+    }
+    form = ParameterFormBuilder(specs)
+    widget = form._widgets["tau0"]
+    assert form.get_values()["tau0"] is None
+    widget.setValue(1e-9)  # the advertised minimum is a legitimate entry
+    assert form.get_values()["tau0"] == pytest.approx(1e-9, rel=1e-12)
+    widget.setValue(1e-10)  # below the advertised minimum snaps up, not accepted
+    assert form.get_values()["tau0"] == pytest.approx(1e-9, rel=1e-12)
+    widget.lineEdit().setText("1e-12")
+    widget.interpretText()
+    assert form.get_values()["tau0"] == pytest.approx(1e-9, rel=1e-12)
+    widget.setValue(widget.minimum())
+    assert form.get_values()["tau0"] is None
+
+
+def test_real_transform_specs_with_positive_minimum_are_enterable(qapp):
+    from rheojax.gui.services.transform_service import TransformService
+
+    service = TransformService()
+    checked = 0
+    for key in service.get_available_transforms():
+        for name, spec in service.get_transform_params(key).items():
+            if spec["type"] != "float" or "range" not in spec:
+                continue
+            lo = spec["range"][0]
+            if not 0 < lo < 0.01:
+                continue
+            form = ParameterFormBuilder({name: spec})
+            widget = form._widgets[name]
+            widget.setValue(lo)
+            assert widget.value() == pytest.approx(lo, rel=1e-12), (key, name)
+            checked += 1
+    assert checked >= 1
+
+
+def test_wide_positive_range_steps_relative_to_value(qapp):
+    specs = {
+        "p": {"type": "float", "default": 1e-6, "range": (1e-6, 1e6), "label": "p"}
+    }
+    form = ParameterFormBuilder(specs)
+    widget = form._widgets["p"]
+    widget.stepBy(1)
+    assert widget.value() < 1e-4

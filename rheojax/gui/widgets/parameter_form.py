@@ -22,6 +22,7 @@ from rheojax.gui.compat import (
 from rheojax.gui.resources.styles.tokens import Spacing, Typography
 from rheojax.gui.utils.layout_helpers import set_zero_margins
 from rheojax.gui.widgets.dropdown import RheoComboBox
+from rheojax.gui.widgets.scientific_spinbox import ScientificDoubleSpinBox
 from rheojax.logging import get_logger
 
 logger = get_logger(__name__)
@@ -74,24 +75,27 @@ class ParameterFormBuilder(QWidget):
             tooltip = spec.get("description", "")
 
             if ptype == "float":
-                widget = QDoubleSpinBox()
+                widget = ScientificDoubleSpinBox()
                 widget.blockSignals(True)
                 default = spec["default"]
                 lo, hi = spec.get("range", (0.0, 1e6))
                 if default is not None:
                     lo = min(lo, default)
                     hi = max(hi, default)
-                # Adaptive decimals: 4 for small ranges, 2 for large
-                decimals = 4 if (hi - lo) < 10 else 2
-                widget.setDecimals(decimals)
                 # Step size: ~1% of range or based on magnitude
                 step = 10 ** (math.floor(math.log10(max(abs(hi - lo), 1e-10))) - 2)
                 widget.setSingleStep(step)
+                if lo > 0 and hi / lo > 1e4:
+                    # Positive range spanning decades: a fixed step would jump
+                    # from the minimum straight past most of the range.
+                    widget.setStepType(QDoubleSpinBox.StepType.AdaptiveDecimalStepType)
                 if spec.get("optional"):
                     # Qt idiom: the minimum shows specialValueText and means None.
-                    # The sentinel must stay representable at ``decimals`` places.
+                    # The sentinel sits one step below the advertised minimum, so
+                    # the minimum itself stays a real, enterable value.
                     self._optional[name] = lo
-                    lo = round(lo - max(step, 10**-decimals), decimals)
+                    widget.set_entry_minimum(lo)
+                    lo = lo - step
                     widget.setSpecialValueText("auto")
                 widget.setRange(lo, hi)
                 widget.setValue(lo if default is None else default)
