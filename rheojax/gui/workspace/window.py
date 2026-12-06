@@ -211,19 +211,9 @@ class _WindowChrome:
             return
         chosen = self._detect_os_color_scheme() if theme == "system" else theme
         try:
+            # No "* { font-size }" rule: main.py's app.setFont(base_font) already
+            # cascades, and a blanket rule overrides base.qss's own sizes (PR #91).
             stylesheet = load_stylesheet(chosen)
-            # main.py sets an adaptive base font size at startup and appends
-            # a matching "* { font-size: ...pt; }" rule to the stylesheet
-            # (see main.py's app.setFont(base_font) + stylesheet +=
-            # f"\n* {{ font-size: {base_font_size:.1f}pt; }}\n"). A bare
-            # app.setStyleSheet(load_stylesheet(chosen)) here would replace
-            # the whole stylesheet and silently drop that rule on every
-            # theme switch, including the first one (_build_workspace calls
-            # _apply_theme almost immediately after main.py's initial
-            # setStyleSheet). Recover the already-applied base font size
-            # from the app's current QFont and re-append the same rule.
-            font_size = app.font().pointSizeF()
-            stylesheet += f"\n* {{ font-size: {font_size:.1f}pt; }}\n"
             app.setStyleSheet(stylesheet)
             ThemeManager.set_theme(chosen)
         except Exception as exc:
@@ -526,6 +516,9 @@ class WorkspaceWindow(QMainWindow, _WindowChrome):
         self._rail.dataset_preview_requested.connect(self._on_dataset_preview_requested)
         self._rail.dataset_selected.connect(self._on_rail_dataset_selected)
         self._rail.dataset_delete_requested.connect(self._on_dataset_delete_requested)
+        self._rail.dataset_protocol_change_requested.connect(
+            self._on_dataset_protocol_change_requested
+        )
         self._canvas = StepperCanvas(self._controllers[self._mode], self)
         self._wire_canvas(self._canvas)
         self._install_bodies(self._mode, self._canvas)
@@ -653,6 +646,12 @@ class WorkspaceWindow(QMainWindow, _WindowChrome):
             )
         except (RuntimeError, TypeError):
             pass
+        try:
+            self._rail.dataset_protocol_change_requested.disconnect(
+                self._on_dataset_protocol_change_requested
+            )
+        except (RuntimeError, TypeError):
+            pass
         from rheojax.gui.compat import _is_qobject_alive
 
         if self._preview_dialog is not None:
@@ -704,7 +703,14 @@ class WorkspaceWindow(QMainWindow, _WindowChrome):
 
                 try:
                     new_state = load_project_v2(path)
-                except (ValueError, FileNotFoundError, OSError, BadZipFile) as exc:
+                except (
+                    ValueError,
+                    FileNotFoundError,
+                    OSError,
+                    BadZipFile,
+                    TypeError,
+                    KeyError,
+                ) as exc:
                     QMessageBox.critical(self, "Open Failed", str(exc))
                     return
                 self._rebuild(new_state)
@@ -1140,6 +1146,49 @@ class WorkspaceWindow(QMainWindow, _WindowChrome):
         self._notifier.changed.emit()
         self.log_dock.append_record(logging.INFO, f'Deleted dataset "{ref.name}"')
 
+    def _ask_protocol(self, current: str) -> str | None:
+        """Prompt for a dataset protocol (seam for tests); None if cancelled."""
+        from PySide6.QtWidgets import QInputDialog
+
+        from rheojax.core.inventory import Protocol
+
+        items = [p.value for p in Protocol]
+        idx = items.index(current) if current in items else 0
+        choice, ok = QInputDialog.getItem(
+            self, "Set Protocol", "Protocol:", items, idx, False
+        )
+        return choice if ok else None
+
+    def _on_dataset_protocol_change_requested(self, dataset_id: str) -> None:
+        """Re-tag a dataset's protocol (auto-detection only knows
+        relaxation/creep/oscillation/flow; startup/LAOS land as "unknown")."""
+        import dataclasses
+
+        with self._state.library.lock:
+            try:
+                ref = self._state.library.get(dataset_id)
+            except KeyError:
+                return
+            try:
+                payload = self._state.library.load_payload(dataset_id)
+            except KeyError:
+                payload = None
+        new = self._ask_protocol(ref.protocol_type)
+        if not new or new == ref.protocol_type:
+            return
+        # RheoData.update_metadata also syncs _explicit_test_mode, which the
+        # pipeline worker reads; writing metadata["test_mode"] alone leaves it stale.
+        if hasattr(payload, "update_metadata"):
+            payload.update_metadata({"test_mode": new})
+        elif isinstance(getattr(payload, "metadata", None), dict):
+            payload.metadata["test_mode"] = new
+        self._commit_dataset(
+            dataclasses.replace(ref, protocol_type=new), payload, overwrite=True
+        )
+        self.log_dock.append_record(
+            logging.INFO, f'Set protocol of "{ref.name}" to {new}'
+        )
+
     def _commit_dataset(self, ref, payload=None, overwrite: bool = False) -> None:
         # Hold the library's lock across both calls so a concurrent reader never
         # observes a DatasetRef registered by add() before store_payload() has
@@ -1290,9 +1339,14 @@ class WorkspaceWindow(QMainWindow, _WindowChrome):
             meta["test_mode"] = test_mode
 
             if source_file and source_file not in hash_cache:
-                hash_cache[source_file] = hashlib.sha256(
-                    Path(source_file).read_bytes()
-                ).hexdigest()
+                try:
+                    hash_cache[source_file] = hashlib.sha256(
+                        Path(source_file).read_bytes()
+                    ).hexdigest()
+                except OSError:
+                    # File moved/deleted since the worker read it: keep the
+                    # (already loaded) dataset rather than aborting the batch.
+                    hash_cache[source_file] = ""
 
             if source_file:
                 stem = Path(source_file).stem

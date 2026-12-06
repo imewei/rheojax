@@ -206,11 +206,19 @@ class TransformService:
                     "range": (0.001, 1000),
                     "description": "Reference shear rate (1/s)",
                 },
-                "auto_shift": {
-                    "type": "bool",
-                    "default": False,
-                    "label": "Auto Shift",
-                    "description": "Auto-calculate shift factors",
+                "x": {
+                    "type": "float",
+                    "default": 1.5,
+                    "label": "SGR Noise Temperature",
+                    "range": (0.01, 10.0),
+                    "description": "Dimensionless SGR noise temperature",
+                },
+                "tau0": {
+                    "type": "float",
+                    "default": 0.01,
+                    "label": "SGR Attempt Time",
+                    "range": (1e-9, 1e3),
+                    "description": "SGR attempt time (s)",
                 },
             },
             "owchirp": {
@@ -285,23 +293,6 @@ class TransformService:
                     "label": "Method",
                     "description": "Differentiation method",
                 },
-                # ponytail: `mode` and `validate_window` are declared here (and
-                # `mode`'s presence is pinned by test_derivative_has_mode) but
-                # apply_transform()'s derivative branch never reads either, and
-                # SmoothDerivative.__init__ accepts neither -- so both render as
-                # no-op controls now that get_transform_params() resolves
-                # `smooth_derivative`. Two ways out: (a) give SmoothDerivative a
-                # real mode/validate_window signature and wire apply_transform()
-                # to pass them through, or (b) delete both param specs and update
-                # test_derivative_has_mode to assert their absence instead. Pick
-                # one the next time SmoothDerivative's behavior is touched.
-                "mode": {
-                    "type": "choice",
-                    "choices": ["mirror", "nearest", "constant", "wrap"],
-                    "default": "mirror",
-                    "label": "Padding Mode",
-                    "description": "Boundary extension mode for Savitzky-Golay filter",
-                },
                 "smooth_before": {
                     "type": "bool",
                     "default": False,
@@ -313,12 +304,6 @@ class TransformService:
                     "default": False,
                     "label": "Smooth After",
                     "description": "Apply smoothing after differentiation",
-                },
-                "validate_window": {
-                    "type": "bool",
-                    "default": True,
-                    "label": "Validate Window",
-                    "description": "Force odd window length",
                 },
             },
             "mutation_number": {
@@ -716,6 +701,8 @@ class TransformService:
 
                 reference_gamma_dot = params.get("reference_gamma_dot", 1.0)
                 auto_shift = params.get("auto_shift", False)
+                x = params.get("x")
+                tau0 = params.get("tau0")
 
                 logger.debug(
                     "Applying SRFS transform",
@@ -726,7 +713,9 @@ class TransformService:
                 srfs = SRFS(
                     reference_gamma_dot=reference_gamma_dot, auto_shift=auto_shift
                 )
-                master_curve, shift_factors = srfs.transform(data)
+                master_curve, shift_factors = srfs.transform(
+                    data, x=x, tau0=tau0, return_shifts=True
+                )
 
                 logger.info(
                     "Transform complete",

@@ -21,6 +21,19 @@ from rheojax.gui.foundation.metrics import (
 from rheojax.gui.foundation.metrics import (
     reduced_chi_squared as _reduced_chi_squared,
 )
+from rheojax.gui.jobs.cancellation import CancellationError
+
+
+def _stop_optimization_base() -> type[Exception]:
+    try:
+        from nlsq.callbacks import StopOptimization
+    except ImportError:  # pragma: no cover - older NLSQ without callbacks
+        return Exception
+    return StopOptimization
+
+
+class _FitCancelled(CancellationError, _stop_optimization_base()):  # type: ignore[misc]
+    """Raised by the fit progress callback when the user cancels."""
 
 
 def run_fit_isolated(
@@ -78,12 +91,16 @@ def run_fit_isolated(
     last_iteration = 0
     last_loss = float("inf")
 
-    def progress_callback(iteration: int, cost: float, **kwargs):
+    # NLSQ calls this with keywords iteration/cost/params/info; the extras must
+    # be accepted or NLSQ swallows the TypeError and no progress ever flows.
+    def progress_callback(iteration: int, cost: float, **_nlsq_extras: Any):
         nonlocal last_iteration, last_loss
         if cancel_event.is_set():
-            from rheojax.gui.jobs.cancellation import CancellationError
-
-            raise CancellationError("Operation cancelled by user")
+            # NLSQ swallows every callback exception except StopOptimization
+            # (it only warns and keeps iterating), so the raised type must be
+            # both: StopOptimization halts NLSQ, CancellationError is what
+            # ModelService/FitWorker/HL-style callers handle.
+            raise _FitCancelled("Operation cancelled by user")
         last_iteration = iteration
         last_loss = cost
         percent = min(int(iteration / max_iter * 100), 100)
@@ -106,6 +123,11 @@ def run_fit_isolated(
         model_config=model_config,
         **fit_kwargs,
     )
+
+    # NLSQ treats StopOptimization as a normal early termination and returns a
+    # partial fit rather than raising; surface it as a cancellation.
+    if cancel_event.is_set():
+        raise _FitCancelled("Operation cancelled by user")
 
     fit_time = time.perf_counter() - start_time
 
@@ -175,7 +197,24 @@ def run_fit_isolated(
             float(svc_metadata["bic"]) if svc_metadata.get("bic") is not None else None
         ),
         "metadata": {k: v for k, v in svc_metadata.items() if _is_serializable(v)},
+        # NUTS needs the fitted model's protocol state (HL/DMT/ITT-MCT/STZ/IKH/
+        # SGR/VLB/HVM/GMM); the metadata filter above drops it (a dict holding
+        # arrays), so surface it top-level as NumPy.
+        "fitted_model_state": _state_to_numpy(svc_metadata.get("fitted_model_state")),
     }
+
+
+def _state_to_numpy(state: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Convert fitted_model_state array values (JAX etc.) to picklable NumPy."""
+    if not state:
+        return None
+    out: dict[str, Any] = {}
+    for k, v in state.items():
+        if hasattr(v, "__array__") and not isinstance(v, np.ndarray | np.generic):
+            v = np.asarray(v)
+        if _is_serializable(v):
+            out[k] = v
+    return out or None
 
 
 def _is_serializable(value: Any) -> bool:
@@ -186,6 +225,6 @@ def _is_serializable(value: Any) -> bool:
         return all(_is_serializable(v) for v in value)
     if isinstance(value, dict):
         return all(_is_serializable(v) for v in value.values())
-    if isinstance(value, np.ndarray):
+    if isinstance(value, np.ndarray | np.generic):
         return True
     return False

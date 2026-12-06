@@ -69,10 +69,23 @@ def infer_output_protocol(library, transform_key, slots) -> str:
         first = first[0] if first else None
     if not first:
         return ""
-    return library.get(first).protocol_type
+    try:
+        return library.get(first).protocol_type
+    except KeyError:
+        # Input dataset removed while the run was in flight.
+        return ""
 
 
-_TRANSFORM_JOB_KEY = "transform"
+_TRANSFORM_JOB_SUFFIX = ":transform"
+
+
+def _input_job_keys(slots) -> list[str]:
+    """active_jobs keys, one per input dataset id, as "<id>:transform" so
+    window.py's delete guard (matches "<id>:" prefixes) sees the run."""
+    ids: list[str] = []
+    for v in slots.values():
+        ids.extend(v if isinstance(v, list) else [v])
+    return [f"{i}{_TRANSFORM_JOB_SUFFIX}" for i in ids if isinstance(i, str) and i]
 
 
 def _make_run_fn(library, active_jobs=None):
@@ -103,15 +116,17 @@ def _make_run_fn(library, active_jobs=None):
         # very `library`/TransformState this closure still writes into --
         # while the run is still in flight, or let Save race a torn
         # snapshot against it.
-        cancel_token = CancellationToken(job_id=_TRANSFORM_JOB_KEY)
+        job_keys = _input_job_keys(slots) or ["transform"]
+        cancel_token = CancellationToken(job_id=job_keys[0])
         worker = TransformWorker(
             transform_key, data, params=config, cancel_token=cancel_token
         )
         if active_jobs is not None:
-            active_jobs.by_id[_TRANSFORM_JOB_KEY] = {
-                "status": "running",
-                "worker": cancel_token,
-            }
+            for key in job_keys:
+                active_jobs.by_id[key] = {
+                    "status": "running",
+                    "worker": cancel_token,
+                }
         loop = QEventLoop()
         outcome: dict = {}
 
@@ -135,7 +150,8 @@ def _make_run_fn(library, active_jobs=None):
             loop.exec()
         finally:
             if active_jobs is not None:
-                active_jobs.by_id.pop(_TRANSFORM_JOB_KEY, None)
+                for key in job_keys:
+                    active_jobs.by_id.pop(key, None)
 
         if "error" in outcome:
             raise RuntimeError(outcome["error"])

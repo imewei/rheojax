@@ -254,7 +254,11 @@ class ProcessWorkerAdapter(QRunnable):
     def cancel(self) -> None:
         """Request cancellation with escalation to SIGTERM/SIGKILL."""
         logger.debug("Cancel requested for subprocess worker")
-        self._cancel_token.cancel()
+        # run() already finished and released the token (_ensure_process_dead).
+        token = self._cancel_token
+        if token is None:
+            return
+        token.cancel()
         self._escalate_kill()
 
     # ---- internals ---------------------------------------------------------
@@ -702,6 +706,7 @@ def make_bayesian_worker(
     dataset_id: str = "",
     target_accept: float = 0.8,
     max_tree_depth: int | None = None,
+    model_config: dict[str, Any] | None = None,
 ) -> Any:
     """Create a Bayesian worker (subprocess or thread mode).
 
@@ -755,6 +760,7 @@ def make_bayesian_worker(
             dataset_id=dataset_id,
             target_accept=target_accept,
             max_tree_depth=max_tree_depth,
+            model_config=model_config,
         )
 
     # Subprocess mode — use functools.partial with module-level entry
@@ -795,6 +801,7 @@ def make_bayesian_worker(
         dataset_id=dataset_id,
         target_accept=target_accept,
         max_tree_depth=max_tree_depth,
+        model_config=model_config,
     )
 
     return ProcessWorkerAdapter(work_fn)

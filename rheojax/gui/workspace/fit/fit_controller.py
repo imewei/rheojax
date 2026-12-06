@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-import multiprocessing
 import queue
 
 import numpy as np
@@ -25,26 +24,22 @@ from rheojax.gui.workspace.fit.step6_export import ExportStep
 _CHANGED = ["model_key", "column_map", "nlsq_result", "nuts_result", None, None]
 
 
-def _r2_sort_key(result: dict | None) -> float:
-    """Multi-start restart-selection key: treat missing/NaN r_squared as the
-    worst possible score (-1.0), never as itself.
+def _r2_sort_key(result: dict | None) -> tuple[bool, float]:
+    """Multi-start restart-selection key, compared lexicographically.
 
-    subprocess_fit.run_fit_isolated's r_squared can legitimately come back
-    NaN (a degenerate fit). `nan > x` and `x > nan` are both always False in
-    Python, so once a NaN became `best_r2` no later, better restart could
-    ever replace it -- defeating multi-start under exactly the failure
-    conditions it exists to escape.
+    A failed (or missing) restart ranks below every successful one; within a
+    tier, NaN/missing r_squared ranks at -inf and any real R^2 (even negative)
+    beats it. ``nan > x`` is always False in Python, so a raw NaN used as
+    ``best_r2`` would otherwise block every later, better restart.
     """
     if not result:
-        return -1.0
-    v = result.get("r_squared")
-    if v is None:
-        return -1.0
+        return (False, -math.inf)
+    ok = bool(result.get("success", True))
     try:
-        v = float(v)
+        v = float(result.get("r_squared"))
     except (TypeError, ValueError):
-        return -1.0
-    return -1.0 if math.isnan(v) else v
+        v = math.nan
+    return (ok, -math.inf if math.isnan(v) else v)
 
 
 class _CallableWorkerSignals(QObject):
@@ -185,6 +180,7 @@ def _make_fit_fn(library, fit_state, active_jobs=None, status_bar=None):
         # own NOTE at window.py's _on_delete_dataset_clicked.
         job_id = f"{data_ref}:nlsq"
         token = ProcessCancellationToken(job_id=job_id)
+        del column_map
         # Register for the whole call (all multi-start restarts), not per
         # _run_on_thread call -- _run_on_thread pumps a nested QEventLoop, so
         # New/Open/Close (which only check active_jobs.by_id) would otherwise
@@ -216,6 +212,13 @@ def _make_fit_fn(library, fit_state, active_jobs=None, status_bar=None):
                 status_bar.hide_progress()
 
     return _fit_fn
+
+
+def _jitter(cfg: dict, rng) -> float:
+    """+/-20% multi-start jitter, clipped into the user's bounds (if any)."""
+    v = cfg["value"] * (1 + rng.uniform(-0.2, 0.2))
+    b = cfg.get("bounds")
+    return float(np.clip(v, b[0], b[1])) if b else v
 
 
 def _fit_fn_body(
@@ -269,44 +272,43 @@ def _fit_fn_body(
                     if cfg.get("fixed") is True
                     else {
                         **cfg,
-                        "value": cfg["value"] * (1 + rng.uniform(-0.2, 0.2)),
+                        "value": _jitter(cfg, rng),
                     }
                 )
                 for name, cfg in initial_params.items()
             }
-        progress_queue = multiprocessing.Queue()
-        try:
-            result = _run_on_thread(
-                lambda start_params=start_params, progress_queue=progress_queue: (
-                    run_fit_isolated(
-                        model_key,
-                        rheo_data.x,
-                        rheo_data.y,
-                        test_mode=test_mode,
-                        initial_params=start_params or {},
-                        options=options or {},
-                        progress_queue=progress_queue,
-                        cancel_event=cancel_event,
-                        dataset_id=data_ref,
-                        model_config=model_config,
-                        metadata=metadata,
-                    )
-                ),
-                progress_queue=progress_queue,
-                on_progress=_make_progress_reporter(
-                    active_jobs, job_id or data_ref, status_bar
-                ),
-            )
-        finally:
-            # Release the queue's feeder thread/fds/semaphore -- mirrors
-            # ProcessWorkerAdapter._ensure_process_dead()'s queue cleanup.
-            try:
-                progress_queue.close()
-                progress_queue.join_thread()
-            except (OSError, ValueError, BrokenPipeError):
-                pass
+        # In-process thread queue: a multiprocessing.Queue's feeder thread
+        # makes get_nowait() race the put (immediate reads came back empty).
+        progress_queue = queue.Queue()
+        result = _run_on_thread(
+            lambda start_params=start_params, progress_queue=progress_queue: (
+                run_fit_isolated(
+                    model_key,
+                    rheo_data.x,
+                    rheo_data.y,
+                    test_mode=test_mode,
+                    initial_params=start_params or {},
+                    options=options or {},
+                    progress_queue=progress_queue,
+                    cancel_event=cancel_event,
+                    dataset_id=data_ref,
+                    model_config=model_config,
+                    metadata=metadata,
+                )
+            ),
+            progress_queue=progress_queue,
+            on_progress=_make_progress_reporter(
+                active_jobs, job_id or data_ref, status_bar
+            ),
+        )
+        # The optimizer may ignore/outlive the cancel signal and still return a
+        # fit; a cancelled run's result must never be applied.
+        if cancel_event is not None and cancel_event.is_set():
+            from rheojax.gui.jobs.cancellation import CancellationError
+
+            raise CancellationError("Operation cancelled by user")
         r2 = _r2_sort_key(result)
-        best_r2 = _r2_sort_key(best) if best else -1.0
+        best_r2 = _r2_sort_key(best)
         if best is None or r2 > best_r2:
             best = result
     # ponytail: run_fit_isolated's real result dict key is "parameters"
@@ -326,6 +328,18 @@ def _fit_fn_body(
     # the already-loaded rheo_data so downstream consumers see real data.
     if isinstance(best, dict):
         best = {**best, "x": rheo_data.x, "y": rheo_data.y}
+        # User bounds / fixed flags (fixed -> (v, v)) so NUTS honours them.
+        pb = {
+            n: (
+                (c["value"], c["value"])
+                if c.get("fixed") is True
+                else tuple(c["bounds"])
+            )
+            for n, c in (initial_params or {}).items()
+            if isinstance(c, dict) and (c.get("fixed") is True or c.get("bounds"))
+        }
+        if pb:
+            best["param_bounds"] = pb
     return best
 
 
@@ -351,7 +365,8 @@ def _make_sample_fn(library, fit_state, active_jobs=None, status_bar=None):
             }
         if status_bar is not None:
             status_bar.show_progress(0, 100, "Sampling...")
-        progress_queue = multiprocessing.Queue()
+        nlsq = fit_state.nlsq_result if isinstance(fit_state.nlsq_result, dict) else {}
+        progress_queue = queue.Queue()  # in-process; see _fit_fn_body
         try:
             return _run_on_thread(
                 lambda: run_bayesian_isolated(
@@ -371,19 +386,18 @@ def _make_sample_fn(library, fit_state, active_jobs=None, status_bar=None):
                     target_accept=config.get("target_accept", 0.8),
                     model_config=fit_state.model_config,
                     metadata=getattr(rheo_data, "metadata", None),
+                    fitted_model_state=nlsq.get("fitted_model_state"),
                     max_tree_depth=config.get("max_tree_depth"),
+                    **(
+                        {"param_bounds": nlsq["param_bounds"]}
+                        if nlsq.get("param_bounds")
+                        else {}
+                    ),
                 ),
                 progress_queue=progress_queue,
                 on_progress=_make_progress_reporter(active_jobs, job_id, status_bar),
             )
         finally:
-            # Release the queue's feeder thread/fds/semaphore -- mirrors
-            # ProcessWorkerAdapter._ensure_process_dead()'s queue cleanup.
-            try:
-                progress_queue.close()
-                progress_queue.join_thread()
-            except (OSError, ValueError, BrokenPipeError):
-                pass
             if active_jobs is not None:
                 active_jobs.by_id.pop(job_id, None)
             if status_bar is not None:

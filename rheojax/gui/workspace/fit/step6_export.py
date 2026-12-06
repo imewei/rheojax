@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import uuid
 from pathlib import Path
@@ -126,7 +127,11 @@ class ExportStep(QWidget):
         job_id = f"export:{uuid.uuid4().hex}"
         if self._active_jobs is not None:
             self._active_jobs.by_id[job_id] = {}
-        worker = ExportWorker(lambda _progress: self.export_bundle(directory))
+        # Snapshot live state on the GUI thread: the worker reads these several
+        # times while the user can still edit/invalidate (None-ing nlsq_result
+        # mid-write would otherwise raise or write a mixed bundle).
+        snap = self._snapshot()
+        worker = ExportWorker(lambda _progress: self.export_bundle(directory, snap))
         worker.signals.completed.connect(
             lambda _result, jid=job_id: self._on_export_finished(directory, jid)
         )
@@ -190,13 +195,32 @@ class ExportStep(QWidget):
             prov["convergence_verdict"] = self._state.nuts_result["verdict"]
         return prov
 
-    def export_bundle(self, directory: Path | str) -> dict[str, Path]:
-        """Write parameters/fitted-curve/provenance (+ posterior, if run) to `directory`."""
+    def _snapshot(self) -> dict:
+        return {
+            "nlsq_result": dict(self._state.nlsq_result or {}),
+            "nuts_result": (
+                dict(self._state.nuts_result)
+                if self._state.nuts_result is not None
+                else None
+            ),
+            "provenance": copy.deepcopy(self.provenance()),
+        }
+
+    def export_bundle(
+        self, directory: Path | str, snapshot: dict | None = None
+    ) -> dict[str, Path]:
+        """Write parameters/fitted-curve/provenance (+ posterior, if run) to `directory`.
+
+        *snapshot* (from ``_snapshot()``) lets off-thread callers export a
+        consistent copy; default reads the live state.
+        """
+        snap = snapshot or self._snapshot()
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         written: dict[str, Path] = {}
 
-        result = self._state.nlsq_result or {}
+        result = snap["nlsq_result"]
+        nuts_result = snap["nuts_result"]
         params_path = directory / "parameters.csv"
         self._export_service.export_parameters(
             SimpleNamespace(parameters=result.get("params", {})), params_path
@@ -206,20 +230,26 @@ class ExportStep(QWidget):
         x, y_fit = result.get("x"), result.get("y_fit")
         if x is not None and y_fit is not None:
             curve_path = directory / "fitted_curve.csv"
+            y_arr = np.asarray(y_fit)
+            if np.iscomplexobj(y_arr):  # oscillation: G* = G' + iG''
+                cols, header = [x, y_arr.real, y_arr.imag], "x,G_prime,G_double_prime"
+            elif y_arr.ndim == 2 and y_arr.shape[1] == 2:
+                # real (N, 2) [G', G''] predictions (e.g. fractional models)
+                cols, header = [x, y_arr[:, 0], y_arr[:, 1]], "x,G_prime,G_double_prime"
+            else:
+                cols, header = [x, y_arr], "x,y_fit"
             np.savetxt(
                 curve_path,
-                np.column_stack([x, y_fit]),
+                np.column_stack(cols),
                 delimiter=",",
-                header="x,y_fit",
+                header=header,
                 comments="",
             )
             written["fitted_curve"] = curve_path
 
-        if self._state.nuts_result is not None:
+        if nuts_result is not None:
             posterior_path = directory / "posterior_samples.nc"
-            self._export_service.export_posterior_netcdf(
-                self._state.nuts_result, posterior_path
-            )
+            self._export_service.export_posterior_netcdf(nuts_result, posterior_path)
             written["posterior_samples"] = posterior_path
 
             # bundle_manifest() promises a "diagnostics" item whenever NUTS
@@ -228,15 +258,17 @@ class ExportStep(QWidget):
             # instead of only folding the verdict into provenance.json.
             diagnostics_path = directory / "diagnostics.json"
             diagnostics = {
-                k: self._state.nuts_result.get(k)
+                k: nuts_result.get(k)
                 for k in ("r_hat", "ess", "bfmi", "divergences", "verdict")
-                if k in self._state.nuts_result
+                if k in nuts_result
             }
             diagnostics_path.write_text(json.dumps(diagnostics, default=str, indent=2))
             written["diagnostics"] = diagnostics_path
 
         provenance_path = directory / "provenance.json"
-        provenance_path.write_text(json.dumps(self.provenance(), default=str, indent=2))
+        provenance_path.write_text(
+            json.dumps(snap["provenance"], default=str, indent=2)
+        )
         written["provenance"] = provenance_path
 
         return written

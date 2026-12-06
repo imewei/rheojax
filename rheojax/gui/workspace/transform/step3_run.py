@@ -48,6 +48,9 @@ class RunStep(QWidget):
         # leaves this same button clickable for the run's whole duration --
         # disable it so a second click can't start an overlapping run.
         self._btn.setEnabled(False)
+        # Same stale-result guard as NlsqStep/NutsStep: the nested event loop
+        # inside run_fn lets the user invalidate this run (bumps revision).
+        revision_at_start = self._state.revision
         try:
             result = self._run_fn(
                 self._state.transform_key, self._state.slots, self._state.config
@@ -64,6 +67,8 @@ class RunStep(QWidget):
             self._status.setText(f"Transform failed: {exc}")
             return
         else:
+            if self._state.revision != revision_at_start:
+                return
             self._state.result = result
             self._status.setText("✓ done")
             self.edited.emit()

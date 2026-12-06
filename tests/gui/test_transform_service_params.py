@@ -1,6 +1,28 @@
 """Tests for TransformService parameter spec completeness."""
 
+import numpy as np
+
+from rheojax.core.data import RheoData
 from rheojax.gui.services.transform_service import TransformService
+
+
+def test_srfs_service_passes_the_requested_shift_parameters():
+    omega = np.array([1.0, 10.0])
+    sweeps = [
+        RheoData(
+            x=omega,
+            y=np.array([1.0 + 1.0j, 2.0 + 0.5j]),
+            x_units="rad/s",
+            domain="frequency",
+            metadata={"reference_gamma_dot": rate},
+        )
+        for rate in (1.0, 10.0)
+    ]
+    master, info = TransformService().apply_transform(
+        "srfs", sweeps, {"reference_gamma_dot": 1.0, "x": 1.5, "tau0": 0.01}
+    )
+    np.testing.assert_allclose(info["shift_factors"][10.0], np.sqrt(10))
+    np.testing.assert_allclose(master.x, np.sort(np.r_[omega, omega * np.sqrt(10)]))
 
 
 def test_all_params_have_label_and_type():
@@ -52,12 +74,11 @@ def test_mastercurve_has_shift_method():
     assert params["shift_method"]["type"] == "choice"
 
 
-def test_derivative_has_mode():
-    """Derivative must include mode (padding) param."""
-    service = TransformService()
-    params = service.get_transform_params("derivative")
-    assert "mode" in params
-    assert params["mode"]["type"] == "choice"
+def test_derivative_params_match_smooth_derivative_signature():
+    """No no-op controls: SmoothDerivative accepts neither mode nor validate_window."""
+    params = TransformService().get_transform_params("derivative")
+    assert "mode" not in params
+    assert "validate_window" not in params
 
 
 def test_get_transform_metadata_returns_all_transforms():
@@ -106,10 +127,8 @@ def test_preview_returns_plot_data():
             "window_length": 11,
             "poly_order": 3,
             "method": "savgol",
-            "validate_window": True,
             "smooth_before": False,
             "smooth_after": False,
-            "mode": "mirror",
         },
     )
     assert "x_before" in result

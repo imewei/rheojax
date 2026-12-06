@@ -112,7 +112,7 @@ def test_on_export_clicked_reports_failure_instead_of_raising(
         QFileDialog, "getExistingDirectory", lambda *a, **k: str(tmp_path)
     )
 
-    def _raise(_directory):
+    def _raise(_directory, _snapshot=None):
         raise OSError("disk full")
 
     monkeypatch.setattr(step, "export_bundle", _raise)

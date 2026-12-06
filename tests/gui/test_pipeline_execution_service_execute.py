@@ -158,6 +158,7 @@ def test_execute_forwards_max_tree_depth_to_bayesian_worker(qtbot, monkeypatch):
             step_type="fit",
             config={
                 "model_name": "maxwell",
+                "model_config": {},
                 "run_nuts": True,
                 "nuts_config": {
                     "num_warmup": 50,
@@ -176,6 +177,9 @@ def test_execute_forwards_max_tree_depth_to_bayesian_worker(qtbot, monkeypatch):
     )
     assert result.step_results["s1"].nuts.status == "completed"
     assert captured["max_tree_depth"] == 7
+    # NUTS must see the same model construction / NLSQ state as the fit step.
+    assert captured["model_config"] == {}
+    assert "fitted_model_state" in captured
 
 
 def test_execute_runs_transform_step(qtbot):

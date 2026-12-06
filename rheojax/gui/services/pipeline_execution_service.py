@@ -428,6 +428,8 @@ class PipelineExecutionService(QObject):
             dataset_id=dataset_id,
             target_accept=nuts_cfg.get("target_accept", 0.8),
             max_tree_depth=nuts_cfg.get("max_tree_depth"),
+            model_config=config.get("model_config"),
+            fitted_model_state=(nlsq_phase.result or {}).get("fitted_model_state"),
         )
         self.phase_worker_ready.emit(dataset_id, step.id, "nuts", nuts_worker)
         nuts_phase = self._run_worker_phase(nuts_worker)
