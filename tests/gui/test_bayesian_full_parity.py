@@ -11,6 +11,7 @@ import pytest
 from rheojax.core.arviz_utils import inference_data_from_dict
 from rheojax.core.data import RheoData
 from rheojax.gui.services.bayesian_service import BayesianService
+from rheojax.models import _ensure_all_registered
 
 pytestmark = [pytest.mark.slow]
 
@@ -25,6 +26,7 @@ def test_bayesian_full_parity_notebook_like_relaxation():
 
     data = RheoData(x=t, y=y, metadata={"test_mode": "relaxation"}, validate=False)
 
+    _ensure_all_registered()  # otherwise the guard below skips silently
     svc = BayesianService()
     if not svc.get_default_priors("maxwell"):
         pytest.skip("maxwell model not registered for Bayesian tests")

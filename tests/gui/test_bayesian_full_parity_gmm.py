@@ -8,6 +8,7 @@ import pytest
 
 from rheojax.core.data import RheoData
 from rheojax.gui.services.bayesian_service import BayesianService
+from rheojax.models import _ensure_all_registered
 
 pytestmark = [pytest.mark.slow]
 
@@ -22,6 +23,7 @@ def test_bayesian_full_parity_gmm_like():
 
     data = RheoData(x=t, y=y, metadata={"test_mode": "relaxation"}, validate=False)
 
+    _ensure_all_registered()  # otherwise the guard below skips silently
     svc = BayesianService()
     model_name = "generalized_maxwell"
     if not svc.get_default_priors(model_name):
