@@ -33,4 +33,10 @@ def pipeline_context_from_library(
     """
     if not ids:
         return {}
-    return {"data": lib.load_payload(ids[0]), "dataset_id": ids[0]}
+    context = {"data": lib.load_payload(ids[0]), "dataset_id": ids[0]}
+    ref = lib.get(ids[0])
+    if ref.fit_protocol == "":
+        # Same marker a transform step sets, so the fit guard sees stored outputs.
+        context["protocol_type"] = ""
+        context["transform"] = ref.provenance.get("transform_key", ref.name)
+    return context

@@ -152,10 +152,10 @@ class TransformService:
                 },
                 "shift_method": {
                     "type": "choice",
-                    "choices": ["wlf", "arrhenius", "manual"],
+                    "choices": ["wlf", "arrhenius"],
                     "default": "wlf",
                     "label": "Shift Method",
-                    "description": "Method for calculating shift factors (WLF constants are fitted from the data unless C1 and C2 are both given)",
+                    "description": "Shift law used when auto shift is off (WLF constants are fitted from the data unless C1 and C2 are both given; arrhenius needs E_a)",
                 },
                 "C1": {
                     "type": "float",
@@ -172,6 +172,15 @@ class TransformService:
                     "label": "WLF C2",
                     "range": (1.0, 1000.0),
                     "description": "WLF constant C2 in K ('auto' = fit from data; give C1 and C2 together)",
+                },
+                "E_a": {
+                    "type": "float",
+                    "default": None,
+                    "optional": True,
+                    "none_text": "not set",
+                    "label": "Activation Energy E_a (J/mol)",
+                    "range": (1e3, 1e6),
+                    "description": "Arrhenius activation energy in J/mol (required for the arrhenius method)",
                 },
             },
             "fft": {
@@ -241,16 +250,16 @@ class TransformService:
                 "min_frequency": {
                     "type": "float",
                     "default": 0.01,
-                    "label": "Min Frequency",
+                    "label": "Min Frequency (Hz)",
                     "range": (0.0001, 1e6),
-                    "description": "Minimum frequency (rad/s)",
+                    "description": "Minimum frequency (Hz)",
                 },
                 "max_frequency": {
                     "type": "float",
                     "default": 100.0,
-                    "label": "Max Frequency",
+                    "label": "Max Frequency (Hz)",
                     "range": (0.0001, 1e6),
-                    "description": "Maximum frequency (rad/s)",
+                    "description": "Maximum frequency (Hz)",
                 },
                 "n_frequencies": {
                     "type": "int",
@@ -325,7 +334,7 @@ class TransformService:
             "mutation_number": {
                 "integration_method": {
                     "type": "choice",
-                    "choices": ["trapz", "simpson", "romberg"],
+                    "choices": ["trapz", "simpson"],
                     "default": "trapz",
                     "label": "Integration Method",
                     "description": "Numerical integration method",
@@ -338,7 +347,7 @@ class TransformService:
                 },
                 "extrapolation_model": {
                     "type": "choice",
-                    "choices": ["exponential", "power_law", "linear"],
+                    "choices": ["exponential", "powerlaw"],
                     "default": "exponential",
                     "label": "Extrapolation Model",
                     "description": "Model for data extrapolation",
@@ -668,6 +677,7 @@ class TransformService:
                     method=shift_method,
                     C1=params.get("C1"),
                     C2=params.get("C2"),
+                    E_a=params.get("E_a"),
                 )
                 if shift_method == "wlf" and not auto_shift and mc.C1 is None:
                     # No user-supplied WLF constants: fit them from the data

@@ -6,7 +6,7 @@ to quantify the degree of time-dependence in viscoelastic materials.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, get_args
 
 import numpy as np
 
@@ -100,6 +100,18 @@ class MutationNumber(BaseTransform):
             Model for extrapolation
         """
         super().__init__()
+        # "power_law" is what saved GUI configs hold.
+        if extrapolation_model == "power_law":
+            extrapolation_model = "powerlaw"
+        # Checked here because _apply_extrapolation() treats a ValueError as a
+        # failed tail fit and carries on without the tail.
+        if integration_method not in get_args(IntegrationMethod):
+            raise ValueError(f"Unknown integration method: {integration_method}")
+        if extrapolate and extrapolation_model not in ("exponential", "powerlaw"):
+            raise ValueError(
+                f"Unknown extrapolation model: {extrapolation_model!r} "
+                "(use 'exponential' or 'powerlaw')"
+            )
         self.integration_method = integration_method
         self.extrapolate = extrapolate
         self.extrapolation_model = extrapolation_model

@@ -225,5 +225,5 @@ def test_infer_output_protocol_same_domain_still_resolves_real_type():
             lineage=[],
         )
     )
-    ptype = infer_output_protocol(lib, "smooth_derivative", {"input": "osc1"})
+    ptype = infer_output_protocol(lib, "mastercurve", {"datasets": ["osc1"]})
     assert ptype == "oscillation"

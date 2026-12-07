@@ -22,6 +22,19 @@ class DatasetRef:
     provenance: dict[str, Any]
     lineage: list[str] = field(default_factory=list)
 
+    @property
+    def fit_protocol(self) -> str | None:
+        """``protocol_type`` with its two empty meanings told apart.
+
+        None: no protocol assigned (still fittable). "": a derived dataset
+        that must not be fitted.
+        """
+        if self.protocol_type:
+            return self.protocol_type
+        if self.origin == "derived" and not self.provenance.get("fit_eligible"):
+            return ""
+        return None
+
 
 class DatasetLibrary:
     def __init__(self) -> None:

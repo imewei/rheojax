@@ -7,6 +7,7 @@ Service for loading, validating, and managing rheological data.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,18 @@ from rheojax.io.readers.csv_reader import detect_csv_delimiter
 from rheojax.logging import get_logger
 
 logger = get_logger(__name__)
+
+# A "/" followed by a modulus: "G''/G'", not the unit slash of "G''/GPa".
+_QUOTIENT = re.compile(
+    r"/[\s(\[|]*(?:[ge](?:['\"*\u2032\u2033\u201d]|[-_]?(?:stor|loss|prime|double)"
+    r"|pp?(?![a-z]))|(?:storage|loss)(?![a-z]))",
+    re.IGNORECASE,
+)
+
+
+def is_quotient_header(name: str) -> bool:
+    """True for a ratio of moduli, which must not be guessed as a modulus."""
+    return _QUOTIENT.search(str(name)) is not None
 
 
 class DataService:
@@ -875,8 +888,6 @@ class DataService:
             Dictionary with 'x_suggestions', 'y_suggestions', and 'y2_suggestions' lists
         """
         logger.debug("get_column_suggestions called", filepath=str(file_path))
-        import re
-
         import pandas as pd
 
         suggestions = {"x_suggestions": [], "y_suggestions": [], "y2_suggestions": []}
@@ -886,6 +897,11 @@ class DataService:
             # Convert to lowercase, remove underscores/spaces, handle primes
             normalized = col.lower()
             normalized = normalized.replace("_", "").replace(" ", "").replace("-", "")
+            normalized = (
+                normalized.replace("\u2033", "''")
+                .replace("\u2032", "'")
+                .replace('"', "''")
+            )
             # Handle prime notation: G' -> gprime, G'' -> gdoubleprime
             normalized = normalized.replace("''", "doubleprime").replace("'", "prime")
             return normalized
@@ -983,8 +999,8 @@ class DataService:
                 "g''",
                 "gpp",
                 "gdouble",
-                "loss",
-                "lossy",
+                "edoubleprime",
+                "lossmodulus",
             ]
 
             # Match columns to patterns
@@ -995,8 +1011,14 @@ class DataService:
                         suggestions["x_suggestions"].append(col)
                     continue  # Don't check Y patterns if matched X
 
+                if is_quotient_header(col):
+                    continue  # a ratio, not a modulus
+
                 # Check Y2 patterns first (more specific than Y)
-                if matches_pattern(col, y2_patterns):
+                # "epp" needs boundaries: it is a substring of e.g. "step p...".
+                if matches_pattern(col, y2_patterns) or re.search(
+                    r"(?<![a-z])epp(?![a-z])", col.lower()
+                ):
                     if col not in suggestions["y2_suggestions"]:
                         suggestions["y2_suggestions"].append(col)
                     continue

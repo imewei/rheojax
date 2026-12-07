@@ -96,7 +96,7 @@ class ParameterFormBuilder(QWidget):
                     self._optional[name] = lo
                     widget.set_entry_minimum(lo)
                     lo = lo - step
-                    widget.setSpecialValueText("auto")
+                    widget.setSpecialValueText(spec.get("none_text", "auto"))
                 widget.setRange(lo, hi)
                 widget.setValue(lo if default is None else default)
                 widget.blockSignals(False)

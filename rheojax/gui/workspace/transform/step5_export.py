@@ -200,7 +200,11 @@ class TransformExportStep(QWidget):
             units={},
             row_count=0,
             hash="",
-            provenance=self.provenance(),
+            # None (unassigned input) stays fittable; "" does not.
+            provenance={
+                **self.provenance(),
+                "fit_eligible": result["protocol_type"] != "",
+            },
             lineage=lineage,
         )
         output = (self._state.result or {}).get("output")

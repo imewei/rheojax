@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEventLoop, QThreadPool
 
-from rheojax.core.registry import TransformRegistry
 from rheojax.gui.foundation.invalidation import (
     _TRANSFORM_CASCADE,
     _TRANSFORM_CLEAR,
@@ -19,7 +18,11 @@ from rheojax.gui.workspace.transform.step3_run import RunStep
 from rheojax.gui.workspace.transform.step4_visualize import TransformVisualizeStep
 from rheojax.gui.workspace.transform.step5_export import TransformExportStep
 
-_DOMAIN_CHANGING = {"spectral", "decomposition"}
+# Output is the same physical quantity as the input.
+_SAME_QUANTITY = {"mastercurve", "srfs"}
+# Output is a modulus or stress whose protocol the transform itself declares.
+_DECLARES_MODE = {"prony_conversion", "lve_envelope"}
+_FFT = {"fft_analysis", "fft"}
 
 
 def _resolve_slot_data(library, transform_key, slots):
@@ -37,43 +40,49 @@ def _resolve_slot_data(library, transform_key, slots):
     return [library.load_payload(slots[s.name]) for s in specs]
 
 
-def _is_same_domain(transform_key: str) -> bool:
-    info = TransformRegistry.get_info(transform_key)
-    if info is None:
-        return True  # unrecognized key -> conservative default, preserve type
-    category = str(info.transform_type).split(".")[-1].lower()
-    return category not in _DOMAIN_CHANGING
+def output_protocol(transform_key: str, input_protocol, output=None):
+    """Fit protocol of a transform's output; "" means it must not be fitted.
 
+    ``input_protocol`` and the result follow ``DatasetRef.fit_protocol``:
+    None is "unassigned", which is still fittable.
 
-def infer_output_protocol(library, transform_key, slots) -> str:
-    """Same-domain transforms (superposition/processing/analysis) plausibly
-    keep the input's protocol type; domain-changing transforms (spectral/
-    decomposition), and any case where the input protocol can't be resolved,
-    get "" (empty string, never None), matching the design spec's own
-    documented fallback: such outputs are "stored but not offered to typed
-    Fit slots" (design §7) -- `""` never equality-matches a real protocol
-    string in `DatasetLibrary.datasets_of_type()`, so it's excluded from
-    typed Fit slots while still being a valid, storable `DatasetRef`.
-    Per-transform-exact output typing (e.g. does prony_conversion's spectrum
-    count as "relaxation"?) is a refinement left for a follow-up once each of
-    the 14 transforms' real output domain is confirmed -- this default only
-    ever *under*-offers a derived dataset to Fit, never mis-tags one.
+    Only superpositions and the inverse of an unwindowed FFT keep the input
+    protocol and only declared conversions name a new one. Everything else
+    (spectra, decompositions, derivatives, scalars, comparisons) is a different
+    quantity, so the ``test_mode`` that its metadata copied from the input does
+    not describe it.
+
+    A forward FFT records ``input_protocol`` in ``output.metadata`` so that the
+    inverse can restore it, in the same run or from a stored spectrum.
     """
-    if not _is_same_domain(transform_key):
-        return ""
+    metadata = getattr(output, "metadata", None)
+    if transform_key in _DECLARES_MODE:
+        return (metadata or {}).get("test_mode") or ""
+    if transform_key in _FFT and metadata:
+        if metadata.get("transform") == "fft":
+            metadata["fit_protocol_before_fft"] = input_protocol
+        elif metadata.get("transform") == "ifft" and metadata.get("_windowed") is False:
+            return metadata.get("fit_protocol_before_fft", "")
+    return input_protocol if transform_key in _SAME_QUANTITY else ""
+
+
+def infer_output_protocol(library, transform_key, slots, output=None) -> str | None:
+    """``output_protocol()`` with the input protocol looked up in ``library``.
+
+    "" and None are both stored as "", which is not offered to typed Fit slots
+    (design §7): it never equality-matches a protocol in ``datasets_of_type()``.
+    """
     specs = transform_slots(transform_key)
-    if not specs:
-        return ""
-    first = slots.get(specs[0].name)
+    first = slots.get(specs[0].name) if specs else None
     if isinstance(first, list):
         first = first[0] if first else None
-    if not first:
-        return ""
-    try:
-        return library.get(first).protocol_type
-    except KeyError:
-        # Input dataset removed while the run was in flight.
-        return ""
+    input_protocol = ""
+    if first:
+        try:
+            input_protocol = library.get(first).fit_protocol
+        except KeyError:
+            pass  # Input dataset removed while the run was in flight.
+    return output_protocol(transform_key, input_protocol, output)
 
 
 _TRANSFORM_JOB_SUFFIX = ":transform"
@@ -168,7 +177,9 @@ def _make_run_fn(library, active_jobs=None):
             "input": data,
             "output": tr.data,
             "result": tr.extras,
-            "protocol_type": infer_output_protocol(library, transform_key, slots),
+            "protocol_type": infer_output_protocol(
+                library, transform_key, slots, tr.data
+            ),
         }
 
     return _run

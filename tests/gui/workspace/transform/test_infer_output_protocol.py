@@ -19,8 +19,8 @@ def _ref(id, ptype):
 def test_infer_output_protocol_same_domain_transform():
     lib = DatasetLibrary()
     lib.add(_ref("d1", "oscillation"))
-    # smooth_derivative is same-domain (processing category) -- keeps source protocol
-    result = infer_output_protocol(lib, "smooth_derivative", {"input": "d1"})
+    # A superposition is the same quantity -- keeps the source protocol
+    result = infer_output_protocol(lib, "mastercurve", {"datasets": ["d1"]})
     assert result == "oscillation"
 
 

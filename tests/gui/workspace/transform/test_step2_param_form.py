@@ -21,6 +21,7 @@ def test_param_form_seeds_config_with_defaults(qtbot):
         "shift_method": "wlf",
         "C1": None,  # None => WLF constants fitted from the data
         "C2": None,
+        "E_a": None,  # None => Arrhenius energy not supplied
     }
 
 

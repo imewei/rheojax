@@ -82,8 +82,8 @@ def test_pick_fill_run_save_round_trips_through_library(qapp, monkeypatch):
     bodies[2].run()
     assert app_state.transform.result is not None
     assert app_state.transform.result["output"].x == [1.0, 2.0]
-    # smooth_derivative is same-domain -> protocol_type carried through
-    assert app_state.transform.result["protocol_type"] == "oscillation"
+    # A derivative is a different quantity -> stored without a fit protocol
+    assert app_state.transform.result["protocol_type"] == ""
 
     # 4. Save to the library via the real TransformExportStep.
     new_id = bodies[4].save_to_library()
@@ -93,7 +93,7 @@ def test_pick_fill_run_save_round_trips_through_library(qapp, monkeypatch):
     #    KeyError-elimination this whole plan exists to prove works
     #    end-to-end.
     ref = app_state.library.get(new_id)
-    assert ref.protocol_type == "oscillation"
+    assert ref.protocol_type == ""
     assert ref.origin == "derived"
     payload = app_state.library.load_payload(new_id)
     assert payload.x == [1.0, 2.0]

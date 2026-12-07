@@ -108,14 +108,18 @@ class SlotsStep(QWidget):
         # state.config silently keeps the edited value -- that mismatch left
         # the UI showing a stale default even though a different value was
         # actually in effect.
-        specs_with_current_values = {
-            name: (
-                {**spec, "default": self._state.config[name]}
-                if name in self._state.config
-                else spec
-            )
-            for name, spec in params.items()
-        }
+        config = self._state.config
+        if config.get("extrapolation_model") == "power_law":
+            config["extrapolation_model"] = "powerlaw"
+        specs_with_current_values = {}
+        for name, spec in params.items():
+            if name in config:
+                spec = {**spec, "default": config[name]}
+                # A saved choice that is no longer offered stays visible: the
+                # combo must not show one algorithm while another one runs.
+                if spec["type"] == "choice" and config[name] not in spec["choices"]:
+                    spec["choices"] = [*spec["choices"], config[name]]
+            specs_with_current_values[name] = spec
         self._param_form = ParameterFormBuilder(specs_with_current_values, self)
         for name, spec in params.items():
             self._state.config.setdefault(name, spec["default"])

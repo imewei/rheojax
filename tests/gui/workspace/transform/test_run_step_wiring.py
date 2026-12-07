@@ -52,8 +52,8 @@ def test_build_transform_controller_injects_real_run_fn(qapp, monkeypatch):
 
     assert app.transform.result is not None
     assert app.transform.result["output"].x[0] == 1.0
-    # "smooth_derivative" is same-domain (not spectral/decomposition) -> protocol_type preserved
-    assert app.transform.result["protocol_type"] == "flow_curve"
+    # A derivative is a different quantity -> not offered to typed Fit slots
+    assert app.transform.result["protocol_type"] == ""
     # Regression: step4_visualize.py's "Input vs output" overlay tab reads
     # payload["input"] -- _make_run_fn resolved the slot data into `data`
     # right before invoking the worker but never attached it to the result

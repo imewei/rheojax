@@ -24,6 +24,7 @@ from rheojax.gui.compat import (
     QVBoxLayout,
     QWidget,
 )
+from rheojax.gui.services.data_service import is_quotient_header
 from rheojax.gui.widgets import RheoComboBox
 from rheojax.logging import get_logger
 
@@ -308,8 +309,10 @@ class ColumnMapperDialog(QDialog):
         # X and Y are required; Y2 and Temperature are optional (placeholder = unset)
         self.x_combo.set_items_safely(self.columns)
         self.y_combo.set_items_safely(self.columns)
-        self.y2_combo.set_items_safely(self.columns)
-        self.temp_combo.set_items_safely(self.columns)
+        # A placeholder cannot be reselected, so unsetting needs a real item.
+        optional = [("None", ""), *((str(c), c) for c in self.columns)]
+        self.y2_combo.set_items_safely(optional)
+        self.temp_combo.set_items_safely(optional)
 
     def _apply_current_mapping(self) -> None:
         """Apply current mapping to combo boxes."""
@@ -362,7 +365,21 @@ class ColumnMapperDialog(QDialog):
             "stress",
             "g*",
         ]
-        y2_patterns = ["g''", "gpp", "loss"]
+        # Modulus names only: a bare "loss" also matches loss tangent / factor.
+        y2_patterns = [
+            f"{m}{suffix}"
+            for m in "ge"
+            for suffix in (
+                "''",
+                '"',
+                "\u2033",
+                "\u2032\u2032",
+                "pp",
+                "_double_prime",
+                " double prime",
+                "doubleprime",
+            )
+        ] + ["loss modulus", "loss_modulus", "lossmodulus"]
         temp_patterns = ["temp", "temperature"]
 
         claimed: set[str] = set()
@@ -375,6 +392,8 @@ class ColumnMapperDialog(QDialog):
             for i in range(combo.count()):
                 text = combo.itemText(i).lower()
                 if text in claimed:
+                    continue
+                if combo in (self.y_combo, self.y2_combo) and is_quotient_header(text):
                     continue
                 for pattern in patterns:
                     # Alphanumeric boundaries (not \b): \b fails after symbolic
@@ -439,14 +458,10 @@ class ColumnMapperDialog(QDialog):
             "y": self.y_combo.currentText(),
         }
 
-        # Add optional columns if selected (empty text = placeholder/unset)
-        y2_col = self.y2_combo.currentText()
-        if y2_col:
-            mapping["y2"] = y2_col
-
-        temp_col = self.temp_combo.currentText()
-        if temp_col:
-            mapping["temperature"] = temp_col
+        # Add optional columns if selected (placeholder data is None, "None" is "")
+        for key, combo in (("y2", self.y2_combo), ("temperature", self.temp_combo)):
+            if combo.currentData() not in (None, ""):
+                mapping[key] = combo.currentText()
 
         logger.debug(
             "Getting mapping",

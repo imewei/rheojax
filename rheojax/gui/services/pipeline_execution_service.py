@@ -248,6 +248,9 @@ class PipelineExecutionService(QObject):
                         step, context, library, persist=consumed_downstream
                     )
                 elif step.step_type == "fit":
+                    # Checked here: _execute_pipeline_fit's isolation error is
+                    # batch-fatal and this one is per-dataset.
+                    self._require_fit_eligible(context)
                     fit_result = self._execute_pipeline_fit(
                         step, context, stop_requested=stop_requested
                     )
@@ -325,10 +328,12 @@ class PipelineExecutionService(QObject):
         )
         transformed = result[0] if isinstance(result, tuple) else result
         protocol_type = infer_output_protocol(
-            library, transform_key, {primary_slot: dataset_id}
+            library, transform_key, {primary_slot: dataset_id}, transformed
         )
 
         context["data"] = transformed
+        context["protocol_type"] = protocol_type
+        context["transform"] = transform_key
         new_dataset_id = None
         if persist:
             new_dataset_id = uuid.uuid4().hex
@@ -340,12 +345,16 @@ class PipelineExecutionService(QObject):
                     DatasetRef(
                         id=new_dataset_id,
                         name=f"{transform_key}_{dataset_id}",
-                        protocol_type=protocol_type,
+                        protocol_type=protocol_type or "",
                         origin="derived",
                         units={},
                         row_count=0,
                         hash="",
-                        provenance={"pipeline_step": step.id},
+                        provenance={
+                            "pipeline_step": step.id,
+                            "transform_key": transform_key,
+                            "fit_eligible": protocol_type != "",
+                        },
                         lineage=[dataset_id],
                     )
                 )
@@ -358,9 +367,21 @@ class PipelineExecutionService(QObject):
 
         return {
             "output": transformed,
-            "protocol_type": protocol_type,
+            "protocol_type": protocol_type or "",
             "dataset_id": new_dataset_id,
         }
+
+    @staticmethod
+    def _require_fit_eligible(context: dict) -> None:
+        """Refuse to fit a transform output that has no fit protocol."""
+        # "" is set by a transform step or a stored transform output;
+        # absent/None means the data has no such restriction.
+        if context.get("protocol_type") == "":
+            raise ValueError(
+                f"Cannot fit the output of the '{context['transform']}' transform: "
+                "it is not a quantity any fit protocol describes. Remove the fit "
+                "step or the transform."
+            )
 
     def _execute_pipeline_fit(
         self, step, context: dict, stop_requested=None
@@ -575,6 +596,7 @@ class PipelineExecutionService(QObject):
 
         data = self._data_service.load_file(str(file_path), **load_kwargs)
         context["data"] = data
+        context.pop("protocol_type", None)
         return data
 
     def _execute_transform(self, config: dict, context: dict) -> Any:
@@ -622,7 +644,15 @@ class PipelineExecutionService(QObject):
         else:
             transformed_data = result
 
+        from rheojax.gui.workspace.transform.transform_controller import (
+            output_protocol,
+        )
+
         context["data"] = transformed_data
+        context["protocol_type"] = output_protocol(
+            transform_name, context.get("protocol_type"), transformed_data
+        )
+        context["transform"] = transform_name
         return transformed_data
 
     def _execute_fit(self, config: dict, context: dict) -> Any:
@@ -657,6 +687,7 @@ class PipelineExecutionService(QObject):
         model_name = config.get("model", "")
         if not model_name:
             raise ValueError("Fit step requires a 'model' key in its config.")
+        self._require_fit_eligible(context)
 
         # ModelService.fit signature: fit(model_name, data, params, test_mode, ...)
         # params is a mandatory positional argument (dict of {name: value}).
@@ -725,6 +756,7 @@ class PipelineExecutionService(QObject):
         if self._bayesian_service is None:
             self._bayesian_service = BayesianService()
 
+        self._require_fit_eligible(context)
         data = context.get("data")
         if data is None:
             raise ValueError(

@@ -10,6 +10,7 @@ dataset_run_finished.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from PySide6.QtCore import QRunnable
@@ -52,6 +53,15 @@ class PipelineBatchRunner(QRunnable):
         )
 
         try:
+            collision = self._export_collision()
+            if collision:
+                # Nothing has launched: every dataset fails, none is overwritten.
+                self._service.pipeline_failed.emit(collision)
+                for dataset_id in self._selected_dataset_ids:
+                    self._service.dataset_run_finished.emit(
+                        dataset_id, self._failed_record(dataset_id, collision)
+                    )
+                return
             # ponytail: stop_requested is checked here (between datasets) and again
             # inside self._service.execute() (between steps, and between a fit
             # step's NLSQ/NUTS phases) -- but once a phase's worker.run() actually
@@ -142,6 +152,28 @@ class PipelineBatchRunner(QRunnable):
             if self._app_state is not None and self._batch_job_id is not None:
                 with self._app_state.active_jobs.lock:
                     self._app_state.active_jobs.by_id.pop(self._batch_job_id, None)
+
+    def _export_collision(self) -> str | None:
+        """Error message if two exports of this batch resolve to one file.
+
+        Only destinations within this run are compared; files left by earlier
+        runs are overwritten as before.
+        """
+        seen: set[str] = set()
+        for dataset_id in self._selected_dataset_ids:
+            for step in self._substitute_dataset_id(self._steps, dataset_id):
+                path = step.config.get("path")
+                if step.step_type != "export" or not path:
+                    continue
+                resolved = os.path.realpath(path)
+                if resolved in seen:
+                    return (
+                        f"Two exports in this run would write the same file: {path}. "
+                        "Put {id} in the export path (one file per dataset) and "
+                        "give each export step its own path."
+                    )
+                seen.add(resolved)
+        return None
 
     @staticmethod
     def _failed_record(dataset_id: str, error: str) -> dict:
