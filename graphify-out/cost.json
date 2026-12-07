@@ -103,8 +103,14 @@
       "output_tokens": 0,
       "files": 395,
       "type": "incremental"
+    },
+    {
+      "date": "2026-12-07T20:45:30.669109+00:00",
+      "input_tokens": 837073,
+      "output_tokens": 0,
+      "files": 378
     }
   ],
-  "total_input_tokens": 1376443,
+  "total_input_tokens": 2213516,
   "total_output_tokens": 47514
 }
