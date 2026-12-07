@@ -176,7 +176,6 @@ def test_quotient_header_is_never_the_loss_modulus(ratio):
         ["G' / Pa", "G'' / Pa"],
         ["G'/GPa", "G''/GPa"],
         ["G' (N/m^2)", "G'' (N/m^2)"],
-        ["G'/G0", "G''/G0"],
     ],
 )
 def test_unit_slash_headers_are_still_paired(pair):

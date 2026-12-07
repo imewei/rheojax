@@ -16,23 +16,11 @@ import pandas as pd
 
 from rheojax.core.data import RheoData
 from rheojax.io import auto_load
-from rheojax.io.readers._utils import normalize_temperature
+from rheojax.io.readers._utils import is_quotient_header, normalize_temperature
 from rheojax.io.readers.csv_reader import detect_csv_delimiter
 from rheojax.logging import get_logger
 
 logger = get_logger(__name__)
-
-# A "/" followed by a modulus: "G''/G'", not the unit slash of "G''/GPa".
-_QUOTIENT = re.compile(
-    r"/[\s(\[|]*(?:[ge](?:['\"*\u2032\u2033\u201d]|[-_]?(?:stor|loss|prime|double)"
-    r"|pp?(?![a-z]))|(?:storage|loss)(?![a-z]))",
-    re.IGNORECASE,
-)
-
-
-def is_quotient_header(name: str) -> bool:
-    """True for a ratio of moduli, which must not be guessed as a modulus."""
-    return _QUOTIENT.search(str(name)) is not None
 
 
 class DataService:

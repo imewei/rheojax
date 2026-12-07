@@ -12,6 +12,7 @@ from rheojax.io._exceptions import UnsupportedDataError
 from rheojax.io.readers._utils import (
     check_file_for_unsupported_data,
     find_column_by_pattern,
+    is_quotient_header,
 )
 from rheojax.io.readers.anton_paar import load_anton_paar
 from rheojax.io.readers.csv_reader import _read_csv_dataframe, load_csv
@@ -910,16 +911,8 @@ def _detect_modulus_pair(
         r"|loss[\s_-]*(?:factor|tangent)",
         re.IGNORECASE,
     )
-    # "G''/G'" is also a ratio; "G'' / Pa" and "G''/GPa" are units
-    quotient_pat = re.compile(
-        r"/\s*[(\[|\s]*(?:[ge](?:['\"*\u2032\u2033\u201d]|[-_]?(?:stor|loss))"
-        r"|(?:storage|loss)(?![a-z]))",
-        re.IGNORECASE,
-    )
     columns = [
-        col
-        for col in columns
-        if not (ratio_pat.search(col) or quotient_pat.search(col))
+        col for col in columns if not (ratio_pat.search(col) or is_quotient_header(col))
     ]
 
     for stor_pat, loss_pat in pair_patterns:

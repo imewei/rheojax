@@ -19,6 +19,28 @@ from rheojax.logging import get_logger
 
 logger = get_logger(__name__)
 
+# Units are a closed set, ratio denominators are not: after a modulus, "/" is a
+# unit slash only when a pressure unit follows ("G''/GPa", "N/m^2").
+_MODULUS_NAME = re.compile(
+    r"(?<![a-z])[ge](?:['\"*\u2032\u2033\u201d]|[-_]?(?:pp?|stor|loss|prime|double)"
+    r"(?![a-z])|(?![a-z]))|storage|loss|modulus",
+    re.IGNORECASE,
+)
+_PRESSURE_UNIT = re.compile(
+    r"[\s(\[|]*(?:[kmg]?pa|(?:c|m)?m(?:\^?2|\u00b2))(?![a-z0-9'\"*])", re.IGNORECASE
+)
+
+
+def is_quotient_header(name: str) -> bool:
+    """True for a ratio of moduli, which must not be guessed as a modulus."""
+    text = str(name)
+    return any(
+        _MODULUS_NAME.search(text[: slash.start()])
+        and not _PRESSURE_UNIT.match(text, slash.end())
+        for slash in re.finditer("/", text)
+    )
+
+
 if TYPE_CHECKING:
     from pathlib import Path
 
