@@ -644,22 +644,132 @@ def test_creep_schedule_is_a_function_of_time_only(model_cls):
 
 
 @pytest.mark.unit
-def test_transient_bayesian_runs_with_reverse_mode_nuts():
-    """NUTS uses its default reverse-mode gradient on a nonuniform grid."""
+def test_transient_bayesian_reverse_mode_is_opt_in():
+    """Reverse-mode NUTS stays available on request for a transient protocol."""
     m = LatticeEPM(L=4)
     t = np.array([0.0, 0.05, 0.5, 1.0])
     y = np.asarray(m.predict(t, test_mode="relaxation", gamma=0.5, smooth=True).y)
-    assert not getattr(m, "_use_forward_mode_ad", False)
-    m._cached_gamma = 0.5  # step strain, as a relaxation fit caches it
     result = m.fit_bayesian(
         t,
         y,
         test_mode="relaxation",
+        gamma=0.5,
         num_warmup=2,
         num_samples=2,
         num_chains=1,
+        forward_mode_differentiation=False,
     )
     assert np.all(np.isfinite(np.asarray(result.posterior_samples["mu"])))
+
+
+class _NutsBuilt(Exception):
+    pass
+
+
+def _nuts_kwargs(monkeypatch, m, t, y, **kw):
+    """kwargs fit_bayesian hands to numpyro NUTS (construction is aborted)."""
+    import numpyro.infer
+
+    seen = {}
+
+    def fake_nuts(model, **nuts_kwargs):
+        seen.update(nuts_kwargs)
+        raise _NutsBuilt
+
+    monkeypatch.setattr(numpyro.infer, "NUTS", fake_nuts)
+    with pytest.raises(_NutsBuilt):
+        m.fit_bayesian(t, y, num_warmup=2, num_samples=2, num_chains=1, **kw)
+    return seen
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_cls", [LatticeEPM, TensorialEPM])
+@pytest.mark.parametrize(
+    "mode,kw",
+    [
+        ("startup", {"gamma_dot": 0.5}),
+        ("relaxation", {"gamma": 0.5}),
+        ("creep", {"stress": 1.5}),
+        ("oscillation", {"gamma0": 0.1, "omega": 2.0}),
+    ],
+)
+def test_transient_nuts_defaults_to_forward_mode(monkeypatch, model_cls, mode, kw):
+    """Reverse mode through every substep stores n_substeps x L^2 residuals
+    (tens of GB for long records); the transient NUTS default is forward mode,
+    and an explicit choice wins."""
+    m = model_cls(L=4)
+    t = np.array([0.0, 0.05, 0.5, 1.0])
+    y = np.ones_like(t)
+    seen = _nuts_kwargs(monkeypatch, m, t, y, test_mode=mode, **kw)
+    assert seen.get("forward_mode_differentiation") is True
+    seen = _nuts_kwargs(
+        monkeypatch, m, t, y, test_mode=mode, forward_mode_differentiation=False, **kw
+    )
+    assert not seen.get("forward_mode_differentiation", False)
+    for key in kw:
+        assert key not in seen
+
+
+@pytest.mark.unit
+def test_flow_curve_nuts_keeps_reverse_mode(monkeypatch):
+    m = LatticeEPM(L=4)
+    g = np.logspace(-1, 0, 3)
+    seen = _nuts_kwargs(monkeypatch, m, g, g, test_mode="flow_curve")
+    assert not seen.get("forward_mode_differentiation", False)
+
+
+@pytest.mark.unit
+def test_forward_gradient_memory_is_bounded_on_long_records():
+    """The NUTS gradient route (forward mode) on 1e5 substeps of a 16x16
+    lattice compiles to O(L^2) temporaries, not O(n_substeps L^2) (the
+    reverse-mode route needs about 2.5 GB here)."""
+    m = LatticeEPM(L=16)
+    p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
+    t = jnp.asarray(np.concatenate([[0.0], np.logspace(-2, 3, 30)]))
+
+    def loss(q):
+        return jnp.sum(m.model_function(t, q, test_mode="relaxation", gamma=0.1))
+
+    compiled = jax.jit(jax.jacfwd(loss)).lower(p).compile()
+    assert compiled.memory_analysis().temp_size_in_bytes < 50e6
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_cls", [LatticeEPM, TensorialEPM])
+@pytest.mark.parametrize(
+    "mode,kw,canonical",
+    [
+        ("relaxation", {"gamma": 0.5}, {"gamma": 0.5}),
+        ("relaxation", {"strain": 0.5}, {"gamma": 0.5}),
+        ("creep", {"stress": 1.5}, {"stress": 1.5}),
+        ("creep", {"sigma_applied": 1.5}, {"stress": 1.5}),
+        ("startup", {"gamma_dot": 0.5}, {"gamma_dot": 0.5}),
+    ],
+)
+def test_fit_bayesian_protocol_inputs_match_predict(model_cls, mode, kw, canonical):
+    """fit_bayesian accepts the protocol inputs (and aliases) that fit and
+    predict accept, and the likelihood's forward model sees the same inputs
+    as predict."""
+    m = model_cls(L=4)
+    t = np.array([0.0, 0.05, 0.5, 1.0])
+    y = np.asarray(m.predict(t, test_mode=mode, smooth=True, seed=42, **kw).y)
+    calls = []
+    original = m.model_function
+
+    def spy(X, params, test_mode=None, **protocol_kwargs):
+        calls.append(protocol_kwargs)
+        return original(X, params, test_mode=test_mode, **protocol_kwargs)
+
+    m.model_function = spy
+    m.fit_bayesian(
+        t, y, test_mode=mode, num_warmup=2, num_samples=2, num_chains=1, **kw
+    )
+    del m.model_function
+    assert calls
+    p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
+    ref = np.asarray(m.predict(t, test_mode=mode, smooth=True, seed=42, **canonical).y)
+    got = np.asarray(original(t, p, test_mode=mode, **calls[-1]))
+    np.testing.assert_allclose(got, ref, rtol=1e-10, atol=1e-12)
 
 
 @pytest.mark.unit
@@ -701,11 +811,11 @@ def test_transient_bayesian_with_jit_model_args(model_cls):
     m = model_cls(L=4)
     t = np.array([0.0, 0.05, 0.5, 1.0])
     y = np.asarray(m.predict(t, test_mode="relaxation", gamma=0.5, smooth=True).y)
-    m._cached_gamma = 0.5
     result = m.fit_bayesian(
         t,
         y,
         test_mode="relaxation",
+        gamma=0.5,
         num_warmup=2,
         num_samples=2,
         num_chains=1,

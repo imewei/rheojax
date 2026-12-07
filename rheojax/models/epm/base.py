@@ -769,6 +769,15 @@ def _jit_oscillation_kernel(
 
 
 _STRESS_ALIASES = ("stress", "sigma_applied", "sigma", "stress_target", "stress_0")
+_STRAIN_ALIASES = ("gamma", "strain")
+_PROTOCOL_INPUT_KEYS = (
+    "gamma_dot",
+    "gamma0",
+    "omega",
+    *_STRAIN_ALIASES,
+    *_STRESS_ALIASES,
+)
+_STEADY_MODES = (None, "flow_curve", "rotation", "steady_shear")
 
 
 def _resolve_stress(kwargs: dict, default=None):
@@ -777,6 +786,26 @@ def _resolve_stress(kwargs: dict, default=None):
         if kwargs.get(k) is not None:
             return kwargs[k]
     return default
+
+
+def _resolve_strain(kwargs: dict, default=None):
+    """Return the relaxation step strain from kwargs ("gamma" wins over "strain")."""
+    for k in _STRAIN_ALIASES:
+        if kwargs.get(k) is not None:
+            return kwargs[k]
+    return default
+
+
+def _resolve_protocol_inputs(kwargs: dict) -> dict:
+    """Explicitly given protocol inputs, keyed by their canonical names."""
+    found = {
+        "gamma_dot": kwargs.get("gamma_dot"),
+        "gamma": _resolve_strain(kwargs),
+        "stress": _resolve_stress(kwargs),
+        "gamma0": kwargs.get("gamma0"),
+        "omega": kwargs.get("omega"),
+    }
+    return {k: v for k, v in found.items() if v is not None}
 
 
 class EPMBase(BaseModel):
@@ -1339,7 +1368,7 @@ class EPMBase(BaseModel):
         self._test_mode = test_mode
         self._cached_seed = kwargs.get("seed", 42)
         self._cached_gamma_dot = kwargs.get("gamma_dot", 0.1)
-        self._cached_gamma = kwargs.get("gamma", 0.1)
+        self._cached_gamma = _resolve_strain(kwargs, 0.1)
         self._cached_stress = _resolve_stress(kwargs, 1.0)
         self._cached_gamma0 = kwargs.get("gamma0", 0.01)
         self._cached_omega = kwargs.get("omega", 1.0)
@@ -1489,14 +1518,43 @@ class EPMBase(BaseModel):
 
         return elapsed
 
+    @property
+    def _use_forward_mode_ad(self) -> bool:
+        """NUTS default AD mode (read by ``BayesianMixin``): forward for transients.
+
+        A transient gradient runs through every integrator substep of an
+        L x L lattice. Reverse mode stores those residuals (memory ~ n_substeps
+        * L^2, tens of GB for long records); forward mode over the few
+        parameters needs O(L^2). Callers may still pass
+        ``forward_mode_differentiation=False``; ``jax.grad`` on concrete
+        times stays available.
+        """
+        return getattr(self, "_test_mode", None) not in _STEADY_MODES
+
+    @_use_forward_mode_ad.setter
+    def _use_forward_mode_ad(self, value) -> None:
+        # Derived from the protocol; restored model state cannot override it.
+        pass
+
     def fit_bayesian(self, *args, **kwargs):
         """Bayesian fit; see ``BaseModel.fit_bayesian``.
 
-        With ``jit_model_args=True`` NumPyro traces the times, so the substep
-        schedule is data dependent (see ``_substepped_scan``) and only
-        forward-mode AD applies; NUTS is switched to forward mode unless the
-        caller sets ``forward_mode_differentiation`` explicitly.
+        Protocol inputs (``gamma_dot``, step strain ``gamma``/``strain``,
+        creep stress ``stress``/``sigma_applied``/..., ``gamma0``, ``omega``)
+        are resolved once with the same aliases as ``fit``/``predict``,
+        cached on the model and removed from the sampler kwargs.
+
+        Transient protocols sample with forward-mode AD (see
+        ``_use_forward_mode_ad``). With ``jit_model_args=True`` NumPyro traces
+        the times, so the substep schedule is data dependent (see
+        ``_substepped_scan``) and only forward-mode AD applies for any
+        protocol. An explicit ``forward_mode_differentiation`` wins.
         """
+        inputs = _resolve_protocol_inputs(kwargs)
+        for key in _PROTOCOL_INPUT_KEYS:
+            kwargs.pop(key, None)
+        for name, value in inputs.items():
+            setattr(self, f"_cached_{name}", value)
         if kwargs.get("jit_model_args"):
             kwargs.setdefault("forward_mode_differentiation", True)
         return super().fit_bayesian(*args, **kwargs)
@@ -1546,7 +1604,9 @@ class EPMBase(BaseModel):
             "gamma_dot": protocol_kwargs.get(
                 "gamma_dot", getattr(self, "_cached_gamma_dot", 0.1)
             ),
-            "gamma": protocol_kwargs.get("gamma", getattr(self, "_cached_gamma", 0.1)),
+            "gamma": _resolve_strain(
+                protocol_kwargs, getattr(self, "_cached_gamma", 0.1)
+            ),
             "stress": _resolve_stress(
                 protocol_kwargs, getattr(self, "_cached_stress", 1.0)
             ),

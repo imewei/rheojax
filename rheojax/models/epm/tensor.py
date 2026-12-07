@@ -16,7 +16,12 @@ from rheojax.core.data import RheoData
 from rheojax.core.inventory import Protocol
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
-from rheojax.models.epm.base import EPMBase, _resolve_stress, _substepped_scan
+from rheojax.models.epm.base import (
+    EPMBase,
+    _resolve_strain,
+    _resolve_stress,
+    _substepped_scan,
+)
 from rheojax.utils.epm_kernels import update_yield_thresholds
 from rheojax.utils.epm_kernels_tensorial import (
     get_yield_criterion,
@@ -610,9 +615,13 @@ class TensorialEPM(EPMBase):
             if hasattr(self, "_cached_omega"):
                 metadata["omega"] = self._cached_omega
             # Explicit protocol kwargs override fit-time caches.
-            for _k in ("gamma_dot", "gamma", "gamma0", "omega"):
+            for _k in ("gamma_dot", "gamma0", "omega"):
                 if kwargs.get(_k) is not None:
                     metadata[_k] = kwargs[_k]
+            # Step strain aliases ("gamma" wins over "strain").
+            _gamma = _resolve_strain(kwargs)
+            if _gamma is not None:
+                metadata["gamma"] = _gamma
             # Creep stress aliases (docs use sigma_applied=...); "stress" wins.
             _stress = _resolve_stress(kwargs)
             if _stress is not None:

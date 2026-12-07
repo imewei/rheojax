@@ -9,7 +9,7 @@ Key functions:
 - run_flow_curve: Steady-state solver for flow curves
 - run_startup: Transient solver for startup flow
 - run_relaxation: Solver for stress relaxation
-- run_creep: Solver for creep (stress control via servo)
+- run_creep: Solver for creep (exact stress control, elastic jump at t = 0)
 - run_laos: Solver for oscillatory shear (SAOS/LAOS)
 
 References:
@@ -403,6 +403,77 @@ def relaxation_kernel(
     return time_history, stress_history
 
 
+# Newton iterations per creep update (the update is affine in the trial rate
+# except for the TVD limiter, positivity and boundary terms, so three iterations
+# from the previous rate reach round-off).
+N_NEWTON_CREEP = 3
+
+
+def _creep_scan(
+    n_steps: int,
+    stress_target: float,
+    alpha: float,
+    tau: float,
+    sigma_c: float,
+    dt: float,
+    sigma_max: float,
+    n_bins: int,
+    modulus: float | None = None,
+) -> tuple[Array, Array, Array]:
+    """Stress-controlled HL evolution: (strain jump, strain history, stress history).
+
+    At t = 0+ the blocks load elastically by the jump gamma_0 = sigma*/G0 (the
+    relaxed density shifted by sigma*), so J(0+) = 1/G0. Each update then
+    uses the constant rate that makes the mean stress after the update equal
+    sigma* (Newton on the full discrete update, including yielding, the TVD
+    limiter and grid-boundary reinjection), so no controller gain enters.
+    ``sigma_max`` is raised to at least 2 |sigma*| + 2 sigma_c (same
+    ``n_bins``). The rate is capped at the advection CFL limit of the grid;
+    if sigma* is still not attainable the stress history shows the shortfall.
+    """
+    if modulus is None:
+        modulus = sigma_c
+    # The elastic jump puts every block at sigma*, and steady flow spreads the
+    # density up to about 2 sigma*, so the grid is widened (same n_bins) to
+    # contain it; otherwise a target beyond sigma_max leaves no mass on the
+    # grid.
+    sigma_max = jnp.maximum(sigma_max, 2.0 * jnp.abs(stress_target) + 2.0 * sigma_c)
+    grid = make_grid(sigma_max, n_bins)
+    sigma, ds, _ = grid
+    # Largest rate whose drift keeps step_hl's Courant number <= 0.5. A target
+    # the grid cannot hold (mass leaving a too-small grid is reinjected at 0,
+    # so the mean stress falls as the rate rises) would otherwise drive the
+    # rate without bound; at the cap the stress falls short of sigma*.
+    gdot_max = 0.5 * N_SUB_FIXED * ds / (jnp.abs(modulus) * dt)
+
+    # Relaxed density (width scales with sigma_c, clipped to the grid) shifted
+    # by the elastic jump.
+    ic_scale = jnp.clip(sigma_c, 1e-6, sigma_max) ** 2
+    P0 = jnp.exp(-((sigma - stress_target) ** 2) / (0.05 * ic_scale))
+    P0 = P0 / (jnp.sum(P0) * ds)
+    gamma_jump = stress_target / modulus
+    init_state = HLState(P0, jnp.sum(P0 * sigma) * ds, 0.0, 0.0, 0.0)
+
+    def body(carry, _):
+        state, gdot, gamma = carry
+
+        def stress_after(g):
+            return step_hl(state, g, grid, alpha, tau, sigma_c, dt, modulus).stress
+
+        for _k in range(N_NEWTON_CREEP):
+            f, df = jax.jvp(stress_after, (gdot,), (jnp.ones_like(gdot),))
+            # d<sigma>/d gdot = G0 dt for interior mass; guard a degenerate slope.
+            df = jnp.where(jnp.abs(df) > 1e-300, df, modulus * dt)
+            gdot = jnp.clip(gdot - (f - stress_target) / df, -gdot_max, gdot_max)
+        new_state = step_hl(state, gdot, grid, alpha, tau, sigma_c, dt, modulus)
+        new_gamma = gamma + gdot * dt
+        return (new_state, gdot, new_gamma), (new_gamma, new_state.stress)
+
+    init_carry = (init_state, jnp.zeros_like(gamma_jump), gamma_jump)
+    _, (gamma_hist, stress_hist) = lax.scan(body, init_carry, None, length=n_steps)
+    return gamma_jump, gamma_hist, stress_hist
+
+
 @partial(jit, static_argnames=["n_steps", "n_bins"])
 def creep_kernel(
     n_steps: int,
@@ -416,40 +487,21 @@ def creep_kernel(
     n_bins: int,
     modulus: float | None = None,
 ) -> tuple[Array, Array]:
-    """Core creep simulation kernel (``modulus=None`` uses ``sigma_c``)."""
-    grid = make_grid(sigma_max, n_bins)
-    sigma, ds, _ = grid
+    """Core creep kernel: times and strains including the t = 0 elastic jump.
 
-    # Initialize relaxed. Width scales with sigma_c (clipped to the grid) so
-    # the "relaxed" P0 doesn't already have substantial mass beyond the
-    # yield threshold at t=0.
-    ic_scale = jnp.clip(sigma_c, 1e-6, sigma_max) ** 2
-    P0 = jnp.exp(-(sigma**2) / (0.05 * ic_scale))
-    P0 = P0 / (jnp.sum(P0) * ds)
-    init_state = HLState(P0, 0.0, 0.0, 0.0, 0.0)
-
-    # Carry: (state, gdot_current, gamma_total)
-    init_carry = (init_state, 0.0, 0.0)
-
-    def body(carry, _):
-        state, gdot, gamma = carry
-
-        # 1. Step Physics
-        new_state = step_hl(state, gdot, grid, alpha, tau, sigma_c, dt, modulus)
-
-        # 2. Update total strain
-        new_gamma = gamma + gdot * dt
-
-        # 3. Servo Controller
-        error = stress_target - new_state.stress
-        gdot_new = gdot + kp * error * dt
-
-        return (new_state, gdot_new, new_gamma), new_gamma
-
-    _, gamma_history = lax.scan(body, init_carry, None, length=n_steps)
-    time_history = jnp.arange(n_steps) * dt + dt
-
-    return time_history, gamma_history
+    Returns ``(time, gamma)`` of length ``n_steps + 1`` starting at t = 0
+    with gamma(0) = sigma*/G0 (``modulus=None`` uses ``sigma_c``). The stress
+    is held at sigma* exactly by ``_creep_scan``; ``kp`` (the gain of the
+    former servo controller) is accepted for signature compatibility and
+    has no effect.
+    """
+    del kp
+    gamma_jump, gamma_hist, _ = _creep_scan(
+        n_steps, stress_target, alpha, tau, sigma_c, dt, sigma_max, n_bins, modulus
+    )
+    time = jnp.arange(n_steps + 1) * dt
+    gamma = jnp.concatenate([jnp.reshape(gamma_jump, (1,)), gamma_hist])
+    return time, gamma
 
 
 @partial(jit, static_argnames=["n_steps", "n_bins"])
@@ -714,16 +766,14 @@ def run_creep(
     n_bins: int = 501,
     modulus: float | None = None,
 ) -> Array:
-    """Simulate creep."""
+    """Creep compliance J(t) = gamma(t)/sigma*; ``kp`` has no effect (see
+    ``creep_kernel``)."""
     t_max = float(t[-1]) if hasattr(t[-1], "item") else float(t[-1])
     n_steps = int(t_max / dt) + 1
 
-    time_hist, gamma_hist = creep_kernel(
+    time_full, gamma_full = creep_kernel(
         n_steps, stress_target, alpha, tau, sigma_c, kp, dt, sigma_max, n_bins, modulus
     )
-
-    time_full = jnp.concatenate([jnp.array([0.0]), time_hist])
-    gamma_full = jnp.concatenate([jnp.array([0.0]), gamma_hist])
 
     gamma_t = jnp.interp(t, time_full, gamma_full)
     # Guard stress_target == 0 (creep compliance J = gamma / stress).

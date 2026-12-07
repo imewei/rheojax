@@ -575,8 +575,7 @@ class HebraudLequeux(BaseModel):
         J_jax = jnp.asarray(compliance, dtype=jnp.float64)
 
         # Calculate n_steps statically for the objective function.
-        # Use creep-specific cap — servo controller causes super-linear
-        # XLA compilation cost with n_steps.
+        # Use creep-specific cap (each creep update solves for its rate).
         t_max = float(t[-1])
         dt = max(self._min_dt, t_max / self._max_scan_steps_creep)
         n_steps = int(t_max / dt) + 1
@@ -598,14 +597,9 @@ class HebraudLequeux(BaseModel):
 
         def model_fn(x_data, params):
             alpha, tau, sigma_c = params
-            time_hist, gamma_hist = creep_kernel(
+            time_full, gamma_full = creep_kernel(
                 n_steps, stress_target, alpha, tau, sigma_c, 1.0, dt, sigma_max, n_bins
             )
-
-            # Add t=0
-            time_full = jnp.concatenate([jnp.array([0.0]), time_hist])
-            gamma_full = jnp.concatenate([jnp.array([0.0]), gamma_hist])
-
             gamma_interp = jnp.interp(x_data, time_full, gamma_full)
             return gamma_interp / stress_target
 
@@ -1386,7 +1380,7 @@ class HebraudLequeux(BaseModel):
             dt, n_steps = get_dt_and_n_steps(X_jax, creep=True)
             stress_target = _kw(_STRESS_NAMES, 1.0)
 
-            time_hist, gamma_hist = creep_kernel(
+            time_full, gamma_full = creep_kernel(
                 n_steps,
                 stress_target,
                 alpha,
@@ -1398,8 +1392,6 @@ class HebraudLequeux(BaseModel):
                 n_bins,
                 modulus,
             )
-            time_full = jnp.concatenate([jnp.array([0.0]), time_hist])
-            gamma_full = jnp.concatenate([jnp.array([0.0]), gamma_hist])
             return jnp.interp(X_jax, time_full, gamma_full) / stress_target
 
         elif mode == "relaxation":
