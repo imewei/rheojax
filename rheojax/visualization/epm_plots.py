@@ -52,6 +52,9 @@ def _plot_scalar_lattice(
     Returns:
         Matplotlib Figure object.
     """
+    # EPM kernels put x on array axis 0; imshow draws axis 0 vertically.
+    stress, thresholds = stress.T, thresholds.T
+
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=figsize)
     fig.suptitle(title)
 
@@ -100,6 +103,9 @@ def _plot_tensorial_lattice(
     Returns:
         Matplotlib Figure object.
     """
+    # Swap the spatial axes only (x is array axis 0), never the component axis.
+    stress, thresholds = np.swapaxes(stress, -1, -2), thresholds.T
+
     fig, axes = plt.subplots(1, 4, figsize=figsize)
     fig.suptitle(title)
 
@@ -221,6 +227,7 @@ def animate_stress_evolution(
     if history.shape[0] == 0:
         raise ValueError("stress_history has no frames (shape[0] == 0)")
 
+    history = np.swapaxes(history, -1, -2)  # draw x (array axis 0) horizontally
     n_frames, L, _ = history.shape
 
     fig, ax = plt.subplots(figsize=(6, 5))
@@ -294,6 +301,7 @@ def plot_tensorial_fields(
 
     if stress.shape[0] != 3:
         raise ValueError(f"Expected stress shape (3, L, L), got {stress.shape}")
+    stress = np.swapaxes(stress, -1, -2)  # draw x (array axis 0) horizontally
 
     # Create figure if axes not provided
     if ax is None:
@@ -360,8 +368,8 @@ def plot_normal_stress_field(
     if stress.shape[0] != 3:
         raise ValueError(f"Expected stress shape (3, L, L), got {stress.shape}")
 
-    # Compute N₁
-    N1 = stress[0] - stress[1]
+    # Compute N₁, transposed so x (array axis 0) is drawn horizontally
+    N1 = (stress[0] - stress[1]).T
 
     # Create figure if not provided
     if ax is None:
@@ -445,7 +453,8 @@ def plot_von_mises_field(
         fig = _get_figure(axes[0])
 
     # Left panel: σ_eff with viridis (sequential)
-    im1 = axes[0].imshow(sigma_eff, cmap="viridis", origin="lower", **kwargs)
+    # Transposed so x (array axis 0) is drawn horizontally
+    im1 = axes[0].imshow(sigma_eff.T, cmap="viridis", origin="lower", **kwargs)
     axes[0].set_title(r"von Mises $\sigma_{\mathrm{eff}}$")
     fig.colorbar(im1, ax=axes[0], label=r"$\sigma_{\mathrm{eff}}$")
     axes[0].set_xlabel("x")
@@ -457,7 +466,7 @@ def plot_von_mises_field(
     vmin = 0.0
     vmax = max(2.0, float(np.nanpercentile(sigma_normalized, 99)))
     im2 = axes[1].imshow(
-        sigma_normalized,
+        sigma_normalized.T,
         cmap="RdYlGn_r",
         vmin=vmin,
         vmax=vmax,
@@ -554,7 +563,8 @@ def animate_tensorial_evolution(
     Returns:
         Matplotlib FuncAnimation object.
     """
-    stress_history = np.array(history["stress"])
+    # Draw x (array axis 0) horizontally; the component axis is untouched.
+    stress_history = np.swapaxes(np.array(history["stress"]), -1, -2)
     time = np.array(history["time"])
 
     T, n_comp, L, _ = stress_history.shape

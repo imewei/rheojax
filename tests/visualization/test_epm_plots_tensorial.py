@@ -134,7 +134,8 @@ class TestNormalStressPlots:
         assert ax is not None
 
         # Verify N₁ computation manually and check plotted data matches
-        N1_expected = stress[0] - stress[1]
+        # Array axis 0 is the model's x, so the image is the transpose
+        N1_expected = (stress[0] - stress[1]).T
         im = ax.get_images()
         if im:
             plotted_data = im[0].get_array()
@@ -293,3 +294,66 @@ class TestTensorialAnimation:
         }
         with pytest.raises(ValueError, match="[Uu]nknown|[Ii]nvalid"):
             animate_tensorial_evolution(history, component="invalid")
+
+
+def _x_wave(L: int = 8) -> np.ndarray:
+    """Field varying only along array axis 0, which the EPM kernels call x."""
+    return np.repeat(np.arange(1.0, L + 1)[:, None], L, axis=1)
+
+
+def _drawn(ax) -> np.ndarray:
+    return np.asarray(ax.images[0].get_array())
+
+
+def test_static_epm_plots_draw_model_x_horizontally():
+    wave = _x_wave()
+    stress = np.stack([wave, 0 * wave, 0 * wave])
+    thresholds = 1.0 + wave
+
+    fig = plot_lattice_fields(wave, thresholds)
+    np.testing.assert_array_equal(_drawn(fig.axes[0]), wave.T)
+    np.testing.assert_array_equal(_drawn(fig.axes[1]), thresholds.T)
+    plt.close(fig)
+
+    fig = plot_lattice_fields(stress, thresholds)
+    np.testing.assert_array_equal(_drawn(fig.axes[0]), wave.T)
+    np.testing.assert_array_equal(_drawn(fig.axes[3]), thresholds.T)
+    plt.close(fig)
+
+    fig, axes = plot_tensorial_fields(stress)
+    np.testing.assert_array_equal(_drawn(axes[0]), wave.T)
+    plt.close(fig)
+
+    fig, ax = plot_normal_stress_field(stress)
+    np.testing.assert_array_equal(_drawn(ax), wave.T)
+    plt.close(fig)
+
+    fig, axes = plot_von_mises_field(stress, thresholds)
+    for ax in axes:
+        drawn = _drawn(ax)
+        assert np.ptp(drawn, axis=0).max() == 0  # constant vertically
+        assert np.ptp(drawn, axis=1).min() > 0  # varies horizontally
+    plt.close(fig)
+
+
+@pytest.mark.parametrize("component", [None, "all", "xx", "N1", "vm"])
+def test_epm_animations_keep_orientation_across_frames(component):
+    wave = _x_wave()
+    history = np.stack([wave, 2 * wave])
+    if component is None:
+        anim = animate_stress_evolution(history)
+    else:
+        stress = np.stack([history, 0 * history, 0 * history], axis=1)
+        anim = animate_tensorial_evolution(
+            {"stress": stress, "time": np.arange(2.0)}, component=component
+        )
+    fig = anim._fig
+    ax = fig.axes[0]
+
+    for frame in (0, 1):
+        anim._func(frame)
+        drawn = _drawn(ax)
+        assert np.ptp(drawn, axis=0).max() == 0
+        assert np.ptp(drawn, axis=1).min() > 0
+    anim._draw_was_started = True  # silence "deleted without rendering"
+    plt.close(fig)
