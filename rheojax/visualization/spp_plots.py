@@ -815,9 +815,11 @@ def create_spp_report(
     spp_results : dict
         Output from spp_numerical_analysis() or spp_fourier_analysis()
     strain : np.ndarray
-        Strain signal
+        Strain signal. Used for the Lissajous panels only when ``spp_results``
+        lacks ``strain_recon``/``rate_recon``/``stress_recon``; otherwise those
+        three (one grid) are plotted.
     stress : np.ndarray
-        Stress signal
+        Stress signal, used under the same condition as ``strain``
     omega : float
         Angular frequency (rad/s)
     gamma_0 : float
@@ -875,7 +877,16 @@ def create_spp_report(
         )
 
         # Compute strain rate
-        if "strain_rate_normalized" in spp_results:
+        if all(
+            k in spp_results for k in ("strain_recon", "rate_recon", "stress_recon")
+        ):
+            # The caller's signals may be on another grid (the Fourier core is
+            # one period), so take all three from the results. rate_recon is
+            # gamma_dot / omega.
+            strain = np.asarray(spp_results["strain_recon"])
+            stress = np.asarray(spp_results["stress_recon"])
+            strain_rate = np.asarray(spp_results["rate_recon"]) * omega
+        elif "strain_rate_normalized" in spp_results:
             strain_rate = np.asarray(spp_results["strain_rate_normalized"]) * omega
         else:
             # R11-SPP-VIZ-001: Use numerical derivative for non-ideal LAOS

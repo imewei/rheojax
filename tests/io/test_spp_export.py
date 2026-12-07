@@ -467,3 +467,69 @@ class TestToMatlabDict:
         assert info["number_of_cycles"] == 2
         assert info["diff_step_size"] == 8
         assert "Standard" in info["diff_type"]
+
+
+def _nested_results() -> dict:
+    """The layout SPPDecomposer.get_results() returns."""
+    flat = _make_mock_spp_results(50)
+    top = {"Delta": flat.pop("Delta", 0.1), "fsf_data_out": np.ones((50, 9))}
+    for key in ("T_vec", "N_vec", "B_vec"):
+        flat.pop(key, None)
+    return {**top, "core": flat}
+
+
+def test_export_csv_accepts_nested_core(tmp_path):
+    results = _nested_results()
+
+    export_spp_csv(tmp_path / "out.csv", results, include_fsf=True)
+
+    table = np.genfromtxt(tmp_path / "out.csv", delimiter=",", names=True)
+    # The CSV writer keeps 7 significant digits
+    for column, key in (("time", "time_new"), ("stress_recon",) * 2, ("Gp_t",) * 2):
+        np.testing.assert_allclose(table[column], results["core"][key], rtol=1e-6)
+    np.testing.assert_allclose(table["B_z"], 1.0)
+
+
+def test_export_hdf5_accepts_nested_core(tmp_path):
+    h5py = pytest.importorskip("h5py")
+    results = _nested_results()
+
+    export_spp_hdf5(tmp_path / "out.h5", results, omega=1.0, gamma_0=0.5)
+
+    with h5py.File(tmp_path / "out.h5", "r") as f:
+        np.testing.assert_array_equal(
+            f["waveforms/stress_recon"][()], results["core"]["stress_recon"]
+        )
+        np.testing.assert_array_equal(f["spp_data/Gp_t"][()], results["core"]["Gp_t"])
+        assert f["metadata"].attrs["phase_offset_Delta"] == results["Delta"]
+
+
+def test_export_csv_and_hdf5_accept_real_decomposer_results(tmp_path):
+    h5py = pytest.importorskip("h5py")
+    from rheojax.core.data import RheoData
+    from rheojax.transforms.spp_decomposer import SPPDecomposer
+
+    t = np.arange(256) * (2 * 2 * np.pi / 256)
+    dec = SPPDecomposer(omega=1.0, gamma_0=0.5)
+    dec.transform(
+        RheoData(
+            x=t,
+            y=100.0 * np.sin(t + 0.3),
+            domain="time",
+            metadata={"strain": 0.5 * np.sin(t)},
+        )
+    )
+    results = dec.get_results()
+
+    export_spp_csv(tmp_path / "out.csv", results, include_fsf=True)
+    export_spp_hdf5(tmp_path / "out.h5", results, omega=1.0, gamma_0=0.5)
+
+    table = np.genfromtxt(tmp_path / "out.csv", delimiter=",", names=True)
+    np.testing.assert_allclose(
+        table["stress_recon"], results["core"]["stress_recon"], rtol=1e-6, atol=1e-6
+    )
+    with h5py.File(tmp_path / "out.h5", "r") as f:
+        np.testing.assert_array_equal(
+            f["waveforms/stress_recon"][()], results["core"]["stress_recon"]
+        )
+        assert f["frenet_serret/T_vec"].shape == (256, 3)

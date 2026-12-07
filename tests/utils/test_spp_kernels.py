@@ -642,3 +642,81 @@ def test_yield_stress_and_G_L_unbiased_by_band_averaging(third_harm):
     np.testing.assert_allclose(float(sy), expected, rtol=1e-4)
     np.testing.assert_allclose(float(dy), expected, rtol=1e-3)
     np.testing.assert_allclose(float(m["G_L"]), expected / g0, rtol=1e-4)
+
+
+def _whole_cycles(omega: float, n: int = 512, cycles: int = 4):
+    """Endpoint-exclusive time grid over whole cycles, so projection is exact."""
+    dt = cycles * 2 * np.pi / omega / n
+    return np.arange(n) * dt, dt
+
+
+def test_harmonic_reconstruction_phase_in_every_quadrant():
+    omega = 2.0
+    t, dt = _whole_cycles(omega)
+    amps_true = np.array([100.0, 20.0, 8.0, 3.0])
+    phases_true = np.array([0.35, -0.47, 2.4, -2.4])
+    signal = sum(
+        a * np.sin(n * omega * t + p)
+        for n, a, p in zip((1, 3, 5, 7), amps_true, phases_true, strict=True)
+    )
+
+    amps, phases, recon = ks.harmonic_reconstruction(
+        signal, omega=omega, n_harmonics=4, dt=dt
+    )
+
+    np.testing.assert_allclose(np.asarray(amps), amps_true, atol=1e-9)
+    np.testing.assert_allclose(np.asarray(phases), phases_true, atol=1e-9)
+    np.testing.assert_allclose(np.asarray(recon), signal, atol=1e-9)
+
+
+def test_harmonic_reconstruction_linear_loss_is_positive():
+    # gamma = sin(wt), sigma = G' sin(wt) + G'' cos(wt) with G'' > 0
+    omega = 2.0
+    t, dt = _whole_cycles(omega)
+    signal = 100.0 * np.sin(omega * t) + 25.0 * np.cos(omega * t)
+
+    _, phases, recon = ks.harmonic_reconstruction(
+        signal, omega=omega, n_harmonics=1, dt=dt
+    )
+
+    np.testing.assert_allclose(float(phases[0]), np.arctan2(25.0, 100.0), atol=1e-12)
+    np.testing.assert_allclose(np.asarray(recon), signal, atol=1e-9)
+
+
+@pytest.mark.parametrize("n_points", [64, 62])
+def test_harmonic_reconstruction_ignores_harmonics_at_or_above_nyquist(n_points):
+    # n_points=62 puts the odd harmonic 31 exactly on the Nyquist frequency.
+    t = np.arange(n_points) * (2 * np.pi / n_points)
+    signal = np.sin(t) + 0.2 * np.cos(31 * t) * (n_points == 62)
+
+    amps, phases, recon = ks.harmonic_reconstruction(signal, omega=1.0, n_harmonics=39)
+
+    unresolved = 2 * np.arange(39) + 1 >= n_points // 2
+    assert np.all(np.asarray(amps)[unresolved] == 0.0)
+    assert np.all(np.asarray(phases)[unresolved] == 0.0)
+    np.testing.assert_allclose(np.asarray(recon), np.sin(t), atol=1e-9)
+
+
+def test_fourier_core_aligns_to_nonzero_strain_phase():
+    omega, delta = 2.0, 0.31
+    t, dt = _whole_cycles(omega)
+
+    def stress(theta):
+        return 100.0 * np.sin(theta + 0.35) + 20.0 * np.sin(3 * theta - 0.47)
+
+    out = ks.spp_fourier_analysis(
+        0.7 * np.sin(omega * t + delta),
+        stress(omega * t + delta),
+        omega,
+        dt,
+        n_harmonics=3,
+        n_cycles=4,
+    )
+
+    theta = omega * np.asarray(out["time_new"])
+    np.testing.assert_allclose(
+        np.asarray(out["strain_recon"]), 0.7 * np.sin(theta), atol=1e-9
+    )
+    np.testing.assert_allclose(
+        np.asarray(out["stress_recon"]), stress(theta), atol=1e-9
+    )

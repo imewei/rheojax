@@ -71,7 +71,8 @@ class SPPDecomposer(BaseTransform):
     gamma_0 : float
         Strain amplitude γ_0 (dimensionless)
     n_harmonics : int, optional
-        Number of odd harmonics to extract for stress (default: 39 per MATLAB SPPplus)
+        Default 39 per MATLAB SPPplus. A count of odd harmonics for the
+        reporting outputs, the highest harmonic order for the Fourier SPP core.
     yield_tolerance : float, optional
         Fractional tolerance for yield point detection (default: 0.02)
     start_cycle : int, optional
@@ -172,7 +173,10 @@ class SPPDecomposer(BaseTransform):
         gamma_0 : float
             Strain amplitude (dimensionless)
         n_harmonics : int, optional
-            Number of odd harmonics to extract (default: 39)
+            Default 39. The reporting outputs (``harmonic_*``,
+            ``stress_reconstructed``) read it as a count of odd harmonics
+            (orders 1..2n-1, capped below Nyquist); the Fourier SPP core reads
+            it as the highest stress harmonic order.
         yield_tolerance : float, optional
             Tolerance for yield point detection (default: 0.02)
         start_cycle : int, optional

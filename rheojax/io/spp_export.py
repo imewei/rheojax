@@ -48,6 +48,12 @@ if TYPE_CHECKING:
 # ============================================================================
 
 
+def _flatten_core(spp_results: dict) -> dict:
+    """Lift ``SPPDecomposer.get_results()["core"]`` arrays to the top level."""
+    core = spp_results.get("core")
+    return {**core, **spp_results} if isinstance(core, dict) else spp_results
+
+
 def _extract_spp_arrays(
     spp_results: dict, n_points: int | None = None
 ) -> dict[str, np.ndarray]:
@@ -73,9 +79,7 @@ def _extract_spp_arrays(
     # the `rheojax spp analyze --export-matlab` CLI flag) nests the core SPP
     # arrays under a 'core' sub-dict instead of at the top level. Merge them
     # in so every consumer of this helper still finds them.
-    core = spp_results.get("core")
-    if isinstance(core, dict):
-        spp_results = {**core, **spp_results}
+    spp_results = _flatten_core(spp_results)
 
     if n_points is None:
         for key in ("Gp_t", "Gpp_t", "time_new", "strain_recon"):
@@ -442,6 +446,8 @@ def _write_spp_main_txt(
             "Speed",
             "norm. PAV",
         ]
+        # The Rate column holds gamma_dot/omega. "[1/s]" is kept because these
+        # headers declare MATLAB parity and the SPPplus m-file is not available.
         headers2 = [
             "[s]",
             "[-]",
@@ -580,6 +586,7 @@ def export_spp_hdf5(
             "h5py is required for HDF5 export. Install with: pip install h5py"
         ) from e
 
+    spp_results = _flatten_core(spp_results)
     filepath = Path(filepath)
     if not filepath.suffix:
         filepath = filepath.with_suffix(".h5")
@@ -714,6 +721,7 @@ def export_spp_csv(
     >>> from rheojax.io.spp_export import export_spp_csv
     >>> export_spp_csv("results.csv", spp_results)
     """
+    spp_results = _flatten_core(spp_results)
     filepath = Path(filepath)
     if not filepath.suffix:
         filepath = filepath.with_suffix(".csv")

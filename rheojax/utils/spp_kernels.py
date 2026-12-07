@@ -246,7 +246,10 @@ def harmonic_reconstruction(
     omega : float
         Fundamental angular frequency ω (rad/s)
     n_harmonics : int, optional
-        Number of odd harmonics to extract (default: 5, gives 1ω, 3ω, 5ω, 7ω, 9ω)
+        Number of odd harmonics to extract (default: 39, orders 1, 3, ..., 77).
+        This is a count; ``spp_fourier_analysis`` instead reads its
+        ``n_harmonics`` as the highest harmonic order. Harmonics at or above the
+        Nyquist frequency are returned with zero amplitude and phase.
     dt : float, optional
         Time step. If None, assumes stress spans exactly one period.
 
@@ -255,7 +258,8 @@ def harmonic_reconstruction(
     amplitudes : Array
         Harmonic amplitudes [A_1, A_3, A_5, ...] (Pa)
     phases : Array
-        Harmonic phases [φ_1, φ_3, φ_5, ...] (radians)
+        Harmonic phases [φ_1, φ_3, φ_5, ...] (radians) in
+        Σ A_n sin(nωt + φ_n), with t = 0 at the first sample
     reconstructed : Array
         Reconstructed stress from harmonics (Pa)
 
@@ -300,9 +304,14 @@ def harmonic_reconstruction(
         cos_component = jnp.sum(stress_arr * jnp.cos(omega_n * t)) * 2.0 / n_points
         sin_component = jnp.sum(stress_arr * jnp.sin(omega_n * t)) * 2.0 / n_points
 
-        # Amplitude and phase
+        # A sin(nωt + φ) = A cos φ sin(nωt) + A sin φ cos(nωt)
         amplitude = jnp.sqrt(cos_component**2 + sin_component**2 + 1e-30)
-        phase = jnp.arctan2(-cos_component, sin_component)
+        phase = jnp.arctan2(cos_component, sin_component)
+
+        # Modes at or above Nyquist alias onto resolved ones and double count
+        resolved = omega_n * dt < jnp.pi * (1.0 - 1e-9)
+        amplitude = jnp.where(resolved, amplitude, 0.0)
+        phase = jnp.where(resolved, phase, 0.0)
 
         return carry, (amplitude, phase)
 
@@ -412,7 +421,9 @@ def harmonic_reconstruction_full(
     omega : float
         Angular frequency ω (rad/s)
     n_harmonics : int
-        Number of odd harmonics for stress reconstruction (default: 15)
+        Highest stress harmonic order; odd orders up to it are used
+        (default: 39). ``harmonic_reconstruction`` instead reads its
+        ``n_harmonics`` as a count of odd harmonics.
     n_cycles : int
         Number of complete cycles in data (default: 1)
 
@@ -598,7 +609,9 @@ def spp_fourier_analysis(
     dt : float
         Time step (s)
     n_harmonics : int
-        Number of odd harmonics for reconstruction (default: 15)
+        Highest stress harmonic order; odd orders up to it are used
+        (default: 39). ``harmonic_reconstruction`` instead reads its
+        ``n_harmonics`` as a count of odd harmonics.
     n_cycles : int
         Number of complete cycles in data (default: 1)
     looped : bool

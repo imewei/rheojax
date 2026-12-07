@@ -453,3 +453,96 @@ class TestTransformPlotterRegressions:
         with pytest.raises(Exception):
             plotter.plot("spp", object())
         assert set(plt.get_fignums()) == before
+
+
+def _laos_spp_result():
+    """Real SPPDecomposer output: 4 measured cycles, Fourier core (1 period)."""
+    from rheojax.transforms.spp_decomposer import SPPDecomposer
+
+    omega = 2.0
+    t = np.arange(512) * (4 * 2 * np.pi / omega / 512)
+    strain = np.sin(omega * t)
+    stress = 100.0 * strain + 25.0 * np.cos(omega * t)
+    data = RheoData(x=t, y=stress, domain="time", metadata={"strain": strain})
+    return SPPDecomposer(omega=omega, gamma_0=1.0).transform(data)
+
+
+def test_spp_lissajous_pairs_strain_and_stress_from_one_grid(plotter):
+    result = _laos_spp_result()
+    core = result.metadata["spp_results"]["core"]
+
+    fig, axes = plotter.plot("spp", result)
+
+    (line,) = axes[0].lines
+    np.testing.assert_array_equal(line.get_xdata(), core["strain_recon"])
+    np.testing.assert_array_equal(line.get_ydata(), core["stress_recon"])
+    plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    "spp, n_lines",
+    [
+        ({"strain": np.arange(5.0), "stress_reconstructed": np.arange(5.0)}, 1),
+        ({"gamma": np.arange(5.0), "stress": np.arange(5.0)}, 1),
+        ({"strain": np.arange(5.0), "stress_reconstructed": np.arange(20.0)}, 0),
+    ],
+)
+def test_spp_lissajous_legacy_payload_needs_matched_lengths(plotter, spp, n_lines):
+    data = RheoData(
+        x=np.arange(5.0),
+        y=np.arange(5.0),
+        domain="time",
+        metadata={"spp_results": spp},
+    )
+
+    fig, axes = plotter.plot("spp", data)
+
+    assert len(axes[0].lines) == n_lines
+    plt.close(fig)
+
+
+def _envelope_overlay(plotter, x_units, y_units):
+    envelope = RheoData(
+        x=np.linspace(0.001, 5.0, 20),
+        y=np.linspace(1.0, 2000.0, 20),
+        x_units="s",
+        y_units="Pa",
+        domain="time",
+    )
+    startup = RheoData(
+        x=np.linspace(1.0, 5000.0, 20),
+        y=np.linspace(1.0, 2.0, 20),
+        x_units=x_units,
+        y_units=y_units,
+        domain="time",
+    )
+    fig, ax = plotter.plot("lve_envelope", envelope, input_data=startup)
+    overlay = [ln for ln in ax.lines if ln.get_label() == "Startup Data"]
+    plt.close(fig)
+    return startup, overlay
+
+
+@pytest.mark.parametrize(
+    "x_units, x_factor, y_units, y_factor",
+    [
+        ("ms", 1e-3, "kPa", 1e3),
+        ("s", 1.0, "MPa", 1e6),
+        ("s", 1.0, "mPa", 1e-3),
+        ("s", 1.0, "Pa", 1.0),
+        (None, 1.0, None, 1.0),
+    ],
+)
+def test_envelope_overlay_is_converted_to_axis_units(
+    plotter, x_units, x_factor, y_units, y_factor
+):
+    startup, (line,) = _envelope_overlay(plotter, x_units, y_units)
+
+    np.testing.assert_allclose(line.get_xdata(), startup.x * x_factor)
+    np.testing.assert_allclose(line.get_ydata(), startup.y * y_factor)
+
+
+@pytest.mark.parametrize("x_units, y_units", [("s", "Pa.s"), ("rad/s", "Pa")])
+def test_envelope_overlay_withheld_when_units_cannot_match(plotter, x_units, y_units):
+    _, overlay = _envelope_overlay(plotter, x_units, y_units)
+
+    assert overlay == []

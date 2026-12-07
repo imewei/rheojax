@@ -42,6 +42,27 @@ _GRID_ALPHA = 0.3
 _GRID_LINESTYLE = "--"
 
 
+def _envelope_overlay_si(data: RheoData) -> tuple[np.ndarray, np.ndarray] | None:
+    """Startup data in (s, Pa), or None when its units cannot be converted."""
+    # Local imports: plotting should not pull the io/transforms packages in.
+    from rheojax.io.readers._utils import normalize_units
+    from rheojax.transforms._units import time_to_seconds
+
+    x = _ensure_numpy(data.x)
+    y = _ensure_numpy(data.y)
+    y_units = (data.y_units or "").strip()
+    try:
+        x = time_to_seconds(x, data.x_units, "LVE envelope overlay")
+        if y_units:
+            y, y_units = normalize_units(y, y_units)
+            if y_units.lower() != "pa":
+                raise ValueError(f"stress units {data.y_units!r} are not a pressure")
+    except ValueError as exc:
+        logger.warning("Startup data overlay omitted", reason=str(exc))
+        return None
+    return x, y
+
+
 def _freq_label(result: RheoData) -> str:
     """Frequency axis label using the result's units (Hz when unspecified)."""
     return f"Frequency ({result.x_units or 'Hz'})"
@@ -637,23 +658,23 @@ class TransformPlotter:
         )
 
         # Panel 1: Lissajous (stress vs strain)
-        strain = spp.get("strain")
-        if strain is None:
-            strain = spp.get("gamma")
-        if strain is None:
-            strain = spp.get("strain_recon")
-        stress_recon = spp.get("stress_reconstructed")
-        if stress_recon is None:
-            stress_recon = spp.get("stress")
-        if strain is not None and stress_recon is not None:
-            strain = _ensure_numpy(np.asarray(strain))
-            stress_r = _ensure_numpy(np.asarray(stress_recon))
-            n = min(len(strain), len(stress_r))
-            axes[0].plot(
-                strain[:n],
-                stress_r[:n],
-                linewidth=style_params["lines.linewidth"],
-            )
+        # x and y must share a time grid: the core pair first (one period in
+        # Fourier mode), then a legacy pair of equal length.
+        for strain_key, stress_key in (
+            ("strain_recon", "stress_recon"),
+            ("strain", "stress_reconstructed"),
+            ("gamma", "stress_reconstructed"),
+            ("strain", "stress"),
+            ("gamma", "stress"),
+        ):
+            strain, stress = spp.get(strain_key), spp.get(stress_key)
+            if strain is not None and stress is not None and len(strain) == len(stress):
+                axes[0].plot(
+                    _ensure_numpy(np.asarray(strain)),
+                    _ensure_numpy(np.asarray(stress)),
+                    linewidth=style_params["lines.linewidth"],
+                )
+                break
         axes[0].set_xlabel("Strain γ")
         axes[0].set_ylabel("Stress σ (Pa)")
         axes[0].set_title("Lissajous (σ vs γ)")
@@ -1026,9 +1047,11 @@ class TransformPlotter:
         )
 
         # Overlay startup data if provided
+        overlay = None
         if input_data is not None and show_intermediate:
-            x_in = _ensure_numpy(input_data.x)
-            y_in = _ensure_numpy(input_data.y)
+            overlay = _envelope_overlay_si(input_data)
+        if overlay is not None:
+            x_in, y_in = overlay
             ax.plot(
                 x_in,
                 y_in,

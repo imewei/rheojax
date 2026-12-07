@@ -720,3 +720,30 @@ class TestSppPlotsRegressions:
         x = fig.axes[3].get_lines()[0].get_xdata()
         assert x[-1] == pytest.approx(t[-1], rel=0.01)
         plt.close(fig)
+
+
+@pytest.mark.parametrize("use_numerical_method", [False, True])
+def test_report_lissajous_uses_one_waveform_source(use_numerical_method):
+    """Measured multi-cycle input must not be mixed with the one-period core."""
+    from rheojax.core.data import RheoData
+    from rheojax.transforms.spp_decomposer import SPPDecomposer
+
+    omega, gamma_0 = 2.0, 0.5
+    t = np.arange(512) * (4 * 2 * np.pi / omega / 512)
+    strain = gamma_0 * np.sin(omega * t)
+    stress = 100.0 * np.sin(omega * t) + 25.0 * np.cos(omega * t)
+    dec = SPPDecomposer(
+        omega=omega, gamma_0=gamma_0, use_numerical_method=use_numerical_method
+    )
+    dec.transform(RheoData(x=t, y=stress, domain="time", metadata={"strain": strain}))
+    core = dec.get_results()["core"]
+
+    fig = create_spp_report(core, strain, stress, omega=omega, gamma_0=gamma_0)
+
+    elastic, viscous = fig.axes[0].lines[0], fig.axes[1].lines[0]
+    np.testing.assert_allclose(elastic.get_xdata(), core["strain_recon"] / gamma_0)
+    np.testing.assert_array_equal(elastic.get_ydata(), core["stress_recon"])
+    np.testing.assert_allclose(viscous.get_xdata(), core["rate_recon"] / gamma_0)
+    np.testing.assert_array_equal(viscous.get_ydata(), core["stress_recon"])
+    np.testing.assert_allclose(np.max(np.abs(viscous.get_xdata())), 1.0, rtol=1e-2)
+    plt.close(fig)

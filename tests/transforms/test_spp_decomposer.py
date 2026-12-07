@@ -428,3 +428,34 @@ def test_rogers_defaults_and_delta_present():
     assert decomposer.n_harmonics == 39
     assert "Delta" in decomposer.results_
     assert decomposer.results_["spp_params"][1] == 39
+
+
+@pytest.mark.parametrize("use_numerical_method", [False, True])
+def test_spp_reporting_waveform_matches_input_on_native_times(use_numerical_method):
+    omega, delta = 2.0, 0.31
+    t = np.arange(512) * (4 * 2 * np.pi / omega / 512)
+    theta = omega * t + delta
+    stress = 100.0 * np.sin(theta + 0.35) + 20.0 * np.sin(3 * theta - 0.47)
+
+    dec = SPPDecomposer(
+        omega=omega,
+        gamma_0=0.7,
+        n_harmonics=3,
+        use_numerical_method=use_numerical_method,
+    )
+    out = dec.transform(
+        RheoData(
+            x=t,
+            y=stress,
+            domain="time",
+            metadata={"strain": 0.7 * np.sin(theta)},
+        )
+    )
+
+    np.testing.assert_allclose(np.asarray(out.x), t, atol=1e-12)
+    np.testing.assert_allclose(np.asarray(out.y), stress, atol=1e-9)
+    # Reporting phases refer to the first sample of the window.
+    expected = np.angle(np.exp(1j * np.array([delta + 0.35, 3 * delta - 0.47])))
+    np.testing.assert_allclose(
+        dec.get_results()["harmonic_phases"][:2], expected, atol=1e-9
+    )
