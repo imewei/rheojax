@@ -98,18 +98,16 @@ class TestConvergenceClassification:
             # High noise + many modes may fail to initialize
             pytest.skip("NLSQ failed to initialize (acceptable for pathological data)")
 
-    def test_hard_failure_classification(self):
-        """Test that a failed fit is classified as 'hard_failure'."""
-        # Create pathological data (constant) - should raise RuntimeError before classification
+    def test_constant_modulus_is_fitted_as_elastic_solid(self):
+        """Constant G(t) is an exact pure-elastic-solid fit, not a failure."""
         t = np.logspace(-3, 2, 50)
-        G_data = np.ones_like(t) * 1e6  # Constant modulus (no relaxation)
+        G_data = np.ones_like(t) * 1e6
 
-        # Fit GMM with multiple modes (should fail with infeasible initial guess)
         model = GeneralizedMaxwell(n_modes=3)
+        model.fit(t, G_data, test_mode="relaxation", max_iter=10)
 
-        # Expect RuntimeError due to infeasible initial guess (constant data)
-        with pytest.raises(RuntimeError, match="NLSQ optimization failed"):
-            model.fit(t, G_data, test_mode="relaxation", max_iter=10)
+        assert float(model.parameters.get_value("G_inf")) == pytest.approx(1e6)
+        np.testing.assert_allclose(np.asarray(model.predict(t)), G_data, rtol=1e-6)
 
 
 class TestTieredPriorConstruction:
@@ -162,19 +160,6 @@ class TestTieredPriorConstruction:
         # Suspicious priors should be wider than "good" priors
         good_priors = model._construct_bayesian_priors("good", prior_mode="warn")
         assert priors["G_1"]["std"] >= good_priors["G_1"]["std"]
-
-    def test_hard_failure_strict_mode_raises_error(self):
-        """Test that hard failure in strict mode raises informative error."""
-        # Create pathological data (constant) - will raise RuntimeError before we can test priors
-        t = np.logspace(-3, 2, 50)
-        G_data = np.ones_like(t) * 1e6
-
-        # Fit GMM (should fail with RuntimeError due to infeasible initial guess)
-        model = GeneralizedMaxwell(n_modes=3)
-
-        # Expect RuntimeError during fit, not during prior construction
-        with pytest.raises(RuntimeError, match="NLSQ optimization failed"):
-            model.fit(t, G_data, test_mode="relaxation", max_iter=10)
 
     def test_hard_failure_with_fallback_priors(self):
         """Test that hard failure with allow_fallback_priors=True provides generic priors."""

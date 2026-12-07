@@ -681,6 +681,10 @@ def hvm_steady_shear_stress(
 ) -> float:
     """Steady-state (viscous) shear stress, linear regime (constant k_BER).
 
+    k_BER is held at k_BER_0, i.e. the quiescent-rate (V_act -> 0) limit of
+    the TST kinetics; the ODE protocols use the stress-activated rate and can
+    reach a lower long-time stress when V_act*sigma_E/(R*T) is not small.
+
     At steady state under constant shear rate, mu^E does *not* relax all
     the way to mu^E_nat: from dmu^E_xy/dt = gamma_dot*mu^E_yy + k_BER*(...)
     and dmu^E_nat_xy/dt = k_BER*(...), with mu^E_yy -> 1 at steady state

@@ -17,7 +17,8 @@ Key Physics
 - Strain amplification: Guth-Gold X(phi) = 1 + 2.5*phi + 14.1*phi^2
 - Interphase affine term uses amplified strain rate: X_I * gamma_dot
 - Factor-of-2: tau_E_eff = 1/(2*k_BER^mat_0), tau_I_eff = 1/(2*k_BER^int_0)
-- sigma_E -> 0, sigma_I -> 0 at steady state (both have evolving natural states)
+- Steady flow: sigma_E = G_E*gamma_dot/(2*k_BER^mat_0) and the I-network analogue
+  (viscous, nonzero), with k_BER at its zero-stress value (V_act -> 0 limit)
 
 State Vector Convention (simple shear, 17 components without D_int)
 -------------------------------------------------------------------

@@ -802,24 +802,36 @@ class TestGMMStartupMode:
 class TestGMMLaosMode:
     """Test GMM LAOS protocol (linear model = SAOS response)."""
 
-    def test_laos_fit_delegates_to_oscillation(self):
-        """LAOS fit on linear model reproduces the oscillation fit."""
-        omega = np.logspace(-2, 2, 40)
-        G_inf, G1, G2 = 1e3, 1e5, 1e4
-        tau1, tau2 = 0.01, 1.0
-        wt1, wt2 = omega * tau1, omega * tau2
-        G_prime = G_inf + G1 * wt1**2 / (1 + wt1**2) + G2 * wt2**2 / (1 + wt2**2)
-        G_dprime = G1 * wt1 / (1 + wt1**2) + G2 * wt2 / (1 + wt2**2)
-        G_star = np.column_stack([G_prime, G_dprime])
+    def test_laos_fit_round_trips_the_waveform(self):
+        """fit(test_mode='laos') takes sigma(t) and predict reproduces it."""
+        src = GeneralizedMaxwell(n_modes=2)
+        src.parameters.set_values(
+            {"G_inf": 0.0, "G_1": 1e4, "G_2": 1e3, "tau_1": 0.1, "tau_2": 10.0}
+        )
+        t = np.linspace(0.0, 4.0 * np.pi, 200)
+        stress = np.asarray(src.predict(t, test_mode="laos", omega=1.0, gamma_0=0.1))
 
         model = GeneralizedMaxwell(n_modes=2)
-        model.fit(omega, G_star, test_mode="laos", gamma_0=0.02)
+        model.fit(
+            t,
+            stress,
+            test_mode="laos",
+            omega=1.0,
+            gamma_0=0.1,
+            optimization_factor=None,
+        )
 
-        # LAOS parameters stashed for prediction
-        assert model._laos_gamma_0 == 0.02
-        assert model._laos_omega == omega[0]
-        # Fit succeeded and stored a converged NLSQ result
-        assert model._nlsq_result is not None
+        assert model._laos_gamma_0 == 0.1
+        assert model._laos_omega == 1.0
+        pred = np.asarray(model.predict(t, test_mode="laos"))
+        np.testing.assert_allclose(pred, stress, atol=1e-8 * np.max(np.abs(stress)))
+
+    def test_laos_fit_requires_omega_and_gamma_0(self):
+        t = np.linspace(0.0, 10.0, 50)
+        with pytest.raises(ValueError, match="needs omega= and gamma_0="):
+            GeneralizedMaxwell(n_modes=2).fit(
+                t, np.sin(t), test_mode="laos", gamma_0=0.1
+            )
 
     def test_simulate_laos_shapes_and_strain(self):
         """simulate_laos returns consistent t, strain, stress arrays."""

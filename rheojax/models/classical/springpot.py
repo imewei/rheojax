@@ -250,7 +250,10 @@ class SpringPot(BaseModel):
         # singular G(0) = +∞ predicted by the SpringPot model.
         t_safe = jnp.maximum(t, 1e-30)
         gamma_factor = jax_gamma(1.0 - alpha)
-        return c_alpha * jnp.power(t_safe, -alpha) / gamma_factor
+        # Step applied at t = 0: no response before onset (as GeneralizedMaxwell).
+        return jnp.where(
+            t < 0.0, 0.0, c_alpha * jnp.power(t_safe, -alpha) / gamma_factor
+        )
 
     @staticmethod
     @jax.jit
@@ -272,7 +275,9 @@ class SpringPot(BaseModel):
         """
         # General formula: J(t) = (1/c_alpha) * t^alpha / Gamma(1+alpha)
         gamma_factor = jax_gamma(1.0 + alpha)
-        return (1.0 / c_alpha) * jnp.power(t, alpha) / gamma_factor
+        # Step applied at t = 0: no response before onset (as GeneralizedMaxwell).
+        J = (1.0 / c_alpha) * jnp.power(jnp.maximum(t, 0.0), alpha) / gamma_factor
+        return jnp.where(t < 0.0, 0.0, J)
 
     @staticmethod
     @jax.jit

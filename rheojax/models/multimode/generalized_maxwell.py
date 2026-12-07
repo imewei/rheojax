@@ -146,6 +146,35 @@ class GeneralizedMaxwell(BaseModel):
         # Store element minimization diagnostics
         self._element_minimization_diagnostics: dict[str, object] | None = None
 
+    @staticmethod
+    def _tau_guess(log_lo: float, log_hi: float, n: int) -> jnp_typing.ndarray:
+        """Initial relaxation times spread log-uniformly inside the data window.
+
+        Inset by up to half a decade from each end so no starting mode sits
+        on the edge of the observed range, where its contribution is flat.
+        """
+        if n == 1:
+            return jnp.array([10.0 ** (0.5 * (log_lo + log_hi))])
+        inset = min(0.5, 0.25 * (log_hi - log_lo))
+        return jnp.logspace(log_lo + inset, log_hi - inset, n)
+
+    def _modulus_upper(self, data_upper) -> np.ndarray:
+        """Optimizer ceilings for [G_inf, G_1..G_N].
+
+        The data-derived ceiling capped by the registered parameter bounds,
+        so an optimizer result is never legal for NLSQ but illegal for the
+        ParameterSet it is written back to.
+        """
+        names = ["G_inf"] + [f"G_{i + 1}" for i in range(self._n_modes)]
+        registered = []
+        for name in names:
+            parameter_bounds = self.parameters[name].bounds
+            if parameter_bounds is None:
+                raise RuntimeError(f"Missing registered bounds for parameter '{name}'")
+            registered.append(parameter_bounds[1])
+        data_upper = np.broadcast_to(np.asarray(data_upper, dtype=float), len(names))
+        return np.minimum(data_upper, np.asarray(registered, dtype=float))
+
     def _fit(
         self,
         X: np.ndarray,
@@ -288,6 +317,16 @@ class GeneralizedMaxwell(BaseModel):
         ls = nlsq.LeastSquares()
         callback = getattr(self, "_current_callback", None)
 
+        # Prony parameters span many orders of magnitude (tau ~1e-3 next to
+        # G ~1e5); unscaled, xtol stops TRF while the small-magnitude taus are
+        # still far from the optimum. Scale each parameter by its starting
+        # magnitude ([E_inf, E_i..., tau_i...] layout; moduli starting near
+        # zero use 1e-3 of the largest modulus start).
+        x_scale = np.abs(np.asarray(x0, dtype=float))
+        n_moduli = 1 + (x_scale.size - 1) // 2
+        modulus_floor = 1e-3 * float(np.max(x_scale[:n_moduli], initial=0.0)) or 1.0
+        x_scale[:n_moduli] = np.maximum(x_scale[:n_moduli], modulus_floor)
+
         try:
             # nlsq.LeastSquares.least_squares is annotated -> dict[str, Any] but
             # actually returns nlsq.OptimizeResult (a dict subclass with attribute
@@ -303,6 +342,7 @@ class GeneralizedMaxwell(BaseModel):
                     xtol=xtol,
                     gtol=gtol,
                     max_nfev=max_nfev,
+                    x_scale=x_scale,
                     verbose=0,
                     callback=callback,
                 ),
@@ -471,10 +511,7 @@ class GeneralizedMaxwell(BaseModel):
         # Pad by one decade on each side and clamp to a safe numerical floor.
         tau_lo_bound = max(10.0 ** (log_t_lo - 2.0), 1e-30)
         tau_hi_bound = 10.0 ** (log_t_hi + 2.0)
-        if self._n_modes == 1:
-            tau_guess_arr = jnp.array([10.0 ** (0.5 * (log_t_lo + log_t_hi))])
-        else:
-            tau_guess_arr = jnp.logspace(log_t_lo, log_t_hi, self._n_modes)
+        tau_guess_arr = self._tau_guess(log_t_lo, log_t_hi, self._n_modes)
 
         # Always compute derivative-based heuristic guesses so that the
         # multi-start retry block below can use them even when the caller
@@ -520,6 +557,7 @@ class GeneralizedMaxwell(BaseModel):
 
         # Parameter bounds — use data-derived tau range (with wide padding) so
         # the optimizer can actually reach the relaxation times in the data.
+        modulus_upper = self._modulus_upper(float(jnp.max(E_t)) * 10)
         bounds_lower = jnp.concatenate(
             [
                 jnp.array([0.0]),
@@ -528,12 +566,9 @@ class GeneralizedMaxwell(BaseModel):
             ]
         )
         bounds_upper = jnp.concatenate(
-            [
-                jnp.array([jnp.max(E_t) * 10]),
-                jnp.full(self._n_modes, jnp.max(E_t) * 10),
-                jnp.full(self._n_modes, tau_hi_bound),
-            ]
+            [jnp.asarray(modulus_upper), jnp.full(self._n_modes, tau_hi_bound)]
         )
+        x0 = jnp.clip(x0, bounds_lower, bounds_upper)
 
         # Step 1: Fit with softmax penalty
         def objective_step1(params):
@@ -575,13 +610,14 @@ class GeneralizedMaxwell(BaseModel):
                     np.clip(
                         base_E * pert_E,
                         1e-6 * max(total_E, 1.0),
-                        10.0 * max(total_E, 1.0),
+                        np.minimum(10.0 * max(total_E, 1.0), modulus_upper[1:]),
                     )
                 )
                 tau_init = jnp.asarray(
                     np.clip(base_tau * pert_tau, tau_lo_bound, tau_hi_bound)
                 )
                 x_retry = jnp.concatenate([jnp.array([E_inf_guess]), E_init, tau_init])
+                x_retry = jnp.clip(x_retry, bounds_lower, bounds_upper)
                 try:
                     result_retry = _run_fit_relax(x_retry)
                 except Exception as e:
@@ -636,33 +672,46 @@ class GeneralizedMaxwell(BaseModel):
 
         # Element minimization
         if optimization_factor is not None and self._n_modes > 1:
-            self._apply_element_minimization(t, E_t, optimization_factor, **kwargs)
+            self._apply_element_minimization(
+                objective,
+                _log_E_t if use_log_residuals else jnp.asarray(E_t),
+                optimization_factor,
+                tau_bounds=(tau_lo_bound, tau_hi_bound),
+                modulus_upper=modulus_upper,
+                **kwargs,
+            )
 
     def _apply_element_minimization(
-        self, X: np.ndarray, y: np.ndarray, optimization_factor: float, **kwargs
+        self,
+        objective,
+        y_obs,
+        optimization_factor: float,
+        tau_bounds: tuple[float, float],
+        modulus_upper: np.ndarray,
+        **kwargs,
     ) -> None:
-        """Apply element minimization with padded arrays to avoid JIT recompilation.
+        """Reduce the number of modes while keeping the fit quality.
 
-        Performance optimization: eliminates JAX recompilation by keeping parameter
-        arrays at fixed N_max shape throughout the N-reduction loop. Inactive modes
-        are frozen via bounds (lower == upper) so they don't affect optimization.
+        Parameter arrays keep the fixed N_max shape throughout the reduction
+        loop (no JAX recompilation). Inactive modes are frozen via bounds
+        (lower ~= upper) with E_i ~= 0, which zeroes their contribution in the
+        additive Prony sum.
 
-        Key insight: Setting E_i=0 for inactive modes naturally zeroes their
-        contribution in the additive Prony sum (0 * exp(-t/tau) = 0), so no
-        explicit masking is needed.
+        The full-order (N_max) candidate is the fit just completed, scored
+        without refitting, so the reduction can never replace a good
+        full-order fit with a degraded refit. Every candidate is scored by
+        R² in the residual space of ``objective``.
 
         Args:
-            X: Independent variable (time or frequency)
-            y: Dependent variable (modulus or compliance)
-                - For relaxation/creep: 1D array of shape (M,)
-                - For oscillation: 1D concatenated array [G', G"] of shape (2*M,)
-            optimization_factor: R² threshold multiplier (e.g., 1.5 means N_opt where R²_N >= 1.5 * R²_min)
+            objective: Data residual of the full-order fit (same residual
+                space, weighting and N_max parameter layout).
+            y_obs: Observations in that residual space (R² baseline).
+            optimization_factor: R² threshold multiplier (e.g., 1.5 means
+                N_opt where R²_N >= 1.5 * R²_min)
+            tau_bounds: (lower, upper) relaxation-time bounds of the full fit
+            modulus_upper: Ceilings [E_inf, E_1..E_N] of the full fit
             **kwargs: NLSQ optimizer arguments
         """
-        # OPT-YDATA-001: ensure y_data is stashed (may already be set by the
-        # caller, but be robust if called directly).
-        self._current_y_data = np.asarray(y)
-        # Store initial n_modes for diagnostics
         n_max = self._n_modes
         n_initial = n_max
 
@@ -673,59 +722,7 @@ class GeneralizedMaxwell(BaseModel):
         gtol = kwargs.get("gtol", 1e-6)
 
         symbol = "G"
-
-        # Convert data to JAX arrays (once)
-        X_jax = jnp.asarray(X)
-        y_jax = jnp.asarray(y)
-
-        # Select JIT prediction function based on test mode
-        # All prediction functions use E_i[:, None] broadcasting or jnp.sum(E_i * ...),
-        # so E_i=0 for inactive modes naturally contributes zero.
-        test_mode = self._test_mode
-
-        # Define padded objective function (always uses N_max-shaped arrays)
-        # This is JIT-compiled ONCE and reused for all n_active values.
-        if test_mode in ("relaxation",):
-
-            def objective(params):
-                E_inf = params[0]
-                E_i = params[1 : 1 + n_max]
-                tau_i = params[1 + n_max :]
-                pred = self._predict_relaxation_jit(X_jax, E_inf, E_i, tau_i)
-                return pred - y_jax
-
-        elif test_mode in ("oscillation", "laos"):
-
-            def objective(params):
-                E_inf = params[0]
-                E_i = params[1 : 1 + n_max]
-                tau_i = params[1 + n_max :]
-                pred = self._predict_oscillation_jit(X_jax, E_inf, E_i, tau_i)
-                return jnp.concatenate([pred[0], pred[1]]) - y_jax
-
-        elif test_mode == "creep":
-
-            def objective(params):
-                E_inf = params[0]
-                E_i = params[1 : 1 + n_max]
-                tau_i = params[1 + n_max :]
-                pred = self._predict_creep_jit(X_jax, E_inf, E_i, tau_i)
-                return pred - y_jax
-
-        elif test_mode == "startup":
-            gamma_dot = getattr(self, "_startup_gamma_dot", 1.0)
-
-            def objective(params):
-                E_inf = params[0]
-                E_i = params[1 : 1 + n_max]
-                tau_i = params[1 + n_max :]
-                pred = self._predict_startup_jit(X_jax, E_inf, E_i, tau_i, gamma_dot)
-                return pred - y_jax
-
-        else:
-            raise ValueError(
-                f"Element minimization not supported for test_mode: {test_mode}"
-            )
+        y_obs_np = np.asarray(y_obs, dtype=float)
 
         # Softmax penalty wrapper (also fixed shape)
         def objective_step1(params):
@@ -734,58 +731,52 @@ class GeneralizedMaxwell(BaseModel):
             penalty = softmax_penalty(E_i, scale=1e-3)
             return jnp.concatenate([residual, jnp.array([penalty])])
 
-        # Get current best params from the initial N_max fit
-        if self._nlsq_result is not None:
-            current_params = np.asarray(self._nlsq_result.x)
-        else:
-            E_inf = self.parameters.get_value(f"{symbol}_inf")
-            E_i = [self.parameters.get_value(f"{symbol}_{i + 1}") for i in range(n_max)]
-            tau_i = [self.parameters.get_value(f"tau_{i + 1}") for i in range(n_max)]
-            current_params = np.array([E_inf] + E_i + tau_i)
+        def r_squared(params) -> float:
+            residual = np.asarray(objective(jnp.asarray(params)), dtype=float)
+            return compute_r_squared(y_obs_np, y_obs_np + residual)
 
-        # Compute data-based upper bound for moduli. `current_params` already
-        # holds the moduli (E_inf, E_i in Pa) from the initial N_max fit for
-        # every test_mode -- unlike `y`, which is in creep-compliance (Pa^-1)
-        # or startup-viscosity (Pa*s) units depending on test_mode and would
-        # silently clamp the moduli to the wrong order of magnitude.
-        E_max = float(np.max(np.abs(current_params[: 1 + n_max])) * 10)
+        if self._nlsq_result is None:
+            raise RuntimeError("Element minimization requires a completed fit")
+        current_params = np.asarray(self._nlsq_result.x, dtype=float)
 
-        # Iterative N reduction with padded arrays
-        fit_results: dict = {}
+        # The full-order candidate is the completed fit itself.
+        r2_max = r_squared(current_params)
+        fit_results: dict = {
+            n_max: {
+                "r2": r2_max,
+                "params": current_params.copy(),
+                "result": self._nlsq_result,
+            }
+        }
         best_params = current_params.copy()
-        r2_max = None
-        r2_threshold = None
+        allowed_degradation = (1.0 - r2_max) * (optimization_factor - 1.0)
+        r2_threshold = r2_max - allowed_degradation
 
-        # Pre-compute base bounds arrays (all-active case) and inactive values.
-        # Only the active/inactive boundary changes per iteration, so we update
-        # slices in-place instead of rebuilding from scratch each time.
+        # Bounds of the full fit; inactive modes are frozen per iteration.
+        tau_lo, tau_hi = float(tau_bounds[0]), float(tau_bounds[1])
+        tau_frozen = float(np.sqrt(tau_lo * tau_hi))
+        modulus_upper = np.asarray(modulus_upper, dtype=float)
         lower = np.zeros(2 * n_max + 1)
         upper = np.zeros(2 * n_max + 1)
-        lower[0] = 0.0
-        upper[0] = E_max
-        # Start with all modes active
+        upper[: 1 + n_max] = modulus_upper
         lower[1 : 1 + n_max] = 1e-12
-        upper[1 : 1 + n_max] = E_max
-        lower[1 + n_max :] = 1e-6
-        upper[1 + n_max :] = 1e6
+        lower[1 + n_max :] = tau_lo
+        upper[1 + n_max :] = tau_hi
 
-        for n_active in range(n_max, 0, -1):
+        for n_active in range(n_max - 1, 0, -1):
             try:
                 # Freeze modes beyond n_active.
                 # E_i bounds: inactive nearly frozen (NLSQ TRF requires lower < upper).
                 # E_i < 1e-30 Pa is effectively zero.
                 lower[1 + n_active : 1 + n_max] = 0.0
                 upper[1 + n_active : 1 + n_max] = 1e-30
-                # tau_i bounds: inactive nearly frozen around 1.0.
-                lower[1 + n_max + n_active :] = 1.0 - 1e-12
-                upper[1 + n_max + n_active :] = 1.0 + 1e-12
+                lower[1 + n_max + n_active :] = tau_frozen * (1.0 - 1e-12)
+                upper[1 + n_max + n_active :] = tau_frozen * (1.0 + 1e-12)
 
                 # Warm-start: zero out inactive modes from previous best
                 x0 = best_params.copy()
                 x0[1 + n_active : 1 + n_max] = 0.0  # Inactive E_i
-                x0[1 + n_max + n_active :] = 1.0  # Inactive tau_i
-
-                # Clamp active params to bounds
+                x0[1 + n_max + n_active :] = tau_frozen  # Inactive tau_i
                 x0 = np.clip(x0, lower, upper)
 
                 # Step 1: Fit with softmax penalty
@@ -800,9 +791,9 @@ class GeneralizedMaxwell(BaseModel):
                 )
 
                 # Check for negative E_i in active modes and refit if needed
-                params_opt = result.x
+                params_opt = np.asarray(result.x, dtype=float)
                 E_i_active = params_opt[1 : 1 + n_active]
-                if jnp.any(E_i_active < 0):
+                if np.any(E_i_active < 0):
                     result = self._nlsq_fit(
                         objective,
                         params_opt,
@@ -812,13 +803,9 @@ class GeneralizedMaxwell(BaseModel):
                         xtol=xtol,
                         gtol=gtol,
                     )
-                    params_opt = result.x
+                    params_opt = np.asarray(result.x, dtype=float)
 
-                # Compute prediction for R²
-                residual = np.asarray(objective(params_opt))
-                y_pred = np.asarray(y) + residual
-                r2_n = compute_r_squared(y, y_pred)
-
+                r2_n = r_squared(params_opt)
                 fit_results[n_active] = {
                     "r2": r2_n,
                     "params": params_opt.copy(),
@@ -826,15 +813,8 @@ class GeneralizedMaxwell(BaseModel):
                 }
                 best_params = params_opt.copy()
 
-                # Set R² threshold after first fit (highest N)
-                if r2_max is None:
-                    r2_max = r2_n
-                    degradation_room = 1.0 - r2_max
-                    allowed_degradation = degradation_room * (optimization_factor - 1.0)
-                    r2_threshold = r2_max - allowed_degradation
-
                 # Early termination: stop if R² falls below threshold
-                if r2_threshold is not None and r2_n < r2_threshold:
+                if r2_n < r2_threshold:
                     logger.info(
                         f"Element minimization: early termination at n_modes={n_active} "
                         f"(R²={r2_n:.6f} < threshold={r2_threshold:.6f})"
@@ -1068,12 +1048,7 @@ class GeneralizedMaxwell(BaseModel):
             log_tau_lo_data, log_tau_hi_data = -2.0, 2.0
         tau_lo_bound = max(10.0 ** (log_tau_lo_data - 2.0), 1e-30)
         tau_hi_bound = 10.0 ** (log_tau_hi_data + 2.0)
-        if self._n_modes == 1:
-            tau_i_guess = jnp.array(
-                [10.0 ** (0.5 * (log_tau_lo_data + log_tau_hi_data))]
-            )
-        else:
-            tau_i_guess = jnp.logspace(log_tau_lo_data, log_tau_hi_data, self._n_modes)
+        tau_i_guess = self._tau_guess(log_tau_lo_data, log_tau_hi_data, self._n_modes)
 
         # Always compute derivative-based heuristic guesses so the multi-start
         # retry block below can use them even when the caller supplied
@@ -1113,6 +1088,7 @@ class GeneralizedMaxwell(BaseModel):
 
         # Parameter bounds — data-derived tau range so master curves spanning
         # many decades stay inside the box.
+        modulus_upper = self._modulus_upper(float(jnp.max(E_prime)) * 10)
         bounds_lower = jnp.concatenate(
             [
                 jnp.array([0.0]),
@@ -1121,12 +1097,9 @@ class GeneralizedMaxwell(BaseModel):
             ]
         )
         bounds_upper = jnp.concatenate(
-            [
-                jnp.array([jnp.max(E_prime) * 10]),
-                jnp.full(self._n_modes, jnp.max(E_prime) * 10),
-                jnp.full(self._n_modes, tau_hi_bound),
-            ]
+            [jnp.asarray(modulus_upper), jnp.full(self._n_modes, tau_hi_bound)]
         )
+        x0 = jnp.clip(x0, bounds_lower, bounds_upper)
 
         # Step 1: Fit with softmax penalty
         def objective_step1(params):
@@ -1165,12 +1138,17 @@ class GeneralizedMaxwell(BaseModel):
                 pert_E = rng_retry.uniform(0.3, 3.0, size=n_p)
                 pert_tau = 10.0 ** rng_retry.uniform(-0.5, 0.5, size=n_p)
                 E_init = jnp.asarray(
-                    np.clip(base_E * pert_E, 1e-6 * total_E, 10.0 * total_E)
+                    np.clip(
+                        base_E * pert_E,
+                        1e-6 * total_E,
+                        np.minimum(10.0 * total_E, modulus_upper[1:]),
+                    )
                 )
                 tau_init = jnp.asarray(
                     np.clip(base_tau * pert_tau, tau_lo_bound, tau_hi_bound)
                 )
                 x_retry = jnp.concatenate([jnp.array([E_inf_guess]), E_init, tau_init])
+                x_retry = jnp.clip(x_retry, bounds_lower, bounds_upper)
                 try:
                     result_retry = _run_fit(x_retry)
                 except Exception as e:
@@ -1223,12 +1201,24 @@ class GeneralizedMaxwell(BaseModel):
         )
         self.parameters.set_values(param_values)
 
-        # Element minimization
+        # Element minimization (same residual space as the fit above)
         if optimization_factor is not None and self._n_modes > 1:
-            # Reconstruct combined data for minimization (flatten to 1D)
-            combined_data = np.concatenate([E_prime, E_double_prime])
+            if use_log_residuals:
+                y_obs = jnp.concatenate([_log_Ep, _log_Epp])
+            else:
+                y_obs = jnp.concatenate(
+                    [
+                        jnp.asarray(E_prime) / _Ep_scale,
+                        jnp.asarray(E_double_prime) / _Epp_scale,
+                    ]
+                )
             self._apply_element_minimization(
-                omega, combined_data, optimization_factor, **kwargs
+                objective,
+                y_obs,
+                optimization_factor,
+                tau_bounds=(tau_lo_bound, tau_hi_bound),
+                modulus_upper=modulus_upper,
+                **kwargs,
             )
 
     def _fit_creep_mode(
@@ -1293,10 +1283,7 @@ class GeneralizedMaxwell(BaseModel):
             log_t_lo, log_t_hi = -2.0, 2.0
         tau_lo_bound = max(10.0 ** (log_t_lo - 2.0), 1e-30)
         tau_hi_bound = 10.0 ** (log_t_hi + 2.0)
-        if self._n_modes == 1:
-            tau_i_guess = jnp.array([10.0 ** (0.5 * (log_t_lo + log_t_hi))])
-        else:
-            tau_i_guess = jnp.logspace(log_t_lo, log_t_hi, self._n_modes)
+        tau_i_guess = self._tau_guess(log_t_lo, log_t_hi, self._n_modes)
 
         # Initial parameter guess (warm-start if provided, else default heuristic)
         if initial_params is not None:
@@ -1324,22 +1311,9 @@ class GeneralizedMaxwell(BaseModel):
                 jnp.full(self._n_modes, tau_lo_bound),
             ]
         )
-        modulus_names = [f"{symbol}_inf"] + [
-            f"{symbol}_{i + 1}" for i in range(self._n_modes)
-        ]
-        registered_modulus_upper_values = []
-        for name in modulus_names:
-            parameter_bounds = self.parameters[name].bounds
-            if parameter_bounds is None:
-                raise RuntimeError(f"Missing registered bounds for parameter '{name}'")
-            registered_modulus_upper_values.append(parameter_bounds[1])
-        registered_modulus_upper = jnp.asarray(registered_modulus_upper_values)
-        data_modulus_upper = 1.0 / J_0 * 10
+        modulus_upper = self._modulus_upper(float(1.0 / J_0 * 10))
         bounds_upper = jnp.concatenate(
-            [
-                jnp.minimum(data_modulus_upper, registered_modulus_upper),
-                jnp.full(self._n_modes, tau_hi_bound),
-            ]
+            [jnp.asarray(modulus_upper), jnp.full(self._n_modes, tau_hi_bound)]
         )
 
         # No optimizer result should be legal for NLSQ but illegal for the
@@ -1410,7 +1384,14 @@ class GeneralizedMaxwell(BaseModel):
 
         # Element minimization
         if optimization_factor is not None and self._n_modes > 1:
-            self._apply_element_minimization(t, J_t, optimization_factor, **kwargs)
+            self._apply_element_minimization(
+                objective,
+                jnp.asarray(J_t),
+                optimization_factor,
+                tau_bounds=(tau_lo_bound, tau_hi_bound),
+                modulus_upper=modulus_upper,
+                **kwargs,
+            )
 
     def _predict_creep_internal(
         self,
@@ -1485,7 +1466,7 @@ class GeneralizedMaxwell(BaseModel):
         """JIT-compiled relaxation prediction.
 
         Args:
-            t: Time array
+            t: Time measured from the strain step; E = 0 for t < 0
             E_inf: Equilibrium modulus
             E_i: Prony coefficients (N,)
             tau_i: Relaxation times (N,)
@@ -1493,11 +1474,15 @@ class GeneralizedMaxwell(BaseModel):
         Returns:
             Relaxation modulus E(t)
         """
-        # E(t) = E_∞ + Σᵢ Eᵢ exp(-t/τᵢ)
+        # E(t) = E_∞ + Σᵢ Eᵢ exp(-t/τᵢ). Same pre-onset convention as
+        # _predict_creep_jit: no response before the step at t = 0 (the
+        # exponential is evaluated at max(t, 0) so it cannot overflow).
+        t = jnp.asarray(t, dtype=jnp.float64)
+        t_pos = jnp.maximum(t, 0.0)
         E_t = E_inf + jnp.sum(
-            E_i[:, None] * jnp.exp(-t[None, :] / tau_i[:, None]), axis=0
+            E_i[:, None] * jnp.exp(-t_pos[None, :] / tau_i[:, None]), axis=0
         )
-        return E_t
+        return jnp.where(t < 0.0, 0.0, E_t)
 
     def _predict_relaxation(self, t: np.ndarray | jnp_typing.ndarray) -> np.ndarray:
         """Predict relaxation modulus E(t).
@@ -2054,8 +2039,13 @@ class GeneralizedMaxwell(BaseModel):
 
         # Initialize with simple estimate: distribute η₀ across modes
         eta_per_mode = eta_avg / self._n_modes
-        tau_i_guess = np.logspace(-2, 2, self._n_modes)
-        G_i_guess = eta_per_mode / tau_i_guess
+        # Keep each G_i inside the registered modulus bound and lengthen tau_i
+        # instead, so G_i*tau_i still sums to eta_avg exactly.
+        G_i_guess = np.minimum(
+            eta_per_mode / np.logspace(-2, 2, self._n_modes),
+            self._modulus_upper(np.inf)[1:],
+        )
+        tau_i_guess = eta_per_mode / G_i_guess
 
         # Set parameters
         self.parameters.set_value(
@@ -2230,10 +2220,7 @@ class GeneralizedMaxwell(BaseModel):
             log_t_lo, log_t_hi = -2.0, 2.0
         tau_lo_bound = max(10.0 ** (log_t_lo - 2.0), 1e-30)
         tau_hi_bound = 10.0 ** (log_t_hi + 2.0)
-        if self._n_modes == 1:
-            tau_i_guess = jnp.array([10.0 ** (0.5 * (log_t_lo + log_t_hi))])
-        else:
-            tau_i_guess = jnp.logspace(log_t_lo, log_t_hi, self._n_modes)
+        tau_i_guess = self._tau_guess(log_t_lo, log_t_hi, self._n_modes)
 
         # Initial guess from relaxation behavior
         # Use initial_params if provided (for warm-start in element minimization)
@@ -2242,10 +2229,27 @@ class GeneralizedMaxwell(BaseModel):
             x0 = jnp.asarray(initial_params)
         else:
             eta_inf = np.max(eta_plus)  # Long-time viscosity
-            E_i_guess = jnp.full(self._n_modes, eta_inf / self._n_modes / 1.0)
+            # eta_0 = sum G_i tau_i: share it equally, in modulus units
+            E_i_guess = eta_inf / self._n_modes / tau_i_guess
             x0 = jnp.concatenate([jnp.array([0.0]), E_i_guess, tau_i_guess])
 
-        # Bounds
+        # Bounds in modulus units (Pa). eta+ is in Pa*s: a mode contributes
+        # G_i*tau_i*(1 - exp(-t/tau_i)) <= eta+, and tau_i >= tau_lo_bound, so
+        # G_i <= max(eta+)/tau_lo_bound; the equilibrium term G_inf*t <= eta+.
+        eta_np = np.asarray(eta_plus, dtype=float)
+        eta_max = float(np.max(eta_np))
+        t_mask = t_np > 0
+        G_inf_upper = (
+            float(np.max(eta_np[t_mask] / t_np[t_mask])) if t_mask.any() else eta_max
+        )
+        modulus_upper = self._modulus_upper(
+            np.concatenate(
+                [
+                    [10.0 * G_inf_upper],
+                    np.full(self._n_modes, 10.0 * eta_max / tau_lo_bound),
+                ]
+            )
+        )
         bounds_lower = jnp.concatenate(
             [
                 jnp.array([0.0]),
@@ -2254,12 +2258,9 @@ class GeneralizedMaxwell(BaseModel):
             ]
         )
         bounds_upper = jnp.concatenate(
-            [
-                jnp.array([np.max(eta_plus) * 10]),
-                jnp.full(self._n_modes, np.max(eta_plus) * 10),
-                jnp.full(self._n_modes, tau_hi_bound),
-            ]
+            [jnp.asarray(modulus_upper), jnp.full(self._n_modes, tau_hi_bound)]
         )
+        x0 = jnp.clip(x0, bounds_lower, bounds_upper)
 
         result = self._nlsq_fit(
             objective,
@@ -2292,7 +2293,14 @@ class GeneralizedMaxwell(BaseModel):
 
         # Element minimization
         if optimization_factor is not None and self._n_modes > 1:
-            self._apply_element_minimization(t, eta_plus, optimization_factor, **kwargs)
+            self._apply_element_minimization(
+                objective,
+                jnp.asarray(eta_plus),
+                optimization_factor,
+                tau_bounds=(tau_lo_bound, tau_hi_bound),
+                modulus_upper=modulus_upper,
+                **kwargs,
+            )
 
     @staticmethod
     @jax.jit
@@ -2311,9 +2319,14 @@ class GeneralizedMaxwell(BaseModel):
         For Maxwell element: ηᵢ⁺(t) = Gᵢτᵢ(1 - exp(-t/τᵢ))
         Total: η⁺(t) = E_inf*t + Σᵢ Gᵢτᵢ(1 - exp(-t/τᵢ))
         """
-        # Equilibrium modulus contribution plus each mode's contribution
-        eta_plus = E_inf * t + jnp.sum(
-            E_i[:, None] * tau_i[:, None] * (1 - jnp.exp(-t[None, :] / tau_i[:, None])),
+        # Equilibrium modulus contribution plus each mode's contribution.
+        # Pre-onset convention as in _predict_creep_jit: eta+ = 0 for t < 0.
+        t = jnp.asarray(t, dtype=jnp.float64)
+        t_pos = jnp.maximum(t, 0.0)
+        eta_plus = E_inf * t_pos + jnp.sum(
+            E_i[:, None]
+            * tau_i[:, None]
+            * (1 - jnp.exp(-t_pos[None, :] / tau_i[:, None])),
             axis=0,
         )
         return eta_plus
@@ -2352,33 +2365,76 @@ class GeneralizedMaxwell(BaseModel):
 
     def _fit_laos_mode(
         self,
-        omega: np.ndarray,
-        G_star: np.ndarray,
+        t: np.ndarray,
+        stress: np.ndarray,
         optimization_factor: float | None = 1.5,
-        gamma_0: float = 0.01,
         **kwargs,
     ) -> None:
-        """Fit GMM to LAOS data.
+        """Fit GMM to a LAOS stress waveform sigma(t) at one frequency.
 
-        For a linear viscoelastic model, LAOS = SAOS (no nonlinear harmonics).
-        This delegates to oscillation fitting.
+        Uses the forward model of ``predict(test_mode="laos")``:
+        sigma(t) = gamma_0 [G'(omega) sin(omega t) + G''(omega) cos(omega t)].
+        That waveform depends on the parameters only through G'(omega) and
+        G''(omega), so the waveform is reduced exactly to those two numbers by
+        linear least squares and the spectrum is fitted to them through the
+        oscillation fit. A single-frequency waveform cannot resolve a Prony
+        spectrum; fit a frequency sweep with test_mode="oscillation" for that.
 
         Args:
-            omega: Angular frequency array (rad/s)
-            G_star: Complex modulus [G', G''] - same format as oscillation
+            t: Time array (s)
+            stress: Stress waveform sigma(t) (Pa)
             optimization_factor: R² threshold for element minimization
-            gamma_0: Strain amplitude (stored for predictions)
-            **kwargs: NLSQ optimizer arguments
-        """
-        # Store LAOS parameters
-        self._laos_omega = omega[0] if len(omega) > 0 else 1.0
-        self._laos_gamma_0 = gamma_0
+            **kwargs: Must include ``omega`` (rad/s) and ``gamma_0`` (strain
+                amplitude); remaining NLSQ optimizer arguments are forwarded.
 
-        # For linear model, LAOS = SAOS
+        Raises:
+            ValueError: If omega or gamma_0 is missing or invalid, or the
+                waveform does not match the time array.
+        """
+        omega = kwargs.pop("omega", None)
+        gamma_0 = kwargs.pop("gamma_0", None)
+        if omega is None or gamma_0 is None:
+            raise ValueError(
+                "GMM test_mode='laos' fits a stress waveform sigma(t) and needs "
+                "omega= and gamma_0=. To fit G'(omega), G''(omega) data use "
+                "test_mode='oscillation'."
+            )
+        omega = float(np.asarray(omega).squeeze())
+        gamma_0 = float(np.asarray(gamma_0).squeeze())
+        if not (np.isfinite(omega) and omega > 0):
+            raise ValueError(f"omega must be a positive finite frequency, got {omega}")
+        if not (np.isfinite(gamma_0) and gamma_0 != 0):
+            raise ValueError(f"gamma_0 must be nonzero and finite, got {gamma_0}")
+
+        t_np = np.asarray(t, dtype=float).ravel()
+        stress_np = np.asarray(stress, dtype=float).ravel()
+        if t_np.shape != stress_np.shape:
+            raise ValueError(
+                f"LAOS stress has {stress_np.size} samples for {t_np.size} times"
+            )
+        basis = gamma_0 * np.column_stack([np.sin(omega * t_np), np.cos(omega * t_np)])
+        if np.linalg.matrix_rank(basis) < 2:
+            raise ValueError(
+                "LAOS time samples do not resolve sin(omega t) and cos(omega t)"
+            )
+        (G_prime, G_double_prime), *_ = np.linalg.lstsq(basis, stress_np, rcond=None)
+
+        self._laos_omega = omega
+        self._laos_gamma_0 = gamma_0
         logger.info(
-            "GMM LAOS mode: Linear model gives SAOS response (no nonlinear harmonics)"
+            "GMM LAOS mode: linear model, waveform reduced to G'(omega), G''(omega)",
+            omega=omega,
+            G_prime=float(G_prime),
+            G_double_prime=float(G_double_prime),
         )
-        self._fit_oscillation_mode(omega, G_star, optimization_factor, **kwargs)
+        self._fit_oscillation_mode(
+            np.array([omega]),
+            np.array([[G_prime, G_double_prime]]),
+            optimization_factor,
+            **kwargs,
+        )
+        # Keep the dispatched protocol: predict() returns the waveform.
+        self._test_mode = "laos"
 
     @staticmethod
     @jax.jit

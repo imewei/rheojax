@@ -6,7 +6,8 @@ Single-point constitutive model for vitrimers with three subnetworks:
 3. Dissociative (D): physical reversible bonds, standard Maxwell
 
 Supports 6 rheological protocols:
-- Flow curve (analytical: sigma_E → 0 at steady state)
+- Flow curve (analytical, linear regime: k_BER fixed at k_BER_0, i.e. the
+  V_act -> 0 limit; sigma_E = G_E*gamma_dot/(2*k_BER_0))
 - SAOS (analytical: two Maxwell modes + permanent plateau)
 - Startup shear (analytical or ODE with TST feedback)
 - Stress relaxation (analytical or ODE with TST feedback)
@@ -198,6 +199,12 @@ class HVMLocal(HVMBase):
         relax to mu^E_nat: the E-network retains a genuine Maxwell-like
         viscous contribution sigma_E = G_E*gamma_dot/(2*k_BER_0) (see
         hvm_steady_shear_stress). Both E and D contribute viscous stress.
+
+        This is the quiescent-rate (V_act -> 0) limit: k_BER is held at its
+        zero-stress value k_BER_0. The ODE protocols (startup, relaxation,
+        creep, LAOS) include the stress-activated TST rate, so with a finite
+        V_act the long-time startup stress at the same rate can fall below
+        this value once V_act*sigma_E/(R*T) is not small.
 
         Parameters
         ----------

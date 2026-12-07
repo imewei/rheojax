@@ -439,8 +439,9 @@ class Maxwell(BaseModel):
         Returns:
             Relaxation modulus G(t) in Pa
         """
+        # Step applied at t = 0: no response before onset (as GeneralizedMaxwell).
         tau = eta / G0  # Relaxation time
-        return G0 * jnp.exp(-t / tau)
+        return jnp.where(t < 0.0, 0.0, G0 * jnp.exp(-jnp.maximum(t, 0.0) / tau))
 
     @staticmethod
     @jax.jit
@@ -457,7 +458,8 @@ class Maxwell(BaseModel):
         Returns:
             Creep compliance J(t) in 1/Pa
         """
-        return (1.0 / G0) + (t / eta)
+        # Step applied at t = 0: no response before onset (as GeneralizedMaxwell).
+        return jnp.where(t < 0.0, 0.0, (1.0 / G0) + (t / eta))
 
     @staticmethod
     @jax.jit

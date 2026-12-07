@@ -7,7 +7,8 @@ Single-point constitutive model for NP-filled vitrimers with four subnetworks:
 4. Interphase (I): NP-bound chains with distinct interfacial BER kinetics
 
 Supports 6 rheological protocols:
-- Flow curve (analytical: sigma_E -> 0, sigma_I -> 0 at steady state)
+- Flow curve (analytical, linear regime: viscous sigma_E and sigma_I with k_BER
+  held at its zero-stress value, i.e. the V_act -> 0 limit)
 - SAOS (analytical: three Maxwell modes + amplified permanent plateau)
 - Startup shear (ODE with dual TST feedback)
 - Stress relaxation (ODE: quad-exponential + amplified plateau)

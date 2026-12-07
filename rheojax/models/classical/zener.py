@@ -270,8 +270,9 @@ class Zener(BaseModel):
         Returns:
             Relaxation modulus G(t) in Pa
         """
+        # Step applied at t = 0: no response before onset (as GeneralizedMaxwell).
         tau = eta / Gm  # Relaxation time
-        return Ge + Gm * jnp.exp(-t / tau)
+        return jnp.where(t < 0.0, 0.0, Ge + Gm * jnp.exp(-jnp.maximum(t, 0.0) / tau))
 
     @staticmethod
     @jax.jit
@@ -294,8 +295,11 @@ class Zener(BaseModel):
         J_inf = 1.0 / G_total  # Instantaneous compliance
         tau_c = eta * G_total / (Ge * Gm)  # Retardation time
 
-        # Creep compliance
-        return J_inf + (Gm / (Ge * G_total)) * (1.0 - jnp.exp(-t / tau_c))
+        # Step applied at t = 0: no response before onset (as GeneralizedMaxwell).
+        J = J_inf + (Gm / (Ge * G_total)) * (
+            1.0 - jnp.exp(-jnp.maximum(t, 0.0) / tau_c)
+        )
+        return jnp.where(t < 0.0, 0.0, J)
 
     @staticmethod
     @jax.jit
