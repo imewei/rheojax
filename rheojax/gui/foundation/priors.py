@@ -91,30 +91,20 @@ def map_centered_priors(map_estimate: dict[str, float]) -> dict[str, dict]:
     return priors
 
 
-def _same_prior(a: dict, b: dict) -> bool:
-    """Equal family and parameters, to the editor's 6-decimal spinbox step."""
-    if a.keys() != b.keys() or str(a.get("type")) != str(b.get("type")):
-        return False
-    return all(
-        math.isclose(float(a[k]), float(b[k]), rel_tol=1e-9, abs_tol=1e-6)
-        for k in a
-        if k != "type"
-    )
-
-
 def drop_unedited_model_priors(
     priors: dict[str, dict],
-    suggested: dict[str, dict],
+    applied: set[str] | frozenset[str],
     model_key: str | None,
     model_config: dict | None = None,
 ) -> dict[str, dict]:
     """Remove suggestion rows the model's own prior should replace.
 
-    A row still equal to the displayed MAP suggestion is not a user setting.
-    When the model supplies a prior for that parameter through
+    A row whose name is not in ``applied`` (the parameters the user explicitly
+    applied in the editor) is only a displayed MAP suggestion, whatever its
+    value. When the model supplies a prior for that parameter through
     ``bayesian_prior_factory`` (and its data-dependent bounds through
     ``bayesian_parameter_bounds``), sending the row as ``Parameter.prior``
-    would override both. Edited rows, and rows for parameters the model does
+    would override both. Applied rows, and rows for parameters the model does
     not cover, are kept.
     """
     if not model_key:
@@ -131,12 +121,7 @@ def drop_unedited_model_priors(
     out: dict[str, dict] = {}
     for name, spec in priors.items():
         param = model.parameters.get(name)
-        if (
-            param is not None
-            and param.bounds is not None
-            and name in suggested
-            and _same_prior(spec, suggested[name])
-        ):
+        if param is not None and param.bounds is not None and name not in applied:
             lo, hi = param.bounds
             lo = -math.inf if lo is None else float(lo)
             hi = math.inf if hi is None else float(hi)

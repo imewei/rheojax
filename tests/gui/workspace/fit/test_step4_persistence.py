@@ -37,7 +37,9 @@ def test_user_prior_edit_is_stored_and_marks_dirty(qtbot):
         _edit_prior(step, "G0", 34.5)
 
     assert st.nuts_config.priors["G0"]["loc"] == 34.5
-    assert st.nuts_config.priors == step.priors_editor().to_numpyro_priors()
+    # Only the applied row is stored; seeded suggestion rows are not.
+    assert set(st.nuts_config.priors) == {"G0"}
+    assert st.nuts_config.priors["G0"] == step.priors_editor().to_numpyro_priors()["G0"]
 
 
 def test_edited_priors_survive_save_and_reopen(qtbot, tmp_path):

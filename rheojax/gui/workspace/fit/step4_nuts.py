@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from rheojax.gui.foundation.metrics import worst_chain_bfmi
 from rheojax.gui.foundation.priors import (
+    adapt_prior,
     drop_unedited_model_priors,
     map_centered_priors,
     numpyro_priors_for_editor,
@@ -162,13 +163,18 @@ class NutsStep(QWidget):
         # With no stored edits but an NLSQ result (e.g. a reopened project),
         # show the suggestion in the editor; it is display-only here and is not
         # written to nuts_config.priors, so "no edits" stays distinguishable.
-        initial = self._state.nuts_config.priors or (
-            self.suggested_priors()
-            if (self._state.nlsq_result or {}).get("params")
-            else {}
-        )
+        # Applied rows (nuts_config.priors) overlay the suggestion rows.
+        initial = {
+            **(
+                self.suggested_priors()
+                if (self._state.nlsq_result or {}).get("params")
+                else {}
+            ),
+            **self._state.nuts_config.priors,
+        }
+        self._seeded: dict[str, dict] = {}
         if initial:
-            self._priors_editor.load_numpyro_priors(numpyro_priors_for_editor(initial))
+            self._seed_editor(initial)
         self._priors_editor.prior_changed.connect(self._on_prior_changed)
         self._priors_editor.priors_reset.connect(self._on_priors_reset)
 
@@ -320,8 +326,32 @@ class NutsStep(QWidget):
         cfg.max_tree_depth = self._max_tree_depth.value() or None
         self.config_edited.emit()
 
-    def _on_prior_changed(self, *_args: object) -> None:
-        self._state.nuts_config.priors = self._priors_editor.to_numpyro_priors()
+    def _seed_editor(self, priors: dict) -> None:
+        """Fill the editor with display rows and remember the row objects.
+
+        The editor replaces a row's dict on every Apply and every ``set_prior``,
+        so a row whose object is no longer the seeded one was set by the user,
+        whatever its value.
+        """
+        self._priors_editor.load_numpyro_priors(numpyro_priors_for_editor(priors))
+        self._seeded = dict(self._priors_editor.get_all_priors())
+
+    def _applied_names(self) -> frozenset[str]:
+        """Parameters whose prior the user set (stored, applied or set_prior)."""
+        names = set(self._state.nuts_config.priors)
+        for name, entry in self._priors_editor.get_all_priors().items():
+            if self._seeded.get(name) is not entry:
+                names.add(name)
+        return frozenset(names)
+
+    def _on_prior_changed(
+        self, param: str, dist: str, params: dict, *_args: object
+    ) -> None:
+        # nuts_config.priors holds exactly the rows the user applied; rows that
+        # were only seeded from the suggestion are never recorded here.
+        self._state.nuts_config.priors[param] = adapt_prior(
+            {"distribution": dist, "params": dict(params)}
+        )
         self.config_edited.emit()
 
     def _on_priors_reset(self) -> None:
@@ -373,9 +403,7 @@ class NutsStep(QWidget):
         A fresh suggestion supersedes earlier user edits, so the stored custom
         priors are cleared (empty means "use the suggestion").
         """
-        self._priors_editor.load_numpyro_priors(
-            numpyro_priors_for_editor(self.suggested_priors())
-        )
+        self._seed_editor(self.suggested_priors())
         self._state.nuts_config.priors = {}
 
     def set_target_accept(self, v: float) -> None:
@@ -439,11 +467,18 @@ class NutsStep(QWidget):
         # Build priors from the (possibly user-edited) PriorsEditor; if the editor
         # was never seeded via load_suggested_priors(), it's empty and we fall back
         # to the raw suggested_priors(), matching pre-Task-7 behavior exactly.
-        priors = self._priors_editor.to_numpyro_priors() or self.suggested_priors()
-        # Unedited suggestion rows must not override the model's own priors.
+        applied = self._state.nuts_config.priors
+        # The editor shows what the user sees, so its rows win over the stored
+        # copy (a later set_prior() does not emit prior_changed).
+        editor = self._priors_editor.to_numpyro_priors()
+        priors = {**applied, **editor} if editor else {
+            **self.suggested_priors(),
+            **applied,
+        }
+        # Rows the user never applied must not override the model's own priors.
         priors = drop_unedited_model_priors(
             priors,
-            self.suggested_priors(),
+            self._applied_names(),
             self._state.model_key,
             self._state.model_config,
         )
