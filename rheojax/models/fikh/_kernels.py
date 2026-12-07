@@ -37,7 +37,10 @@ from rheojax.models.fikh._thermal import (
     temperature_evolution_rate,
     thermal_yield_stress,
 )
-from rheojax.models.ikh._kernels import _protocol_increments
+from rheojax.models.ikh._kernels import (
+    _protocol_increments,
+    creep_maxwell_branch_stress,
+)
 
 
 @jax.jit
@@ -692,10 +695,60 @@ def _make_fikh_maxwell_ode_rhs(include_thermal: bool):
     return jax.checkpoint(rhs)
 
 
+def fikh_creep_branch(y, args, include_thermal: bool):
+    """Branch split of FIKH creep at state ``y = [gamma_in, alpha, T, gamma_p, lam]``.
+
+    eta_inf is a Newtonian dashpot in PARALLEL with the Maxwell/plastic branch
+    (sigma_total = sigma + eta_inf * gamma_dot, as in the flow curve), so under
+    constant applied stress::
+
+        sigma_applied = sigma_M + eta_inf * gamma_dot
+        gamma_dot     = gamma_dot_p(sigma_M - alpha) + sigma_M / eta_T
+
+    solved in closed form by ``creep_maxwell_branch_stress`` with the
+    temperature-dependent eta_T (exactly sigma_M = sigma_applied when
+    eta_inf = 0). Shared by the creep RHS and the strain reconstruction
+    gamma = gamma_in + sigma_M / G.
+
+    Returns:
+        (sigma_M, sigma_y, T, eta_T)
+    """
+    alpha, T_state, lam = y[1], y[2], y[4]
+    T_ref = args.get("T_ref", 298.15)
+    T = jnp.where(include_thermal, T_state, T_ref)
+
+    # arrhenius(eta, T_ref, T_ref, E_a) = eta * exp(0) = eta (exact when isothermal)
+    eta_T = arrhenius_viscosity(args.get("eta", 1e6), T, T_ref, args.get("E_a", 5e4))
+
+    # Yield stress, matching the documented equation (fikh.py):
+    #   sigma_y = sigma_y0 + delta_sigma_y * lambda^m_y * exp(E_y/R*(1/T-1/T_ref))
+    # sigma_y0 is temperature/structure independent; only the structural
+    # term carries lambda^m_y and the Arrhenius factor.
+    sigma_y0 = args["sigma_y0"]
+    delta_sigma_y = args.get("delta_sigma_y", 0.0)
+    sigma_y_base = sigma_y0 + delta_sigma_y * lam
+    sigma_y_thermal = sigma_y0 + thermal_yield_stress(
+        delta_sigma_y, lam, args.get("m_y", 1.0), T, T_ref, args.get("E_y", 3e4)
+    )
+    sigma_y = jnp.where(include_thermal, sigma_y_thermal, sigma_y_base)
+
+    sigma_M = creep_maxwell_branch_stress(
+        args.get("sigma_applied", 100.0),
+        alpha,
+        sigma_y,
+        eta_T,
+        jnp.maximum(args.get("eta_inf", 0.0), 0.0),
+        args.get("mu_p", 1e-3),
+    )
+    return sigma_M, sigma_y, T, eta_T
+
+
 def _make_fikh_creep_ode_rhs(include_thermal: bool):
     """Factory for creep ODE RHS for stress-controlled FIKH protocol.
 
-    State vector y = [gamma, alpha, T, gamma_p, lam] (always 5 components).
+    State vector y = [gamma_in, alpha, T, gamma_p, lam] (always 5 components),
+    gamma_in the inelastic (Maxwell dashpot + plastic) strain; the caller
+    adds the elastic strain sigma_M/G at the saved times.
     When isothermal, T slot holds T_ref and dT = 0.
 
     Parameters
@@ -705,52 +758,24 @@ def _make_fikh_creep_ode_rhs(include_thermal: bool):
     """
 
     def rhs(t, y, args):
-        _gamma, alpha, T_state, _gamma_p, lam = y[0], y[1], y[2], y[3], y[4]
+        alpha, lam = y[1], y[4]
 
-        # Use state T if thermal, else T_ref from args
-        T_ref = args.get("T_ref", 298.15)
-        T = jnp.where(include_thermal, T_state, T_ref)
-
-        # Applied stress
-        sigma_applied = args.get("sigma_applied", 100.0)
-        sigma = sigma_applied
-
-        # Parameters
-        eta = args.get("eta", 1e6)
         C = args.get("C", 0.0)
         gamma_dyn = args.get("gamma_dyn", 1.0)
         m = args.get("m", 1.0)
-        sigma_y0 = args["sigma_y0"]
-        delta_sigma_y = args.get("delta_sigma_y", 0.0)
         tau_thix = args.get("tau_thix", 1.0)
         Gamma_thix = args.get("Gamma", 0.5)
         alpha_frac = args.get("alpha_structure", 0.5)
-
-        # Thermal parameters
-        E_a = args.get("E_a", 5e4)
-        E_y = args.get("E_y", 3e4)
-        m_y = args.get("m_y", 1.0)
         rho_cp = args.get("rho_cp", 4e6)
         chi = args.get("chi", 0.9)
         h = args.get("h", 100.0)
         T_env = args.get("T_env", 298.15)
 
-        # Temperature-dependent viscosity
-        # arrhenius(eta, T_ref, T_ref, E_a) = eta * exp(0) = eta (exact when isothermal)
-        eta_T = arrhenius_viscosity(eta, T, T_ref, E_a)
+        # Stress carried by the Maxwell/plastic branch (eta_inf is parallel)
+        sigma_M, sigma_y, T, eta_T = fikh_creep_branch(y, args, include_thermal)
 
-        # Yield stress, matching the documented equation (fikh.py):
-        #   sigma_y = sigma_y0 + delta_sigma_y * lambda^m_y * exp(E_y/R*(1/T-1/T_ref))
-        # sigma_y0 is temperature/structure independent; only the structural
-        # term carries lambda^m_y and the Arrhenius factor.
-        sigma_y_base = sigma_y0 + delta_sigma_y * lam
-        sigma_y_thermal = sigma_y0 + thermal_yield_stress(
-            delta_sigma_y, lam, m_y, T, T_ref, E_y
-        )
-        sigma_y = jnp.where(include_thermal, sigma_y_thermal, sigma_y_base)
-
-        # Effective stress
-        xi = sigma - alpha
+        # Effective stress on the branch
+        xi = sigma_M - alpha
         xi_abs = jnp.abs(xi)
         sign_xi = sign_safe(xi)
 
@@ -759,16 +784,9 @@ def _make_fikh_creep_ode_rhs(include_thermal: bool):
         f_yield = xi_abs - sigma_y
         gamma_dot_p = macaulay(f_yield) / jnp.maximum(mu_p, 1e-12) * sign_xi
 
-        # Total strain rate: eta_inf is a parallel Newtonian dashpot sharing the
-        # applied stress at the same total rate (docstring: sigma_total = sigma
-        # + eta_inf*gamma_dot). Solving that split simultaneously with the
-        # Maxwell dashpot flow sigma/eta_T for gamma_dot gives:
-        #   gamma_dot = (gamma_dot_p*eta_T + sigma) / (eta_T + eta_inf)
-        # which reduces exactly to the eta_inf=0 formula (gamma_dot_p + sigma/eta_T)
-        # and matches fikh_flow_curve_steady_state's eta_eff = mu_p + eta_inf.
-        eta_inf = args.get("eta_inf", 0.0)
-        eta_visc_total = eta_T + jnp.maximum(eta_inf, 0.0)
-        d_gamma = (gamma_dot_p * eta_T + sigma) / jnp.maximum(eta_visc_total, 1e-12)
+        # Inelastic strain rate: plastic + Maxwell dashpot (equals
+        # (sigma_applied - sigma_M)/eta_inf when eta_inf > 0)
+        d_gamma = gamma_dot_p + sigma_M / jnp.maximum(eta_T, 1e-12)
 
         # Backstress rate
         alpha_abs = jnp.abs(alpha)
@@ -784,9 +802,10 @@ def _make_fikh_creep_ode_rhs(include_thermal: bool):
         tau_eff = tau_thix / gamma_1_alpha
         d_lam = fractional_structure_rhs(lam, jnp.abs(gamma_dot_p), tau_eff, Gamma_thix)
 
-        # Temperature rate (zero when isothermal)
+        # Temperature rate (zero when isothermal): plastic work is done by the
+        # branch stress sigma_M, as in the startup/relaxation RHS (stress sigma)
         d_T_thermal = temperature_evolution_rate(
-            T, sigma, jnp.abs(gamma_dot_p), T_env, rho_cp, chi, h
+            T, sigma_M, jnp.abs(gamma_dot_p), T_env, rho_cp, chi, h
         )
         d_T = jnp.where(include_thermal, d_T_thermal, 0.0)
 

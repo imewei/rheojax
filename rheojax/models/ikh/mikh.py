@@ -27,7 +27,7 @@ diffrax = lazy_import("diffrax")
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.ikh._base import IKHBase, normalize_ikh_test_mode
 from rheojax.models.ikh._kernels import (
-    creep_maxwell_branch_stress,
+    ikh_creep_branch_stress,
     ikh_creep_ode_rhs,
     ikh_flow_curve_steady_state,
     ikh_maxwell_ode_rhs,
@@ -405,25 +405,11 @@ class MIKH(IKHBase):
             args["sigma_applied"] = (
                 sigma_applied if sigma_applied is not None else 100.0
             )
-            # Instantaneous elastic strain jump at t=0+ under a stress step:
-            # gamma_e(0) = sigma_applied / G. ikh_creep_ode_rhs only tracks
-            # the plastic+viscous strain rate (the elastic part is constant
-            # since sigma is fixed), so the jump must be the initial state.
-            G_val = jnp.maximum(params.get("G", 1e3), 1e-30)
-            # The spring carries the Maxwell-branch stress (eta_inf is in
-            # parallel, so sigma_M = sigma_applied only when eta_inf = 0).
-            sigma_y_init = params["sigma_y0"] + params.get("delta_sigma_y", 0.0)
-            sigma_M0 = creep_maxwell_branch_stress(
-                args["sigma_applied"],
-                0.0,
-                sigma_y_init,
-                params.get("eta", 1e12),
-                params.get("eta_inf", 0.0),
-                params.get("mu_p", 1e-6),
-            )
-            gamma_elastic0 = sigma_M0 / G_val
-            # State: [strain, alpha, lambda]
-            y0 = jnp.array([gamma_elastic0, 0.0, lambda_init])
+            # State: [inelastic strain, alpha, lambda]. The elastic strain
+            # sigma_M(t)/G is added at the saved times (see below), so the
+            # t=0+ jump and its later growth as flow arrests use the same
+            # branch stress as the RHS.
+            y0 = jnp.array([0.0, 0.0, lambda_init])
         elif mode == "startup":
             # Startup: constant rate, track stress
             ode_fn = ikh_maxwell_ode_rhs
@@ -487,6 +473,11 @@ class MIKH(IKHBase):
         # Extract primary variable (index 0)
         # For creep: strain; for startup/relaxation: stress
         result = sol.ys[:, 0]
+        if mode == "creep":
+            sigma_M = jax.vmap(lambda a, lam: ikh_creep_branch_stress(a, lam, args))(
+                sol.ys[:, 1], sol.ys[:, 2]
+            )
+            result = result + sigma_M / jnp.maximum(params.get("G", 1e3), 1e-30)
 
         # Handle solver failures
         result = jnp.where(

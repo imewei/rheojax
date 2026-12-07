@@ -830,8 +830,18 @@ class TestFIKHAuditFixes:
         sigma = 10.0
         model.parameters.set_value("G", 1000.0)
         t = np.linspace(0, 1e-3, 5)
+        # Below yield the spring carries the Maxwell-branch stress of the
+        # parallel solvent balance, sigma_M = sigma / (1 + eta_inf/eta) (at
+        # T = T_ref, eta_T = eta); with eta_inf = 0 it is exactly sigma/G.
+        eta = model.parameters.get_value("eta")
+        eta_inf = model.parameters.get_value("eta_inf")
         strain = np.asarray(model.predict(t, test_mode="creep", sigma_applied=sigma))
-        assert strain[0] == pytest.approx(sigma / 1000.0, rel=1e-9)
+        assert strain[0] == pytest.approx(
+            sigma / (1000.0 * (1.0 + eta_inf / eta)), rel=1e-12
+        )
+        model.parameters.set_value("eta_inf", 0.0)
+        strain = np.asarray(model.predict(t, test_mode="creep", sigma_applied=sigma))
+        assert strain[0] == pytest.approx(sigma / 1000.0, rel=1e-12)
 
     def test_missing_protocol_inputs_raise(self, model):
         t = np.array([0.0, 1.0])

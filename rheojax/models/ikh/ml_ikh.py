@@ -27,7 +27,6 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.ikh._base import IKHBase, normalize_ikh_test_mode
 from rheojax.models.ikh._kernels import (
-    creep_maxwell_branch_stress,
     make_ml_ikh_creep_ode_rhs_per_mode,
     make_ml_ikh_creep_ode_rhs_weighted_sum,
     make_ml_ikh_maxwell_ode_rhs_per_mode,
@@ -36,6 +35,7 @@ from rheojax.models.ikh._kernels import (
     ml_ikh_flow_curve_steady_state_weighted_sum,
     ml_ikh_scan_kernel,
     ml_ikh_weighted_sum_kernel,
+    ml_ikh_ws_creep_branch_stress,
 )
 
 jax, jnp = safe_import_jax()
@@ -565,25 +565,11 @@ class MLIKH(IKHBase):
                 args["sigma_applied"] = (
                     sigma_applied if sigma_applied is not None else 100.0
                 )
-                # Instantaneous elastic jump gamma(0+) = sigma_M(0)/G, as in
-                # MIKH: the creep RHS has no elastic term, so the spring
-                # strain must enter through the initial condition.
-                w_arr = args.get("w", jnp.ones(n) / n)
-                sigma_y_init = args["sigma_y0"] + args["k3"] * jnp.sum(
-                    w_arr * lambda_init
-                )
-                sigma_M0 = creep_maxwell_branch_stress(
-                    args["sigma_applied"],
-                    0.0,
-                    sigma_y_init,
-                    args["eta"],
-                    args["eta_inf"],
-                    args["mu_p"],
-                )
-                gamma0 = sigma_M0 / jnp.maximum(args["G"], 1e-30)
+                # gamma slot holds the inelastic strain; the elastic part
+                # sigma_M(t)/G is added at the saved times (see below).
                 y0 = jnp.concatenate(
                     [
-                        jnp.array([gamma0, 0.0]),  # gamma, alpha
+                        jnp.array([0.0, 0.0]),  # inelastic strain, alpha
                         jnp.full(n, lambda_init),  # lambdas
                     ]
                 )
@@ -622,6 +608,11 @@ class MLIKH(IKHBase):
         if mode == "creep":
             # Return strain (first component)
             result = sol.ys[:, 0]
+            if self._yield_mode != "per_mode":
+                sigma_M = jax.vmap(
+                    lambda a, lams: ml_ikh_ws_creep_branch_stress(a, lams, args)
+                )(sol.ys[:, 1], sol.ys[:, 2 : 2 + n])
+                result = result + sigma_M / jnp.maximum(args["G"], 1e-30)
         else:
             # Return stress
             if self._yield_mode == "per_mode":

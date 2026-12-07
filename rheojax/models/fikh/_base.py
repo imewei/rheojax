@@ -595,10 +595,10 @@ class FIKHBase(BaseModel, FractionalModelMixin):
                     "creep requires an explicit `sigma_applied` (applied stress)."
                 )
             args["sigma_applied"] = sigma_applied
+            # Slot 0 holds the inelastic strain (starts at 0); the elastic
+            # strain sigma_M(t)/G is added at the saved times below.
             y0 = self._get_initial_state(mode, params, T_init, lambda_0=1.0)
-            # Instantaneous elastic strain sigma/G (exact for constant G); the
-            # ODE only integrates the viscous/plastic strain on top of it.
-            y0 = y0.at[0].set(sigma_applied / jnp.maximum(params["G"], 1e-12))
+            y0 = y0.at[0].set(0.0)
         elif mode == "relaxation":
             ode_fn = _make_fikh_maxwell_ode_rhs(self.include_thermal)
             args["gamma_dot"] = 0.0
@@ -655,6 +655,14 @@ class FIKHBase(BaseModel, FractionalModelMixin):
 
         # Extract primary variable
         result = sol.ys[:, 0]
+        if mode == "creep":
+            from rheojax.models.fikh._kernels import fikh_creep_branch
+
+            include_thermal = self.include_thermal
+            sigma_M = jax.vmap(
+                lambda yi: fikh_creep_branch(yi, args, include_thermal)[0]
+            )(sol.ys)
+            result = result + sigma_M / jnp.maximum(params["G"], 1e-12)
 
         # Handle solver failures
         result = jnp.where(

@@ -178,22 +178,40 @@ def creep_maxwell_branch_stress(sigma_applied, alpha, sigma_y, eta, eta_inf, mu_
     return jnp.where(jnp.abs(x_el - alpha) > sigma_y, x_pl, x_el)
 
 
+def ikh_creep_branch_stress(alpha, lam, args):
+    """Maxwell/plastic branch stress of MIKH creep at state (alpha, lambda).
+
+    Shared by the creep RHS and the strain reconstruction
+    gamma = gamma_inelastic + sigma_M / G, so both use the same branch stress.
+    """
+    sigma_y = args["sigma_y0"] + args.get("delta_sigma_y", args.get("k3", 0.0)) * lam
+    return creep_maxwell_branch_stress(
+        args["sigma_applied"],
+        alpha,
+        sigma_y,
+        args.get("eta", 1e12),
+        args.get("eta_inf", 0.0),
+        args.get("mu_p", 1e-6),
+    )
+
+
 @jax.jit
 def ikh_creep_ode_rhs(t, y, args):
     """ODE RHS for stress-controlled creep.
 
-    State: y = [γ, α, λ]
-    - γ: Total strain
+    State: y = [γ_in, α, λ]
+    - γ_in: Inelastic strain (Maxwell dashpot + plastic)
     - α: Backstress
     - λ: Structural parameter
 
     For creep, stress is constant (σ = σ_applied), so we track strain.
 
-    Equations (quasi-static; the elastic part carries no rate at fixed σ):
+    Equations (branch balance solved quasi-statically):
         σ_applied = σ_M + η_inf·γ̇        (η_inf parallel, as in flow curve)
-        dγ/dt = γ̇ = σ_M/η + γ̇ᵖ(σ_M - α)
+        dγ_in/dt = σ_M/η + γ̇ᵖ(σ_M - α)
+        γ = γ_in + σ_M/G                  (reconstructed by the caller)
 
-    ``σ_M`` is obtained in closed form by ``creep_maxwell_branch_stress``.
+    ``σ_M`` is obtained in closed form by ``ikh_creep_branch_stress``.
 
     Args:
         t: Time
@@ -203,12 +221,11 @@ def ikh_creep_ode_rhs(t, y, args):
     Returns:
         dy/dt: Time derivative of state vector
     """
-    # y[0] is gamma (total strain) - not needed for derivative computation
+    # y[0] is the inelastic strain - not needed for derivative computation
     alpha, lam = y[1], y[2]
 
     # Extract parameters
     eta = args.get("eta", 1e12)
-    eta_inf = args.get("eta_inf", 0.0)
     C = args["C"]
     gamma_dyn = args.get("gamma_dyn", args.get("q", 1.0))
     m = args.get("m", 1.0)
@@ -216,20 +233,11 @@ def ikh_creep_ode_rhs(t, y, args):
     delta_sigma_y = args.get("delta_sigma_y", args.get("k3", 0.0))
     mu_p = args.get("mu_p", 1e-6)
 
-    # Applied stress (constant in creep)
-    sigma_applied = args["sigma_applied"]
-
     # Current yield stress
     sigma_y = sigma_y0 + delta_sigma_y * lam
 
-    # For creep, we need to track the elastic/plastic decomposition
-    # In quasi-static: σ ≈ G·γ_e where γ = γ_e + γ_p
-    # But σ is fixed, so elastic strain is: γ_e = σ/G
-
     # Stress in the Maxwell/plastic branch (eta_inf is parallel; see helper)
-    sigma_M = creep_maxwell_branch_stress(
-        sigma_applied, alpha, sigma_y, eta, eta_inf, mu_p
-    )
+    sigma_M = ikh_creep_branch_stress(alpha, lam, args)
 
     # Relative stress for yield check
     xi = sigma_M - alpha
@@ -243,9 +251,8 @@ def ikh_creep_ode_rhs(t, y, args):
     gamma_dot_p = macaulay(f_yield) / jnp.maximum(mu_p, 1e-12) * sign_xi
     gamma_dot_p_abs = jnp.abs(gamma_dot_p)
 
-    # Total strain rate: plastic + Maxwell dashpot. The elastic part does not
-    # contribute a rate since sigma is constant. (== (sigma_a - sigma_M)/eta_inf
-    # when eta_inf > 0.)
+    # Inelastic strain rate: plastic + Maxwell dashpot. The elastic strain
+    # sigma_M/G is added at the saved times by the caller.
     d_gamma = gamma_dot_p + sigma_M / jnp.maximum(eta, 1e-12)
 
     # Backstress evolution
@@ -656,6 +663,25 @@ def ml_ikh_creep_ode_rhs_per_mode(t, y, args):
     return make_ml_ikh_creep_ode_rhs_per_mode(n_modes)(t, y, args)
 
 
+def ml_ikh_ws_creep_branch_stress(alpha, lambdas, args):
+    """Branch stress of weighted-sum ML-IKH creep at state (alpha, lambdas).
+
+    Shared by the creep RHS and the strain reconstruction
+    gamma = gamma_inelastic + sigma_M / G.
+    """
+    n_modes = lambdas.shape[0]
+    w_arr = args.get("w", jnp.ones(n_modes) / n_modes)
+    sigma_y = args["sigma_y0"] + args.get("k3", 0.0) * jnp.sum(w_arr * lambdas)
+    return creep_maxwell_branch_stress(
+        args["sigma_applied"],
+        alpha,
+        sigma_y,
+        args.get("eta", 1e12),
+        args.get("eta_inf", 0.0),
+        args.get("mu_p", 1e-6),
+    )
+
+
 def make_ml_ikh_creep_ode_rhs_weighted_sum(n_modes):
     """Factory that returns an ODE RHS with n_modes captured statically.
 
@@ -665,7 +691,7 @@ def make_ml_ikh_creep_ode_rhs_weighted_sum(n_modes):
 
     def _ode_rhs(t, y, args):
         # Extract state using static n_modes
-        # y[0] is gamma (total strain) - not needed for derivative computation
+        # y[0] is the inelastic strain - not needed for derivative computation
         alpha = y[1]
         lambdas = y[2 : 2 + n_modes]
 
@@ -677,9 +703,6 @@ def make_ml_ikh_creep_ode_rhs_weighted_sum(n_modes):
         k3 = args.get("k3", 0.0)
         eta = args.get("eta", 1e12)
         mu_p = args.get("mu_p", 1e-6)
-        eta_inf = args.get("eta_inf", 0.0)
-
-        sigma_applied = args["sigma_applied"]
 
         # Per-mode parameters
         tau_thix_arr = args["tau_thix"]
@@ -690,9 +713,7 @@ def make_ml_ikh_creep_ode_rhs_weighted_sum(n_modes):
         sigma_y = sigma_y0 + k3 * jnp.sum(w_arr * lambdas)
 
         # Stress in the Maxwell/plastic branch (eta_inf is parallel)
-        sigma_M = creep_maxwell_branch_stress(
-            sigma_applied, alpha, sigma_y, eta, eta_inf, mu_p
-        )
+        sigma_M = ml_ikh_ws_creep_branch_stress(alpha, lambdas, args)
 
         # Relative stress
         xi = sigma_M - alpha
