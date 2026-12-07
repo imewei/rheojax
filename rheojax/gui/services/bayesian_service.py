@@ -190,7 +190,10 @@ class BayesianService:
                 for name, value in warm_start.items():
                     if name in model.parameters:
                         model.parameters[name].value = value
-                        model._warm_start_applied = True
+                        # a fixed parameter is not sampled, so it starts nothing
+                        bounds = model.parameters[name].bounds
+                        if bounds is None or bounds[0] != bounds[1]:
+                            model._warm_start_applied = True
 
             # GUI-004 fix: Apply custom priors to fresh model.
             # Core BayesianMixin._build_numpyro_model() reads param.prior
