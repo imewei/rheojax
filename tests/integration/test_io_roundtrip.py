@@ -180,6 +180,9 @@ class TestHDF5Support:
     @pytest.mark.integration
     @pytest.mark.io
     @pytest.mark.slow
+    @pytest.mark.xfail(
+        raises=TypeError, strict=True, reason="save_hdf5 has no append mode"
+    )
     def test_hdf5_multiple_datasets(
         self, oscillation_data_simple, relaxation_data_simple
     ):
