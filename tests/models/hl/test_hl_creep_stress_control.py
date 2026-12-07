@@ -35,7 +35,7 @@ def test_mean_stress_is_held_at_the_target_after_every_update(stress, sigma_max)
 
 def test_requested_grid_too_small_for_the_target_is_widened():
     """A grid that cannot hold sigma* (mass leaving it is reinjected at 0, so
-    no finite rate keeps the mean at sigma*) is widened to 2 sigma* + 2
+    no finite rate keeps the mean at sigma*) is widened to 12 sigma* + 2
     sigma_c; the target is then held and the run stays finite."""
     _, g_hist, s_hist = _scan(1.5, sigma_max=3.0, n_bins=161, n_steps=3000, dt=0.002)
     assert np.all(np.isfinite(np.asarray(g_hist)))
@@ -71,9 +71,11 @@ def test_long_time_creep_rate_matches_the_flow_curve():
     _, g_hist, _ = _scan(stress, n_steps=n, dt=dt)
     g_hist = np.asarray(g_hist)
     rate = (g_hist[-1] - g_hist[-501]) / (500 * dt)
+    # Same (widened) grid as the creep run, so only the control differs.
+    sm = float(hk.creep_sigma_max(5.0, stress, sc))
     sigma_fc = float(
         hk.run_flow_curve(
-            jnp.asarray([rate]), alpha, tau, sc, dt, 5.0, 201, steps=n, modulus=g0
+            jnp.asarray([rate]), alpha, tau, sc, dt, sm, 201, steps=n, modulus=g0
         )[0]
     )
     assert sigma_fc == pytest.approx(stress, rel=1e-3)
@@ -101,3 +103,46 @@ def test_unfitted_default_creep_predict_with_a_target_beyond_the_grid(sigma_appl
     assert np.all(np.isfinite(J))
     assert J[0] * m.parameters.get_value("sigma_c") == pytest.approx(1.0, rel=1e-12)
     assert np.ptp(J) > 0
+
+
+@pytest.mark.parametrize("n_bins", [199, 200, 201, 64])
+@pytest.mark.parametrize("stress", [1.5, 50.0, 1000.0])
+def test_initial_density_is_finite_and_holds_the_target_on_any_grid(n_bins, stress):
+    """The shifted initial density can be much narrower than a widened grid's
+    spacing; it must not underflow to a zero vector (0/0), and its discrete
+    first moment must equal sigma* for odd and even bin counts. The target is
+    held through the flowing transient (10 s, about 10 tau) as well."""
+    dt = hk.creep_stable_dt(0.02, 5.0, n_bins, stress, 0.3, 1.0, 1.0)
+    _, g_hist, s_hist = _scan(
+        stress, sigma_max=5.0, n_bins=n_bins, n_steps=int(10.0 / dt), dt=dt
+    )
+    assert np.all(np.isfinite(np.asarray(g_hist)))
+    np.testing.assert_allclose(np.asarray(s_hist), stress, rtol=1e-12)
+    t = jnp.asarray([0.0, 0.01, 0.1])
+    J = np.asarray(hk.run_creep(t, stress, 0.3, 1.0, 1.0, 1.0, 0.01, 5.0, n_bins, 2.0))
+    assert np.all(np.isfinite(J))
+    assert J[0] == pytest.approx(0.5, rel=1e-14)
+
+
+def _refined_creep(m, t, stress, dt=0.002):
+    a, tau, sc = (m.parameters.get_value(k) for k in ("alpha", "tau", "sigma_c"))
+    sm, nb = m._get_grid_params()
+    return np.asarray(hk.run_creep(jnp.asarray(t), stress, a, tau, sc, 1.0, dt, sm, nb))
+
+
+@pytest.mark.parametrize("alpha", [0.3, 0.6])
+def test_default_creep_predict_is_diffusion_stable(alpha):
+    """At the default grid (501 bins) and a 10 s record the creep step must
+    respect the explicit diffusion limit D dt_sub / ds^2 <= 1/2 with
+    D <= alpha sigma_c^2 / tau; otherwise the first updates cannot hold sigma*
+    and J carries a spurious offset. predict and model_function must agree
+    with a refined-dt run."""
+    m = HebraudLequeux()
+    m.parameters.set_value("alpha", alpha)
+    t = np.r_[0.0, np.linspace(0.05, 10.0, 40)]
+    ref = _refined_creep(m, t, 1.5)
+    J = np.asarray(m.predict(t, test_mode="creep", sigma_applied=1.5))
+    np.testing.assert_allclose(J, ref, rtol=2e-2)
+    p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
+    Jm = np.asarray(m.model_function(t, p, test_mode="creep", sigma_applied=1.5))
+    np.testing.assert_allclose(Jm, ref, rtol=2e-2)

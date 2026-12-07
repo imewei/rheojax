@@ -21,6 +21,7 @@ from rheojax.logging import get_logger, log_fit
 from rheojax.utils.hl_kernels import (
     cfl_outer_dt,
     creep_kernel,
+    creep_stable_dt,
     laos_kernel,
     relaxation_kernel,
     run_creep,
@@ -252,6 +253,32 @@ class HebraudLequeux(BaseModel):
         """
         g0 = self._last_fit_kwargs.get("_G0_relax")
         return sigma_c if g0 is None else g0
+
+    def _creep_stable_dt(
+        self, dt: float, sigma_max: float, n_bins: int, stress: float
+    ) -> float:
+        """``dt`` reduced to the diffusion limit of the creep grid at the
+        current parameter values (see ``creep_stable_dt``)."""
+        alpha = self.parameters.get_value("alpha")
+        tau = self.parameters.get_value("tau")
+        sigma_c = self.parameters.get_value("sigma_c")
+        stable = creep_stable_dt(
+            dt,
+            sigma_max,
+            n_bins,
+            stress,
+            0.5 if alpha is None else alpha,
+            1.0 if tau is None else tau,
+            1.0 if sigma_c is None else sigma_c,
+        )
+        if stable < dt / 50.0:
+            logger.warning(
+                "HL creep: the diffusion-stable step is much smaller than the "
+                "requested one; the scan will be long",
+                dt_requested=dt,
+                dt_stable=stable,
+            )
+        return stable
 
     @staticmethod
     def _cfl_dt(
@@ -577,8 +604,6 @@ class HebraudLequeux(BaseModel):
         # Calculate n_steps statically for the objective function.
         # Use creep-specific cap (each creep update solves for its rate).
         t_max = float(t[-1])
-        dt = max(self._min_dt, t_max / self._max_scan_steps_creep)
-        n_steps = int(t_max / dt) + 1
 
         # Warm-start sigma_c from stress_target before grid sizing — same
         # fix as _fit_startup/_fit_laos/_fit_oscillation. The default
@@ -594,6 +619,14 @@ class HebraudLequeux(BaseModel):
         # per outer step → dramatically faster (O(n_bins * n_sub) per step).
         sigma_max, _ = self._get_grid_params()
         n_bins = 51
+        # dt from the starting parameters (the scan length must be static).
+        dt = self._creep_stable_dt(
+            max(self._min_dt, t_max / self._max_scan_steps_creep),
+            sigma_max,
+            n_bins,
+            stress_target,
+        )
+        n_steps = int(t_max / dt) + 1
 
         def model_fn(x_data, params):
             alpha, tau, sigma_c = params
@@ -1121,7 +1154,12 @@ class HebraudLequeux(BaseModel):
         elif self._test_mode == "creep":
             stress_target = _kw(_STRESS_NAMES, 1.0)
             t_max = float(X_jax[-1])
-            dt_pred = max(self._min_dt, t_max / self._max_scan_steps_creep)
+            dt_pred = self._creep_stable_dt(
+                max(self._min_dt, t_max / self._max_scan_steps_creep),
+                float(sigma_max),
+                int(n_bins),
+                stress_target,
+            )
             return np.array(
                 run_creep(
                     X_jax,
@@ -1376,9 +1414,14 @@ class HebraudLequeux(BaseModel):
                 return pred_fb * stress_scale
 
         elif mode == "creep":
-            # Creep uses tighter cap due to super-linear compilation cost
-            dt, n_steps = get_dt_and_n_steps(X_jax, creep=True)
             stress_target = _kw(_STRESS_NAMES, 1.0)
+            # Diffusion-stable dt at the current parameter values (alpha, tau
+            # and sigma_c may be tracers; the scan length must be static).
+            _dt0, _n0 = get_dt_and_n_steps(X_jax, creep=True)
+            dt = self._creep_stable_dt(
+                _dt0, float(sigma_max), int(n_bins), float(stress_target)
+            )
+            n_steps = _n0 if dt == _dt0 else int(_n0 * _dt0 / dt) + 1
 
             time_full, gamma_full = creep_kernel(
                 n_steps,

@@ -404,9 +404,45 @@ def relaxation_kernel(
 
 
 # Newton iterations per creep update (the update is affine in the trial rate
-# except for the TVD limiter, positivity and boundary terms, so three iterations
+# except for the TVD limiter, positivity and boundary terms, so four iterations
 # from the previous rate reach round-off).
-N_NEWTON_CREEP = 3
+N_NEWTON_CREEP = 4
+
+
+def creep_sigma_max(sigma_max, stress_target, sigma_c):
+    """Grid half-width used by the creep kernel: wide enough for the jump.
+
+    The elastic jump puts every block at sigma*. Unyielded blocks keep
+    loading until they yield (rate 1/tau), so under flow the density has an
+    exponential tail of scale about sigma* above the yield region; mass
+    leaving the grid is reinjected at 0 and, if not negligible, no finite
+    rate holds sigma*. The grid (same n_bins) is therefore widened to
+    12 |sigma*| + 2 sigma_c (tail beyond it ~exp(-12)).
+    """
+    return jnp.maximum(sigma_max, 12.0 * jnp.abs(stress_target) + 2.0 * sigma_c)
+
+
+def creep_stable_dt(
+    dt: float,
+    sigma_max: float,
+    n_bins: int,
+    stress_target: float,
+    alpha: float,
+    tau: float,
+    sigma_c: float,
+) -> float:
+    """Largest outer creep dt <= ``dt`` meeting the explicit diffusion limit.
+
+    ``step_hl`` diffuses with D = alpha sigma_c^2 Gamma and Gamma <= 1/tau
+    (the yielded population is at most 1), so D dt_sub / ds^2 <= 0.45 holds
+    for dt <= 0.45 N_SUB_FIXED ds^2 tau / (alpha sigma_c^2), with ds of the
+    widened creep grid. After the elastic jump beyond sigma_c the activity
+    starts at its maximum 1/tau, so this bound is reached at once.
+    """
+    sm = float(creep_sigma_max(float(sigma_max), float(stress_target), float(sigma_c)))
+    ds = 2.0 * sm / (int(n_bins) - 1)
+    d_max = max(float(alpha), 1e-300) * float(sigma_c) ** 2 / max(float(tau), 1e-300)
+    return min(float(dt), 0.45 * N_SUB_FIXED * ds**2 / d_max)
 
 
 def _creep_scan(
@@ -427,17 +463,14 @@ def _creep_scan(
     uses the constant rate that makes the mean stress after the update equal
     sigma* (Newton on the full discrete update, including yielding, the TVD
     limiter and grid-boundary reinjection), so no controller gain enters.
-    ``sigma_max`` is raised to at least 2 |sigma*| + 2 sigma_c (same
-    ``n_bins``). The rate is capped at the advection CFL limit of the grid;
+    ``sigma_max`` is raised to at least 12 |sigma*| + 2 sigma_c (same
+    ``n_bins``); ``dt`` must meet the diffusion limit (``creep_stable_dt``). The rate is capped at the advection CFL limit of the grid;
     if sigma* is still not attainable the stress history shows the shortfall.
     """
     if modulus is None:
         modulus = sigma_c
-    # The elastic jump puts every block at sigma*, and steady flow spreads the
-    # density up to about 2 sigma*, so the grid is widened (same n_bins) to
-    # contain it; otherwise a target beyond sigma_max leaves no mass on the
-    # grid.
-    sigma_max = jnp.maximum(sigma_max, 2.0 * jnp.abs(stress_target) + 2.0 * sigma_c)
+    # Widened so a target beyond sigma_max still leaves mass on the grid.
+    sigma_max = creep_sigma_max(sigma_max, stress_target, sigma_c)
     grid = make_grid(sigma_max, n_bins)
     sigma, ds, _ = grid
     # Largest rate whose drift keeps step_hl's Courant number <= 0.5. A target
@@ -447,9 +480,22 @@ def _creep_scan(
     gdot_max = 0.5 * N_SUB_FIXED * ds / (jnp.abs(modulus) * dt)
 
     # Relaxed density (width scales with sigma_c, clipped to the grid) shifted
-    # by the elastic jump.
+    # by the elastic jump. The relaxed weights use the peak-subtracted exponent
+    # (the Gaussian can be far narrower than ds on a widened grid, where plain
+    # exp underflows to an all-zero vector), and each weight is deposited at
+    # sigma_j + sigma* on its two neighbouring nodes by linear interpolation,
+    # which conserves mass and the first moment: <sigma>(0+) = sigma* for any
+    # grid size and target.
     ic_scale = jnp.clip(sigma_c, 1e-6, sigma_max) ** 2
-    P0 = jnp.exp(-((sigma - stress_target) ** 2) / (0.05 * ic_scale))
+    log_w = -(sigma**2) / (0.05 * ic_scale)
+    w = jnp.exp(log_w - jnp.max(log_w))
+    w = w / jnp.sum(w)
+    f = (sigma + stress_target - sigma[0]) / ds
+    i0 = jnp.clip(jnp.floor(f).astype(jnp.int32), 0, n_bins - 2)
+    frac = f - i0
+    inside = (frac >= 0.0) & (frac <= 1.0)
+    w = jnp.where(inside, w, 0.0)
+    P0 = jnp.zeros(n_bins).at[i0].add(w * (1.0 - frac)).at[i0 + 1].add(w * frac)
     P0 = P0 / (jnp.sum(P0) * ds)
     gamma_jump = stress_target / modulus
     init_state = HLState(P0, jnp.sum(P0 * sigma) * ds, 0.0, 0.0, 0.0)
