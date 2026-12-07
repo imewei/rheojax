@@ -64,6 +64,11 @@ jobs:
           --exclude "tests/*" \
           --exclude "examples/*" \
           --exclude ".venv/*"
+        # Semgrep lists `# nosemgrep` findings as SARIF suppressions, which
+        # code scanning ignores and would still report as open alerts.
+        jq '.runs[].results |= map(select((.suppressions // []) == []))' \
+          semgrep.sarif > semgrep.filtered.sarif
+        mv semgrep.filtered.sarif semgrep.sarif
 
     - name: Upload SARIF
       if: always()

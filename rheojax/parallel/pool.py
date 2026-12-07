@@ -137,6 +137,8 @@ def _worker_loop(
                 # dropped silently there and the PoolFuture would hang.  Pickle
                 # here, inside the try, and ship the bytes (loaded in
                 # _collect_results).
+                # Only this pool's own parent process receives these bytes.
+                # nosemgrep: python.lang.security.deserialization.pickle.avoid-pickle
                 result_bytes = pickle.dumps(result)
             except Exception as put_exc:
                 tb = traceback.format_exc()
