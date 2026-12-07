@@ -28,7 +28,11 @@ from rheojax.core.base import _as_complex_if_two_column
 from rheojax.core.data import RheoData, angular_frequency_x
 from rheojax.io.writers.excel_writer import sanitize_excel_cell
 from rheojax.logging import get_logger, log_fit, log_pipeline_stage
-from rheojax.pipeline.base import Pipeline, resolve_data_test_mode
+from rheojax.pipeline.base import (
+    Pipeline,
+    check_flow_quantity,
+    resolve_data_test_mode,
+)
 
 logger = get_logger(__name__)
 
@@ -483,6 +487,9 @@ class BatchPipeline:
                 )
                 if _tm_new is not None:
                     fit_kwargs_replay.setdefault("test_mode", _tm_new)
+                check_flow_quantity(
+                    new_model, pipeline.data, fit_kwargs_replay.get("test_mode")
+                )
                 new_model.fit(X, y, **fit_kwargs_replay)
                 pipeline._last_model = new_model
                 _fit_X = np.asarray(X)

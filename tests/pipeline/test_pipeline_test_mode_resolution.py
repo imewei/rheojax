@@ -132,3 +132,16 @@ def test_heuristic_only_mode_warns_but_is_not_forwarded(caplog):
     with caplog.at_level(logging.WARNING):
         Pipeline(data=data).fit("maxwell")
     assert any("y-monotonicity" in r.getMessage() for r in caplog.records)
+
+
+def test_clone_keeps_the_explicit_fitted_mode():
+    import numpy as np
+
+    from rheojax.core.data import RheoData
+    from rheojax.pipeline import Pipeline
+
+    t = np.geomspace(0.01, 5, 31)
+    data = RheoData(x=t, y=1000 * np.exp(-t), domain="frequency")
+    parent = Pipeline(data).fit("maxwell", test_mode="relaxation")
+    assert parent.get_fit_result().protocol == "relaxation"
+    assert parent.clone().get_fit_result().protocol == "relaxation"

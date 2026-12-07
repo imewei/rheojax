@@ -84,3 +84,88 @@ def test_explicit_flow_test_mode_keeps_the_check():
     d.metadata["y_quantity"] = "stress"
     with pytest.raises(ValueError, match="fits flow-curve viscosity"):
         Pipeline(data=d).fit("power_law", test_mode="rotation")
+
+
+def _untagged_rate(quantity: str) -> RheoData:
+    # shear-rate axis without units or protocol tags; only y_quantity is known
+    return RheoData(
+        x=RATE,
+        y=10 * RATE**0.5,
+        y_units="Pa",
+        metadata={"y_quantity": quantity},
+    )
+
+
+@pytest.mark.unit
+def test_flow_only_model_implies_flow_when_the_data_is_untagged():
+    with pytest.raises(ValueError, match="fits flow-curve viscosity"):
+        Pipeline(data=_untagged_rate("stress")).fit("power_law")
+    with pytest.raises(ValueError, match="fits flow-curve stress"):
+        Pipeline(data=_untagged_rate("viscosity")).fit("bingham")
+    with pytest.raises(ValueError, match="fits flow-curve viscosity"):
+        BayesianPipeline(data=_untagged_rate("stress")).fit_nlsq("power_law")
+
+
+@pytest.mark.unit
+def test_untagged_matching_quantity_still_fits():
+    d = _untagged_rate("stress")
+    assert Pipeline(data=d).fit("herschel_bulkley")._last_model is not None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("make", [_stress, _viscosity])
+def test_comparison_workflow_rejects_mixed_quantities(make):
+    from rheojax.pipeline.workflows import ModelComparisonPipeline
+
+    for parallel in (False, True):
+        with pytest.raises(ValueError, match="Model comparison needs"):
+            ModelComparisonPipeline(["power_law", "bingham"]).run(
+                make(), parallel=parallel
+            )
+
+
+@pytest.mark.unit
+def test_comparison_workflow_names_only_the_mismatching_model():
+    from rheojax.pipeline.workflows import ModelComparisonPipeline
+
+    with pytest.raises(ValueError) as err:
+        ModelComparisonPipeline(["power_law", "cross"]).run(_stress())
+    msg = str(err.value)
+    assert "PowerLaw" in msg and "Cross" in msg
+    # models that match the data's quantity compare normally
+    cmp = ModelComparisonPipeline(["bingham", "herschel_bulkley"]).run(_stress())
+    assert len(cmp.results) == 2
+
+
+@pytest.mark.unit
+def test_cloned_pipeline_keeps_the_fitted_protocol():
+    t = np.geomspace(0.01, 5, 31)
+    d = RheoData(x=t, y=1000 * np.exp(-t), domain="frequency")
+    p = Pipeline(data=d).fit("maxwell", test_mode="relaxation")
+    q = p.clone()
+    assert str(q.get_fit_result().protocol).lower().endswith("relaxation")
+    q.reset()
+    assert q._fit_test_mode is None
+    assert str(p.get_fit_result().protocol).lower().endswith("relaxation")
+
+
+@pytest.mark.unit
+def test_batch_replay_reports_a_quantity_mismatch(tmp_path):
+    from rheojax.pipeline.batch import BatchPipeline
+
+    csv = tmp_path / "visc.csv"
+    csv.write_text(
+        "Shear Rate (1/s),Viscosity (Pa.s)\n"
+        + "\n".join(f"{r},{10 * r**-0.5}" for r in RATE)
+        + "\n"
+    )
+    template = Pipeline(data=_stress()).fit("bingham")
+    batch = BatchPipeline(template)
+    batch.process_files(
+        [str(csv)],
+        format="csv",
+        x_col="Shear Rate (1/s)",
+        y_col="Viscosity (Pa.s)",
+    )
+    assert len(batch.results) == 0
+    assert "fits flow-curve stress" in repr(batch.errors)

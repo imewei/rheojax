@@ -83,18 +83,54 @@ def effective_test_mode(pipeline: Any, entry: str) -> str | None:
     )
 
 
+def _implied_flow_mode(model: Any) -> str | None:
+    """``"flow_curve"`` for a model registered for the flow-curve protocol only."""
+    from rheojax.core.inventory import Protocol
+
+    declared = ModelRegistry.declared_protocols(type(model))
+    return "flow_curve" if declared and declared == {Protocol.FLOW_CURVE} else None
+
+
 def check_flow_quantity(model: Any, data: Any, test_mode: Any = None) -> None:
     """Reject a flow-curve y quantity that is not the one ``model`` fits.
 
     Runs the same container check as ``BaseModel.fit(RheoData)`` (stress versus
     viscosity, from ``metadata['y_quantity']`` or ``y_units``) before a pipeline
-    or CLI call reduces the container to bare arrays. Raises ``ValueError``.
+    or CLI call reduces the container to bare arrays. When neither the caller
+    nor the data declares a protocol, a flow-curve-only model implies the flow
+    protocol, as it does when it fits. Raises ``ValueError``.
     """
     if not isinstance(data, RheoData):
         return
     from rheojax.core.fit_orchestrator import FitOrchestrator
 
+    if test_mode is None and declared_test_mode(data, confident_only=True) is None:
+        test_mode = _implied_flow_mode(model)
     FitOrchestrator._check_flow_quantity(model, data, test_mode)
+
+
+def check_flow_quantity_models(models: Any, data: Any, test_mode: Any = None) -> None:
+    """Apply :func:`check_flow_quantity` to every model of a comparison.
+
+    A comparison ranks models on one y column, so a stress model and a
+    viscosity model can never be compared on the same data. All mismatching
+    models are named in a single ``ValueError``; nothing is fitted.
+    """
+    problems = []
+    for entry in models:
+        try:
+            model = ModelRegistry.create(entry) if isinstance(entry, str) else entry
+        except Exception:  # noqa: BLE001 - creation errors surface when fitting
+            continue
+        try:
+            check_flow_quantity(model, data, test_mode)
+        except ValueError as exc:
+            problems.append(str(exc))
+    if problems:
+        raise ValueError(
+            "Model comparison needs every model to fit the data's flow-curve "
+            "quantity: " + " | ".join(problems)
+        )
 
 
 def _is_jax_array(x: Any) -> bool:
@@ -1568,12 +1604,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
 
         test_mode = fit_kwargs.pop("test_mode", None)
 
-        for _m in models:
-            try:
-                _cand = ModelRegistry.create(_m) if isinstance(_m, str) else _m
-            except Exception:  # noqa: BLE001 - creation errors surface in _compare
-                continue
-            check_flow_quantity(_cand, self.data, test_mode)
+        check_flow_quantity_models(models, self.data, test_mode)
 
         comparison = _compare(
             X,
@@ -1663,6 +1694,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
             new_pipeline._last_comparison,
         ) = copy.deepcopy((self.steps, self._last_model, self._last_comparison))
         new_pipeline.history = self.history.copy()
+        new_pipeline._fit_test_mode = getattr(self, "_fit_test_mode", None)
+        new_pipeline._fit_snapshot = copy.deepcopy(getattr(self, "_fit_snapshot", None))
         new_pipeline._last_fit_result = copy.deepcopy(self._last_fit_result)
         new_pipeline._last_bayesian_result = copy.deepcopy(self._last_bayesian_result)
         new_pipeline._transform_results = copy.deepcopy(self._transform_results)
