@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **BREAKING:** SpringPot and the FractionalMaxwellGel, FractionalMaxwellModel, FractionalKelvinVoigt, FractionalJeffreys, FractionalZenerSolidLiquid and FractionalZenerLiquidLiquid models reject relaxation data with `t <= 0` in `fit` and `fit_bayesian`. Their G(t) diverges there, and such a row previously produced a badly wrong fit with a success status. Remove the row or give its resolved elapsed time. A flow-curve-only model also rejects data whose x units are a time unit.
+- **BREAKING:** SpringPot and the FractionalMaxwellGel, FractionalMaxwellModel, FractionalKelvinVoigt, FractionalJeffreys, FractionalZenerSolidLiquid and FractionalZenerLiquidLiquid models reject relaxation data with a `t = 0` sample in `fit` and `fit_bayesian`. Their G(t) diverges there, and such a row previously produced a badly wrong fit with a success status. Remove the row or give its resolved elapsed time. Negative times are rejected too, except by SpringPot, whose response before the step is exactly zero. A flow-curve-only model also rejects data whose x units are a time unit.
 
 - **BREAKING:** `harmonic_reconstruction` and `SPPDecomposer` report harmonic phases with the sign of `A sin(nωt + φ)`. `harmonic_phases` flips sign relative to earlier versions, and `stress_reconstructed` and the transform's output `y` now reproduce the input stress instead of a phase-mirrored waveform. Results saved by earlier versions hold mirrored phases. The Fourier core and the MATLAB-compatible exports are unchanged. Harmonics at or above Nyquist are returned as zero.
 
