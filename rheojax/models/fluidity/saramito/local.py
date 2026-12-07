@@ -894,8 +894,9 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
     def _fit_oscillation(self, X: np.ndarray, y: np.ndarray, **kwargs) -> None:
         """Fit SAOS data.
 
-        For small amplitude, uses linear viscoelastic approximation
-        based on the Maxwell relaxation time λ = 1/(G*f_eq).
+        Fits the phenomenological SAOS law (Maxwell at the aged fluidity,
+        λ = 1/(G*f_age)); only G and f_age enter it. See _predict_saos_jit
+        for why f_age from SAOS does not transfer to the transient law.
 
         Parameters
         ----------
