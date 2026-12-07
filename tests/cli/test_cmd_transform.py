@@ -207,3 +207,51 @@ class TestParseParams:
         p = _parse_params(["a=false", "b=True", "c=3", "d=2.5", "e=hann", "f=FALSE"])
         assert p == {"a": False, "b": True, "c": 3, "d": 2.5, "e": "hann", "f": False}
         assert p["a"] is False and p["b"] is True
+
+
+class TestOWChirpFrequencyRange:
+    @staticmethod
+    def _pipe(monkeypatch):
+        import io
+
+        from rheojax.cli._envelope import create_data_envelope
+
+        t = np.linspace(0, 20, 400)
+        text = create_data_envelope(
+            t, np.sin(2 * np.pi * t), domain="time", metadata={}
+        ).to_json()
+        monkeypatch.setattr("sys.stdin", io.StringIO(text))
+
+    @pytest.mark.unit
+    def test_two_numbers_set_the_range(self, monkeypatch, capsys):
+        self._pipe(monkeypatch)
+        args = ["owchirp", "--input", "-", "--json"]
+        assert main([*args, "--param", "frequency_range=0.2,5"]) == 0
+        out = capsys.readouterr().out
+        x = json.loads(out)["data"]["x"]
+        assert min(x) == pytest.approx(0.2) and max(x) == pytest.approx(5.0)
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "value", ["1", "1,2,3", "a,b", "10,0.1", "1,1", "0,10", "-1,10", "0.1,inf", "nan,1"]
+    )
+    def test_invalid_range_is_rejected(self, monkeypatch, capsys, value):
+        self._pipe(monkeypatch)
+        args = ["owchirp", "--input", "-", "--param", f"frequency_range={value}"]
+        assert main(args) == 1
+        assert "frequency_range must be" in capsys.readouterr().err
+
+    @pytest.mark.unit
+    def test_help_examples_with_params_run(self, monkeypatch, capsys):
+        import shlex
+
+        import rheojax.cli.cmd_transform as module
+
+        text = module.__doc__ + create_parser().epilog
+        examples = [line.strip() for line in text.splitlines() if "--param" in line]
+        assert len(examples) >= 2
+        for line in examples:
+            argv = shlex.split(line)[2:]  # drop "rheojax transform"
+            argv[argv.index("--input") + 1] = "-"
+            self._pipe(monkeypatch)
+            assert main(argv) == 0, (line, capsys.readouterr().err)

@@ -528,22 +528,35 @@ class OWChirp(BaseTransform):
     ) -> dict:
         """Extract harmonic content from LAOS data.
 
+        Each harmonic is estimated coherently: a joint least-squares fit of a
+        constant plus sinusoids at every integer multiple of the fundamental, up
+        to ``max_harmonic``, over the whole record.
+
         Parameters
         ----------
         data : RheoData
             Time-domain LAOS data
         fundamental_freq : float, optional
-            Fundamental frequency in Hz. If None, auto-detect from FFT peak.
+            Fundamental (driving) frequency in Hz. It is used as given, so it
+            must be accurate to well within 1/(record length). If None, the
+            wavelet-spectrum peak is refined against the signal.
 
         Returns
         -------
         dict
-            Dictionary with harmonic amplitudes::
+            Dictionary with harmonic amplitudes, in the units of the signal; 0.0
+            for a harmonic outside ``frequency_range`` or not resolvable below
+            the Nyquist frequency::
 
                 {'fundamental': (freq, amplitude),
                  'third': (3*freq, amplitude),
                  'fifth': (5*freq, amplitude),
                  ...}
+
+        Raises
+        ------
+        ValueError
+            If data is not time-domain or is shorter than one period.
         """
         logger.info(
             "Extracting harmonics",
@@ -551,20 +564,20 @@ class OWChirp(BaseTransform):
             max_harmonic=self.max_harmonic,
         )
 
-        # Get frequency spectrum
-        freq_data = self.transform(data)
-        freqs = freq_data.x
-        spectrum = freq_data.y
-
-        # Convert to numpy for peak detection
-        if isinstance(freqs, Array):
-            freqs = np.array(freqs)
-        if isinstance(spectrum, Array):
-            spectrum = np.array(spectrum)
+        if data.domain != "time":
+            raise ValueError("OWChirp requires time-domain data")
+        t = np.asarray(_time_to_seconds(jnp.asarray(data.x), data.x_units))
+        signal = np.real(np.asarray(data.y))
 
         # Find fundamental frequency if not provided
         if fundamental_freq is None:
             logger.debug("Auto-detecting fundamental frequency from FFT peak")
+            freq_data = self.transform(data)
+            freqs = np.asarray(freq_data.x)
+            spectrum = np.asarray(freq_data.y)
+            # Wavelets above Nyquist only see aliases of the drive.
+            resolved = freqs < 0.5 / float(np.median(np.diff(t)))
+            freqs, spectrum = freqs[resolved], spectrum[resolved]
             # Find peak in spectrum
             from scipy.signal import find_peaks
 
@@ -592,12 +605,26 @@ class OWChirp(BaseTransform):
                     n_peaks_found=len(peaks),
                 )
 
+            # Search between the neighbouring grid points: the grid may be coarse.
+            coarse = fundamental_freq
+            below, above = freqs[freqs < coarse], freqs[freqs > coarse]
+            fundamental_freq = self._refine_frequency(
+                t,
+                signal,
+                min(0.9 * coarse, below.max()) if below.size else 0.9 * coarse,
+                max(1.1 * coarse, above.min()) if above.size else 1.1 * coarse,
+            )
+
+        amplitudes = self._fit_harmonics(t, signal, fundamental_freq)
+        low, high = sorted(self.frequency_range)
+
+        def amplitude_of(n: int) -> float:
+            in_band = low <= n * fundamental_freq <= high
+            return amplitudes.get(n, 0.0) if in_band else 0.0
+
         # Extract harmonics
         harmonics = {}
-        harmonics["fundamental"] = (
-            fundamental_freq,
-            self._get_amplitude_at_freq(freqs, spectrum, fundamental_freq),
-        )
+        harmonics["fundamental"] = (fundamental_freq, amplitude_of(1))
 
         if self.extract_harmonics:
             logger.debug(
@@ -607,11 +634,10 @@ class OWChirp(BaseTransform):
             # Extract odd harmonics up to max_harmonic
             for n in range(3, self.max_harmonic + 1, 2):
                 harmonic_freq = n * fundamental_freq
-                amplitude = self._get_amplitude_at_freq(freqs, spectrum, harmonic_freq)
 
                 harmonic_name = {3: "third", 5: "fifth", 7: "seventh", 9: "ninth"}
                 key = harmonic_name.get(n, f"harmonic_{n}")
-                harmonics[key] = (harmonic_freq, amplitude)
+                harmonics[key] = (harmonic_freq, amplitude_of(n))
 
         logger.info(
             "Harmonic extraction completed",
@@ -621,42 +647,63 @@ class OWChirp(BaseTransform):
 
         return harmonics
 
-    def _get_amplitude_at_freq(
-        self,
-        freqs: np.ndarray,
-        spectrum: np.ndarray,
-        target_freq: float,
-        window: float = 0.1,
+    @staticmethod
+    def _harmonic_design(t: np.ndarray, f0: float, orders: range) -> np.ndarray:
+        """Columns [1, cos(n θ)..., sin(n θ)...] with θ = 2π f0 (t − t[0])."""
+        phase = 2.0 * np.pi * f0 * np.outer(t - t[0], np.asarray(orders))
+        return np.column_stack([np.ones_like(t), np.cos(phase), np.sin(phase)])
+
+    def _refine_frequency(
+        self, t: np.ndarray, signal: np.ndarray, low: float, high: float
     ) -> float:
-        """Get amplitude at specific frequency (with averaging window).
+        """Least-squares fundamental frequency within [low, high]."""
+        from scipy.optimize import minimize_scalar
 
-        Parameters
-        ----------
-        freqs : np.ndarray
-            Frequency array
-        spectrum : np.ndarray
-            Spectrum values
-        target_freq : float
-            Target frequency
-        window : float
-            Fractional window for averaging (e.g., 0.1 = ±10%)
+        def misfit(f0: float) -> float:
+            design = self._harmonic_design(t, f0, range(1, 2))
+            coef = np.linalg.lstsq(design, signal, rcond=None)[0]
+            return float(np.sum((signal - design @ coef) ** 2))
 
-        Returns
-        -------
-        float
-            Amplitude at target frequency
-        """
-        # Find frequencies within window
-        f_min = target_freq * (1 - window)
-        f_max = target_freq * (1 + window)
+        # Step well inside the 1/duration main lobe.
+        step = 0.25 / float(np.ptp(t))
+        grid = np.arange(low, high + step, step)
+        best = float(grid[np.argmin([misfit(f) for f in grid])])
 
-        mask = (freqs >= f_min) & (freqs <= f_max)
+        # Then with all harmonics, so they do not bias the fundamental.
+        def full_misfit(f0: float) -> float:
+            design = self._harmonic_design(t, f0, self._resolvable_orders(t, f0))
+            coef = np.linalg.lstsq(design, signal, rcond=None)[0]
+            return float(np.sum((signal - design @ coef) ** 2))
 
-        if np.sum(mask) == 0:
-            return 0.0
+        result = minimize_scalar(
+            full_misfit,
+            bounds=(best - step, best + step),
+            method="bounded",
+            options={"xatol": 1e-10 * best},
+        )
+        return float(result.x)
 
-        # Return maximum in window
-        return float(np.max(spectrum[mask]))
+    def _resolvable_orders(self, t: np.ndarray, f0: float) -> range:
+        """Harmonic orders up to ``max_harmonic`` that lie below Nyquist."""
+        dt = float(np.median(np.diff(t)))
+        limit = 0.5 / dt - 0.5 / float(np.ptp(t))
+        return range(1, min(max(self.max_harmonic, 1), int(limit / f0)) + 1)
+
+    def _fit_harmonics(
+        self, t: np.ndarray, signal: np.ndarray, f0: float
+    ) -> dict[int, float]:
+        """Amplitude of each resolvable harmonic order of ``f0``."""
+        record = float(np.ptp(t) + np.median(np.diff(t)))
+        if not record * f0 >= 1.0 - 1e-9:
+            raise ValueError(
+                f"Harmonic estimation needs at least one full period: the record "
+                f"holds {record * f0:.3g} periods of {f0:.4g} Hz."
+            )
+        orders = self._resolvable_orders(t, f0)
+        design = self._harmonic_design(t, f0, orders)
+        coef = np.linalg.lstsq(design, signal, rcond=None)[0]
+        cos, sin = np.split(coef[1:], 2)
+        return {n: float(a) for n, a in zip(orders, np.hypot(cos, sin), strict=True)}
 
 
 __all__ = ["OWChirp"]

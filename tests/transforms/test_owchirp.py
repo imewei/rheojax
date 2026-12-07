@@ -283,6 +283,87 @@ class TestOWChirp:
         # True ratio is 0.3; previously measured 0.079 (off by 3.8x).
         assert 0.2 < ratio < 0.4
 
+    def test_absent_harmonic_is_not_read_from_window_edge(self):
+        """Regression: the +/-10% window maximum picked up the neighbouring
+        harmonic's skirt (I5/I1 = 0.060 for a signal with no 5th harmonic)."""
+        t = jnp.linspace(0, 96, 9601)
+        theta = 2 * jnp.pi * 0.625 * t
+        signal = jnp.sin(theta) + 0.24 * jnp.sin(3 * theta + 0.25)
+        data = RheoData(x=t, y=signal, domain="time")
+
+        harmonics = OWChirp().get_harmonics(data, fundamental_freq=0.625)
+        i1 = harmonics["fundamental"][1]
+
+        assert i1 == pytest.approx(1.0, rel=1e-8)
+        assert harmonics["third"][1] / i1 == pytest.approx(0.24, rel=1e-8)
+        assert harmonics["fifth"][1] / i1 < 1e-8
+
+    @pytest.mark.parametrize("known_frequency", [True, False])
+    @pytest.mark.parametrize("cycles", [3.0, 12.37, 60.0])
+    @pytest.mark.parametrize("phase", [0.0, 0.25, 1.9])
+    def test_harmonics_are_estimated_coherently(self, known_frequency, cycles, phase):
+        f0 = 0.625
+        t = np.linspace(0, cycles / f0, 4800, endpoint=False)
+        theta = 2 * np.pi * f0 * t + phase
+        signal = 4.0 + 2.0 * np.sin(theta) + 0.48 * np.sin(3 * theta + 0.25)
+        data = RheoData(x=jnp.asarray(t), y=jnp.asarray(signal), domain="time")
+
+        ow = OWChirp(frequency_range=(0.2, 8.0))
+        harmonics = ow.get_harmonics(
+            data, fundamental_freq=f0 if known_frequency else None
+        )
+
+        assert harmonics["fundamental"][0] == pytest.approx(f0, rel=1e-6)
+        assert harmonics["fundamental"][1] == pytest.approx(2.0, rel=1e-5)
+        assert harmonics["third"][1] == pytest.approx(0.48, rel=1e-5)
+        assert harmonics["fifth"][1] < 1e-5
+        assert harmonics["seventh"][1] < 1e-5
+
+    def test_auto_detection_ignores_aliases_above_nyquist(self):
+        """50 Hz sampling: a 49 Hz wavelet sees the 1 Hz drive again."""
+        t = np.linspace(0, 120, 6000)
+        noise = 0.05 * np.random.default_rng(1).normal(size=t.size)
+        signal = np.sin(2 * np.pi * t) + 0.2 * np.sin(6 * np.pi * t + 1) + noise
+        data = RheoData(x=jnp.asarray(t), y=jnp.asarray(signal), domain="time")
+
+        harmonics = OWChirp().get_harmonics(data)
+
+        assert harmonics["fundamental"] == pytest.approx((1.0, 1.0), rel=0.01)
+        assert harmonics["third"][1] == pytest.approx(0.2, rel=0.02)
+
+    @pytest.mark.parametrize("n_frequencies", [8, 12, 20])
+    def test_auto_detection_on_a_coarse_frequency_grid(self, n_frequencies):
+        """The drive can sit more than 10% from every grid frequency."""
+        t = np.linspace(0, 60, 3000, endpoint=False)
+        signal = np.sin(2 * np.pi * t) + 0.2 * np.sin(6 * np.pi * t + 1)
+        data = RheoData(x=jnp.asarray(t), y=jnp.asarray(signal), domain="time")
+
+        ow = OWChirp(n_frequencies=n_frequencies, frequency_range=(0.1, 10))
+        harmonics = ow.get_harmonics(data)
+
+        assert harmonics["fundamental"] == pytest.approx((1.0, 1.0), rel=1e-5)
+        assert harmonics["third"][1] == pytest.approx(0.2, rel=1e-5)
+
+    def test_harmonics_require_one_full_period(self):
+        t = jnp.linspace(0, 0.5, 200)
+        data = RheoData(x=t, y=jnp.sin(2 * jnp.pi * t), domain="time")
+
+        with pytest.raises(ValueError, match="period"):
+            OWChirp().get_harmonics(data, fundamental_freq=1.0)
+
+    def test_harmonic_outside_frequency_range_is_zero(self):
+        t = jnp.linspace(0, 96, 9601)
+        theta = 2 * jnp.pi * 0.625 * t
+        data = RheoData(x=t, y=jnp.sin(theta) + 0.24 * jnp.sin(3 * theta), domain="time")
+
+        ow = OWChirp(frequency_range=(0.1, 1.8))  # 3 * 0.625 = 1.875 Hz
+        harmonics = ow.get_harmonics(data, fundamental_freq=0.625)
+
+        assert harmonics["third"][1] == 0.0
+
+        descending = OWChirp(frequency_range=(10.0, 0.1))
+        assert descending.get_harmonics(data, fundamental_freq=0.625)["third"][1] > 0
+
     def test_frequency_range_lower_bound_must_be_positive(self):
         """Regression: frequency_range[0] <= 0 must raise, not silently
         collapse most of the log-spaced frequency array to 0.0."""

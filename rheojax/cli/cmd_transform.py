@@ -4,7 +4,7 @@ Wraps TransformRegistry to apply any registered transform to data loaded from
 a file or piped in as a JSON envelope from another command.
 
 Usage:
-    rheojax transform fft_analysis --input data.csv --param n_harmonics=39
+    rheojax transform fft_analysis --input data.csv --param window=hamming
     rheojax load data.csv --json | rheojax transform mastercurve --json
     rheojax transform owchirp --input sweep.trios --output result.csv
 """
@@ -45,7 +45,7 @@ Examples:
   rheojax load data.trios --json | rheojax transform mastercurve --json
 
   # Pass transform parameters
-  rheojax transform owchirp --input sweep.csv --param n_harmonics=39 --param step_size=8
+  rheojax transform owchirp --input sweep.csv --param frequency_range=0.1,10 --param n_frequencies=50
 
   # Write output to a file
   rheojax transform fft_analysis --input data.csv --output fft_result.csv
@@ -134,6 +134,20 @@ def _parse_params(param_list: list[str]) -> dict:
     return params
 
 
+def _parse_frequency_range(value: object) -> tuple[float, float]:
+    """Parse OWChirp's 'MIN,MAX' frequency range (Hz)."""
+    try:
+        f_min, f_max = (float(v) for v in str(value).split(","))
+    except ValueError:
+        f_min = f_max = float("nan")
+    if not 0 < f_min < f_max < float("inf"):
+        raise ValueError(
+            "frequency_range must be MIN,MAX in Hz with finite 0 < MIN < MAX, "
+            f"got '{value}'"
+        )
+    return f_min, f_max
+
+
 def _load_from_envelope(text: str):
     """Reconstruct a RheoData object from a JSON envelope."""
     from rheojax.cli._envelope import decode_rheodata
@@ -160,6 +174,11 @@ def main(args: list[str] | None = None) -> int:
     # Parse transform parameters
     try:
         transform_params = _parse_params(parsed.param)
+        # Only this parameter: generic comma splitting would break string values.
+        if parsed.transform_name == "owchirp" and "frequency_range" in transform_params:
+            transform_params["frequency_range"] = _parse_frequency_range(
+                transform_params["frequency_range"]
+            )
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

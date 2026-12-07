@@ -86,7 +86,9 @@ Parameters and output
 Use ``t, f, coefficients = analysis.get_time_frequency_map(signal)``
 to inspect the data in time. With a fixed driving frequency, try
 ``analysis.get_harmonics(signal, fundamental_freq=2.0)`` on the example
-above. Compare to a known sinusoid to calibrate relative amplitudes.
+above. The returned values are signal amplitudes at each harmonic, so the
+frequency passed in must be accurate to well within one over the record
+length.
 
 An experimental chirp may use a Planck taper. On an entrance ramp of
 length :math:`t_r`, the weight is
