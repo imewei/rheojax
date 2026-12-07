@@ -1082,3 +1082,20 @@ def test_maxwell_nuts_infinite_bounds_preserves_nlsq_warm_start(bounds):
     assert model._nuts_init_strategy == "warm_start"
     post = float(np.mean(result.posterior_samples["G0"]))
     assert post == pytest.approx(nlsq_g0, rel=0.05)
+
+
+def test_compute_safe_interval_keeps_interval_bijection_finite():
+    """A zero bound must map to a finite unconstrained coordinate."""
+    import jax.numpy as jnp
+    from numpyro.distributions import constraints
+    from numpyro.distributions.transforms import biject_to
+
+    fn = BayesianMixin._compute_safe_interval
+    for lo_raw, hi_raw in [(0.0, 10.0), (0.0, 1e9), (-5.0, 0.0), (1e-30, 1e30)]:
+        lo, hi = fn(lo_raw, hi_raw)
+        t = biject_to(constraints.interval(lo_raw, hi_raw))
+        assert np.isfinite(float(t.inv(jnp.asarray(lo))))
+        assert np.isfinite(float(t.inv(jnp.asarray(hi))))
+    # Interior Prony tau is never clamped to the 1e18 edge.
+    lo, hi = fn(1e-30, 1e30)
+    assert lo < 1e-29 and hi > 1e29

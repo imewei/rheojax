@@ -461,16 +461,20 @@ class BayesianMixin:
         # Relative nudge off each finite bound only. A span-relative or
         # absolute floor would push the interval 1e18 away from either end
         # for bounds such as Prony tau in [1e-30, 1e30] and clamp every NLSQ
-        # warm start to the edge. ``tiny`` keeps a zero bound strictly
-        # interior.
+        # warm start to the edge. A bound of exactly zero has no scale of its
+        # own, so it is nudged by a tiny fraction of the span: the interval
+        # bijection must stay finite there (``tiny`` would map to -inf).
         tiny = float(np.finfo(np.float64).tiny)
+        span = upper - lower if np.isfinite(lower) and np.isfinite(upper) else 0.0
 
         def pad_at(b: float) -> float:
+            if b == 0.0 and span > 0.0:
+                return max(1e-15 * span, tiny)
             return max(1e-12 * abs(b), tiny)
 
         if np.isfinite(lower) and np.isfinite(upper):
             # Never let the nudges cross: cap each at a quarter of the span.
-            cap = max((upper - lower) / 4.0, tiny)
+            cap = max(span / 4.0, tiny)
             safe_lower = lower + min(pad_at(lower), cap)
             safe_upper = upper - min(pad_at(upper), cap)
             if safe_lower >= safe_upper:
