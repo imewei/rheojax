@@ -750,3 +750,79 @@ class TestTwoColumnModulusEvidence:
         w, y2 = _saos_columns()
         rd = RheoData(x=w, y=y2, x_units="s")
         assert not (rd.test_mode == "oscillation" and not rd.test_mode_confident)
+
+
+# ---------------------------------------------------------------------------
+# BD-2: complex observations with a real model output are rejected
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.smoke
+class TestComplexObservationsNeedComplexPredictions:
+    def test_relaxation_mode_on_complex_data_raises(self):
+        w, G = _complex_maxwell(20)
+        with pytest.raises(ValueError, match="imaginary likelihood"):
+            Maxwell().fit_bayesian(
+                w,
+                G,
+                test_mode="relaxation",
+                num_warmup=10,
+                num_samples=10,
+                num_chains=1,
+                progress_bar=False,
+            )
+
+
+# ---------------------------------------------------------------------------
+# IO3-1: the flow quantity of the data must match the model's flow_quantity
+# ---------------------------------------------------------------------------
+
+
+def _power_law_flow(units, **meta):
+    gd = np.logspace(-1, 1, 12)
+    eta = 10.0 * gd ** (0.5 - 1.0)
+    y = eta if units in ("Pa.s", "mPa.s", "Pa·s") else eta * gd
+    return RheoData(x=gd, y=y, x_units="1/s", y_units=units, metadata=meta)
+
+
+@pytest.mark.smoke
+class TestFlowQuantityGuard:
+    def test_viscosity_model_rejects_stress_data(self):
+        from rheojax.models import PowerLaw
+
+        with pytest.raises(ValueError, match="holds stress"):
+            PowerLaw().fit(_power_law_flow("Pa"))
+
+    def test_stress_model_rejects_viscosity_data(self):
+        from rheojax.models import HerschelBulkley
+
+        with pytest.raises(ValueError, match="holds viscosity"):
+            HerschelBulkley().fit(_power_law_flow("Pa.s"))
+
+    def test_matching_quantity_fits(self):
+        from rheojax.models import PowerLaw
+
+        m = PowerLaw().fit(_power_law_flow("Pa.s"))
+        assert m.parameters.get_value("n") == pytest.approx(0.5, rel=1e-3)
+
+    def test_explicit_quantity_metadata_wins_over_units(self):
+        from rheojax.models import PowerLaw
+
+        rd = _power_law_flow("Pa", y_quantity="viscosity")
+        PowerLaw().fit(rd)  # declared viscosity: no rejection
+
+    def test_unitless_and_array_input_are_not_checked(self):
+        from rheojax.models import PowerLaw
+
+        gd = np.logspace(-1, 1, 12)
+        eta = 10.0 * gd**-0.5
+        PowerLaw().fit(RheoData(x=gd, y=eta, x_units="1/s"))
+        PowerLaw().fit(gd, eta, test_mode="rotation")
+
+    def test_fit_bayesian_applies_the_same_guard(self):
+        from rheojax.models import PowerLaw
+
+        with pytest.raises(ValueError, match="holds stress"):
+            PowerLaw().fit_bayesian(
+                _power_law_flow("Pa"), num_warmup=5, num_samples=5, num_chains=1
+            )

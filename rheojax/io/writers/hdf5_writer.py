@@ -21,7 +21,17 @@ from rheojax.logging import get_logger, log_io
 logger = get_logger(__name__)
 
 # Types that HDF5 can natively store as attributes
-_HDF5_SCALAR_TYPES = (str, int, float, bool, np.integer, np.floating, np.bool_)
+_HDF5_SCALAR_TYPES = (
+    str,
+    int,
+    float,
+    bool,
+    complex,
+    np.integer,
+    np.floating,
+    np.complexfloating,
+    np.bool_,
+)
 
 # Sentinel for None values in HDF5 attributes
 _NONE_SENTINEL = "__rheojax_None__"
@@ -193,11 +203,15 @@ def save_hdf5(
                 f.attrs["domain"] = data.domain
                 logger.debug("Domain stored", domain=data.domain)
 
-                # Store test_mode as top-level attrs
-                # (belt-and-suspenders: also in metadata dict)
-                test_mode = data.test_mode
+                # Store the *declared* test_mode as a top-level attr
+                # (belt-and-suspenders: also in metadata dict). An
+                # auto-detected guess is never promoted to a declaration: the
+                # reloaded container would otherwise fit under that protocol
+                # with full confidence. The guess stays visible through
+                # metadata["detected_test_mode"].
+                test_mode = data._explicit_test_mode or data.metadata.get("test_mode")
                 if test_mode is not None:
-                    f.attrs["test_mode"] = str(test_mode)
+                    f.attrs["test_mode"] = str(getattr(test_mode, "value", test_mode))
 
                 # Store metadata
                 if data.metadata:
@@ -348,6 +362,13 @@ def _write_metadata_recursive(
                 _store_mixed_as_string(group, key, full_key, value)
             continue
 
+        if _is_oversized_int(value):
+            # Beyond the int64/uint64 range HDF5 has no native integer: keep
+            # the exact value through the versioned JSON encoding.
+            group.attrs[key] = json.dumps(value)
+            json_keys.append(key)
+            continue
+
         if isinstance(value, _HDF5_SCALAR_TYPES):
             group.attrs[key] = value
             continue
@@ -382,8 +403,18 @@ def _write_metadata_recursive(
     return dropped_keys
 
 
+def _is_oversized_int(value: Any) -> bool:
+    """True for a Python int outside the native HDF5 integer range."""
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and not (-(2**63) <= value < 2**64)
+    )
+
+
 def _sequence_kind(value: Any) -> str | None:
-    """Classify a metadata value as all-strings ("s"), all-numbers ("n") or None.
+    """Classify a metadata value as all-strings ("s"), all-bools ("b"), all-numbers
+    ("n") or None.
 
     None means the elements are of mixed kinds (or of a kind NumPy would coerce
     unpredictably, e.g. ``None``), so the sequence cannot be stored as one
@@ -391,11 +422,17 @@ def _sequence_kind(value: Any) -> str | None:
     """
     if isinstance(value, (str, np.str_, bytes)):
         return "s"
-    if isinstance(value, (bool, int, float, complex, np.number, np.bool_)):
+    if isinstance(value, (bool, np.bool_)):
+        return "b"  # distinct from numbers: [True, 2] must not become [1, 2]
+    if _is_oversized_int(value):
+        return None
+    if isinstance(value, (int, float, complex, np.number)):
         return "n"
     if isinstance(value, np.ndarray):
         if value.dtype.kind in ("U", "S"):
             return "s"
+        if value.dtype.kind == "b":
+            return "b"
         if value.dtype.kind != "O":
             return "n"
         value = value.tolist()
@@ -608,6 +645,19 @@ def save_fit_result_hdf5(
             if result.timestamp:
                 f.attrs["timestamp"] = result.timestamp
 
+            # Free-form metadata (including error/error_type of failed fits),
+            # through the same versioned encoder as RheoData metadata.
+            if result.metadata:
+                dropped = _write_metadata_recursive(
+                    f.create_group("metadata"), dict(result.metadata)
+                )
+                if dropped:
+                    logger.warning(
+                        "Some FitResult metadata keys could not be serialized "
+                        "and were dropped from the HDF5 file",
+                        dropped_keys=dropped,
+                    )
+
         # Atomic rename
         os.replace(tmp_path, filepath)
         tmp_path = None
@@ -769,6 +819,10 @@ def load_fit_result_hdf5(filepath: str | Path) -> Any:
             X=X,
             y=y,
             timestamp=timestamp,
+            # Archives written before metadata was persisted have no group.
+            metadata=(
+                _read_metadata_recursive(f["metadata"]) if "metadata" in f else {}
+            ),
             _persisted_stats=persisted_stats or None,
         )
 

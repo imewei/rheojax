@@ -831,6 +831,7 @@ class BaseModel(BayesianMixin, ABC):
             if test_mode is None:
                 test_mode = declared_test_mode(X)
                 self._warn_if_heuristic_mode(X, "fit_bayesian")
+            FitOrchestrator._check_flow_quantity(self, X, test_mode)
             if X.x is None:
                 raise ValueError("RheoData.x is None; cannot use as fit input")
             X = jnp.array(_angular_x(X))

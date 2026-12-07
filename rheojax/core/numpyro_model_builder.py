@@ -453,6 +453,20 @@ def build_numpyro_model(
                 jnp.real(predictions_raw) ** 2 + jnp.imag(predictions_raw) ** 2 + 1e-30
             )
 
+        # Complex observations need a complex (or 2-column, normalized above)
+        # prediction: jnp.imag of a real array is 0, so the imaginary site
+        # would silently be fitted against a constant zero. dtype is static,
+        # so this check is trace-safe.
+        if is_complex_data and not jnp.iscomplexobj(predictions_raw):
+            raise ValueError(
+                "Observations are complex (G' + iG'') but the model output for "
+                f"test_mode={test_mode!r} is real with shape "
+                f"{tuple(jnp.shape(predictions_raw))}; the imaginary likelihood "
+                "would be fitted against zero. Use a test_mode whose "
+                "prediction is complex (e.g. 'oscillation'), or pass real "
+                "observations."
+            )
+
         # Handle complex vs real predictions
         if is_complex_data:
             pred_real = jnp.real(predictions_raw)

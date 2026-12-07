@@ -20,6 +20,7 @@ The orchestrator handles:
 from __future__ import annotations
 
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -34,6 +35,23 @@ if TYPE_CHECKING:
     type ArrayLike = np.ndarray
 
 logger = get_logger(__name__)
+
+_FLOW_MODES = frozenset({"rotation", "flow_curve", "flow", "steady_shear"})
+_VISCOSITY_UNITS = re.compile(r"^[kmgµμu]?pa[.·*\-]?(?:s|sec)$", re.IGNORECASE)
+_STRESS_UNITS = re.compile(r"^[kmgµμu]?pa$", re.IGNORECASE)
+
+
+def _quantity_from_units(units: Any) -> str | None:
+    """Classify ``y_units`` as a flow ``"stress"`` or ``"viscosity"`` (else None)."""
+    if not isinstance(units, str):
+        return None
+    u = re.sub(r"\s+", "", units.replace(" ", ""))
+    if _VISCOSITY_UNITS.match(u):
+        return "viscosity"
+    if _STRESS_UNITS.match(u):
+        return "stress"
+    return None
+
 
 _validator = PostFitValidator()
 
@@ -91,6 +109,7 @@ class FitOrchestrator:
         _heuristic_mode = (
             heuristic_test_mode(X) if kwargs.get("test_mode") is None else None
         )
+        self._check_flow_quantity(model, X, kwargs.get("test_mode"))
         X, y, kwargs = self._unpack_rheodata(X, y, kwargs)
         if y is None:
             raise ValueError(
@@ -242,6 +261,46 @@ class FitOrchestrator:
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _check_flow_quantity(model: Any, X: Any, test_mode: Any) -> None:
+        """Reject a flow curve whose y quantity is not the one the model fits.
+
+        Flow-curve models fit either shear stress (Pa) or viscosity (Pa.s),
+        declared as ``flow_quantity``. A container whose ``metadata["y_quantity"]``
+        or ``y_units`` identifies the other quantity would otherwise be fitted
+        silently with wrong-scale parameters (e.g. a power-law viscosity model
+        on stress data returns n = 1.5 for a shear-thinning fluid). No
+        conversion is attempted: it needs the shear-rate units and a defined
+        zero-rate limit.
+        """
+        from rheojax.core.data import RheoData
+        from rheojax.core.test_modes import declared_test_mode
+
+        expected = getattr(model, "flow_quantity", None)
+        if expected not in ("stress", "viscosity") or not isinstance(X, RheoData):
+            return
+        mode = (
+            test_mode
+            if test_mode is not None
+            else declared_test_mode(X, confident_only=True)
+        )
+        if str(getattr(mode, "value", mode)).lower() not in _FLOW_MODES:
+            return
+        declared = X.metadata.get("y_quantity")
+        found = (
+            str(declared).lower()
+            if declared in ("stress", "viscosity")
+            else _quantity_from_units(X.y_units)
+        )
+        if found is not None and found != expected:
+            raise ValueError(
+                f"{model.__class__.__name__} fits flow-curve {expected} "
+                f"({'Pa' if expected == 'stress' else 'Pa.s'}) but the data "
+                f"holds {found} (y_units={X.y_units!r}). Load or select the "
+                f"{expected} column, or convert explicitly "
+                "(viscosity = stress / shear_rate) before fitting."
+            )
 
     @staticmethod
     def _unpack_rheodata(
