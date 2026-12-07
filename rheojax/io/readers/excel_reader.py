@@ -142,6 +142,11 @@ def load_excel(
     logger.info("Opening file", filepath=str(filepath))
 
     reject_removed_options(kwargs)
+    # pandas strips a thousands mark from anywhere ("0,5" -> 5), so an explicit
+    # locale keeps the cells as stored and _to_float parses the text ones
+    number_format = {key: kwargs.pop(key, None) for key in ("decimal", "thousands")}
+    if any(number_format.values()):
+        kwargs.setdefault("dtype", object)
 
     if not filepath.exists():
         logger.error("File not found", filepath=str(filepath))
@@ -244,8 +249,10 @@ def load_excel(
         # Convert to float arrays before constructing complex modulus.
         # Use the same locale-tolerant conversion as load_csv so text-formatted
         # EU decimal-comma cells (e.g. "1,0") parse instead of raising.
-        g_prime_data = _to_float(g_prime_data)
-        g_double_prime_data = _to_float(g_double_prime_data)
+        g_prime_data = _to_float(g_prime_data, name=y_headers[0], **number_format)
+        g_double_prime_data = _to_float(
+            g_double_prime_data, name=y_headers[1], **number_format
+        )
         y_data = construct_complex_modulus(g_prime_data, g_double_prime_data)
         logger.debug("Constructed complex modulus from G' and G''")
     else:
@@ -261,9 +268,9 @@ def load_excel(
     # Convert to numpy arrays and handle NaN. Use the same locale-tolerant
     # conversion as load_csv so text-formatted EU decimal-comma cells (e.g.
     # "1,0") parse instead of raising a raw ValueError.
-    x_data = _to_float(x_data)
+    x_data = _to_float(x_data, name=x_header, **number_format)
     if not is_complex:
-        y_data = _to_float(y_data)
+        y_data = _to_float(y_data, name=y_headers[0], **number_format)
 
     # Remove non-finite values (NaN and ±inf) in single pass.
     # np.isfinite covers both NaN and inf, preventing RheoData's isfinite

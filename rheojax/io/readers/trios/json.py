@@ -26,6 +26,7 @@ from rheojax.core.data import RheoData
 from rheojax.io._exceptions import RheoJaxValidationWarning
 from rheojax.io.readers.trios.common import (
     DataSegment,
+    YSelectionError,
     construct_complex_modulus,
     convert_unit,
     detect_step_column,
@@ -247,7 +248,8 @@ def load_trios_json(
             column to load; the default is viscosity when present
 
     Returns:
-        Single RheoData or list of RheoData
+        Single RheoData, or a list when the selection holds several DataSets or
+        segments. ``metadata`` carries ``result_index`` and ``dataset_index``.
 
     Raises:
         FileNotFoundError: File does not exist
@@ -300,22 +302,34 @@ def load_trios_json(
     rheo_data_list: list[RheoData] = []
     # Track segments to detect dangerous partial data loss (most segments
     # dropped after NaN filtering while a few survive), mirroring csv.py.
-    total_segments = 0
-    skipped_segments = 0
+    # (result, dataset) -> [segments, dropped as empty, loaded]
+    counts: dict[tuple[int, int], list[int]] = {}
 
-    for res_idx in result_indices:
-        result = experiment.results[res_idx]
-        df = result.get_dataframe()
-        units = result.get_units()
+    # Each DataSet has its own columns and units: one or more segments apiece.
+    datasets = [
+        (res_idx, experiment.results[res_idx], ds_idx)
+        for res_idx in result_indices
+        for ds_idx in range(len(experiment.results[res_idx].datasets))
+    ]
+    selection_error: YSelectionError | None = None
+
+    for res_idx, result, ds_idx in datasets:
+        df = result.get_dataframe(ds_idx)
+        units = result.get_units(ds_idx)
         logger.debug(
-            "Processing result",
+            "Processing dataset",
             result_index=res_idx,
+            dataset_index=ds_idx,
             shape=df.shape,
             columns=list(df.columns),
         )
 
         if df.empty:
-            logger.warning("Result has no data, skipping", result_index=res_idx)
+            logger.warning(
+                "Dataset has no data, skipping",
+                result_index=res_idx,
+                dataset_index=ds_idx,
+            )
             continue
 
         # Detect or use provided test mode.
@@ -337,16 +351,29 @@ def load_trios_json(
             num_segments=len(segments),
         )
 
+        count = counts[res_idx, ds_idx] = [0, 0, 0]
         for seg_idx, seg_df in enumerate(segments):
-            total_segments += 1
+            count[0] += 1
             # Select x/y columns
-            x_col, y_col, y2_col = select_xy_columns(
-                seg_df, detected_mode, y_col=y_col_sel, quantity=quantity
-            )
+            try:
+                x_col, y_col, y2_col = select_xy_columns(
+                    seg_df, detected_mode, y_col=y_col_sel, quantity=quantity
+                )
+            except YSelectionError as e:
+                if len(datasets) == 1:
+                    raise
+                # the requested column may live in another selected dataset
+                selection_error = e
+                warnings.warn(
+                    f"Skipping TRIOS JSON dataset {ds_idx} (result {res_idx}): {e}",
+                    stacklevel=2,
+                )
+                continue
 
             if x_col is None or y_col is None:
                 msg = (
-                    f"Skipping TRIOS JSON segment {seg_idx} (result {res_idx}): "
+                    f"Skipping TRIOS JSON segment {seg_idx} "
+                    f"(result {res_idx}, dataset {ds_idx}): "
                     f"could not determine x/y columns. "
                     f"Available columns: {list(seg_df.columns)}"
                 )
@@ -445,15 +472,15 @@ def load_trios_json(
             y_data = y_data[valid_mask]
 
             if len(x_data) == 0:
-                skipped_segments += 1
+                count[1] += 1
                 logger.warning(
                     "Segment has 0 valid data points after non-finite filtering; skipping",
                     segment_index=seg_idx,
                     result_index=res_idx,
                 )
                 warnings.warn(
-                    f"Segment {seg_idx} (result {res_idx}) has no valid data after "
-                    "NaN filtering and was skipped.",
+                    f"Segment {seg_idx} (result {res_idx}, dataset {ds_idx}) has no "
+                    "valid data after NaN filtering and was skipped.",
                     RheoJaxValidationWarning,
                     stacklevel=2,
                 )
@@ -468,10 +495,17 @@ def load_trios_json(
                 else:
                     x_units = "s"
 
-            # Build metadata
+            # Build metadata. File properties go in first so that a property
+            # such as "Index" cannot overwrite result_index / dataset_index.
             seg_metadata = base_metadata.copy()
+            if result.properties:
+                for key, value in result.properties.items():
+                    seg_metadata[f"result_{_snake_case(key)}"] = value
+            for key, value in result.datasets[ds_idx].properties.items():
+                seg_metadata[f"dataset_{_snake_case(key)}"] = value
             seg_metadata["test_mode"] = detected_mode
             seg_metadata["result_index"] = res_idx
+            seg_metadata["dataset_index"] = ds_idx
             seg_metadata["x_column"] = x_col
             seg_metadata["y_column"] = y_col
             if y2_col:
@@ -480,11 +514,6 @@ def load_trios_json(
             if detected_mode == "rotation" and flow_quantity_from_column(y_col):
                 seg_metadata["y_quantity"] = flow_quantity_from_column(y_col)
             seg_metadata["source_units"] = source_units
-
-            # Add result-level properties
-            if result.properties:
-                for key, value in result.properties.items():
-                    seg_metadata[f"result_{_snake_case(key)}"] = value
 
             # Create DataSegment and convert to RheoData
             segment = DataSegment(
@@ -502,6 +531,7 @@ def load_trios_json(
 
             rheo_data = segment_to_rheodata(segment, validate=validate)
             rheo_data_list.append(rheo_data)
+            count[2] += 1
             logger.debug(
                 "RheoData created",
                 result_index=res_idx,
@@ -510,6 +540,17 @@ def load_trios_json(
                 test_mode=detected_mode,
                 is_complex=is_complex,
             )
+
+    # An empty DataSet beside a loaded sibling is an independent placeholder,
+    # not lost data; a Result with nothing loaded counts once, by its first one.
+    loaded_results = {res for (res, _), count in counts.items() if count[2]}
+    counted = [
+        count
+        for (res, ds), count in counts.items()
+        if count[2] or (ds == 0 and res not in loaded_results)
+    ]
+    total_segments = sum(count[0] for count in counted)
+    skipped_segments = sum(count[1] for count in counted)
 
     # Catch dangerous partial data loss: if more than half of the parsed
     # segments were dropped during NaN filtering (but some survived), the
@@ -529,6 +570,8 @@ def load_trios_json(
         )
 
     if not rheo_data_list:
+        if selection_error is not None:
+            raise selection_error
         logger.error("No valid data segments parsed", filepath=str(filepath))
         raise ValueError(f"No valid data segments could be parsed from {filepath}")
 

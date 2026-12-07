@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +36,13 @@ def import_dataset(path: Path, protocol: str) -> tuple[DatasetRef, RheoData]:
         )
 
     data = auto_load(str(path))
+    # Sibling DataSets of one TRIOS JSON result: import the first, as Pipeline does.
+    if isinstance(data, list) and all("dataset_index" in d.metadata for d in data):
+        warnings.warn(
+            f"Import file contains {len(data)} datasets; importing the first only",
+            stacklevel=2,
+        )
+        data = data[0]
     if isinstance(data, list):
         raise ValueError(
             f"Import file contains {len(data)} segments; "

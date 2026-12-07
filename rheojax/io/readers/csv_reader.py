@@ -133,6 +133,11 @@ def load_csv(
     filepath = Path(filepath)
 
     reject_removed_options(kwargs)
+    # pandas strips a thousands mark from anywhere ("0,5" -> 5), so an explicit
+    # locale is read as text and parsed by _to_float only
+    number_format = {key: kwargs.pop(key, None) for key in ("decimal", "thousands")}
+    if any(number_format.values()):
+        kwargs.setdefault("dtype", str)
 
     if not filepath.exists():
         logger.error("File not found", filepath=str(filepath))
@@ -214,8 +219,10 @@ def load_csv(
         # Run both columns through the same locale-aware decimal detection as
         # the single y_col path (_to_float) before casting to complex, so
         # European decimal-comma files (e.g. "1000,5") don't crash here.
-        g_prime_data = _to_float(g_prime_data)
-        g_double_prime_data = _to_float(g_double_prime_data)
+        g_prime_data = _to_float(g_prime_data, name=y_headers[0], **number_format)
+        g_double_prime_data = _to_float(
+            g_double_prime_data, name=y_headers[1], **number_format
+        )
         y_data = construct_complex_modulus(g_prime_data, g_double_prime_data)
         logger.debug("Constructed complex modulus from G' and G''")
     else:
@@ -229,9 +236,9 @@ def load_csv(
             raise KeyError(f"Y column not found: {e}") from e
 
     # Convert to numpy arrays and handle NaN
-    x_data = _to_float(x_data)
+    x_data = _to_float(x_data, name=x_header, **number_format)
     if not is_complex:
-        y_data = _to_float(y_data)
+        y_data = _to_float(y_data, name=y_headers[0], **number_format)
 
     # Remove non-finite values (NaN and ±inf) in single pass.
     # np.isfinite covers both, preventing RheoData's isfinite check from
@@ -490,6 +497,9 @@ def _read_csv_dataframe(
         comment=comment_char,
         **kwargs,
     )
+    if engine == "c":
+        # per-chunk typing would parse part of a mixed-format column early
+        read_kwargs.setdefault("low_memory", False)
     used_encoding = default_encoding
 
     with log_io(logger, "read", filepath=str(filepath)) as io_ctx:
@@ -616,135 +626,167 @@ def _read_csv_dataframe(
     return df, used_encoding, default_encoding
 
 
-def _looks_like_eu_thousands(val: str) -> bool:
-    """Whether a dot-only numeric string has the shape of EU thousands
-    grouping (e.g. "1.234", "12.345.678") rather than a plain decimal.
+_EXP = r"(?:[eE][+-]?\d+)?"
+_LEAD = r"[+-]?[1-9]\d{0,2}"  # leading digit group of a grouped number
+# What each separator-bearing numeric form says about the separators.
+# Order matters: the first full match wins.
+_NUMBER_FORMS = {
+    # comma groups, dot decimal: "1,234.5", "1,234,567"
+    "us": re.compile(rf"{_LEAD}(?:(?:,\d{{3}})+\.\d*{_EXP}|(?:,\d{{3}}){{2,}})"),
+    # dot groups, comma decimal: "1.234,5", "1.234.567"
+    "eu_grouped": re.compile(
+        rf"{_LEAD}(?:(?:\.\d{{3}})+,\d*{_EXP}|(?:\.\d{{3}}){{2,}})"
+    ),
+    "comma_either": re.compile(rf"{_LEAD},\d{{3}}"),  # 1.234 or 1234
+    "dot_either": re.compile(rf"{_LEAD}\.\d{{3}}"),  # 1.234 or 1234
+    "eu": re.compile(rf"[+-]?(?:\d+,\d*|,\d+){_EXP}"),  # comma decimal
+    "dot": re.compile(rf"[+-]?(?:\d+\.\d*|\.\d+){_EXP}"),  # dot decimal
+}
 
-    Real EU thousands grouping always groups digits in 3s: every group after
-    the first has exactly 3 digits, and the leading group has 1-3. A value
-    that doesn't fit that shape (e.g. "5.5", or sci-notation "5.5e3") is a
-    plain decimal, not a thousands-grouped integer.
+
+def _to_float(
+    arr: np.ndarray,
+    *,
+    decimal: str | None = None,
+    thousands: str | None = None,
+    name: object = "?",
+) -> np.ndarray:
+    """Convert a column to float, handling European and US number formats.
+
+    The format is inferred from every text value in the column:
+
+    - "1,234.56" / "1,234,567": comma groups thousands
+    - "1.234,56" / "1.234.567": dot groups thousands, comma is the decimal
+    - "1,56": comma is the decimal
+    - "1.56": standard
+
+    Numeric cells (e.g. native Excel numbers) are taken as they are. "1,234"
+    alone is read as the European decimal 1.234 with a warning. Passing
+    ``decimal`` and/or ``thousands`` (also accepted by :func:`load_csv` and
+    :func:`load_excel`) disables the inference; if only one of "." / "," is
+    named, the other takes the remaining role. The thousands mark is removed
+    only from properly grouped values; anything else is unreadable.
+
+    Values that cannot be read become NaN and are reported in a warning.
+
+    Raises:
+        ValueError: The column mixes formats so that some value could be read
+            in more than one way.
     """
-    groups = val.split(".")
-    if len(groups) < 2 or not all(g.isdigit() for g in groups):
-        return False
-    return len(groups[0]) in (1, 2, 3) and all(len(g) == 3 for g in groups[1:])
+    arr = np.asarray(arr)
+    if arr.dtype.kind not in {"U", "S", "O"}:
+        return arr.astype(float)
 
+    result = np.full(arr.size, np.nan)
+    texts: dict[int, str] = {}
+    for i, value in enumerate(arr.ravel().tolist()):
+        if isinstance(value, (int, float, np.number)) and not isinstance(value, bool):
+            result[i] = value
+        else:
+            if isinstance(value, bytes):
+                value = value.decode(errors="replace")
+            texts[i] = str(value).strip()
 
-_US_THOUSANDS_RE = re.compile(r"^\d{1,3}(,\d{3})+$")
-
-
-def _to_float(arr: np.ndarray) -> np.ndarray:
-    """Convert array to float, handling European decimal comma and US thousands.
-
-    Samples up to 20 non-empty values with separators to determine locale format,
-    avoiding misdetection when the first value is a plain integer:
-    - "1,234.56" (US thousands): remove commas
-    - "1.234,56" (EU thousands+decimal): remove dots, comma→dot
-    - "1,56" (EU decimal only): comma→dot
-    - "1.56" (standard): no change
-
-    Note:
-        A comma-only value with no decimal point (e.g. "1,234") is ambiguous
-        between EU decimal-comma (1.234) and US thousands-grouping (1234) —
-        there is no way to distinguish the two from the string alone, so this
-        heuristic always assumes EU decimal-comma. Callers whose data uses
-        thousands-grouping without a decimal point should pass
-        ``thousands=","`` to :func:`load_csv` (forwarded to ``pandas.read_csv``
-        via ``**kwargs``); pandas will then parse the column as numeric before
-        it ever reaches this function, bypassing the heuristic entirely.
-    """
-    arr = np.array(arr)
-    if arr.dtype.kind in {"U", "S", "O"}:
-        str_arr = arr.astype(str)
-        # Sample up to 20 non-empty values with a separator for locale detection
-        samples = []
-        for s in str_arr.flat:
-            s_stripped = s.strip()
-            if s_stripped and ("," in s_stripped or "." in s_stripped):
-                samples.append(s_stripped)
-                if len(samples) >= 20:
+    kinds: dict[int, str] = {}
+    examples: dict[str, str] = {}
+    explicit = decimal is not None or thousands is not None
+    if explicit:
+        # naming one of "." / "," makes the other the only candidate for the rest
+        other = {".": ",", ",": "."}
+        decimal = decimal or other.get(thousands, ".")
+        thousands = thousands or other.get(decimal)
+        if decimal == thousands:  # pandas no longer sees these, so check here
+            raise ValueError("decimal and thousands must be different characters")
+        if thousands:
+            mark, point = re.escape(thousands), re.escape(decimal)
+            grouped = re.compile(rf"{_LEAD}(?:{mark}\d{{3}})+(?:{point}\d*)?{_EXP}")
+    else:
+        for i, text in texts.items():
+            for kind, pattern in _NUMBER_FORMS.items():
+                if pattern.fullmatch(text):
+                    kinds[i] = kind
+                    examples.setdefault(kind, text)
                     break
 
-        # Determine format from samples
-        has_both = any("," in s and "." in s for s in samples)
-        has_comma_only = any("," in s and "." not in s for s in samples)
+    seen = set(examples)
+    us = "us" in seen
+    eu = bool(seen & {"eu", "eu_grouped"})
+    # A column has one decimal mark: an unambiguous dot decimal ("0.1") makes
+    # "1,000" a grouped thousand, unless some comma value cannot be grouping.
+    if "comma_either" in seen and "dot" in seen and not eu:
+        us = True
+    if (
+        (us and eu)
+        or ("dot_either" in seen and eu and "dot" in seen)
+        or ("comma_either" in seen and not (us or eu) and "dot_either" in seen)
+    ):
+        raise ValueError(
+            f"Column '{name}' mixes number formats "
+            f"({', '.join(repr(v) for v in examples.values())}), so its values "
+            "cannot be read without guessing. Pass decimal= and thousands= to "
+            "load_csv/load_excel, or fix the file."
+        )
 
-        if has_both:
-            # Pick format from first sample with both separators
-            sample = next(s for s in samples if "," in s and "." in s)
-            last_comma = sample.rfind(",")
-            last_dot = sample.rfind(".")
-            if last_comma > last_dot:
-                # EU: 1.234,56 — dot=thousands, comma=decimal. Convert
-                # element-wise since not every value in the column need be
-                # EU-formatted:
-                # - a value with a comma is unambiguously EU (strip dots,
-                #   comma -> decimal point)
-                # - a dot-only value is ambiguous ("1.234" could be EU
-                #   thousands-grouped 1234, or a plain decimal 1.234) —
-                #   resolve it the same way genuine EU thousands grouping
-                #   would look: every dot-separated group must be all-digit,
-                #   the leading group 1-3 digits, and every following group
-                #   exactly 3 digits (e.g. "1.234", "12.345.678"). A value
-                #   like "5.5" or sci-notation like "5.5e3" fails that shape
-                #   (a 1-digit or non-digit trailing group) and is left as a
-                #   plain decimal — blanket-stripping its dot would silently
-                #   corrupt it (e.g. "5.5" becoming 55.0).
-                result = np.empty(str_arr.shape, dtype=float)
-                for idx in np.ndindex(str_arr.shape):
-                    val = str(str_arr[idx]).strip()
-                    if "," in val:
-                        val = val.replace(".", "").replace(",", ".")
-                    elif _looks_like_eu_thousands(val):
-                        val = val.replace(".", "")
-                    try:
-                        result[idx] = float(val)
-                    except ValueError:
-                        result[idx] = np.nan
-                nan_ratio = np.isnan(result).sum() / max(len(result), 1)
-                if nan_ratio > 0.5:
-                    logger.warning(
-                        "More than 50% of values could not be converted to float — "
-                        "decimal separator detection may be incorrect. "
-                        "Consider specifying the decimal separator explicitly.",
-                        nan_ratio=f"{nan_ratio:.1%}",
-                        n_total=len(result),
-                    )
-                return result
-            else:
-                # US: 1,234.56 — comma=thousands, dot=decimal
-                str_arr = np.char.replace(str_arr, ",", "")
-        elif has_comma_only:
-            # EU decimal only: 1,56 → 1.56
-            if all(_US_THOUSANDS_RE.match(s) for s in samples):
-                # Shape is also valid US grouping ("1,234" = 1234); flipping the
-                # heuristic would corrupt EU data like "0,500", so only warn.
-                warnings.warn(
-                    f"Comma-only values such as '{samples[0]}' are read as European "
-                    "decimals (1,234 -> 1.234). If they are US thousands "
-                    "separators, pass thousands=',' to load_csv.",
-                    RheoJaxValidationWarning,
-                    stacklevel=2,
+    regrouped: list[str] = []
+    for i, text in texts.items():
+        kind = kinds.get(i)
+        number = text
+        if explicit:
+            if thousands and thousands in number:
+                # removed only from real grouping: "0,5" is not 5
+                number = (
+                    number.replace(thousands, "") if grouped.fullmatch(number) else ""
                 )
-            str_arr = np.char.replace(str_arr, ",", ".")
-        arr = str_arr
-    try:
-        result = arr.astype(float)
-    except (ValueError, TypeError):
-        result = pd.to_numeric(pd.Series(arr.ravel()), errors="coerce").values.astype(
-            float
+            if decimal != ".":
+                number = "" if "." in number else number.replace(decimal, ".")
+        elif kind == "us":
+            number = text.replace(",", "")
+        elif kind == "eu_grouped":
+            number = text.replace(".", "").replace(",", ".")
+        elif (kind == "comma_either" and us) or (kind == "dot_either" and eu):
+            number = text.replace("," if us else ".", "")
+            regrouped.append(text)
+        elif kind in ("eu", "comma_either"):
+            number = text.replace(",", ".")
+        try:
+            result[i] = float(number)
+        except ValueError:
+            pass
+
+    if "comma_either" in seen and not (us or eu):
+        sample = examples["comma_either"]
+        warnings.warn(
+            f"Column '{name}': comma-only values such as '{sample}' are read as "
+            "European decimals (1,234 -> 1.234). If they are US thousands "
+            "separators, pass thousands=',' to load_csv.",
+            RheoJaxValidationWarning,
+            stacklevel=2,
         )
-    nan_ratio = np.isnan(result).sum() / max(len(result), 1)
-    if nan_ratio > 0.5:
-        logger.warning(
-            "More than 50% of values could not be converted to float — "
-            "decimal separator detection may be incorrect. "
-            "Consider specifying the decimal separator explicitly.",
-            nan_ratio=f"{nan_ratio:.1%}",
-            n_total=len(result),
+    if regrouped:
+        first, second = ("us", "dot") if us else ("eu_grouped", "eu")
+        proof = examples.get(first, examples.get(second))
+        warnings.warn(
+            f"Column '{name}': {len(regrouped)} value(s) such as "
+            f"'{regrouped[0]}' are read as thousands-grouped because other values "
+            f"in the column ('{proof}') use that format.",
+            RheoJaxValidationWarning,
+            stacklevel=2,
         )
-    return result
+    unread = [
+        text
+        for i, text in texts.items()
+        if np.isnan(result[i])
+        and text.lower() not in ("", "nan", "none", "<na>", "nat")
+    ]
+    if unread:
+        warnings.warn(
+            f"Column '{name}': {len(unread)} value(s) could not be read as "
+            f"numbers, e.g. {', '.join(repr(v) for v in unread[:5])}. Their rows "
+            "are dropped.",
+            RheoJaxValidationWarning,
+            stacklevel=2,
+        )
+    return result.reshape(arr.shape)
 
 
 def _detect_delimiter(filepath: Path) -> str:

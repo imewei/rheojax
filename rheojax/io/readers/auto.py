@@ -70,6 +70,8 @@ _CSV_KWARGS = {
     "test_mode",
     "delimiter",
     "encoding",
+    "decimal",
+    "thousands",
     # R13-AUTO-001: "validate" removed — load_csv does not accept it as a
     # named parameter, so it would leak through **kwargs to pd.read_csv()
     # and cause a TypeError.
@@ -96,6 +98,8 @@ _EXCEL_KWARGS = {
     "y_cols",
     "test_mode",
     "sheet",  # was "sheet_name" — must match load_excel() param name
+    "decimal",
+    "thousands",
     # R13-AUTO-001: "validate" removed — load_excel does not accept it as a
     # named parameter, so it would leak through **kwargs to pd.read_excel()
     # and cause a TypeError.
@@ -898,6 +902,24 @@ def _detect_modulus_pair(
             re.compile(r"storage\s+modulus", re.IGNORECASE),
             re.compile(r"loss\s+modulus", re.IGNORECASE),
         ),
+    ]
+
+    # tan(delta) / loss factor is a dimensionless ratio, never a modulus
+    ratio_pat = re.compile(
+        r"(?<![a-z])tan[\s_().\[\]-]*(?:delta|\u03b4|d(?![a-z]))"
+        r"|loss[\s_-]*(?:factor|tangent)",
+        re.IGNORECASE,
+    )
+    # "G''/G'" is also a ratio; "G'' / Pa" and "G''/GPa" are units
+    quotient_pat = re.compile(
+        r"/\s*[(\[|\s]*(?:[ge](?:['\"*\u2032\u2033\u201d]|[-_]?(?:stor|loss))"
+        r"|(?:storage|loss)(?![a-z]))",
+        re.IGNORECASE,
+    )
+    columns = [
+        col
+        for col in columns
+        if not (ratio_pat.search(col) or quotient_pat.search(col))
     ]
 
     for stor_pat, loss_pat in pair_patterns:

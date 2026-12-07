@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pytest
 
@@ -84,3 +86,56 @@ def test_import_dataset_rejects_wrong_column_count(tmp_path):
     csv_path.write_text("time,stress\n0.1,10\n1.0,20\n10.0,30\n")
     with pytest.raises(ValueError):
         import_dataset(csv_path, "oscillation")
+
+
+def test_import_dataset_takes_first_of_sibling_trios_datasets(tmp_path, monkeypatch):
+    path = tmp_path / "multi.json"
+    path.write_text("placeholder\n")
+    siblings = [
+        RheoData(
+            x=np.array([1.0, 2.0]) * k,
+            y=np.array([100.0 + 10.0j, 150.0 + 20.0j]),
+            metadata={"result_index": 0, "dataset_index": k - 1},
+        )
+        for k in (1, 2)
+    ]
+    monkeypatch.setattr(import_service, "auto_load", lambda path: siblings)
+
+    with pytest.warns(UserWarning, match="2 datasets"):
+        _, data = import_dataset(path, "oscillation")
+
+    np.testing.assert_allclose(np.asarray(data.x), [1.0, 2.0])
+
+
+def test_import_dataset_rejects_other_multi_segment_files(tmp_path, monkeypatch):
+    path = tmp_path / "steps.txt"
+    path.write_text("placeholder\n")
+    segment = RheoData(x=np.array([1.0, 2.0]), y=np.array([1.0, 2.0]))
+    monkeypatch.setattr(import_service, "auto_load", lambda path: [segment, segment])
+
+    with pytest.raises(ValueError, match="single-segment"):
+        import_dataset(path, "relaxation")
+
+
+def test_import_dataset_real_two_dataset_trios_json(tmp_path):
+    def dataset(omega, props):
+        names = ("Angular frequency", "Storage modulus", "Loss modulus")
+        return {
+            "Properties": props,
+            "Data": {
+                "columns": [
+                    {"name": n, "unit": u}
+                    for n, u in zip(names, ("rad/s", "Pa", "Pa"), strict=True)
+                ],
+                "values": [[w, 100.0 * w, 50.0 * w] for w in omega],
+            },
+        }
+
+    path = tmp_path / "multi.json"
+    sets = [dataset([1.0, 2.0, 3.0], {}), dataset([4.0, 5.0], {"Index": 99})]
+    path.write_text(json.dumps({"Experiment": {"Results": [{"DataSet": sets}]}}))
+
+    with pytest.warns(UserWarning, match="2 datasets"):
+        _, data = import_dataset(path, "oscillation")
+
+    np.testing.assert_allclose(np.asarray(data.x), [1.0, 2.0, 3.0])
