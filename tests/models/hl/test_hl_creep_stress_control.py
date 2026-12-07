@@ -207,3 +207,26 @@ def test_tiny_creep_nuts_run_completes():
     )
     for k in ("alpha", "tau", "sigma_c"):
         assert np.all(np.isfinite(np.asarray(res.posterior_samples[k])))
+
+
+@pytest.mark.parametrize("as_list", [False, True], ids=["array", "list"])
+@pytest.mark.parametrize("mode", ["creep", "relaxation", "startup", "laos"])
+def test_traced_time_axis_falls_back_to_cached_t_max(mode, as_list):
+    """A traced time axis (array, or a Python list of traced elements) cannot
+    be copied to the host; the scan length then comes from the cached fit
+    t_max, which here equals X[-1], so the result matches the eager one."""
+    m = HebraudLequeux()
+    t, kw = _PROTOCOLS[mode]
+    if mode != "creep":
+        m.parameters.set_value("sigma_c", 1.1)  # off-node threshold, see above
+    m._fit_data_metadata = {"t_max": float(t[-1])}
+    p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
+
+    def f(xs):
+        x = [xs[i] for i in range(len(t))] if as_list else xs
+        return m.model_function(x, p, test_mode=mode, _n_bins=51, **kw)
+
+    eager = np.asarray(f(jnp.asarray(t)))
+    jitted = np.asarray(jax.jit(f)(jnp.asarray(t)))
+    assert np.all(np.isfinite(jitted))
+    np.testing.assert_allclose(jitted, eager, rtol=1e-10, atol=1e-12)

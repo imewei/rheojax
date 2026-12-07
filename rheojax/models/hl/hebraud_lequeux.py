@@ -1290,7 +1290,9 @@ class HebraudLequeux(BaseModel):
         # Host copy of X for the static scan schedules (None when X itself is
         # traced); jnp ops on X_jax are staged under an enclosing jit.
         X_host = (
-            None if isinstance(X, jax.core.Tracer) else np.asarray(X, dtype=np.float64)
+            None
+            if any(isinstance(v, jax.core.Tracer) for v in jax.tree_util.tree_leaves(X))
+            else np.asarray(X, dtype=np.float64)
         )
 
         # Helper: read protocol kwarg from explicit kwargs (forwarded by
