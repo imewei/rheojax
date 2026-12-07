@@ -318,7 +318,7 @@ rejuvenation path):
    * - ``startup``
      - ``G``, ``f_eq``, ``f_inf``, ``theta``, ``a``, ``n_rejuv``
    * - ``creep``
-     - ``f_eq``, ``f_inf``, ``theta``, ``a``, ``n_rejuv``
+     - ``G`` *(elastic offset only)*, ``f_eq``, ``f_inf``, ``theta``, ``a``, ``n_rejuv``
    * - ``relaxation``
      - ``theta`` (+ degenerate ``G·f_eq``, ``G·f_inf``)
    * - ``oscillation`` / SAOS
@@ -340,9 +340,9 @@ rejuvenation):
    * - ``startup``, ``relaxation``, ``laos``
      - ``G``, ``tau_y``, ``K``, ``n_flow``, ``theta``
    * - ``creep``
-     - ``tau_y``, ``K``, ``n_flow``, ``theta`` *(G is inert; stress is fixed)*
+     - ``G`` *(elastic offset only)*, ``tau_y``, ``K``, ``n_flow``, ``theta``
    * - ``oscillation`` / SAOS
-     - ``G``, ``f_eq``, ``theta``
+     - ``G``, ``f_eq`` *(short-time response of the initial field only; see* :ref:`fluidity-nonlocal-saos-scope` *)*
 
 The full per-protocol tables — including product-degenerate groups,
 numerical proofs, and worked-example recipes — are documented on the

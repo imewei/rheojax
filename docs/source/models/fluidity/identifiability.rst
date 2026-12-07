@@ -61,9 +61,9 @@ lists parameters absent from the residual entirely.
      - —
      - ``tau_y``, ``K``, ``n_flow``
    * - ``creep``
-     - ``f_eq``, ``f_inf``, ``theta``, ``a``, ``n_rejuv``
+     - ``G`` *(elastic offset* :math:`\Sigma_0/G` *only)*, ``f_eq``, ``f_inf``, ``theta``, ``a``, ``n_rejuv``
      - —
-     - ``G`` (quasi-inactive), ``tau_y``, ``K``, ``n_flow``
+     - ``tau_y``, ``K``, ``n_flow``
    * - ``laos``
      - ``G``, ``f_eq``, ``f_inf``, ``theta``, ``a``, ``n_rejuv``
      - —
@@ -240,11 +240,11 @@ Consequently:
      - ``G``, ``tau_y``, ``K``, ``n_flow``, ``theta``
      - ``f_eq``, ``f_inf``, ``a``, ``n_rejuv``, ``xi``
    * - ``creep``
-     - ``tau_y``, ``K``, ``n_flow``, ``theta``
-     - ``G``, ``f_eq``, ``f_inf``, ``a``, ``n_rejuv``, ``xi``
+     - ``G`` *(elastic offset* :math:`\Sigma_0/G` *only)*, ``tau_y``, ``K``, ``n_flow``, ``theta``
+     - ``f_eq``, ``f_inf``, ``a``, ``n_rejuv``, ``xi``
    * - ``oscillation``
-     - ``G``, ``f_eq``, ``theta``
-     - ``tau_y``, ``K``, ``n_flow``, ``f_inf``, ``a``, ``n_rejuv``, ``xi``
+     - ``G``, ``f_eq`` *(initial-field fluidity; see* :ref:`fluidity-nonlocal-saos-scope` *)*
+     - ``tau_y``, ``K``, ``n_flow``, ``theta``, ``f_inf``, ``a``, ``n_rejuv``, ``xi``
    * - ``laos``
      - ``G``, ``tau_y``, ``K``, ``n_flow``, ``theta``
      - ``f_eq``, ``f_inf``, ``a``, ``n_rejuv``, ``xi``
@@ -254,9 +254,12 @@ Note the two differences vs FluidityLocal:
 1. **No product-degenerate column** — HB aging couples :math:`f_{\rm loc}`
    directly to :math:`\sigma`, breaking the :math:`G \cdot f` scale
    degeneracy that Local shows in relaxation.
-2. **Creep constrains only 4 parameters** in nonlocal vs 5 in local
-   (the Local rejuvenation path identifies ``f_eq``, ``f_inf``, ``a``,
-   ``n_rejuv``; the Nonlocal path identifies the HB triple + ``theta``).
+2. **Creep constrains different subsets.** Both models include the
+   instantaneous elastic strain :math:`\Sigma_0/G`, so ``G`` enters creep
+   only as a constant strain offset (weakly constrained unless the earliest
+   strain is sampled). Beyond ``G``, the Local rejuvenation path identifies
+   ``f_eq``, ``f_inf``, ``theta``, ``a``, ``n_rejuv``; the Nonlocal path
+   identifies the HB triple + ``theta``.
 
 Worked example: ``examples/fluidity/09_fluidity_nonlocal_creep.ipynb``
 demonstrates the recipe — pin inert params to plausible-prior values,

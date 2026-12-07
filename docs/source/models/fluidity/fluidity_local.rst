@@ -281,7 +281,11 @@ Creep (Step Stress)
 
 .. math::
 
-   \gamma(t) = \Sigma_0 \int_0^t f(s) \, ds
+   \gamma(t) = \frac{\Sigma_0}{G} + \Sigma_0 \int_0^t f(s) \, ds
+
+The first term is the instantaneous elastic strain of the step stress, from
+:math:`\dot{\sigma} = G(\dot{\gamma} - \sigma f)`. Creep predictions include it, so
+``G`` enters creep fits as a constant strain offset.
 
 **Behavior:**
    - **Bifurcation** at yield stress :math:`\sigma_y`:
@@ -304,20 +308,30 @@ Oscillatory Shear (SAOS and LAOS)
 
 .. math::
 
-   \dot{\sigma} = G\dot{\gamma}(t) - f(t)\sigma, \qquad
+   \dot{\sigma} = G\left(\dot{\gamma}(t) - f(t)\sigma\right), \qquad
    \dot{f} = (f_{\rm eq}-f)/\tau_{\rm age} + a|\dot{\gamma}(t)|^n(f_\infty-f)
 
 **SAOS (Small Amplitude):**
-   - Fluidity nearly constant: :math:`f(t) \approx \bar{f}`
-   - Linear moduli from stress-strain relationship
-   - Storage modulus: :math:`G' \approx \frac{G \omega^2}{f^2 + \omega^2}`
-   - Loss modulus: :math:`G'' \approx \frac{G \omega f}{f^2 + \omega^2}`
+   - At rest the fluidity relaxes to :math:`f_{\rm eq}`, and at vanishing amplitude it stays there
+   - Maxwell moduli with :math:`\lambda = 1/(G f_{\rm eq})`:
+     :math:`G' = \frac{G (\omega\lambda)^2}{1 + (\omega\lambda)^2}`,
+     :math:`G'' = \frac{G \omega\lambda}{1 + (\omega\lambda)^2}`
+   - This is the exact small-amplitude limit of the time-domain equations, so ``G`` and
+     ``f_eq`` from a SAOS fit carry over to the transient and LAOS protocols
 
 **LAOS (Large Amplitude):**
    - Strong :math:`f(t)` modulation within each cycle
    - Higher harmonics in stress response
    - Intracycle softening and stiffening
    - Lissajous-Bowditch curves show nonlinear features
+
+.. note::
+
+   **Protocol inputs.** ``startup`` needs ``gamma_dot`` and ``creep`` needs ``sigma_applied``, passed to
+   ``predict``/``fit`` or cached by a previous fit of the same protocol; otherwise ``FluidityLocal`` raises
+   ``ValueError`` (an explicit ``0.0`` is a valid load).
+   A transient or LAOS solve that fails (step limit) returns NaN with a ``RuntimeWarning`` from ``predict``;
+   the time integration uses an implicit (stiff) solver because the relaxation rate :math:`G f` can be large.
 
 ----
 

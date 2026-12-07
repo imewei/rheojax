@@ -549,6 +549,35 @@ The low-rate stress is therefore :math:`\tau_y(f_{ss})`, not :math:`\tau_{y0}`.
    the Bayesian ``model_function``). The start-up, creep and relaxation ODEs of the Local model do not
    include it (changing ``eta_s`` leaves their output identical), so fit ``eta_s`` from flow-curve data only.
 
+.. _saramito-saos-scope:
+
+.. note::
+
+   **What the** ``oscillation`` **(SAOS) fit estimates, and what does not transfer.**
+   ``FluiditySaramitoLocal`` predicts and fits SAOS with a separate phenomenological law: a Maxwell element at the
+   aged fluidity,
+
+   .. math::
+
+      G^*(\omega) = G\,\frac{i\omega\lambda}{1 + i\omega\lambda}, \qquad \lambda = \frac{1}{G f_{\rm age}} .
+
+   Only ``G`` and ``f_age`` enter it; SAOS data constrain no other parameter. Its reference state is the
+   fully aged material with the yield criterion switched off (:math:`\alpha = 1`). The model's own time-domain
+   equations do not produce this response: below yield :math:`\alpha \to 0`, the stress equation is elastic and a
+   small-amplitude ``laos`` simulation gives :math:`G' = G`, :math:`G'' = 0` (``eta_s`` is not in the time-domain
+   equations). With the default parameters at :math:`\omega = 0.01` rad/s the two differ by orders of magnitude
+   (``laos`` at :math:`\gamma_0 = 10^{-4}`, third cycle: :math:`G' \approx 10^4` Pa, :math:`G'' \approx 0.2` Pa;
+   ``oscillation``: :math:`G' = G'' = 5000` Pa).
+
+   Consequences:
+
+   - ``G`` from SAOS (the :math:`G'` plateau, :math:`G'(\omega \to \infty)`) is the same elastic modulus the
+     transient and LAOS equations use and transfers.
+   - ``f_age`` from SAOS is the fluidity of the phenomenological Maxwell law only. It does not transfer to
+     ``startup``, ``creep``, ``relaxation`` or ``laos`` predictions, where ``f_age`` is the aging target of the
+     fluidity equation and acts only above yield. Estimate the kinetic parameters from transient data.
+   - ``FluiditySaramitoNonlocal`` does not support ``oscillation``.
+
 ----
 
 Validity and Assumptions
@@ -897,8 +926,9 @@ enabling progressive refinement.
      - Notes
    * - 1
      - SAOS (small amplitude oscillation)
-     - :math:`G` from :math:`G'` plateau; initial :math:`f` from :math:`\tan\delta`
-     - Linear regime only. :math:`G = G'(\omega \to \infty)` or plateau
+     - :math:`G` from :math:`G'` plateau
+     - Linear regime only. :math:`G = G'(\omega \to \infty)` or plateau. The SAOS ``f_age`` does not
+       transfer to the transient law (see :ref:`saramito-saos-scope`)
    * - 2
      - Flow curve (steady shear)
      - :math:`\tau_{y0}`, :math:`K_{\rm HB}`, :math:`n_{\rm HB}`
@@ -914,7 +944,8 @@ enabling progressive refinement.
 
 **Step 1: SAOS Analysis**
 
-Extract elastic modulus :math:`G` and estimate initial fluidity:
+Extract the elastic modulus :math:`G`. The loss tangent below gives the fluidity of the phenomenological
+SAOS Maxwell law only; do not carry it into transient fits (see :ref:`saramito-saos-scope`):
 
 .. code-block:: python
 
@@ -929,7 +960,7 @@ Extract elastic modulus :math:`G` and estimate initial fluidity:
    f_initial_estimate = tan_delta_mid * omega_mid / G
 
    print(f"Estimated G: {G:.1f} Pa")
-   print(f"Estimated initial f: {f_initial_estimate:.2e} 1/(Pa·s)")
+   print(f"SAOS-law fluidity (not a transient f_age): {f_initial_estimate:.2e} 1/(Pa·s)")
 
 **Step 2: Flow Curve Fitting**
 
@@ -1059,6 +1090,26 @@ Basic Flow Curve Fitting
    # Get yield stress
    tau_y = model.parameters.get_value("tau_y0")
    print(f"Fitted yield stress: {tau_y:.1f} Pa")
+
+Protocol Inputs and Waiting Time
+--------------------------------
+
+- ``startup`` needs ``gamma_dot`` and ``creep`` needs ``sigma_applied``, passed to ``predict``/``fit`` or
+  cached by a previous fit of the same protocol. If neither is available the call raises ``ValueError``;
+  an explicit ``0.0`` is a valid load.
+- ``t_wait`` (``FluiditySaramitoLocal``) sets the initial fluidity after a rest of ``t_wait`` seconds
+  from the flowing state:
+
+  .. math::
+
+     f(0) = f_{\rm age} + (f_{\rm flow} - f_{\rm age})\, e^{-t_{\rm wait}/t_a} .
+
+  - Omitted (``None``, the default): fully aged, :math:`f(0) = f_{\rm age}`, for ``startup`` and ``creep``;
+    just flowed, :math:`f(0) = f_{\rm flow}`, for ``relaxation`` (the state right after the step).
+  - ``0`` means zero seconds of rest, :math:`f(0) = f_{\rm flow}`, continuous with small positive values.
+    It does not mean "fully aged"; omit ``t_wait`` for that.
+  - An explicit value is honoured identically by ``predict``, the Bayesian ``model_function`` and the
+    ``simulate_startup``/``simulate_creep`` helpers, and overrides the stored ``_t_wait``.
 
 Startup with Stress Overshoot
 -----------------------------

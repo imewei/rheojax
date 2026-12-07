@@ -336,11 +336,15 @@ Creep
 
    \partial_t f = \frac{f_{\rm loc}(\Sigma_0) - f}{\theta} + \frac{\xi^2}{\theta} \partial_y^2 f
 
-**Strain rate:**
+**Strain rate and strain:**
 
 .. math::
 
-   \bar{\dot{\gamma}}(t) = \Sigma_0 \cdot \bar{f}(t)
+   \bar{\dot{\gamma}}(t) = \Sigma_0 \cdot \bar{f}(t), \qquad
+   \gamma(t) = \frac{\Sigma_0}{G} + \Sigma_0 \int_0^t \bar{f}(s)\,ds
+
+The :math:`\Sigma_0/G` term is the instantaneous elastic strain of the step stress; ``G``
+enters creep fits only through it.
 
 **Behavior:**
    - **Bifurcation**:
@@ -361,16 +365,37 @@ Oscillatory Shear (SAOS and LAOS)
 
 **Full time-space PDE** must be integrated numerically.
 
-**SAOS (Small Amplitude):**
-   - Fluidity oscillates slightly around mean :math:`\bar{f}`
-   - Linear moduli :math:`G^*(\omega)` with diffusive corrections
-   - Plateau :math:`G'`, loss :math:`G'' \sim \sqrt{\omega}` at low frequency (diffusion signature)
+.. _fluidity-nonlocal-saos-scope:
+
+**SAOS (Small Amplitude): what the** ``oscillation`` **fit estimates**
+   - The ``oscillation`` kernel is a Maxwell law with :math:`\lambda = 1/(G f_{\rm eq})`:
+     :math:`G^* = G\, i\omega\lambda/(1 + i\omega\lambda)`. It uses only ``G`` and ``f_eq``; ``theta``,
+     ``xi`` and the HB parameters do not enter, and the fit optimises ``(G, f_eq)`` only.
+   - Reference state: the uniform initial field :math:`f = f_{\rm eq}`. Under the PDE, at stress far
+     below :math:`\tau_y`, the field relaxes toward :math:`f_{\rm loc}(\sigma \approx 0) = 0` on the time
+     scale :math:`\theta`. The kernel is therefore the response of a test that lasts much less than
+     :math:`\theta`. With the default parameters (:math:`\theta = 10` s) and a below-yield amplitude
+     (:math:`G\gamma_0 = 1` Pa :math:`< \tau_y`), the first ``laos`` cycle at :math:`\omega = 100` rad/s agrees
+     with the kernel within 0.1%.
+   - For tests longer than :math:`\theta` the PDE gives an elastic solid, not the Maxwell kernel: at
+     :math:`\omega = 0.01` rad/s the third ``laos`` cycle gives :math:`G' \approx G`, :math:`G'' \approx 80` Pa,
+     where the kernel gives :math:`G' \approx 100` Pa, :math:`G'' \approx 10^4` Pa. There is no diffusive :math:`\sqrt{\omega}` loss term in the
+     shipped model (the field stays uniform).
+   - Parameter transfer: ``G`` is the same modulus in every protocol. ``f_eq`` from a SAOS fit describes
+     the initial field only; it does not set the long-time or transient fluidity, which relax toward
+     :math:`f_{\rm loc}(\sigma)` and are governed by ``theta`` and the HB parameters.
 
 **LAOS (Large Amplitude):**
    - Intracycle fluidity variations in time (uniform in :math:`y` in the shipped model)
    - Intracycle banding would need a non-uniform fluidity field and is not produced by the shipped protocols
    - At high amplitudes: Cooperativity homogenizes flow
    - Higher harmonics in stress response
+
+.. note::
+
+   **Protocol inputs.** ``startup`` needs ``gamma_dot`` and ``creep`` needs ``sigma_applied``, passed to
+   ``predict``/``fit`` or cached by a previous fit of the same protocol; otherwise ``FluidityNonlocal`` raises
+   ``ValueError`` (an explicit ``0.0`` is a valid load).
 
 Timescale Hierarchy and Regime Classification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
