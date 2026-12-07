@@ -573,12 +573,13 @@ class OWChirp(BaseTransform):
         t, signal = t[order], signal[order]
 
         low, high = sorted(self.frequency_range)
-        tol = 1e-9 * high  # band-edge round-off, e.g. 3 * 0.1 > 0.3
+        # Round-off at each edge's own scale, e.g. 3 * 0.1 > 0.3.
+        low_tol, high_tol = 1e-9 * abs(low), 1e-9 * abs(high)
 
         # Find fundamental frequency if not provided
         if fundamental_freq is None:
             # A fitted frequency misses a band edge by more than round-off.
-            tol = 0.01 / float(np.ptp(t))
+            low_tol = high_tol = 0.01 / float(np.ptp(t))
             logger.debug("Auto-detecting fundamental frequency from FFT peak")
             from rheojax.core.data import RheoData
 
@@ -630,7 +631,7 @@ class OWChirp(BaseTransform):
         amplitudes = self._fit_harmonics(t, signal, fundamental_freq)
 
         def amplitude_of(n: int) -> float:
-            in_band = low - tol <= n * fundamental_freq <= high + tol
+            in_band = low - low_tol <= n * fundamental_freq <= high + high_tol
             return amplitudes.get(n, 0.0) if in_band else 0.0
 
         # Extract harmonics

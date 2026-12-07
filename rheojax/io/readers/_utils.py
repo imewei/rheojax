@@ -28,7 +28,9 @@ _MODULUS_NAME = re.compile(
 )
 _PRESSURE_UNIT = re.compile(
     r"[\s(\[|]*(?:[kmg]?pa|(?:(?:[km]?n|dyne?)\s*/\s*)?[cm]?m(?:\^?2|\u00b2))"
-    r"(?![a-z0-9'\"*])",
+    r"(?![a-z0-9'\"*])"
+    # or the same unit without a second slash: "N\u00b7m\u207b\u00b2", "N m^-2"
+    r"|[\s(\[|]*(?:[km]?n|dyne?)[\s.*\u00b7\u22c5]*[cm]?m(?:\^?[-\u2212]2|\u207b\u00b2)",
     re.IGNORECASE,
 )
 

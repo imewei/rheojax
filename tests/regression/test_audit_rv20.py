@@ -107,6 +107,15 @@ def test_owchirp_supplied_frequency_outside_the_band_reads_zero():
     assert out["fundamental"][1] == 0.0
 
 
+def test_owchirp_wide_band_does_not_stretch_its_lower_edge():
+    t = np.arange(2401.0)
+    data = RheoData(x=t, y=np.sin(2 * np.pi * 0.0095 * t), domain="time")
+    out = OWChirp(frequency_range=(0.01, 1e6)).get_harmonics(
+        data, fundamental_freq=0.0095
+    )
+    assert out["fundamental"][1] == 0.0
+
+
 @pytest.mark.parametrize(
     "header, quotient",
     [
@@ -119,6 +128,8 @@ def test_owchirp_supplied_frequency_outside_the_band_reads_zero():
         ("G' / kPa", False),
         ("G' (N/m^2)", False),
         ("G' / N/m^2", False),
+        ("G' / N\u00b7m\u207b\u00b2", False),
+        ("G'' / N m^-2", False),
         ("G'' / dyn/cm\u00b2", False),
         ("E' [dyn/cm²]", False),
         ("J (m^2/N)", False),
