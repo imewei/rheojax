@@ -190,6 +190,7 @@ class BayesianService:
                 for name, value in warm_start.items():
                     if name in model.parameters:
                         model.parameters[name].value = value
+                        model._warm_start_applied = True
 
             # GUI-004 fix: Apply custom priors to fresh model.
             # Core BayesianMixin._build_numpyro_model() reads param.prior

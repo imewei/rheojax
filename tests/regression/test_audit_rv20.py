@@ -219,7 +219,11 @@ def test_reopened_conversion_takes_its_declared_mode(tmp_path, provenance, name)
     assert loaded.load_payload("d1") is not None
 
 
-def test_cold_start_bayesian_warns():
+_QUICK = {"num_warmup": 20, "num_samples": 20, "num_chains": 1}
+
+
+@pytest.mark.parametrize("initial_values", [None, {}])
+def test_cold_start_bayesian_warns(initial_values):
     from rheojax.models import Maxwell
 
     t = np.linspace(0.1, 2.0, 12)
@@ -228,8 +232,25 @@ def test_cold_start_bayesian_warns():
             t,
             np.exp(-t),
             test_mode="relaxation",
-            num_warmup=20,
-            num_samples=20,
-            num_chains=1,
+            initial_values=initial_values,
             progress_bar=False,
+            **_QUICK,
         )
+
+
+def test_gui_warm_start_does_not_warn():
+    pytest.importorskip("PySide6")
+    import warnings
+
+    from rheojax.gui.services.bayesian_service import BayesianService
+    from rheojax.models import _ensure_all_registered
+
+    _ensure_all_registered()
+    t = np.linspace(0.1, 2.0, 12)
+    data = RheoData(x=t, y=np.exp(-t), metadata={"test_mode": "relaxation"})
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        BayesianService().run_mcmc(
+            "maxwell", data, warm_start={"G0": 1.0, "eta": 1.0}, **_QUICK
+        )
+    assert not [w for w in caught if "warm start" in str(w.message)]

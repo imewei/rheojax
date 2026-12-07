@@ -883,7 +883,12 @@ class BaseModel(BayesianMixin, ABC):
                 model=self.__class__.__name__,
                 initial_values=initial_values,
             )
-        elif initial_values is None:
+        elif (
+            not initial_values
+            and not self.fitted_
+            # set by callers that write start values onto the parameters
+            and not getattr(self, "_warm_start_applied", False)
+        ):
             import warnings
 
             warnings.warn(
