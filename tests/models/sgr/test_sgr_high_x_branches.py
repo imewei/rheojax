@@ -131,3 +131,38 @@ def test_thixotropic_stress_is_structure_scaled_flow_curve(cls, x):
     # odd in the rate
     neg = m.predict_thixotropic_stress(t, -gd, lambda_t=np.ones_like(gd))
     np.testing.assert_allclose(neg, -full, rtol=1e-12)
+
+
+@pytest.mark.parametrize("cls", [SGRConventional, SGRGeneric])
+def test_oscillation_zero_and_tiny_frequency(cls):
+    m = cls()
+    G = np.asarray(
+        m.predict(np.array([0.0, 1e-297, 1e-30, 1.0]), test_mode="oscillation")
+    )
+    assert np.all(np.isfinite(G))
+    assert G[0] == 0.0  # fluid (x = 1.5): G'(0) = G''(0) = 0
+
+
+@pytest.mark.parametrize("cls", [SGRConventional, SGRGeneric])
+@pytest.mark.parametrize("x0,col", [(2.0, 1), (3.0, 0), (2.002, 1), (2.998, 0)])
+def test_oscillation_gradient_in_x_at_log_cases(cls, x0, col):
+    """d/dx of G'' (x = 2) and G' (x = 3) at omega*tau0 = 1e-30 through the
+    NUTS model_function, against a centred difference."""
+    from rheojax.core.jax_config import safe_import_jax
+
+    jax, jnp = safe_import_jax()
+    m = cls()
+    w = jnp.array([1e-30])
+
+    def f(x):
+        out = m.model_function(w, jnp.array([x, 1.0, 1.0]), test_mode="oscillation")
+        out = (
+            jnp.stack([jnp.real(out), jnp.imag(out)], -1)
+            if jnp.iscomplexobj(out)
+            else out
+        )
+        return jnp.reshape(out, (-1, 2))[0, col]
+
+    h = 1e-5
+    fd = (float(f(x0 + h)) - float(f(x0 - h))) / (2 * h)
+    np.testing.assert_allclose(float(jax.grad(f)(x0)), fd, rtol=1e-5)

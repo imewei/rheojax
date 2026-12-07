@@ -216,16 +216,22 @@ def _Gp_quadrature(x: float, omega_tau0: float) -> tuple[float, float]:
     quadrature, on [0, L] with L = max(l_c - 32, 0), z e^l <= e^-32 so
     1/(1 + z^2 e^2l) = 1 to O(e^-64) and the panel is integrated in closed
     form. That panel dominates G'' for x > 2 and G' for x > 3 as z -> 0.
+    The local argument z e^l is formed as exp(ln z + l), so it stays finite
+    down to the smallest subnormal z.
+
+    z = 0 returns the zero-frequency limit explicitly: G'' = 0, and G' = 0
+    for x > 1 (fluid) or 1 for x <= 1 (the floored glass, purely elastic).
     """
     a = jnp.maximum(x - 1.0, _A_MIN)
-    z0 = omega_tau0
+    is_zero = omega_tau0 <= 0.0
+    z0 = jnp.where(is_zero, 1.0, omega_tau0)  # keeps both branches NaN-free
     log_z0 = jnp.log(z0)
     l_c = jnp.maximum(-log_z0, 0.0)
     L_low = jnp.maximum(l_c - _UP_EDGES[-1], 0.0)
     lower = jnp.maximum(l_c - _UP_EDGES[::-1], 0.0)  # 0 ... l_c  (5 panels)
     upper = l_c + _UP_EDGES  # l_c ... l_c + 32
     lg, w = _gauss_panels(jnp.concatenate([lower, upper[1:]]))
-    z = z0 * jnp.exp(lg)
+    z = jnp.exp(log_z0 + lg)
     weight = w * a * jnp.exp(-a * lg)
     denom = 1.0 + z * z
     G_prime = jnp.sum(weight * z * z / denom) + jnp.exp(-a * (l_c + _UP_EDGES[-1]))
@@ -233,6 +239,8 @@ def _Gp_quadrature(x: float, omega_tau0: float) -> tuple[float, float]:
     # Closed-form low-l panel: a * int_0^L z^p e^{(p - a) l} dl, p = 1 (G''), 2 (G')
     G_prime = G_prime + a * _exp_integral(2.0 * log_z0, 2.0 - a, L_low)
     G_double_prime = G_double_prime + a * _exp_integral(log_z0, 1.0 - a, L_low)
+    G_prime = jnp.where(is_zero, jnp.where(x > 1.0, 0.0, 1.0), G_prime)
+    G_double_prime = jnp.where(is_zero, 0.0, G_double_prime)
     return G_prime, G_double_prime
 
 
@@ -241,11 +249,19 @@ def _exp_integral(log_c: "Array", b: "Array", L: "Array") -> "Array":
 
     With m = max(bL, 0): e^{bL} - 1 = e^m (expm1(bL - m) - expm1(-m)), so the
     only exponential of a large argument is exp(log_c + m), which callers keep
-    bounded. b = 0 is replaced by a tiny value (the ratio tends to L).
+    bounded. For |bL| < 1e-3 (the logarithmic cases x = 2, 3) the Taylor
+    series L (1 + u/2 + u^2/6 + u^3/24 + u^4/120), u = bL, is used, which keeps
+    the value and its b-derivative accurate (truncation < 1e-18 relative).
     """
-    b_safe = jnp.where(b == 0.0, 1e-30, b)
-    m = jnp.maximum(b_safe * L, 0.0)
-    return jnp.exp(log_c + m) * (jnp.expm1(b_safe * L - m) - jnp.expm1(-m)) / b_safe
+    u = b * L
+    small = jnp.abs(u) < 1e-3
+    series = (
+        jnp.exp(log_c) * L * (1.0 + u * (1 / 2 + u * (1 / 6 + u * (1 / 24 + u / 120))))
+    )
+    b_big = jnp.where(small, 1.0, b)
+    m = jnp.maximum(b_big * L, 0.0)
+    direct = jnp.exp(log_c + m) * (jnp.expm1(b_big * L - m) - jnp.expm1(-m)) / b_big
+    return jnp.where(small, series, direct)
 
 
 def Gp(x: "float | Array", omega_tau0: "float | Array") -> "tuple[Array, Array]":
@@ -333,8 +349,8 @@ def Gp(x: "float | Array", omega_tau0: "float | Array") -> "tuple[Array, Array]"
 
     # Validate inputs
     x_safe = jnp.maximum(x_arr, 1e-10)
-    # Floor only guards log(0); every positive double is evaluated as given.
-    omega_safe = jnp.maximum(omega_arr, jnp.finfo(jnp.float64).tiny)
+    # Non-positive frequencies map to the explicit zero-frequency limit.
+    omega_safe = jnp.maximum(omega_arr, 0.0)
 
     # R5-JAX-001: Replace Python if/elif on jnp.ndim() with a single unified
     # vmap path.  Python-if on ndim() freezes the branch at trace time, so

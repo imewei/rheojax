@@ -190,3 +190,45 @@ class TestMCUnitsAndEquilibrium:
         # laos_mc_stress keeps the same time base (no doubled shift)
         f = laos_mc_stress(tt, 0.3, 2.0, 500, seed=9, points_per_cycle=ppc)
         np.testing.assert_allclose(f(1.4, 1.0, 0.2), np.asarray(s), rtol=1e-12)
+
+
+class TestMCStepResolvesAllRenewals:
+    """step_mc is accurate for any Gamma0*dt (no fixed renewal cap)."""
+
+    @pytest.mark.parametrize("dt", [1e-3, 0.1, 10.0])
+    def test_constant_rate_limit_mean_strain(self, dt):
+        """x -> inf: rate Gamma0 for every element; mean strain after one step
+        is gamma_dot * E[age] = -expm1(-Gamma0 dt) / Gamma0 (gamma_dot = 1)."""
+        from rheojax.utils.sgr_monte_carlo import step_mc
+
+        n = 20_000
+        st = SGRMCState(E=jnp.zeros(n), ell=jnp.zeros(n), time=0.0)
+        new, sigma = step_mc(jax.random.PRNGKey(1), st, 1.0, dt, 1e9, Gamma0=1000.0)
+        exact = -np.expm1(-1000.0 * dt) / 1000.0
+        # age ~ truncated Exp(1000): relative s.e. of the mean <= 1/sqrt(n) = 0.7%
+        assert float(sigma) == pytest.approx(exact, rel=0.03)
+
+    @pytest.mark.parametrize("tau0", [1e-3, 1e-2])
+    def test_small_tau0_first_harmonic_matches_analytic(self, tau0):
+        from rheojax.utils.sgr_kernels import Gp
+        from rheojax.utils.sgr_monte_carlo import simulate_oscillatory
+
+        x, g0, ppc = 1.5, 0.02, 64
+        ref = np.array([float(v) for v in Gp(x, tau0)])
+        tt, _, s = simulate_oscillatory(
+            jax.random.PRNGKey(3), g0, 1.0, 3, ppc, x,
+            n_particles=60_000, Gamma0=1.0 / tau0,
+        )  # fmt: skip
+        tt, s = np.asarray(tt)[ppc:], np.asarray(s)[ppc:]
+        A = np.column_stack([g0 * np.sin(tt), g0 * np.cos(tt), np.ones_like(tt)])
+        G = np.linalg.lstsq(A, s, rcond=None)[0][:2]
+        # six-event cap gave (0.50, 2.43) x ref at tau0 = 1e-3. Seed scatter
+        # of G' at 20k particles was up to 6%; 60k gives ~3.5%.
+        np.testing.assert_allclose(G, ref, rtol=0.05)
+
+    def test_unaffordable_tau0_raises_instead_of_truncating(self):
+        from rheojax.utils.sgr_monte_carlo import laos_mc_stress
+
+        f = laos_mc_stress(np.linspace(0.1, 6.0, 20), 0.02, 1.0, 100)
+        with pytest.raises(ValueError, match="attempt times"):
+            f(1.5, 1.0, 1e-9)

@@ -118,9 +118,13 @@ def initialize_equilibrium(
 # ============================================================================
 
 
-# Yield/renewal events resolved per element and step; the Poisson tail beyond
-# this is negligible while Gamma0 * dt <~ 1.
-_MAX_YIELDS_PER_STEP = 6
+# Events are resolved until every element reaches the end of the step. The
+# rate never exceeds Gamma0, so an element's event count is dominated by
+# Poisson(Gamma0 dt); the loop bound lam + 12 sqrt(lam) + 40, lam = Gamma0 dt,
+# is exceeded with probability < 1e-25 per element.
+def _max_events_per_step(Gamma0: float | Array, dt: float | Array) -> Array:
+    lam = Gamma0 * dt
+    return jnp.ceil(lam + 12.0 * jnp.sqrt(lam) + 40.0)
 
 
 @jax.jit
@@ -140,8 +144,10 @@ def step_mc(
     element draws an exponential waiting time with its Kramers rate taken at
     the strain in the middle of the remaining interval. If it yields before
     the step ends, it is renewed (new E, ell = 0 at the yield instant) and
-    strained for the rest of the step, and may yield again; up to
-    ``_MAX_YIELDS_PER_STEP`` events per element and step are resolved.
+    strained for the rest of the step, and may yield again. Events are
+    resolved until every element reaches the end of the step, so the step is
+    valid for any Gamma0 * dt; the cost per step grows with the largest event
+    count, about Gamma0 * dt.
 
     Parameters
     ----------
@@ -172,8 +178,8 @@ def step_mc(
     E, ell, time = state.E, state.ell, state.time
     n = E.shape[0]
 
-    def sub_event(_, carry):
-        E_c, ell_c, rem, key_c = carry
+    def sub_event(carry):
+        E_c, ell_c, rem, key_c, i = carry
         key_c, k_wait, k_trap = jax.random.split(key_c, 3)
         # Kramers rate at the instantaneous strain (Sollich 1998, Section 3),
         # evaluated mid-way through the remaining interval.
@@ -188,13 +194,18 @@ def step_mc(
         # yielded: restart at 0 with rem - t_wait left; otherwise strain to the end
         ell_c = jnp.where(yields, 0.0, ell_c + gamma_dot * rem)
         rem = jnp.where(yields, rem - t_wait, 0.0)
-        return E_c, ell_c, rem, key_c
+        return E_c, ell_c, rem, key_c, i + 1
+
+    i_max = _max_events_per_step(Gamma0, dt)
+
+    def pending(carry):
+        return jnp.any(carry[2] > 0.0) & (carry[4] < i_max)
 
     rem0 = jnp.full((n,), dt, dtype=jnp.float64)
-    E_updated, ell_c, rem, _ = jax.lax.fori_loop(
-        0, _MAX_YIELDS_PER_STEP, sub_event, (E, ell, rem0, key)
+    E_updated, ell_c, rem, _, _ = jax.lax.while_loop(
+        pending, sub_event, (E, ell, rem0, key, jnp.asarray(0.0))
     )
-    # Time left after the last resolved event is spent straining without yielding
+    # Non-zero only past the loop bound (probability < 1e-25 per element)
     ell_updated = ell_c + gamma_dot * rem
 
     sigma = k * jnp.mean(ell_updated)
@@ -456,6 +467,10 @@ _LAOS_FIT_BOUNDS = (
 # Local Nelder-Mead searches started from the best coarse-scan points.
 _N_LOCAL_STARTS = 3
 
+# Upper limit on the simulated span in attempt times, T / tau0. step_mc resolves
+# every yield, so a simulation costs about T / tau0 sequential event updates.
+_MAX_ATTEMPTS_PER_SIM = 1e6
+
 
 def laos_mc_stress(
     t: np.ndarray,
@@ -476,6 +491,10 @@ def laos_mc_stress(
     Elements have the dimensionless stiffness k = 1 (the trap energy scale);
     ``G0`` multiplies the macroscopic stress only, so the yield strain and
     the whole nonlinear response do not depend on the stress units.
+
+    Every yield event is resolved, so the result does not depend on
+    ``dt / tau0``; the cost grows as T / tau0, and ``tau0`` below
+    ``T / _MAX_ATTEMPTS_PER_SIM`` raises ``ValueError``.
     """
     t = np.asarray(t, dtype=float)
     period = 2.0 * np.pi / omega
@@ -499,7 +518,14 @@ def laos_mc_stress(
         )
         return s
 
+    T = n_cycles * period
+
     def stress(x: float, G0: float, tau0: float) -> np.ndarray:
+        if T / tau0 > _MAX_ATTEMPTS_PER_SIM:
+            raise ValueError(
+                f"tau0={tau0:.3g} s needs T/tau0={T / tau0:.3g} attempt times "
+                f"(limit {_MAX_ATTEMPTS_PER_SIM:.0e}) for the MC simulation"
+            )
         s = np.concatenate([[0.0], np.asarray(_sim(x, 1.0, 1.0 / tau0))])
         return G0 * np.interp(t, t_mc, s)
 
@@ -557,6 +583,18 @@ def fit_laos_mc(
 
     lo = np.array([b[0] for b in _LAOS_FIT_BOUNDS])
     hi = np.array([b[1] for b in _LAOS_FIT_BOUNDS])
+    # The simulation resolves every yield (accurate for any tau0 at this ppc),
+    # so the searchable tau0 range is limited by cost: T / tau0 <= the budget.
+    T_sim = max(1, int(np.ceil(np.max(t) / period - 1e-9))) * period
+    lo_tau = float(np.log(T_sim / _MAX_ATTEMPTS_PER_SIM))
+    if lo_tau > lo[2]:
+        logger.warning(
+            "SGR MC LAOS fit: tau0 lower bound raised to the simulation budget",
+            tau0_min=float(np.exp(lo_tau)),
+            default_tau0_min=float(np.exp(lo[2])),
+        )
+        lo[2] = lo_tau
+    bounds = list(zip(lo, hi, strict=True))
 
     # Warm start: G0 from the stress amplitude.
     G0_init = float(np.max(np.abs(sigma))) / gamma_0
@@ -585,7 +623,7 @@ def fit_laos_mc(
             objective,
             start,
             method="Nelder-Mead",
-            bounds=_LAOS_FIT_BOUNDS,
+            bounds=bounds,
             options={
                 "maxiter": max_iter * 10,
                 "xatol": 1e-3,

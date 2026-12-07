@@ -738,3 +738,32 @@ class TestGpLowFrequency:
             np.testing.assert_allclose(float(d_z), fd, rtol=1e-5)
             d_x = jax.grad(lambda xx: Gp(xx, z)[0])(x)
             assert np.isfinite(float(d_x))
+
+
+class TestGpZeroFrequencyAndLogCases:
+    """omega*tau0 -> 0 limit and derivatives at the logarithmic cases x = 2, 3."""
+
+    @pytest.mark.parametrize(
+        "x,gp0", [(1.001, 0.0), (1.5, 0.0), (2.5, 0.0), (0.8, 1.0)]
+    )
+    def test_zero_frequency_limit(self, x, gp0):
+        g1, g2 = (float(v) for v in Gp(x, 0.0))
+        assert (g1, g2) == (gp0, 0.0)
+
+    @pytest.mark.parametrize("z", [1e-297, 1e-307, 5e-324])
+    def test_tiny_positive_frequency_is_finite(self, z):
+        for x in (1.05, 1.5, 2.0, 2.5, 3.0, 3.5):
+            g1, g2 = (float(v) for v in Gp(x, z))
+            assert np.isfinite(g1) and np.isfinite(g2) and g1 >= 0 and g2 >= 0
+
+    @pytest.mark.parametrize("x,idx", [(2.0, 1), (3.0, 0), (1.999, 1), (3.001, 0)])
+    def test_gradient_in_x_matches_finite_difference(self, x, idx):
+        z, h = 1e-30, 1e-5
+        g = float(jax.grad(lambda xx: Gp(xx, z)[idx])(x))
+        fd = (float(Gp(x + h, z)[idx]) - float(Gp(x - h, z)[idx])) / (2 * h)
+        np.testing.assert_allclose(g, fd, rtol=1e-5)
+
+    def test_gradient_at_zero_frequency_is_finite(self):
+        for idx in (0, 1):
+            g = jax.grad(lambda zz, i=idx: Gp(1.5, zz)[i])(0.0)
+            assert np.isfinite(float(g))
