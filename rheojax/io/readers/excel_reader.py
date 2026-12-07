@@ -146,7 +146,7 @@ def load_excel(
     # locale keeps the cells as stored and _to_float parses the text ones
     number_format = {key: kwargs.pop(key, None) for key in ("decimal", "thousands")}
     if any(number_format.values()):
-        kwargs.setdefault("dtype", object)
+        kwargs["dtype"] = object
 
     if not filepath.exists():
         logger.error("File not found", filepath=str(filepath))

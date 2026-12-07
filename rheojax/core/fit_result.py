@@ -442,6 +442,9 @@ class FitResult:
                 )
                 if norm_w is not None:
                     result["_normalization_weights"] = np.asarray(norm_w).tolist()
+                log_floor = getattr(self.optimization_result, "_log_floor", None)
+                if log_floor is not None:
+                    result["_log_floor"] = float(log_floor)
         return result
 
     def save(self, path: str) -> None:
@@ -534,6 +537,9 @@ class FitResult:
                 )
                 if norm_w is not None:
                     save_dict["_normalization_weights"] = np.asarray(norm_w)
+                log_floor = getattr(self.optimization_result, "_log_floor", None)
+                if log_floor is not None:
+                    save_dict["_log_floor"] = np.array(log_floor)
         if self.X is not None:
             save_dict["X"] = np.asarray(self.X)
         if self.y is not None:
@@ -634,6 +640,7 @@ class FitResult:
                 ),
                 _is_complex_split=_is_complex,
                 _use_log_residuals=bool(d.get("_use_log_residuals", False)),
+                _log_floor=d.get("_log_floor"),
                 _normalization_weights=(
                     np.array(norm_w) if norm_w is not None else None
                 ),
@@ -723,6 +730,7 @@ class FitResult:
                 _use_log_residuals=bool(data["_use_log_residuals"])
                 if "_use_log_residuals" in data
                 else False,
+                _log_floor=float(data["_log_floor"]) if "_log_floor" in data else None,
                 _normalization_weights=(
                     np.asarray(data["_normalization_weights"])
                     if "_normalization_weights" in data

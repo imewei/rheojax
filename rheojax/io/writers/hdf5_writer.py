@@ -657,6 +657,8 @@ def save_fit_result_hdf5(
                     f.attrs["use_log_residuals"] = bool(
                         getattr(opt, "_use_log_residuals", False)
                     )
+                    if getattr(opt, "_log_floor", None) is not None:
+                        f.attrs["log_floor"] = float(opt._log_floor)
                     norm_w = getattr(opt, "_normalization_weights", None)
                     if norm_w is not None:
                         f.create_dataset(
@@ -847,6 +849,9 @@ def load_fit_result_hdf5(filepath: str | Path) -> Any:
                     else is_complex
                 ),
                 _use_log_residuals=bool(f.attrs.get("use_log_residuals", False)),
+                _log_floor=(
+                    float(f.attrs["log_floor"]) if "log_floor" in f.attrs else None
+                ),
                 _normalization_weights=(
                     np.asarray(f["normalization_weights"][:])
                     if "normalization_weights" in f

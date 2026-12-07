@@ -137,7 +137,7 @@ def load_csv(
     # locale is read as text and parsed by _to_float only
     number_format = {key: kwargs.pop(key, None) for key in ("decimal", "thousands")}
     if any(number_format.values()):
-        kwargs.setdefault("dtype", str)
+        kwargs["dtype"] = str
 
     if not filepath.exists():
         logger.error("File not found", filepath=str(filepath))
