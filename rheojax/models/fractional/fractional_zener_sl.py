@@ -52,7 +52,7 @@ from rheojax.core.base import BaseModel
 from rheojax.core.inventory import Protocol
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
-from rheojax.utils.laplace_inversion import talbot_invert
+from rheojax.models.fractional._creep_inversion import creep_from_modulus
 from rheojax.utils.mittag_leffler import mittag_leffler_e2
 
 # Module logger
@@ -236,14 +236,12 @@ class FractionalZenerSolidLiquid(BaseModel):
         beta_safe = 1.0 - alpha_safe
         tau_safe = tau + epsilon
 
-        def j_laplace(s):
+        def Q(s):
             z = jnp.power(s * tau_safe, beta_safe)
-            Q = Ge + c_alpha * jnp.power(s, alpha_safe) * z / (1.0 + z)
-            return 1.0 / (s * Q)
+            return Ge + c_alpha * jnp.power(s, alpha_safe) * z / (1.0 + z)
 
-        t_arr = jnp.asarray(t, dtype=jnp.float64)
-        t_safe = jnp.maximum(t_arr, 1e-30)
-        return talbot_invert(j_laplace, t_safe.ravel()).reshape(t_arr.shape)
+        # J(0) = 0 exactly; Q is zero-free off the cut (Im Q > 0 for Im s > 0).
+        return creep_from_modulus(Q, t)
 
     @staticmethod
     @jax.jit

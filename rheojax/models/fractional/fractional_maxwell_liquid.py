@@ -44,6 +44,7 @@ from rheojax.core.base import BaseModel, ParameterSet
 from rheojax.core.data import RheoData
 from rheojax.core.inventory import Protocol
 from rheojax.core.registry import ModelRegistry
+from rheojax.models.fractional._creep_inversion import pow_t
 from rheojax.utils.mittag_leffler import mittag_leffler_e2
 
 # Module logger
@@ -257,15 +258,14 @@ class FractionalMaxwellLiquid(BaseModel):
         alpha_safe = jnp.clip(alpha, epsilon, 1.0 - epsilon)
 
         # Compute creep compliance
-        t_safe = jnp.maximum(t, epsilon)
         tau_alpha_safe = jnp.maximum(tau_alpha, epsilon)
 
         # Instantaneous compliance (elastic part)
         J_instant = 1.0 / Gm
 
         # Viscous/Fractional part
-        # J_frac = t^α / (G_m * τ^α * Γ(1+α))
-        num = jnp.power(t_safe, alpha_safe)
+        # J_frac = t^α / (G_m * τ^α * Γ(1+α)); pow_t gives J(0) = 1/G_m exactly
+        num = pow_t(t, alpha_safe)
         denom = (
             Gm
             * jnp.power(tau_alpha_safe, alpha_safe)

@@ -43,6 +43,8 @@ References
 
 from __future__ import annotations
 
+import numpy as np
+
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.logging import get_logger, log_fit
 from rheojax.models.fractional.fractional_mixin import FRACTIONAL_ORDER_BOUNDS
@@ -55,7 +57,7 @@ from rheojax.core.base import BaseModel
 from rheojax.core.inventory import Protocol
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
-from rheojax.utils.laplace_inversion import talbot_invert
+from rheojax.models.fractional._creep_inversion import creep_from_modulus
 from rheojax.utils.mittag_leffler import mittag_leffler_e2
 
 logger = get_logger(__name__)
@@ -272,12 +274,18 @@ class FractionalZenerLiquidLiquid(BaseModel):
         consistent with G(t) and G*(ω) and recovers both power-law tails:
         J ~ t^m/(c Γ(1+m)) with m = max(α-β, γ) as t -> 0 (Q ~ c1 τ^-β s^(α-β)
         + c2 s^γ) and m = min(α, γ) as t -> ∞ (Q ~ c1 s^α + c2 s^γ), where c
-        is the matching prefactor. Exactness needs Q(s) != 0 off the negative
-        real axis, which holds in the passive domain β <= α (Im Q > 0 for
-        Im s > 0); outside it Q can vanish at complex s (e.g. α=0.05, β=0.9,
-        γ=0.95, c1/c2=1e6) and the Talbot sum then misses that residue.
-        This replaced a τ-anchored retardation-series
-        fit that was wrong outside ~8 decades of t/τ (+130% at t/τ = 1e7).
+        is the matching prefactor. J(0) = 0 exactly (see
+        _creep_inversion.creep_from_modulus for t -> 0).
+
+        Exactness needs Q(s) != 0 off the negative real axis. That is proven
+        on the zero-free domain β + γ - α <= 1 (see ``_creep_zero_free``; it
+        contains the passive domain β <= α): Q = 0 reduces to a sum of
+        positive multiples of s^e with every e in [0, 1], whose imaginary part
+        is > 0 for Im s > 0. Elsewhere Q can vanish at
+        complex s (e.g. α=0.05, β=0.9, γ=0.95, c1/c2=1e6), the Talbot sum
+        misses that residue and J(t) can be wrong; the public entry points
+        warn there. This replaced a τ-anchored retardation-series fit that was
+        wrong outside ~8 decades of t/τ (+130% at t/τ = 1e7).
         """
         epsilon = 1e-12
         alpha_safe = jnp.clip(alpha, epsilon, 1.0 - epsilon)
@@ -285,15 +293,12 @@ class FractionalZenerLiquidLiquid(BaseModel):
         gamma_safe = jnp.clip(gamma, epsilon, 1.0 - epsilon)
         tau_safe = tau + epsilon
 
-        def j_laplace(s):
-            Q = c1 * jnp.power(s, alpha_safe) / (
+        def Q(s):
+            return c1 * jnp.power(s, alpha_safe) / (
                 1.0 + jnp.power(s * tau_safe, beta_safe)
             ) + c2 * jnp.power(s, gamma_safe)
-            return 1.0 / (s * Q)
 
-        t_arr = jnp.asarray(t, dtype=jnp.float64)
-        t_safe = jnp.maximum(t_arr, 1e-30)
-        return talbot_invert(j_laplace, t_safe.ravel()).reshape(t_arr.shape)
+        return creep_from_modulus(Q, t)
 
     def _initialize_relaxation_parameters(self, X, y) -> bool:
         """Derive heuristic starting values from relaxation data.
@@ -384,6 +389,37 @@ class FractionalZenerLiquidLiquid(BaseModel):
             & (p["beta"] <= p["alpha"] * (1.0 + tol))
             & (p["alpha"] <= 1.0 + tol)
         )
+
+    @staticmethod
+    def _creep_zero_free(p):
+        """True where Q(s) provably has no zeros off the cut (exact creep)."""
+        a, b, g = (np.asarray(p[k], dtype=float) for k in ("alpha", "beta", "gamma"))
+        tol = 1e-12
+        # Q = 0 <=> c1 s^(a-g) + c2 + c2 tau^b s^b = 0 (gamma <= alpha) or
+        # c1 + c2 s^(g-a) + c2 tau^b s^(b+g-a) = 0 (alpha < gamma); every
+        # exponent lies in [0, 1] iff b + g - a <= 1, so Im > 0 for Im s > 0.
+        return b + g - a <= 1.0 + tol
+
+    def _warn_if_inadmissible(self, draws=None) -> None:
+        # Zero-free ⊇ passive, so a creep risk always comes with the passive
+        # flag: extend that one warning instead of emitting a second.
+        if draws is None:
+            p = {k: self.parameters.get_value(k) for k in ("alpha", "beta", "gamma")}
+        else:
+            p = draws
+        if np.all(self._creep_zero_free(p)):
+            super()._warn_if_inadmissible(draws)
+            return
+        self._passive_domain = (
+            f"{type(self)._passive_domain}, and outside the creep zero-free domain "
+            "beta + gamma - alpha <= 1 "
+            "where Q(s) can vanish at complex s so the creep compliance J(t) "
+            "can be wrong"
+        )
+        try:
+            super()._warn_if_inadmissible(draws)
+        finally:
+            del self._passive_domain
 
     def _fit(
         self, X: jnp.ndarray, y: jnp.ndarray, **kwargs

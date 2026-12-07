@@ -46,6 +46,7 @@ from rheojax.core.base import BaseModel, ParameterSet
 from rheojax.core.data import RheoData
 from rheojax.core.inventory import Protocol
 from rheojax.core.registry import ModelRegistry
+from rheojax.models.fractional._creep_inversion import pow_t
 from rheojax.utils.mittag_leffler import mittag_leffler_e2
 
 # Module logger
@@ -200,7 +201,6 @@ class FractionalMaxwellModel(BaseModel):
         alpha_safe = jnp.clip(alpha, epsilon, 1.0 - epsilon)
         beta_safe = jnp.clip(beta, epsilon, 1.0 - epsilon)
 
-        t_safe = jnp.maximum(t, epsilon)
         tau_safe = jnp.maximum(tau, epsilon)
         c1_safe = jnp.maximum(c1, epsilon)
 
@@ -208,15 +208,14 @@ class FractionalMaxwellModel(BaseModel):
         inv_gamma_1 = jnp.exp(-jax.lax.lgamma(1.0 + alpha_safe))
         inv_gamma_2 = jnp.exp(-jax.lax.lgamma(1.0 + alpha_safe - beta_safe))
 
-        term1 = (t_safe**alpha_safe) * inv_gamma_1
-        term2 = (
-            (tau_safe**beta_safe) * (t_safe ** (alpha_safe - beta_safe)) * inv_gamma_2
-        )
+        # pow_t: exact t -> 0 limit (J(0) = tau^beta/c1 only when alpha == beta)
+        term1 = pow_t(t, alpha_safe) * inv_gamma_1
+        term2 = (tau_safe**beta_safe) * pow_t(t, alpha_safe - beta_safe) * inv_gamma_2
 
         J_t = (term1 + term2) / c1_safe
 
-        # Clip to reasonable range
-        J_t_clipped = jnp.clip(J_t, epsilon, 1e10)
+        # Cap the beta > alpha (non-passive) t -> 0 divergence; no lower floor.
+        J_t_clipped = jnp.clip(J_t, 0.0, 1e10)
 
         return J_t_clipped
 

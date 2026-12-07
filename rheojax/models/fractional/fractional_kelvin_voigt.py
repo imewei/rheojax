@@ -40,6 +40,7 @@ from rheojax.models.fractional.fractional_mixin import FRACTIONAL_ORDER_BOUNDS
 jax, jnp = safe_import_jax()
 jax_gamma = jax.scipy.special.gamma
 from rheojax.logging import get_logger, log_fit
+from rheojax.models.fractional._creep_inversion import pow_t
 from rheojax.utils.mittag_leffler import mittag_leffler_e
 
 # Module logger
@@ -196,19 +197,23 @@ class FractionalKelvinVoigt(BaseModel):
         # Clip alpha to safe range
         alpha_safe = jnp.clip(alpha, epsilon, 1.0 - epsilon)
 
-        t_safe = jnp.maximum(t, epsilon)
-
-        # Characteristic retardation time
-        tau_epsilon = (c_alpha / Ge) ** (1.0 / alpha_safe)
-
-        # Argument for Mittag-Leffler function
-        z = -((t_safe / tau_epsilon) ** alpha_safe)
+        # Argument for Mittag-Leffler function: (t/tau_eps)^alpha with
+        # tau_eps = (c_alpha/Ge)^(1/alpha) is exactly (Ge/c_alpha) t^alpha.
+        # Forming tau_eps first under/overflows at small alpha (J -> 1/Ge for
+        # every t), and pow_t gives the exact J(0) = 0 instead of a floor.
+        z = -(Ge / c_alpha) * pow_t(t, alpha_safe)
 
         # Compute E_α(z) with concrete alpha
         ml_value = mittag_leffler_e(z, alpha=alpha_safe)
 
-        # Creep compliance
-        J_t = (1.0 / Ge) * (1.0 - ml_value)
+        # 1 - E_a(z) cancels for |z| << 1 (J underflows to 0 at small t); use
+        # its series -sum_{k>=1} z^k/Gamma(1+k a) there (truncation |z|^3 <= 1e-12).
+        small = jnp.abs(z) < 1e-4
+        z_s = jnp.where(small, z, 0.0)
+        series = -sum(
+            z_s**k * jnp.exp(-jax.lax.lgamma(1.0 + k * alpha_safe)) for k in (1, 2, 3)
+        )
+        J_t = (1.0 / Ge) * jnp.where(small, series, 1.0 - ml_value)
 
         return J_t
 

@@ -43,6 +43,7 @@ from rheojax.core.data import RheoData
 from rheojax.core.inventory import Protocol
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger, log_fit
+from rheojax.models.fractional._creep_inversion import pow_t
 from rheojax.utils.mittag_leffler import mittag_leffler_e2
 
 # Module logger
@@ -213,15 +214,11 @@ class FractionalMaxwellGel(BaseModel):
         # Clip alpha to safe range (now works with JAX tracers)
         alpha_safe = jnp.clip(alpha, epsilon, 1.0 - epsilon)
 
-        # Compute safe values
-        t_safe = jnp.maximum(t, epsilon)
-
-        # SpringPot creep compliance: t^alpha / (c_alpha * Gamma(1+alpha))
-        J_springpot = jnp.power(t_safe, alpha_safe) / (
-            c_alpha * jax_gamma(1.0 + alpha_safe)
-        )
+        # SpringPot creep compliance: t^alpha / (c_alpha * Gamma(1+alpha));
+        # pow_t gives the exact J(0) = 0 instead of J at a clamped floor time.
+        J_springpot = pow_t(t, alpha_safe) / (c_alpha * jax_gamma(1.0 + alpha_safe))
         # Dashpot creep compliance: t / eta
-        J_dashpot = t_safe / eta
+        J_dashpot = jnp.maximum(t, 0.0) / eta
 
         J_t = J_springpot + J_dashpot
         return J_t
