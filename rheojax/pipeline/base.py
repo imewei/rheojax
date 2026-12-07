@@ -30,6 +30,7 @@ from rheojax.core.base import BaseModel, BaseTransform
 from rheojax.core.data import RheoData, angular_frequency_x, is_hz_unit
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry, TransformRegistry
+from rheojax.core.test_modes import declared_test_mode, heuristic_test_mode
 from rheojax.logging import get_logger, log_pipeline_stage
 
 # Safe JAX import (enforces float64)
@@ -37,6 +38,31 @@ jax, jnp = safe_import_jax()
 
 # Module-level logger
 logger = get_logger(__name__)
+
+
+def resolve_data_test_mode(data: Any, entry: str = "fit") -> str | None:
+    """Test mode a pipeline forwards for ``data``, resolved like ``BaseModel.fit``.
+
+    An explicit ``metadata['test_mode']`` or a conclusive detection (complex or
+    paired-modulus y, frequency domain, rad/s or 1/s units) is returned. A mode
+    guessed from y-monotonicity alone is only reported, never forwarded, so the
+    model's own resolution applies. Returns None when nothing is declared.
+    """
+    if data is None:
+        return None
+    if not isinstance(data, RheoData):
+        # duck-typed data: only the explicit annotation is available
+        return (getattr(data, "metadata", None) or {}).get("test_mode")
+    mode = declared_test_mode(data, confident_only=True)
+    if mode is None:
+        guessed = heuristic_test_mode(data)
+        if guessed is not None:
+            logger.warning(
+                f"{entry}: test mode {guessed!r} was auto-detected from "
+                "y-monotonicity only and is not applied; pass test_mode "
+                "explicitly (or tag the data) to avoid fitting the wrong protocol."
+            )
+    return mode
 
 
 def _is_jax_array(x: Any) -> bool:
@@ -716,9 +742,8 @@ class _PipelinePlotting(_PipelineState):
         X = angular_frequency_x(self.data)
         y = np.asarray(self.data.y)
 
-        _meta = getattr(self.data, "metadata", None) or {}
         if "test_mode" not in kwargs:
-            tm = _meta.get("test_mode")
+            tm = resolve_data_test_mode(self.data, "plot_fit")
             if tm is not None:
                 kwargs["test_mode"] = tm
 
@@ -788,9 +813,8 @@ class _PipelinePlotting(_PipelineState):
         y = np.asarray(self.data.y)
 
         # Forward metadata
-        _meta = getattr(self.data, "metadata", None) or {}
         if "test_mode" not in kwargs:
-            tm = _meta.get("test_mode")
+            tm = resolve_data_test_mode(self.data, "plot_bayesian")
             if tm is not None:
                 kwargs["test_mode"] = tm
 
@@ -1144,14 +1168,12 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
             data_shape=X.shape,  # type: ignore[union-attr]
         ) as ctx:
             try:
-                # PB-001: auto-propagate test_mode from loaded data metadata
-                if hasattr(self, "data") and self.data is not None:
-                    _meta = getattr(self.data, "metadata", None)
-                    if _meta is not None:
-                        if "test_mode" not in fit_kwargs:
-                            _tm = _meta.get("test_mode")
-                            if _tm is not None:
-                                fit_kwargs["test_mode"] = _tm
+                # PB-001: auto-propagate the declared or conclusively detected
+                # test mode, exactly as BaseModel.fit does for a RheoData
+                if "test_mode" not in fit_kwargs:
+                    _tm = resolve_data_test_mode(self.data, "fit")
+                    if _tm is not None:
+                        fit_kwargs["test_mode"] = _tm
                 # R12-E-001: forward method kwarg to model.fit()
                 fit_kwargs["method"] = method
                 model_obj.fit(X, y, **fit_kwargs)
@@ -1322,9 +1344,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         # Auto-propagate metadata
         # Use explicit `is not None` guards — truthy check swallows falsy-but-valid
         # values such as test_mode="" (empty string).
-        _meta = getattr(self.data, "metadata", None) or {}
         if "test_mode" not in bayesian_kwargs:
-            _tm = _meta.get("test_mode")
+            _tm = resolve_data_test_mode(self.data, "fit_bayesian")
             if _tm is not None:
                 bayesian_kwargs["test_mode"] = _tm
 
@@ -1500,9 +1521,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         # Auto-propagate metadata
         # Use explicit `is not None` guards — truthy check swallows falsy-but-valid
         # values such as test_mode="".
-        _meta = getattr(self.data, "metadata", None) or {}
         if "test_mode" not in fit_kwargs:
-            _tm = _meta.get("test_mode")
+            _tm = resolve_data_test_mode(self.data, "compare_models")
             if _tm is not None:
                 fit_kwargs["test_mode"] = _tm
 
@@ -1563,10 +1583,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
 
         X = angular_frequency_x(self.data) if self.data is not None else None
         y = self.data.y if self.data is not None else None
-        test_mode = None
-        if self.data is not None:
-            _meta = getattr(self.data, "metadata", None) or {}
-            test_mode = _meta.get("test_mode")
+        test_mode = resolve_data_test_mode(self.data, "get_fit_result")
 
         return build_fit_result(
             self._last_model,

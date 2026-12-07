@@ -28,7 +28,7 @@ from rheojax.core.base import _as_complex_if_two_column
 from rheojax.core.data import RheoData, angular_frequency_x
 from rheojax.io.writers.excel_writer import sanitize_excel_cell
 from rheojax.logging import get_logger, log_fit, log_pipeline_stage
-from rheojax.pipeline.base import Pipeline
+from rheojax.pipeline.base import Pipeline, resolve_data_test_mode
 
 logger = get_logger(__name__)
 
@@ -514,9 +514,12 @@ class BatchPipeline:
                         pipeline.data = transform_result
                     # Propagate test_mode from data metadata into replay kwargs
                     # so that a subsequent fit step picks it up correctly.
-                    if pipeline.data is not None and hasattr(pipeline.data, "metadata"):
-                        _tm = (pipeline.data.metadata or {}).get("test_mode")
-                        if _tm is not None and "test_mode" not in fit_kwargs_replay:
+                    if (
+                        pipeline.data is not None
+                        and "test_mode" not in fit_kwargs_replay
+                    ):
+                        _tm = resolve_data_test_mode(pipeline.data, "batch replay")
+                        if _tm is not None:
                             fit_kwargs_replay["test_mode"] = _tm
                     pipeline.steps.append((step_action, new_transform))
                     logger.debug(

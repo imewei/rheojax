@@ -23,7 +23,7 @@ from rheojax.core.data import RheoData, angular_frequency_x, is_hz_unit
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger
-from rheojax.pipeline.base import Pipeline
+from rheojax.pipeline.base import Pipeline, resolve_data_test_mode
 
 if TYPE_CHECKING:
     from rheojax.models.spp.spp_yield_stress import SPPYieldStress
@@ -537,12 +537,10 @@ class ModelComparisonPipeline(Pipeline):
 
         # Auto-propagate test_mode from data.metadata into fit_kwargs
         # (consistent with Pipeline.fit() and BayesianPipeline.fit_nlsq()).
-        _meta = getattr(data, "metadata", None)
-        if _meta is not None:
-            if "test_mode" not in fit_kwargs:
-                _tm = _meta.get("test_mode")
-                if _tm is not None:
-                    fit_kwargs["test_mode"] = _tm
+        if "test_mode" not in fit_kwargs:
+            _tm = resolve_data_test_mode(data, "model comparison")
+            if _tm is not None:
+                fit_kwargs["test_mode"] = _tm
 
         logger.info(
             "Starting model comparison",

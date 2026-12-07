@@ -499,6 +499,40 @@ class TestBayesianPipelinePlotTrace:
         assert result is fitted_pipeline
         assert ("plot_trace", "b") in fitted_pipeline.history
 
+    @staticmethod
+    def _chain_pipeline(num_chains):
+        t = np.linspace(0.1, 5, 30)
+        rng = np.random.default_rng(0)
+        y = 5.0 * np.exp(-0.5 * t) + rng.normal(0, 0.1, size=t.shape)
+        data = RheoData(
+            x=t,
+            y=y,
+            x_units="s",
+            y_units="Pa",
+            domain="time",
+            initial_test_mode="relaxation",
+            validate=False,
+        )
+        pipeline = BayesianPipeline(data=data)
+        pipeline.fit_nlsq(MockBayesianModel())
+        pipeline.fit_bayesian(
+            num_samples=20, num_warmup=20, num_chains=num_chains, seed=0
+        )
+        return pipeline
+
+    @pytest.mark.parametrize("num_chains", [1, 2])
+    def test_plot_trace_draws_one_line_per_chain(self, num_chains):
+        pipeline = self._chain_pipeline(num_chains)
+        pipeline.plot_trace("a", show=False)
+        ax = pipeline._current_figure.axes[0]
+        chain_lines = [
+            ln for ln in ax.get_lines() if ln.get_label().startswith("Chain")
+        ]
+        assert [ln.get_label() for ln in chain_lines] == [
+            f"Chain {c}" for c in range(num_chains)
+        ]
+        assert all(len(ln.get_ydata()) == 20 for ln in chain_lines)
+
     def test_plot_trace_unknown_param_raises(self, fitted_pipeline):
         with pytest.raises(ValueError, match="not found in posterior samples"):
             fitted_pipeline.plot_trace("does_not_exist", show=False)

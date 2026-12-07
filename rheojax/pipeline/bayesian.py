@@ -28,7 +28,7 @@ from rheojax.core.data import angular_frequency_x
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger, log_bayesian, log_fit
-from rheojax.pipeline.base import Pipeline, _is_jax_array
+from rheojax.pipeline.base import Pipeline, _is_jax_array, resolve_data_test_mode
 
 # Safe JAX import (verifies NLSQ was imported first)
 jax, jnp = safe_import_jax()
@@ -158,13 +158,10 @@ class BayesianPipeline(Pipeline):
             ),
         ) as ctx:
             # BP-002: auto-propagate test_mode from data metadata
-            if hasattr(self, "data") and self.data is not None:
-                _meta = getattr(self.data, "metadata", None)
-                if _meta is not None:
-                    if "test_mode" not in nlsq_kwargs:
-                        _tm = _meta.get("test_mode")
-                        if _tm is not None:
-                            nlsq_kwargs["test_mode"] = _tm
+            if "test_mode" not in nlsq_kwargs:
+                _tm = resolve_data_test_mode(self.data, "fit_nlsq")
+                if _tm is not None:
+                    nlsq_kwargs["test_mode"] = _tm
             # Remove 'method' from nlsq_kwargs to prevent "multiple values"
             # TypeError since we explicitly pass method="nlsq" below.
             nlsq_kwargs.pop("method", None)
@@ -292,9 +289,7 @@ class BayesianPipeline(Pipeline):
 
         # Get test_mode from data metadata if available.
         # Convert test_mode string to TestMode enum for model_function dispatch.
-        test_mode = None
-        if hasattr(self.data, "metadata") and self.data.metadata is not None:
-            test_mode = self.data.metadata.get("test_mode")
+        test_mode = resolve_data_test_mode(self.data, "fit_bayesian")
         # test_mode is passed as-is to fit_bayesian(), which handles
         # str → TestMode conversion internally (bayesian.py:1093-1094).
 
@@ -630,12 +625,14 @@ class BayesianPipeline(Pipeline):
         # Plot each parameter
         for idx, param in enumerate(params_to_plot):
             ax = axes[idx]
-            samples = posterior_samples[param]
+            chains = self._chain_draws(param)
 
-            # Plot trace
+            # One line per chain so disagreeing chains stay visible
             _kwargs = plot_kwargs.copy()
             alpha = _kwargs.pop("alpha", 0.7)
-            ax.plot(samples, alpha=alpha, **_kwargs)
+            for c in range(chains.shape[0]):
+                lines = ax.plot(chains[c], alpha=alpha, **_kwargs)
+                lines[0].set_label(f"Chain {c}")
 
             # Add mean line
             mean = self._bayesian_result.summary[param]["mean"]
@@ -657,6 +654,27 @@ class BayesianPipeline(Pipeline):
 
         self.history.append(("plot_trace", param_name if param_name else "all"))
         return self
+
+    def _chain_draws(self, param: str) -> np.ndarray:
+        """Draws of ``param`` grouped by chain, shape (chains, draws, -1).
+
+        Uses the sampler's own chain grouping when available; otherwise the
+        flat chain-concatenated draws are split by the recorded chain count,
+        and are treated as a single chain when they do not divide evenly.
+        """
+        result = self._bayesian_result
+        mcmc = getattr(result, "mcmc", None)
+        if mcmc is not None:
+            try:
+                grouped = np.asarray(mcmc.get_samples(group_by_chain=True)[param])
+                return grouped.reshape(grouped.shape[0], grouped.shape[1], -1)
+            except Exception:
+                logger.debug("Chain-grouped samples unavailable", param=param)
+        flat = np.asarray(result.posterior_samples[param])
+        n_chains = int(getattr(result, "num_chains", 1) or 1)
+        if n_chains < 1 or flat.shape[0] % n_chains != 0:
+            n_chains = 1
+        return flat.reshape(n_chains, flat.shape[0] // n_chains, -1)
 
     def _get_inference_data(self) -> Any:
         """Get or create ArviZ InferenceData from Bayesian result.
