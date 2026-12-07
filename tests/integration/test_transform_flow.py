@@ -46,7 +46,7 @@ def test_transform_mastercurve_multi_dataset():
 
     tsvc = TransformService()
     mc, extras = tsvc.apply_transform(
-        "mastercurve", datasets, {"reference_temp": 25.0, "auto_shift": False}
+        "mastercurve", datasets, {"reference_temp": 25.0, "auto_shift": False, "C1": 17.44, "C2": 51.6}
     )
 
     assert isinstance(mc, RheoData)
