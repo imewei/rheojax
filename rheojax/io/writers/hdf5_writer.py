@@ -308,7 +308,7 @@ def _write_metadata_recursive(
         mixed_sequence = (
             isinstance(value, (list, tuple))
             or (isinstance(value, np.ndarray) and value.dtype.kind == "O")
-        ) and _sequence_kind(value) is None
+        ) and (_sequence_kind(value) is None or _lossy_int_sequence(value))
         if (
             (isinstance(value, dict) and not all(isinstance(k, str) for k in value))
             or (isinstance(value, (list, tuple)) and _contains_dict(value))
@@ -410,6 +410,23 @@ def _is_oversized_int(value: Any) -> bool:
         and not isinstance(value, bool)
         and not (-(2**63) <= value < 2**64)
     )
+
+
+def _lossy_int_sequence(value: Any) -> bool:
+    """True for a list/tuple of Python ints NumPy cannot hold as one integer dtype.
+
+    ``[2**63 - 1, 2**63]`` or ``[-1, 2**63]`` mix int64 and uint64 values, which
+    NumPy promotes to float64 (losing the integer type and low bits).
+    """
+    if not (isinstance(value, (list, tuple)) and value):
+        return False
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in value):
+        return False
+    try:
+        arr = np.array(value)
+    except (OverflowError, ValueError):
+        return True
+    return arr.dtype.kind not in "iu" or arr.tolist() != list(value)
 
 
 def _sequence_kind(value: Any) -> str | None:

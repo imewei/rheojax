@@ -176,3 +176,98 @@ class TestScalarAndNumericTypes:
     def test_oversized_int_in_a_list_is_kept_exact(self, tmp_path):
         meta = _roundtrip(tmp_path, {"seq": [1, 2**70]})
         assert list(meta["seq"]) == [1, 2**70]
+
+
+@pytest.mark.smoke
+class TestIntegerSequencesKeepTheirType:
+    @pytest.mark.parametrize(
+        "seq",
+        [
+            [2**63 - 1, 2**63],  # int64 max next to a uint64-only value
+            [-1, 2**63],  # numpy would promote to float64
+            (-(2**63), 2**64 - 1),
+            [1, 2, 3],
+        ],
+    )
+    def test_ints_are_exact(self, tmp_path, seq):
+        got = list(_roundtrip(tmp_path, {"seq": seq})["seq"])
+        assert got == list(seq)
+        assert all(
+            isinstance(v, (int, np.integer)) and not isinstance(v, (bool, np.bool_))
+            for v in got
+        )
+
+
+def _legacy_writer(tmp_path):
+    """The HDF5 writer exactly as shipped in commit 7f2314e4."""
+    import importlib.util
+    import subprocess
+
+    try:
+        src = subprocess.run(
+            ["git", "show", "7f2314e4:rheojax/io/writers/hdf5_writer.py"],
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=__file__.rsplit("/tests/", 1)[0],
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("commit 7f2314e4 is not available in this checkout")
+    path = tmp_path / "legacy_hdf5_writer.py"
+    path.write_text(src)
+    spec = importlib.util.spec_from_file_location("legacy_hdf5_writer", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.smoke
+class TestLegacyWriterFilesStillRead:
+    def test_rheodata_file_from_7f2314e4(self, tmp_path):
+        legacy = _legacy_writer(tmp_path)
+        t = np.linspace(0.1, 10, 20)
+        meta = {
+            "sample": "s",
+            "T": 298.15,
+            "flag": True,
+            "n": 3,
+            "arr": np.arange(4.0),
+            "names": ["a", "b"],
+            "nested": {"k": 1.5},
+            "none": None,
+            "temps": {1.5: "x"},
+            "test_mode": "relaxation",
+        }
+        rd = RheoData(x=t, y=np.exp(-t), x_units="s", y_units="Pa", metadata=meta)
+        path = tmp_path / "old.h5"
+        legacy.save_hdf5(rd, path)
+
+        got = load_hdf5(path)
+        np.testing.assert_array_equal(got.x, t)
+        np.testing.assert_allclose(got.y, np.exp(-t))
+        assert (got.x_units, got.y_units) == ("s", "Pa")
+        assert got.test_mode == "relaxation" and got.test_mode_confident
+        m = got.metadata
+        assert m["sample"] == "s" and m["T"] == 298.15 and m["n"] == 3
+        assert m["flag"] is True and m["none"] is None
+        assert m["nested"] == {"k": 1.5} and m["temps"] == {1.5: "x"}
+        assert list(m["names"]) == ["a", "b"]
+        np.testing.assert_array_equal(m["arr"], np.arange(4.0))
+
+    def test_fit_result_file_from_7f2314e4(self, tmp_path):
+        from rheojax.core.fit_result import FitResult
+        from rheojax.models import Maxwell
+
+        legacy = _legacy_writer(tmp_path)
+        t = np.logspace(-2, 2, 30)
+        result = Maxwell().fit(
+            t, 1000.0 * np.exp(-t / 2.0), test_mode="relaxation", return_result=True
+        )
+        path = tmp_path / "old_result.h5"
+        legacy.save_fit_result_hdf5(result, path)
+
+        loaded = FitResult.load(str(path))
+        for name, value in result.params.items():
+            assert loaded.params[name] == pytest.approx(value)
+        assert loaded.r_squared == pytest.approx(result.r_squared)
+        assert loaded.metadata == {}
