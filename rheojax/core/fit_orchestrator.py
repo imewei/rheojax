@@ -284,8 +284,12 @@ class FitOrchestrator:
         """
         if not getattr(model, "relaxation_singular_at_zero", False):
             return
-        mode = str(getattr(test_mode, "value", test_mode) or "relaxation").lower()
-        if mode != "relaxation" or np.iscomplexobj(y) or np.ndim(y) != 1:
+        mode = str(getattr(test_mode, "value", test_mode) or "").lower()
+        # Undeclared complex or two-column y is a modulus sweep, not G(t). A
+        # declared relaxation is checked whatever the dtype of y.
+        if not mode and np.ndim(y) == 1 and not np.iscomplexobj(y):
+            mode = "relaxation"
+        if mode != "relaxation":
             return
         t = np.asarray(getattr(X, "x", X))
         bad = t == 0

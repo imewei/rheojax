@@ -1020,3 +1020,12 @@ def test_pipeline_unknown_sentinel_uses_the_data_mode():
     )
     with pytest.raises(ValueError):
         Pipeline(data).fit("springpot", test_mode="unknown")
+
+
+def test_complex_dtype_does_not_bypass_the_origin_guard():
+    from rheojax.models import SpringPot
+
+    t = np.r_[0.0, np.geomspace(0.01, 10, 20)]
+    y = (100.0 * np.maximum(t, 0.01) ** -0.4).astype(complex)
+    with pytest.raises(ValueError, match="t <= 0"):
+        SpringPot().fit(t, y, test_mode="relaxation")
