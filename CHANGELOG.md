@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **BREAKING:** `preprocess_for_protocol(..., "laos")` assumes strain = gamma0*cos(omega*(t - t[0])); `v3_v1` and `viscous_behavior` change sign for the same input.
 
-- GUI: a pipeline no longer fits the output of a spectral, decomposition or derivative transform; a batch whose export paths collide fails before writing. GeneralizedMaxwell reports R² in the space it fitted. A dataset stored from such a transform output stays unfittable until a protocol is set on it by hand; an unwindowed FFT forward and inverse stays fittable.
+- GUI: a pipeline no longer fits the output of a spectral, decomposition or derivative transform; a batch whose export paths collide fails before writing. GeneralizedMaxwell reports R² in the space it fitted. A dataset stored from such a transform output stays unfittable until a protocol is set on it by hand; an unwindowed FFT forward and inverse stays fittable. Reopening a project untypes transform outputs saved by earlier builds (superpositions excepted); set their protocol again if you had chosen one.
 
 - **BREAKING:** `OWChirp.get_harmonics` returns signal amplitudes from a least-squares fit at each harmonic (previously wavelet-spectrum units), and raises for records shorter than one period. LAOS `e3_e1`/`v3_v1` are `None`, labelled `"linear"` or `"undefined"`, where the ratio is only round-off.
 
