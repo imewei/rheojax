@@ -197,6 +197,32 @@ class TestIntegerSequencesKeepTheirType:
             for v in got
         )
 
+    @pytest.mark.parametrize(
+        "seq",
+        [
+            [np.int64(2**63 - 1), np.uint64(2**63)],
+            [[2**63 - 1, 2**63], [0, 1]],
+            np.array([2**63 - 1, 2**63], dtype=object),
+            [[2**63 - 1, 2**63], [0]],  # ragged: no array form at all
+            np.array([[1, 2], [3, 4]]),  # exact integer arrays stay arrays
+        ],
+        ids=["numpy-scalars", "nested", "object-array", "ragged", "int-array"],
+    )
+    def test_numpy_and_nested_variants_are_exact(self, tmp_path, seq):
+        got = _roundtrip(tmp_path, {"seq": seq})["seq"]
+        got = got.tolist() if isinstance(got, np.ndarray) else got
+        expected = seq.tolist() if isinstance(seq, np.ndarray) else seq
+        assert got == expected  # exact values, not 9.223372036854776e18 floats
+        assert all(isinstance(v, int) for v in _flatten(got))
+
+
+def _flatten(seq):
+    for v in seq:
+        if isinstance(v, (list, tuple)):
+            yield from _flatten(v)
+        else:
+            yield v
+
 
 def _legacy_writer(tmp_path):
     """The HDF5 writer exactly as shipped in commit 7f2314e4."""

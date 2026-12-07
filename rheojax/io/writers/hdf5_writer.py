@@ -305,10 +305,16 @@ def _write_metadata_recursive(
         # be coerced by NumPy to a common dtype (ints become strings) or to an
         # object array HDF5 cannot hold: keep their types through the same JSON
         # encoding.
-        mixed_sequence = (
-            isinstance(value, (list, tuple))
-            or (isinstance(value, np.ndarray) and value.dtype.kind == "O")
-        ) and (_sequence_kind(value) is None or _lossy_int_sequence(value))
+        lossy_ints = _lossy_int_sequence(value)
+        if lossy_ints is not None:
+            value = lossy_ints
+        mixed_sequence = lossy_ints is not None or (
+            (
+                isinstance(value, (list, tuple))
+                or (isinstance(value, np.ndarray) and value.dtype.kind == "O")
+            )
+            and _sequence_kind(value) is None
+        )
         if (
             (isinstance(value, dict) and not all(isinstance(k, str) for k in value))
             or (isinstance(value, (list, tuple)) and _contains_dict(value))
@@ -412,21 +418,55 @@ def _is_oversized_int(value: Any) -> bool:
     )
 
 
-def _lossy_int_sequence(value: Any) -> bool:
-    """True for a list/tuple of Python ints NumPy cannot hold as one integer dtype.
+def _exact_int_structure(value: Any) -> Any:
+    """Nested lists of exact Python ints, or ``_NOT_INTS`` if any leaf is not an int.
+
+    NumPy integer scalars and object arrays are normalised so that no value is
+    judged (or stored) through a lossy NumPy promotion.
+    """
+    if isinstance(value, np.ndarray):
+        if value.dtype.kind not in "iuO":
+            return _NOT_INTS
+        value = value.tolist()
+    if isinstance(value, (list, tuple)):
+        out = []
+        for v in value:
+            v = _exact_int_structure(v)
+            if v is _NOT_INTS:
+                return _NOT_INTS
+            out.append(v)
+        return out
+    if isinstance(value, (bool, np.bool_)):
+        return _NOT_INTS
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    return _NOT_INTS
+
+
+_NOT_INTS = object()
+
+
+def _lossy_int_sequence(value: Any) -> list | None:
+    """Exact-int nested list when NumPy cannot hold ``value`` as one integer array.
 
     ``[2**63 - 1, 2**63]`` or ``[-1, 2**63]`` mix int64 and uint64 values, which
-    NumPy promotes to float64 (losing the integer type and low bits).
+    NumPy promotes to float64 (losing the integer type and low bits); the same
+    holds for NumPy integer scalars, nested lists and object arrays. Ragged
+    nesting is also reported, since it has no array form. Returns None when the
+    value is not an all-integer sequence or an integer array stores it exactly.
     """
-    if not (isinstance(value, (list, tuple)) and value):
-        return False
-    if not all(isinstance(v, int) and not isinstance(v, bool) for v in value):
-        return False
+    if not isinstance(value, (list, tuple, np.ndarray)):
+        return None
+    exact = _exact_int_structure(value)
+    if exact is _NOT_INTS or not exact:
+        return None
     try:
-        arr = np.array(value)
+        arr = np.array(exact)
     except (OverflowError, ValueError):
-        return True
-    return arr.dtype.kind not in "iu" or arr.tolist() != list(value)
+        return exact
+    if arr.dtype.kind in "iu" and arr.tolist() == exact:
+        return None
+    return exact
 
 
 def _sequence_kind(value: Any) -> str | None:
