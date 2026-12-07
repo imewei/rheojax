@@ -380,7 +380,8 @@ class PipelineExecutionService(QObject):
             raise ValueError(
                 f"Cannot fit the output of the '{context['transform']}' transform: "
                 "it is not a quantity any fit protocol describes. Remove the fit "
-                "step or the transform."
+                "step or the transform, or set the protocol of the stored output "
+                "if you know what it holds."
             )
 
     def _execute_pipeline_fit(

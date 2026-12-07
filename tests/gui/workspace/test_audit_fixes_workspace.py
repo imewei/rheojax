@@ -228,6 +228,8 @@ def test_set_protocol_retags_dataset_and_payload(qtbot, monkeypatch):
     assert stored.metadata["test_mode"] == "startup"
     assert _extract_data(stored)[3] == "startup"  # pipeline worker follows
     assert [r.id for r in state.library.datasets_of_type("startup")] == ["d1"]
+    # a hand-set protocol survives reopening the project
+    assert state.library.get("d1").provenance["fit_eligible"] is True
 
 
 def test_import_survives_source_file_vanishing_before_hashing(qtbot, tmp_path):

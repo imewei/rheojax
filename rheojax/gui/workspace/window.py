@@ -1232,7 +1232,13 @@ class WorkspaceWindow(QMainWindow, _WindowChrome):
         elif isinstance(getattr(payload, "metadata", None), dict):
             payload.metadata["test_mode"] = new
         self._commit_dataset(
-            dataclasses.replace(ref, protocol_type=new), payload, overwrite=True
+            dataclasses.replace(
+                ref,
+                protocol_type=new,
+                provenance={**ref.provenance, "fit_eligible": True},
+            ),
+            payload,
+            overwrite=True,
         )
         self.log_dock.append_record(
             logging.INFO, f'Set protocol of "{ref.name}" to {new}'

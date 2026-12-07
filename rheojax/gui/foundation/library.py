@@ -4,6 +4,9 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any
 
+# Transforms whose output is the same quantity as their input.
+SAME_QUANTITY_TRANSFORMS = frozenset({"mastercurve", "srfs"})
+
 
 @dataclass(frozen=True)
 class DatasetRef:

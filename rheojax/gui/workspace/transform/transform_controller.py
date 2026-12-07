@@ -7,6 +7,7 @@ from rheojax.gui.foundation.invalidation import (
     _TRANSFORM_CLEAR,
     register_step,
 )
+from rheojax.gui.foundation.library import SAME_QUANTITY_TRANSFORMS
 from rheojax.gui.foundation.state import AppState
 from rheojax.gui.jobs.cancellation import CancellationToken
 from rheojax.gui.jobs.transform_worker import TransformWorker
@@ -19,7 +20,7 @@ from rheojax.gui.workspace.transform.step4_visualize import TransformVisualizeSt
 from rheojax.gui.workspace.transform.step5_export import TransformExportStep
 
 # Output is the same physical quantity as the input.
-_SAME_QUANTITY = {"mastercurve", "srfs"}
+_SAME_QUANTITY = SAME_QUANTITY_TRANSFORMS
 # Output is a modulus or stress whose protocol the transform itself declares.
 _DECLARES_MODE = {"prony_conversion", "lve_envelope"}
 _FFT = {"fft_analysis", "fft"}

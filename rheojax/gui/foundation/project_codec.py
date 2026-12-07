@@ -372,6 +372,28 @@ def _validate_ref_id(ref_id: str) -> str:
     return ref_id
 
 
+def _drop_inherited_protocol(ref_dict: dict) -> None:
+    """Untype transform outputs saved before eligibility was recorded.
+
+    Those builds copied the input protocol onto spectra and derivatives. Setting
+    a protocol by hand records ``fit_eligible``, so it is kept.
+    """
+    from rheojax.gui.foundation.library import SAME_QUANTITY_TRANSFORMS
+
+    provenance = ref_dict.get("provenance") or {}
+    if ref_dict.get("origin") != "derived" or "fit_eligible" in provenance:
+        return
+    if "transform_key" in provenance:
+        same = provenance["transform_key"] in SAME_QUANTITY_TRANSFORMS
+    elif "pipeline_step" in provenance:  # named "<transform>_<input id>"
+        name = str(ref_dict.get("name", ""))
+        same = any(name.startswith(f"{key}_") for key in SAME_QUANTITY_TRANSFORMS)
+    else:
+        return
+    if not same:
+        ref_dict["protocol_type"] = ""
+
+
 def load_project_v2(path: Path):
     """Decode a versioned .rheojax v2 ZIP archive back into an AppState (spec §6.2):
     archive-member allowlist, size/count limits, duplicate-entry rejection, encrypted/
@@ -512,6 +534,7 @@ def load_project_v2(path: Path):
                             ref_dict["protocol_type"] = _protocol.value
                     except ValueError:
                         pass
+                _drop_inherited_protocol(ref_dict)
                 ref = DatasetRef(**ref_dict)
                 _validate_ref_id(ref.id)
                 state.library.add(ref)
