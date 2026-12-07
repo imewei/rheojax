@@ -49,6 +49,8 @@ _TRIOS_KWARGS = {
     "validate_schema",
     "result_index",
     "read_only",
+    # "quantity" is TRIOS-only; the generic "y_col" is not forwarded to TRIOS
+    "quantity",
 }
 _Y_PATTERNS = [
     "stress",

@@ -441,7 +441,91 @@ def map_columns_to_canonical(
     return mapped_df, new_units
 
 
+class YSelectionError(ValueError):
+    """An explicit ``y_col``/``quantity`` selection cannot be honoured."""
+
+
+def flow_quantity_from_column(name: str | None) -> str | None:
+    """Return "viscosity" or "stress" for a flow-curve column name, else None.
+
+    Complex viscosity/stress and normal stress are different quantities.
+    """
+    if not name:
+        return None
+    low = str(name).strip().lower()
+    if "complex" in low or "normal" in low:
+        return None
+    if "viscosity" in low:
+        return "viscosity"
+    if "stress" in low:
+        return "stress"
+    return None
+
+
+def resolve_y_selection(
+    columns: list[str],
+    y_col: str | None = None,
+    quantity: str | None = None,
+    *,
+    rotation: bool = True,
+) -> str | None:
+    """Resolve an explicit y selection to a column name (None = use default).
+
+    Args:
+        columns: Available column names.
+        y_col: Explicit column name (case-insensitive exact match).
+        quantity: ``"stress"`` or ``"viscosity"``; picks the flow-curve column
+            of that quantity. Only applied to rotation (flow) data.
+        rotation: Whether the data is a steady-shear flow curve.
+
+    Raises:
+        ValueError: Unknown quantity, or the requested column does not exist.
+    """
+    if quantity is not None and str(quantity).lower() not in ("stress", "viscosity"):
+        raise YSelectionError(
+            f"quantity must be 'stress' or 'viscosity', got {quantity!r}"
+        )
+    if y_col is not None:
+        wanted = str(y_col).strip().lower()
+        for col in columns:
+            if str(col).strip().lower() == wanted:
+                return col
+        raise YSelectionError(
+            f"y_col {y_col!r} not found; available columns: {columns}"
+        )
+    if quantity is None or not rotation:
+        return None
+    wanted = str(quantity).lower()
+    for col in columns:
+        if flow_quantity_from_column(col) == wanted:
+            return col
+    raise YSelectionError(f"No {wanted} column found; available columns: {columns}")
+
+
 def select_xy_columns(
+    df: pd.DataFrame,
+    test_mode: str,
+    column_mappings: dict[str, ColumnMapping] | None = None,
+    *,
+    y_col: str | None = None,
+    quantity: str | None = None,
+) -> tuple[str | None, str | None, str | None]:
+    """Select x, y and optional y2 columns, honouring an explicit y selection.
+
+    See :func:`_select_xy_columns_default` for the automatic choice;
+    ``y_col``/``quantity`` (see :func:`resolve_y_selection`) override its y
+    column and disable complex-modulus pairing.
+    """
+    x_sel, y_sel, y2_sel = _select_xy_columns_default(df, test_mode, column_mappings)
+    chosen = resolve_y_selection(
+        [str(c) for c in df.columns], y_col, quantity, rotation=test_mode == "rotation"
+    )
+    if chosen is not None:
+        return x_sel, chosen, None
+    return x_sel, y_sel, y2_sel
+
+
+def _select_xy_columns_default(
     df: pd.DataFrame,
     test_mode: str,
     column_mappings: dict[str, ColumnMapping] | None = None,

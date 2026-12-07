@@ -66,7 +66,10 @@ import numpy as np
 from rheojax.core.data import RheoData
 from rheojax.io.readers._utils import normalize_temperature
 from rheojax.io.readers.trios.common import (
+    YSelectionError,
     detect_decimal_separator,
+    flow_quantity_from_column,
+    resolve_y_selection,
     to_si,
 )
 from rheojax.logging import get_logger
@@ -443,6 +446,7 @@ def load_trios(filepath: str | Path, **kwargs) -> RheoData | list[RheoData]:
     # Extract metadata
     metadata = _extract_metadata(lines)
     decimal_sep = _detect_txt_decimal(lines)
+    y_select = (kwargs.get("y_col"), kwargs.get("quantity"))
     logger.debug("Metadata extracted", metadata_fields=len(metadata))
 
     # Find all data segments
@@ -457,7 +461,9 @@ def load_trios(filepath: str | Path, **kwargs) -> RheoData | list[RheoData]:
     rheo_data_list = []
     for seg_start, seg_end in segments:
         try:
-            data = _parse_segment(lines, seg_start, seg_end, metadata, decimal_sep)
+            data = _parse_segment(
+                lines, seg_start, seg_end, metadata, decimal_sep, y_select
+            )
             if data is not None:
                 rheo_data_list.append(data)
                 logger.debug(
@@ -466,6 +472,8 @@ def load_trios(filepath: str | Path, **kwargs) -> RheoData | list[RheoData]:
                     end_line=seg_end,
                     num_points=len(data.x),  # type: ignore[arg-type]
                 )
+        except YSelectionError:
+            raise
         except Exception as e:
             logger.error(
                 "Failed to parse segment",
@@ -597,6 +605,7 @@ def load_trios_chunked(
         # Extract metadata from header
         metadata = _extract_metadata(header_lines)
         decimal_sep = _detect_txt_decimal(header_lines)
+        y_select = (kwargs.get("y_col"), kwargs.get("quantity"))
         logger.debug("Metadata extracted", metadata_fields=len(metadata))
 
         # Reset to beginning for segment detection
@@ -658,6 +667,7 @@ def load_trios_chunked(
             progress_callback,
             encoding=detected_encoding,
             decimal_sep=decimal_sep,
+            y_select=y_select,
         )
 
 
@@ -990,6 +1000,7 @@ def _read_segment_chunked(
     progress_callback: Callable | None = None,
     encoding: str = "utf-8",
     decimal_sep: str = ".",
+    y_select: tuple[str | None, str | None] = (None, None),
 ):
     """Read a single segment in chunks (internal generator).
 
@@ -1027,6 +1038,7 @@ def _read_segment_chunked(
                 progress_callback,
                 encoding,
                 decimal_sep,
+                y_select,
             )
             return
 
@@ -1045,6 +1057,7 @@ def _read_segment_chunked(
             progress_callback,
             step_name,
             decimal_sep,
+            y_select,
         )
 
 
@@ -1058,6 +1071,7 @@ def _read_segment_whole(
     progress_callback: Callable | None,
     encoding: str,
     decimal_sep: str,
+    y_select: tuple[str | None, str | None] = (None, None),
 ):
     """Parse one segment with the full-mode parser and yield it in chunks.
 
@@ -1073,7 +1087,9 @@ def _read_segment_whole(
 
     where = f"TRIOS segment starting at line {seg_start + 1}"
     try:
-        data = _parse_segment(lines, 0, len(lines), metadata, decimal_sep)
+        data = _parse_segment(lines, 0, len(lines), metadata, decimal_sep, y_select)
+    except YSelectionError:
+        raise
     except Exception as exc:
         raise ValueError(f"{where} could not be parsed: {exc}") from exc
     if data is None:
@@ -1151,6 +1167,7 @@ def _process_data_section(
     progress_callback: Callable | None,
     step_name: str | None = None,
     decimal_sep: str = ".",
+    y_select: tuple[str | None, str | None] = (None, None),
 ):
     """Process the data section of a segment.
 
@@ -1200,7 +1217,7 @@ def _process_data_section(
     units = units[1:]
 
     # Determine x/y columns
-    col_info = _determine_xy_columns(columns, units, sample_array)
+    col_info = _determine_xy_columns(columns, units, sample_array, y_select)
     x_col, x_units, y_col, y_units, y_col2, y_units2 = col_info
 
     if x_col is None or y_col is None:
@@ -1224,6 +1241,8 @@ def _process_data_section(
     segment_metadata = _build_segment_metadata(
         metadata, test_mode, columns, units, step_temperature
     )
+    if test_mode == "rotation" and flow_quantity_from_column(columns[y_col]):
+        segment_metadata["y_quantity"] = flow_quantity_from_column(columns[y_col])
 
     # Track complex vs real data
     is_complex = y_col2 is not None
@@ -1559,7 +1578,12 @@ def _is_numeric_row(line: str) -> bool:
 
 
 def _parse_segment(
-    lines: list[str], start: int, end: int, metadata: dict, decimal_sep: str = "."
+    lines: list[str],
+    start: int,
+    end: int,
+    metadata: dict,
+    decimal_sep: str = ".",
+    y_select: tuple[str | None, str | None] = (None, None),
 ) -> RheoData | None:
     """Parse a single data segment.
 
@@ -1569,6 +1593,7 @@ def _parse_segment(
         end: Segment end index
         metadata: File metadata
         decimal_sep: Decimal separator of the file ("." or ",")
+        y_select: Explicit ``(y_col, quantity)`` y-column selection
 
     Returns:
         RheoData object or None if segment can't be parsed
@@ -1713,7 +1738,7 @@ def _parse_segment(
 
     # Determine x and y columns based on common column names
     x_col, x_units, y_col, y_units, y_col2, y_units2 = _determine_xy_columns(
-        columns, units, data_array
+        columns, units, data_array, y_select
     )
 
     if x_col is None or y_col is None:
@@ -1786,6 +1811,8 @@ def _parse_segment(
     segment_metadata["test_mode"] = test_mode
     segment_metadata["columns"] = columns
     segment_metadata["units"] = units
+    if test_mode == "rotation" and flow_quantity_from_column(columns[y_col]):
+        segment_metadata["y_quantity"] = flow_quantity_from_column(columns[y_col])
 
     # Add temperature if found (step_temperature is already in Kelvin)
     if step_temperature is not None:
@@ -1857,7 +1884,10 @@ def _column_range(col: np.ndarray) -> float:
 
 
 def _determine_xy_columns(
-    columns: list[str], units: list[str], data: np.ndarray
+    columns: list[str],
+    units: list[str],
+    data: np.ndarray,
+    y_select: tuple[str | None, str | None] = (None, None),
 ) -> tuple:
     """Determine which columns to use for x and y.
 
@@ -1868,6 +1898,8 @@ def _determine_xy_columns(
         columns: Column names
         units: Column units
         data: Data array
+        y_select: Explicit ``(y_col, quantity)`` selection; see
+            :func:`resolve_y_selection`. Overrides the automatic y choice.
 
     Returns:
         Tuple of (x_col_index, x_units, y_col_index, y_units, y_col2_index, y_units2)
@@ -1934,6 +1966,14 @@ def _determine_xy_columns(
         if x_col is not None:
             break
 
+    rotation = x_col is not None and "shear rate" in columns_lower[x_col]
+    chosen = resolve_y_selection(columns, *y_select, rotation=rotation)
+    if chosen is not None:
+        y_idx = columns.index(chosen)
+        x_units = units[x_col] if x_col is not None and x_col < len(units) else ""
+        y_units = units[y_idx] if y_idx < len(units) else ""
+        return x_col, x_units, y_idx, y_units, None, None
+
     # Check for BOTH storage and loss modulus (for complex modulus construction)
     storage_col = None
     loss_col = None
@@ -1953,7 +1993,6 @@ def _determine_xy_columns(
     # Otherwise, find single y column (prefer storage/loss modulus for SAOS)
     # A steady-shear ramp (x = shear rate) loads viscosity, as the TRIOS CSV,
     # JSON and Excel readers do, so equivalent exports give the same quantity.
-    rotation = x_col is not None and "shear rate" in columns_lower[x_col]
     if rotation:
         y_priorities = ["viscosity"] + [p for p in y_priorities if p != "viscosity"]
     y_col = None

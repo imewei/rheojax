@@ -30,6 +30,7 @@ from rheojax.io.readers.trios.common import (
     convert_unit,
     detect_step_column,
     detect_test_type,
+    flow_quantity_from_column,
     segment_to_rheodata,
     select_xy_columns,
     split_by_step,
@@ -225,6 +226,8 @@ def load_trios_json(
     result_index: int = 0,
     validate_json_schema: bool = True,
     validate: bool = True,
+    y_col: str | None = None,
+    quantity: str | None = None,
 ) -> RheoData | list[RheoData]:
     """Load TRIOS JSON export file.
 
@@ -238,6 +241,10 @@ def load_trios_json(
         result_index: Result set index to load (default: 0, or -1 for all)
         validate_json_schema: Validate against TRIOS schema (default: True)
         validate: Validate RheoData on creation
+        y_col: Explicit y column name (case-insensitive); overrides the
+            automatic choice
+        quantity: ``"stress"`` or ``"viscosity"``: which flow-curve (rotation)
+            column to load; the default is viscosity when present
 
     Returns:
         Single RheoData or list of RheoData
@@ -256,6 +263,7 @@ def load_trios_json(
         >>> print(data.x_units)  # 's' (time)
         >>> print(data.y_units)  # 'Pa' (relaxation modulus)
     """
+    y_col_sel = y_col
     logger.info("Loading TRIOS JSON file", filepath=str(filepath))
 
     # Parse JSON file
@@ -332,7 +340,9 @@ def load_trios_json(
         for seg_idx, seg_df in enumerate(segments):
             total_segments += 1
             # Select x/y columns
-            x_col, y_col, y2_col = select_xy_columns(seg_df, detected_mode)
+            x_col, y_col, y2_col = select_xy_columns(
+                seg_df, detected_mode, y_col=y_col_sel, quantity=quantity
+            )
 
             if x_col is None or y_col is None:
                 msg = (
@@ -467,6 +477,8 @@ def load_trios_json(
             if y2_col:
                 seg_metadata["y2_column"] = y2_col
             seg_metadata["is_complex"] = is_complex
+            if detected_mode == "rotation" and flow_quantity_from_column(y_col):
+                seg_metadata["y_quantity"] = flow_quantity_from_column(y_col)
             seg_metadata["source_units"] = source_units
 
             # Add result-level properties

@@ -102,6 +102,8 @@ def load_trios(
     validate: bool = True,
     auto_chunk: bool = True,
     progress_callback: Callable[[int, int], None] | None = None,
+    y_col: str | None = None,
+    quantity: str | None = None,
     **kwargs: Any,
 ) -> RheoData | list[RheoData]:
     """Load TRIOS file with automatic format detection.
@@ -121,6 +123,11 @@ def load_trios(
         validate: Validate RheoData on creation (default: True)
         auto_chunk: Auto-chunk large files > 5MB (default: True, TXT only)
         progress_callback: Progress callback(current, total) for large files
+        y_col: Explicit y column name (case-insensitive), honoured by every
+            format; overrides the automatic choice
+        quantity: ``"stress"`` or ``"viscosity"``: which flow-curve (rotation)
+            column to load. Without ``y_col``/``quantity`` flow ramps load
+            viscosity. Loaded flow curves carry ``metadata["y_quantity"]``.
         **kwargs: Format-specific options passed to underlying parser
 
     Returns:
@@ -159,6 +166,8 @@ def load_trios(
             return_all_segments=return_all_segments,
             auto_chunk=auto_chunk,
             progress_callback=progress_callback,
+            y_col=y_col,
+            quantity=quantity,
             **kwargs,
         )
         _log_parse_result(filepath, result)
@@ -173,6 +182,8 @@ def load_trios(
             decimal_separator=decimal_separator,
             validate=validate,
             progress_callback=progress_callback,
+            y_col=y_col,
+            quantity=quantity,
             **kwargs,
         )
         _log_parse_result(filepath, result)
@@ -187,6 +198,8 @@ def load_trios(
             return_all_segments=return_all_segments,
             test_mode=test_mode,
             validate=validate,
+            y_col=y_col,
+            quantity=quantity,
             **kwargs,
         )
         _log_parse_result(filepath, result)
@@ -204,6 +217,8 @@ def load_trios(
             # IO-R6-003: Parameter name is validate_json_schema (not validate_schema)
             validate_json_schema=validate_schema,
             validate=validate,
+            y_col=y_col,
+            quantity=quantity,
             **kwargs,
         )
         _log_parse_result(filepath, result)

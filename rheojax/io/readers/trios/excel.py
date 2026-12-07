@@ -50,6 +50,7 @@ from rheojax.io.readers.trios.common import (
     convert_unit,
     detect_step_column,
     detect_test_type,
+    flow_quantity_from_column,
     segment_to_rheodata,
     select_xy_columns,
     split_by_step,
@@ -690,6 +691,8 @@ def load_trios_excel(
     return_all_segments: bool = False,
     test_mode: str | None = None,
     validate: bool = True,
+    y_col: str | None = None,
+    quantity: str | None = None,
 ) -> RheoData | list[RheoData]:
     """Load TRIOS Excel export file (.xlsx, .xls).
 
@@ -704,6 +707,10 @@ def load_trios_excel(
         return_all_segments: Return list for multi-step files
         test_mode: Override auto-detection ("creep", "relaxation", "oscillation", "rotation")
         validate: Validate RheoData on creation
+        y_col: Explicit y column name (case-insensitive); overrides the
+            automatic choice
+        quantity: ``"stress"`` or ``"viscosity"``: which flow-curve (rotation)
+            column to load; the default is viscosity when present
 
     Returns:
         Single RheoData for single-sheet files
@@ -721,6 +728,7 @@ def load_trios_excel(
         >>> for d in all_sheets:
         ...     print(d.metadata.get('temperature'))
     """
+    y_col_sel = y_col
     # Parse Excel file
     trios_file = parse_trios_excel(filepath, sheet_name=sheet_name)
 
@@ -758,7 +766,9 @@ def load_trios_excel(
 
         for seg_idx, seg_df in enumerate(segments):
             # Select x/y columns
-            x_col, y_col, y2_col = select_xy_columns(seg_df, detected_mode)
+            x_col, y_col, y2_col = select_xy_columns(
+                seg_df, detected_mode, y_col=y_col_sel, quantity=quantity
+            )
 
             if x_col is None or y_col is None:
                 msg = (
@@ -871,6 +881,8 @@ def load_trios_excel(
             if y2_col:
                 seg_metadata["y2_column"] = y2_col
             seg_metadata["is_complex"] = is_complex
+            if detected_mode == "rotation" and flow_quantity_from_column(y_col):
+                seg_metadata["y_quantity"] = flow_quantity_from_column(y_col)
             seg_metadata["source_units"] = source_units
 
             # Create DataSegment and convert to RheoData

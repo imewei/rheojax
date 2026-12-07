@@ -36,6 +36,7 @@ from rheojax.io.readers.trios.common import (
     detect_decimal_separator,
     detect_step_column,
     detect_test_type,
+    flow_quantity_from_column,
     segment_to_rheodata,
     select_xy_columns,
     split_by_step,
@@ -116,7 +117,7 @@ def detect_encoding(filepath: Path) -> str:
 
 
 def detect_delimiter(content: str, decimal_separator: str = ".") -> str:
-    """Detect delimiter (tab vs comma) from file content.
+    """Detect delimiter (tab, semicolon or comma) from file content.
 
     TRIOS CSV files typically use tabs, but may use commas.
     Metadata lines (Step/Procedure/Instrument/etc.) are skipped
@@ -131,7 +132,7 @@ def detect_delimiter(content: str, decimal_separator: str = ".") -> str:
         decimal_separator: Decimal separator used in the file ("." or ",")
 
     Returns:
-        Delimiter character ('\t' or ',')
+        Delimiter character ('\t', ';' or ',')
     """
     _METADATA_PREFIXES = (
         "step",
@@ -174,21 +175,27 @@ def detect_delimiter(content: str, decimal_separator: str = ".") -> str:
     else:
         lines = data_lines[-5:]
     tab_count = sum(line.count("\t") for line in lines)
+    semi_count = sum(line.count(";") for line in lines)
     comma_count = sum(line.count(",") for line in lines)
 
-    # EU decimal correction: when decimal_separator is comma and tabs exist,
-    # most commas are decimal separators, not delimiters — prefer tab.
+    # EU decimal correction: when decimal_separator is comma and tabs or
+    # semicolons exist, most commas are decimal separators, not delimiters.
     if decimal_separator == "," and tab_count > 0:
         delimiter = "\t"
-    elif tab_count >= comma_count:
+    elif decimal_separator == "," and semi_count > 0:
+        delimiter = ";"
+    elif tab_count >= comma_count and tab_count >= semi_count:
         # Prefer tabs for TRIOS files (typical format)
         delimiter = "\t"
+    elif semi_count >= comma_count:
+        delimiter = ";"
     else:
         delimiter = ","
     logger.debug(
         "Delimiter detected",
         delimiter=repr(delimiter),
         tab_count=tab_count,
+        semi_count=semi_count,
         comma_count=comma_count,
     )
     return delimiter
@@ -889,6 +896,8 @@ def load_trios_csv(
     delimiter: str | None = None,
     validate: bool = True,
     progress_callback: Callable[[int, int], None] | None = None,
+    y_col: str | None = None,
+    quantity: str | None = None,
 ) -> RheoData | list[RheoData]:
     """Load TRIOS CSV export file.
 
@@ -908,6 +917,10 @@ def load_trios_csv(
         delimiter: Override delimiter detection (None = auto)
         validate: Validate RheoData on creation
         progress_callback: Progress callback(current, total)
+        y_col: Explicit y column name (case-insensitive); overrides the
+            automatic choice
+        quantity: ``"stress"`` or ``"viscosity"``: which flow-curve (rotation)
+            column to load; the default is viscosity when present
 
     Returns:
         Single RheoData or list of RheoData
@@ -921,6 +934,7 @@ def load_trios_csv(
         >>> print(data.test_mode)  # 'oscillation'
         >>> print(np.iscomplexobj(data.y))  # True for G* = G' + iG''
     """
+    y_col_sel = y_col
     logger.info("Loading TRIOS CSV file", filepath=str(filepath))
 
     # Parse CSV file
@@ -971,7 +985,9 @@ def load_trios_csv(
         for seg_idx, seg_df in enumerate(segments):
             total_segments += 1
             # Select x/y columns
-            x_col, y_col, y2_col = select_xy_columns(seg_df, detected_mode)
+            x_col, y_col, y2_col = select_xy_columns(
+                seg_df, detected_mode, y_col=y_col_sel, quantity=quantity
+            )
 
             if x_col is None or y_col is None:
                 msg = (
@@ -1089,6 +1105,8 @@ def load_trios_csv(
             if y2_col:
                 seg_metadata["y2_column"] = y2_col
             seg_metadata["is_complex"] = is_complex
+            if detected_mode == "rotation" and flow_quantity_from_column(y_col):
+                seg_metadata["y_quantity"] = flow_quantity_from_column(y_col)
             seg_metadata["source_units"] = source_units
 
             # Create DataSegment and convert to RheoData

@@ -720,3 +720,85 @@ class TestAnalysisExporterRv3:
         summary = json.loads((out / "summary.json").read_text())
         assert summary["fit"]["params"][first] == "nan"
         assert f"{first} = nan" in (out / "summary.txt").read_text()
+
+
+class TestTriosQuantitySelector:
+    FIXTURES = {
+        "txt": "tests/fixtures/trios/flow_ramp.txt",
+        "csv": "tests/fixtures/trios/flow_ramp.csv",
+    }
+
+    @pytest.mark.parametrize("ext", ["txt", "csv"])
+    def test_default_is_viscosity_with_quantity_metadata(self, ext):
+        from rheojax.io.readers import load_trios
+
+        r = load_trios(self.FIXTURES[ext])
+        assert r.y_units == "Pa.s"
+        assert r.metadata["y_quantity"] == "viscosity"
+
+    @pytest.mark.parametrize("ext", ["txt", "csv"])
+    @pytest.mark.parametrize("kw", [{"quantity": "stress"}, {"y_col": "Shear Stress"}])
+    def test_explicit_stress_selection(self, ext, kw):
+        from rheojax.io.readers import load_trios
+
+        r = load_trios(self.FIXTURES[ext], **kw)
+        assert r.y_units == "Pa"
+        assert r.metadata["y_quantity"] == "stress"
+        np.testing.assert_allclose(np.asarray(r.y)[:2], [3.1623, 4.6416])
+
+    @pytest.mark.parametrize("ext", ["txt", "csv"])
+    def test_explicit_viscosity_selection_and_chunked_txt(self, ext):
+        from rheojax.io.readers import load_trios
+
+        r = load_trios(self.FIXTURES[ext], quantity="viscosity")
+        assert r.metadata["y_quantity"] == "viscosity"
+        if ext == "txt":
+            rc = load_trios(self.FIXTURES[ext], chunk_size=4, quantity="stress")
+            assert rc.y_units == "Pa" and rc.metadata["y_quantity"] == "stress"
+
+    @pytest.mark.parametrize("ext", ["txt", "csv"])
+    def test_bad_selection_raises(self, ext):
+        from rheojax.io.readers import load_trios
+
+        with pytest.raises(ValueError, match="not found"):
+            load_trios(self.FIXTURES[ext], y_col="No Such Column")
+        with pytest.raises(ValueError, match="quantity must be"):
+            load_trios(self.FIXTURES[ext], quantity="torque")
+
+    def test_stress_metadata_is_rejected_by_viscosity_model(self):
+        from rheojax.io.readers import load_trios
+        from rheojax.models import PowerLaw
+
+        r = load_trios(self.FIXTURES["txt"], quantity="stress")
+        with pytest.raises(ValueError, match="viscosity"):
+            PowerLaw().fit(r)
+
+    def test_auto_load_passes_selector(self):
+        from rheojax.io.readers import auto_load
+
+        r = auto_load(self.FIXTURES["txt"], quantity="stress")
+        assert r.y_units == "Pa"
+
+
+class TestTriosCsvSemicolon:
+    @pytest.mark.parametrize("decimal", [".", ","])
+    @pytest.mark.parametrize("loader", ["trios", "auto"])
+    def test_semicolon_delimited_matches_tab(self, tmp_path, decimal, loader):
+        import re
+
+        from rheojax.io.readers import auto_load, load_trios
+
+        src = "tests/fixtures/trios/frequency_sweep.csv"
+        raw = open(src, encoding="utf-8").read()
+        text = raw.replace("\t", ";")
+        if decimal == ",":
+            text = re.sub(r"(?<=\d)\.(?=\d)", ",", text)
+        p = tmp_path / "semi.csv"
+        p.write_text(text, encoding="utf-8")
+        ref = load_trios(src)
+        got = (load_trios if loader == "trios" else auto_load)(str(p))
+        got = got[0] if isinstance(got, list) else got
+        np.testing.assert_allclose(np.asarray(got.x), np.asarray(ref.x))
+        np.testing.assert_allclose(np.asarray(got.y), np.asarray(ref.y))
+        for key in ("sample_name", "instrument_name", "geometry"):
+            assert got.metadata.get(key) == ref.metadata.get(key)
