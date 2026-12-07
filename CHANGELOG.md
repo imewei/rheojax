@@ -85,6 +85,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Third audit pass.**
+  - **Pipelines:** `Pipeline.fit` and `BayesianPipeline` resolve the test mode with the same confidence-aware detector as `BaseModel.fit`; paired `[G', G'']` data is no longer fitted as relaxation.
+  - **Bayesian:** the NUTS warm-start interval is nudged relatively off each bound (Prony taus no longer clamp to 1e18, so `GeneralizedMaxwell.fit_bayesian` returns the posterior); complex observations with real predictions raise.
+  - **GeneralizedMaxwell:** scaled NLSQ coordinates, data-derived tau bounds kept through element minimisation (fits may keep more modes), no write-back above the registered bound, zero response before onset in GMM, Maxwell, Zener and SpringPot.
+  - **Fractional:** fit options (multistart, log residuals) honoured, explicit starts kept against the smart initialiser, `FractionalJeffreys` flow data uses the constant viscosity.
+  - **Creep:** FIKH/MIKH/MLIKH creep follows the branch stress (strain during and after above-yield flow changes with `eta_inf`); `TNTSingleMode(xi != 0)` and `VLBMultiNetwork` creep with a solvent change (up to ~40% near the retardation time); long high-stress positive-solvent TNT/Giesekus creep no longer returns NaN; Saramito nonlocal creep strain no longer depends on the sampling grid.
+  - **HL and EPM:** HL creep has an elastic jump and no longer depends on an internal controller gain; transient EPM NUTS uses forward-mode AD again.
+  - **IO:** TRIOS CSV/JSON/Excel load in SI like TXT, hour-tagged axes convert, EU-decimal TRIOS CSV loads, HDF5 keeps failed-fit metadata and metadata types.
+  - **GUI:** atomic File > Open, complex transform plots, descending-axis fits, worst-chain BFMI verdict, single-chain diagnostics reported as unavailable, priors restored for every family.
+  - **Logging:** an explicit subsystem level equal to the built-in default is no longer overridden by a stricter global level.
+  - Known open: MLIKH `per_mode` creep with very small `eta_inf` is stiff and returns NaN; HL creep fits use a coarser grid than prediction.
+
 - Fractional Maxwell Liquid rejects steady-flow modes. Use relaxation, creep, or oscillation with this model.
 - Spectrum inversion converts supported frequency, time and modulus units and rejects incompatible unit tags. Untagged values use rad/s, seconds and Pa.
 - Prony conversion normalizes tagged moduli to Pa and preserves both components of complex input.
