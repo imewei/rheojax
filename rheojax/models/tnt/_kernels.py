@@ -57,20 +57,45 @@ def stiff_creep_solver():
     with nonlinear (Bell) breakage. Newton keeps forward values (|dy| ~ 1e-10)
     and gives finite, FD-consistent gradients.
 
-    Newton stops on the step size (Kelley criterion), not on successive
-    residual differences (Cauchy): with a small solvent viscosity the creep
-    rate (sigma - sigma_elastic)/eta_s carries round-off of order
-    eps*sigma/eta_s, which the residual test can never get under the
-    tolerance, so every step was rejected until max_steps.
+    Termination (``_CreepNewton``): the Cauchy criterion, or a Newton
+    correction below ``kappa`` times the step tolerance after at least two
+    iterations. With a small resolved solvent viscosity the rate
+    (sigma - sigma_elastic)/eta_s carries round-off eps*sigma/eta_s, so the
+    Cauchy residual test alone can never pass (every step rejected until
+    max_steps). The Kelley rate criterion fails instead once the iterate sits
+    at round-off (the contraction-rate estimate is noise >= 1), which rejected
+    every step of long, high-stress creep with a resolved solvent.
     """
     import diffrax
-    import optimistix as optx
 
     return diffrax.Kvaerno5(
-        root_finder=diffrax.with_stepsize_controller_tols(optx.Newton)(
-            cauchy_termination=False
-        )
+        root_finder=diffrax.with_stepsize_controller_tols(_creep_newton_cls())()
     )
+
+
+def _creep_newton_cls():
+    import optimistix as optx
+
+    global _CREEP_NEWTON
+    if _CREEP_NEWTON is None:
+
+        class _CreepNewton(optx.Newton):
+            def terminate(self, fn, y, args, options, state, tags):
+                terminate, result = super().terminate(fn, y, args, options, state, tags)
+                small_step = (
+                    (state.step >= 2)
+                    & (state.diffsize < self.kappa)
+                    & (state.result == optx.RESULTS.successful)
+                )
+                return terminate | small_step, optx.RESULTS.where(
+                    small_step, optx.RESULTS.successful, result
+                )
+
+        _CREEP_NEWTON = _CreepNewton
+    return _CREEP_NEWTON
+
+
+_CREEP_NEWTON = None
 
 
 # Drift-correction time of the zero-solvent creep constraint, relative to the
@@ -199,6 +224,59 @@ def affine_step_conformation(gamma_0, n_modes=1):
     """
     mode = jnp.stack([1.0 + gamma_0**2, 1.0, 1.0, gamma_0])
     return jnp.tile(mode, n_modes)
+
+
+def gs_step_conformation(gamma_0, xi):
+    """Rest state S=I after a step shear gamma_0 with Gordon-Schowalter slip xi.
+
+    Integrating dS/dgamma = (convective terms only) from S=I gives, with
+    w^2 = xi*(2-xi): S_xy = (1-xi)*sin(w*gamma)/w,
+    S_xx = 1 + (2-xi)*(1-xi)*(1-cos(w*gamma))/w^2,
+    S_yy = 1 - xi*(1-xi)*(1-cos(w*gamma))/w^2, S_zz = 1. xi = 0 recovers
+    ``affine_step_conformation``.
+    """
+    w2 = xi * (2.0 - xi)
+    w = jnp.sqrt(w2)
+    small = w < 1e-6
+    w_safe = jnp.where(small, 1.0, w)
+    wg = w_safe * gamma_0
+    # sin(wg)/w and (1-cos(wg))/w^2 with their w -> 0 series
+    sinc = jnp.where(
+        small, gamma_0 * (1.0 - w2 * gamma_0**2 / 6.0), jnp.sin(wg) / w_safe
+    )
+    vers = jnp.where(
+        small,
+        0.5 * gamma_0**2 * (1.0 - w2 * gamma_0**2 / 12.0),
+        (1.0 - jnp.cos(wg)) / (w_safe * w_safe),
+    )
+    return jnp.stack(
+        [
+            1.0 + (2.0 - xi) * (1.0 - xi) * vers,
+            1.0 - xi * (1.0 - xi) * vers,
+            1.0,
+            (1.0 - xi) * sinc,
+        ]
+    )
+
+
+def gs_creep_jump_strain(sigma_applied, stress_fn, xi, gamma_guess):
+    """Step strain gamma_0 with stress_fn(gs_step_conformation(gamma_0)) = sigma.
+
+    Newton on the monotone branch 0 <= w*gamma_0 <= pi/2 (w^2 = xi*(2-xi)),
+    fixed iteration count (jit/grad safe). If sigma exceeds the largest
+    elastic step stress the strain is clamped at the branch end and the
+    creep constraint relaxes the remaining residual.
+    """
+    w = jnp.sqrt(xi * (2.0 - xi))
+    g_max = jnp.where(w > 1e-6, 0.5 * jnp.pi / jnp.maximum(w, 1e-6), jnp.inf)
+
+    def h(g):
+        return stress_fn(gs_step_conformation(g, xi)) - sigma_applied
+
+    g = jnp.clip(gamma_guess, 0.0, g_max)
+    for _ in range(40):
+        g = jnp.clip(g - h(g) / jnp.maximum(jax.grad(h)(g), 1e-300), 0.0, g_max)
+    return g
 
 
 def creep_initial_state(sigma_applied, G_modes, eta_s, tau_modes):

@@ -951,7 +951,12 @@ class GiesekusSingleMode(GiesekusBase):
 
         term = diffrax.ODETerm(jax.checkpoint(ode_fn))
         solver = _stiff_creep_solver()
-        stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
+        # Stress atol in units of G = eta_p/lambda_1: a fixed 1e-8 Pa is below
+        # the round-off of kPa stresses, so Newton never converged
+        G_scale = eta_p / lambda_1
+        stepsize_controller = diffrax.PIDController(
+            rtol=1e-6, atol=1e-8 * jnp.array([G_scale] * 4 + [1.0])
+        )
 
         t0 = _protocol_origin(t)
         t1 = t[-1]
@@ -1032,7 +1037,12 @@ class GiesekusSingleMode(GiesekusBase):
 
         term = diffrax.ODETerm(jax.checkpoint(ode_fn))
         solver = _stiff_creep_solver()
-        stepsize_controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
+        # Stress atol in units of G = eta_p/lambda_1: a fixed 1e-8 Pa is below
+        # the round-off of kPa stresses, so Newton never converged
+        G_scale = self.eta_p / self.lambda_1
+        stepsize_controller = diffrax.PIDController(
+            rtol=1e-6, atol=1e-8 * jnp.array([G_scale] * 4 + [1.0])
+        )
 
         t0 = _protocol_origin(t_jax)
         t1 = t_jax[-1]

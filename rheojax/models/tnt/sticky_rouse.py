@@ -416,15 +416,15 @@ class TNTStickyRouse(TNTBase):
         elif mode == "startup":
             if gamma_dot is None:
                 raise ValueError("startup mode requires gamma_dot")
-            return self._predict_startup(X_jax, gamma_dot, G_modes, tau_eff, eta_s)
+            return self._predict_startup(X_jax, gamma_dot, G_modes, tau_eff, eta_s)[0]
         elif mode == "creep":
             if sigma_applied is None:
                 raise ValueError("creep mode requires sigma_applied")
-            return self._predict_creep(X_jax, sigma_applied, G_modes, tau_eff, eta_s)
+            return self._predict_creep(X_jax, sigma_applied, G_modes, tau_eff, eta_s)[0]
         elif mode == "laos":
             if gamma_0 is None or omega is None:
                 raise ValueError("LAOS mode requires gamma_0 and omega")
-            return self._predict_laos(X_jax, gamma_0, omega, G_modes, tau_eff, eta_s)
+            return self._predict_laos(X_jax, gamma_0, omega, G_modes, tau_eff, eta_s)[0]
         else:
             logger.warning(f"Unknown test_mode '{mode}', defaulting to flow_curve")
             return self._predict_flow_curve_vec(X_jax, G_modes, tau_eff, eta_s)
@@ -651,6 +651,7 @@ class TNTStickyRouse(TNTBase):
         x_jax = jnp.asarray(X, dtype=jnp.float64)
 
         # Dispatch by protocol
+        trajectory = None
         if test_mode == "oscillation":
             result = self._predict_oscillation_vec(x_jax, G_modes, tau_eff, eta_s)
         elif test_mode in ("flow_curve", "steady_shear", "rotation"):
@@ -681,7 +682,9 @@ class TNTStickyRouse(TNTBase):
             if gamma_dot is None:
                 raise ValueError("gamma_dot must be provided for startup")
             self._gamma_dot_applied = gamma_dot
-            result = self._predict_startup(x_jax, gamma_dot, G_modes, tau_eff, eta_s)
+            result, trajectory = self._predict_startup(
+                x_jax, gamma_dot, G_modes, tau_eff, eta_s
+            )
         elif test_mode == "creep":
             _sa = kwargs.get("sigma_applied", _MISSING)
             sigma_applied = (
@@ -690,7 +693,9 @@ class TNTStickyRouse(TNTBase):
             if sigma_applied is None:
                 raise ValueError("sigma_applied must be provided for creep")
             self._sigma_applied = sigma_applied
-            result = self._predict_creep(x_jax, sigma_applied, G_modes, tau_eff, eta_s)
+            result, trajectory = self._predict_creep(
+                x_jax, sigma_applied, G_modes, tau_eff, eta_s
+            )
         elif test_mode == "laos":
             _g0 = kwargs.get("gamma_0", _MISSING)
             gamma_0 = _g0 if _g0 is not _MISSING else getattr(self, "_gamma_0", None)
@@ -700,10 +705,14 @@ class TNTStickyRouse(TNTBase):
                 raise ValueError("gamma_0 and omega must be provided for LAOS")
             self._gamma_0 = gamma_0
             self._omega_laos = omega
-            result = self._predict_laos(x_jax, gamma_0, omega, G_modes, tau_eff, eta_s)
+            result, trajectory = self._predict_laos(
+                x_jax, gamma_0, omega, G_modes, tau_eff, eta_s
+            )
         else:
             raise ValueError(f"Unsupported test_mode: {test_mode}")
 
+        if trajectory is not None:
+            self._trajectory = {k: np.asarray(v) for k, v in trajectory.items()}
         return np.asarray(result)
 
     # =========================================================================
@@ -717,7 +726,7 @@ class TNTStickyRouse(TNTBase):
         G_modes: jnp.ndarray,
         tau_eff: jnp.ndarray,
         eta_s: float,
-    ) -> jnp.ndarray:
+    ) -> tuple[jnp.ndarray, dict]:
         """Predict startup shear stress σ(t) via ODE integration.
 
         Parameters
@@ -735,8 +744,9 @@ class TNTStickyRouse(TNTBase):
 
         Returns
         -------
-        jnp.ndarray
+        tuple[jnp.ndarray, dict]
             Transient shear stress σ(t) (Pa), shape (len(t),)
+            and the trajectory arrays (stored by ``_predict`` only).
         """
         N = self._n_modes
 
@@ -781,14 +791,8 @@ class TNTStickyRouse(TNTBase):
             jnp.nan * jnp.ones_like(sigma),
         )
 
-        # Store trajectory
-        self._trajectory = {
-            "time": np.asarray(t),
-            "stress": np.asarray(sigma),
-            "S_xy": np.asarray(S_xy_modes),
-        }
-
-        return sigma
+        # Returned, not stored: this path also runs under jit/grad/NUTS
+        return sigma, {"time": t, "stress": sigma, "S_xy": S_xy_modes}
 
     def _predict_creep(
         self,
@@ -797,7 +801,7 @@ class TNTStickyRouse(TNTBase):
         G_modes: jnp.ndarray,
         tau_eff: jnp.ndarray,
         eta_s: float,
-    ) -> jnp.ndarray:
+    ) -> tuple[jnp.ndarray, dict]:
         """Predict creep compliance γ(t) via ODE integration.
 
         State: [S_xx_0, S_yy_0, S_zz_0, S_xy_0, ..., S_xy_{N-1}, γ]
@@ -818,8 +822,9 @@ class TNTStickyRouse(TNTBase):
 
         Returns
         -------
-        jnp.ndarray
+        tuple[jnp.ndarray, dict]
             Creep strain γ(t), shape (len(t),)
+            and the trajectory arrays (stored by ``_predict`` only).
         """
         # Elastic jump at t=0+ (zero when eta_s > 0)
         y0 = creep_initial_state(sigma_applied, G_modes, eta_s, tau_eff)
@@ -858,13 +863,8 @@ class TNTStickyRouse(TNTBase):
             jnp.nan * jnp.ones_like(gamma),
         )
 
-        # Store trajectory
-        self._trajectory = {
-            "time": np.asarray(t),
-            "strain": np.asarray(gamma),
-        }
-
-        return gamma
+        # Returned, not stored: this path also runs under jit/grad/NUTS
+        return gamma, {"time": t, "strain": gamma}
 
     def _predict_laos(
         self,
@@ -874,7 +874,7 @@ class TNTStickyRouse(TNTBase):
         G_modes: jnp.ndarray,
         tau_eff: jnp.ndarray,
         eta_s: float,
-    ) -> jnp.ndarray:
+    ) -> tuple[jnp.ndarray, dict]:
         """Predict LAOS stress σ(t) via ODE integration.
 
         .. warning::
@@ -903,8 +903,9 @@ class TNTStickyRouse(TNTBase):
 
         Returns
         -------
-        jnp.ndarray
+        tuple[jnp.ndarray, dict]
             LAOS stress σ(t) (Pa), shape (len(t),)
+            and the trajectory arrays (stored by ``_predict`` only).
         """
         N = self._n_modes
 
@@ -950,14 +951,12 @@ class TNTStickyRouse(TNTBase):
             jnp.nan * jnp.ones_like(sigma),
         )
 
-        # Store trajectory
-        self._trajectory = {
-            "time": np.asarray(t),
-            "stress": np.asarray(sigma),
-            "strain": np.asarray(gamma_0 * jnp.sin(omega * t)),
+        # Returned, not stored: this path also runs under jit/grad/NUTS
+        return sigma, {
+            "time": t,
+            "stress": sigma,
+            "strain": gamma_0 * jnp.sin(omega * t),
         }
-
-        return sigma
 
     # =========================================================================
     # Post-Processing and Analysis

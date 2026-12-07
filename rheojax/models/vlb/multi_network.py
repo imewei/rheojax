@@ -62,7 +62,6 @@ from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
 from rheojax.models.vlb._base import VLBBase
 from rheojax.models.vlb._kernels import (
-    vlb_creep_compliance_dual_vec,
     vlb_multi_relaxation_vec,
     vlb_multi_saos_vec,
     vlb_multi_startup_stress_vec,
@@ -71,7 +70,13 @@ from rheojax.models.vlb._kernels import (
 
 jax, jnp = safe_import_jax()
 
-from rheojax.models.tnt._kernels import require_finite_fit
+from rheojax.models.tnt._kernels import (
+    CREEP_TAU_C_REL,
+    creep_constrained_rate,
+    creep_jump_scale,
+    require_finite_fit,
+    stiff_creep_solver,
+)
 
 
 def _protocol_origin(t):
@@ -532,15 +537,16 @@ class VLBMultiNetwork(VLBBase):
         X_jax = jnp.asarray(X, dtype=jnp.float64)
 
         if mode in ["flow_curve", "steady_shear", "rotation"]:
-            if float(G_e) > 0.0:
+            # Static check (G_e may be traced): the permanent network has no
+            # finite steady stress under continued shear (it grows as
+            # G_e*gamma_dot*t); the returned eta_0*gamma_dot omits it.
+            if self._include_permanent and self.G_e > 0.0:
                 logger.warning(
-                    "VLBMultiNetwork: %s prediction requested with G_e=%.6g > 0. "
-                    "A permanent network has no finite steady-state stress under "
-                    "continued shear (it grows as G_e*gamma_dot*t, see "
-                    "vlb_multi_startup_stress); the returned eta_0*gamma_dot "
-                    "omits this divergent contribution.",
+                    "VLBMultiNetwork: %s prediction with a permanent network "
+                    "(G_e=%.6g): the returned eta_0*gamma_dot omits the "
+                    "divergent elastic contribution G_e*gamma_dot*t.",
                     mode,
-                    float(G_e),
+                    self.G_e,
                 )
             return self._predict_flow_curve_internal(X_jax, G_modes, kd_modes, eta_s)
 
@@ -612,53 +618,48 @@ class VLBMultiNetwork(VLBBase):
         G_e: float,
         sigma_0: float,
     ) -> jnp.ndarray:
-        """Internal creep simulation.
+        """Internal creep simulation (ODE; traced parameters allowed).
 
-        For N=1 + permanent (SLS), uses analytical solution.
-        For general case, uses ODE integration.
+        State [gamma, mu_xy_0, ..., mu_xy_{N-1}] with
+        d(mu_xy_i)/dt = -k_d_i*mu_xy_i + gamma_dot (mu_yy = 1, linear stress)
+        and sigma_0 = sum G_i*mu_xy_i + G_e*gamma + eta_s*gamma_dot held by
+        the shared TNT closure ``creep_constrained_rate`` (drift time
+        CREEP_TAU_C_REL/max(k_d)): exact solvent balance when the solvent
+        boundary layer is resolvable, otherwise the zero-solvent constraint
+        started from the elastic jump sigma_0/(sum G_i + G_e). For N = 1 with
+        G_e > 0 and eta_s = 0 this reproduces the SLS compliance
+        ``vlb_creep_compliance_dual``.
 
         Returns strain array gamma(t).
         """
         N = self._n_modes
-        has_perm = G_e > 1e-30
-        has_solvent = eta_s > 1e-30
-
-        # Special case: 1 mode + permanent, no solvent -> SLS analytical
-        if N == 1 and has_perm and not has_solvent:
-            J = vlb_creep_compliance_dual_vec(t, G_modes[0], kd_modes[0], G_e)
-            return sigma_0 * J
-
-        # General case: ODE integration
-        # State: [gamma, mu_xy_0, mu_xy_1, ..., mu_xy_{N-1}]
-        # For each mode i: d(mu_xy_i)/dt = -k_d_i * mu_xy_i + gamma_dot * 1
-        # (mu_yy = 1 since creep is small strain initially)
-        # Stress balance: sigma_0 = sum G_i * mu_xy_i + G_e * gamma + eta_s * gdot
-        #
-        # With s = sum G_i mu_xy_i + G_e gamma, ds/dt = c_a + gdot * c_b where
-        # c_a = -sum G_i k_d_i mu_xy_i and c_b = sum G_i + G_e. The rate solves
-        #   eta_s*gdot + tau_c*(c_a + gdot*c_b) = sigma_0 - s,
-        # i.e. ds/dt = 0 with Baumgarte drift correction for eta_s = 0 and the
-        # solvent balance (s lagged by tau_c) for eta_s > 0. Steady states are
-        # exact and no viscosity is added.
-        tau_c = 1e-6 / jnp.max(kd_modes)
-        c_b = jnp.sum(G_modes) + G_e
+        tau_c = CREEP_TAU_C_REL / jnp.max(kd_modes)
+        G_total = jnp.sum(G_modes) + G_e
 
         def ode_fn(ti, yi, args):
-            gamma = yi[0]
-            mu_xy = yi[1:]
-
-            elastic = jnp.sum(args["G_modes"] * mu_xy) + args["G_e"] * gamma
-            c_a = -jnp.sum(args["G_modes"] * args["kd_modes"] * mu_xy)
-            gdot = (args["sigma_0"] - elastic - tau_c * c_a) / (
-                args["eta_s"] + tau_c * c_b
+            gdot, d_conf = creep_constrained_rate(
+                lambda conf, gd: jnp.concatenate(
+                    [
+                        jnp.array([gd]),
+                        -args["kd_modes"] * conf[1:] + gd,
+                    ]
+                ),
+                lambda conf: (
+                    jnp.sum(args["G_modes"] * conf[1:]) + args["G_e"] * conf[0]
+                ),
+                yi,
+                args["sigma_0"],
+                args["eta_s"],
+                tau_c,
+                G_total,
             )
+            return d_conf
 
-            dmu_xy = -args["kd_modes"] * mu_xy + gdot * jnp.ones_like(mu_xy)
-            return jnp.concatenate([jnp.array([gdot]), dmu_xy])
-
-        # Initial conditions: elastic jump for eta_s = 0 (the solvent
-        # prevents an instantaneous strain when eta_s > 0)
-        gamma_0 = jnp.where(eta_s > 0.0, 0.0, sigma_0 / jnp.maximum(c_b, 1e-30))
+        gamma_0 = (
+            sigma_0
+            / jnp.maximum(G_total, 1e-30)
+            * creep_jump_scale(eta_s, G_total, tau_c)
+        )
         y0 = jnp.concatenate([jnp.array([gamma_0]), gamma_0 * jnp.ones(N)])
 
         args = {
@@ -671,8 +672,8 @@ class VLBMultiNetwork(VLBBase):
 
         # Wrap with checkpoint to reduce VJP memory during NUTS reverse-mode AD
         term = diffrax.ODETerm(jax.checkpoint(ode_fn))
-        # Implicit: the 1/tau_c constraint mode is stiff
-        solver = diffrax.Kvaerno5()
+        # Implicit: a small resolved eta_s makes the solvent balance stiff
+        solver = stiff_creep_solver()
         controller = diffrax.PIDController(rtol=1e-6, atol=1e-8)
 
         t0 = _protocol_origin(t)

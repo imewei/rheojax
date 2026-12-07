@@ -72,9 +72,13 @@ from rheojax.models.tnt._kernels import (
     build_tnt_laos_ode_rhs,
     build_tnt_ode_rhs,
     build_tnt_relaxation_ode_rhs,
+    creep_jump_scale,
     creep_jump_strain,
+    gs_creep_jump_strain,
+    gs_step_conformation,
     protocol_origin,
     stiff_creep_solver,
+    stress_fene_xy,
     tnt_base_relaxation_vec,
     tnt_base_steady_conformation,
     tnt_base_steady_n1_vec,
@@ -1156,10 +1160,23 @@ class TNTSingleMode(TNTBase):
     def _creep_initial_state(self, sigma_applied, G, tau_b, eta_s, vp) -> jnp.ndarray:
         """[S_xx, S_yy, S_zz, S_xy, gamma] at t=0+, incl. the elastic jump."""
         L_max = vp["L_max"] if self._stress_type == "fene" else None
-        gamma_0 = creep_jump_strain(
-            sigma_applied, G, eta_s, CREEP_TAU_C_REL * tau_b, L_max
-        )
-        return jnp.concatenate([affine_step_conformation(gamma_0), gamma_0[None]])
+        tau_c = CREEP_TAU_C_REL * tau_b
+        gamma_0 = creep_jump_strain(sigma_applied, G, eta_s, tau_c, L_max)
+        if self._xi == 0.0:
+            return jnp.concatenate([affine_step_conformation(gamma_0), gamma_0[None]])
+        # Gordon-Schowalter slip: the step stiffness is G*(1-xi) at small
+        # strain, so the jump solves the slip step for the applied stress
+        xi = self._xi
+        if L_max is None:
+            stress = lambda conf: G * conf[3]  # noqa: E731
+        else:
+            stress = lambda conf: stress_fene_xy(  # noqa: E731
+                conf[0], conf[1], conf[2], conf[3], G, L_max
+            )
+        gamma_0 = gs_creep_jump_strain(
+            sigma_applied, stress, xi, sigma_applied / (G * (1.0 - xi))
+        ) * creep_jump_scale(eta_s, G, tau_c)
+        return jnp.concatenate([gs_step_conformation(gamma_0, xi), gamma_0[None]])
 
     def _simulate_creep_internal(
         self,

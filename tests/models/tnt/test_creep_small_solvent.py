@@ -47,7 +47,10 @@ def test_single_mode_small_solvent_matches_jeffreys(eta_s, sigma_over_G):
     gamma = np.asarray(
         _single_mode(eta_s).predict(T_OUT, test_mode="creep", sigma_applied=sigma)
     )
-    np.testing.assert_allclose(gamma, _jeffreys_creep(T_OUT, sigma, eta_s), rtol=1e-6)
+    # The integrator runs at PID rtol=1e-6, so the global error inside the solvent
+    # boundary layer (t=1e-4 = 10*lam_r at eta_s=1e-2) reaches ~1.1e-6. It does not
+    # change for Newton thresholds 1e-2..1e-6, so this is truncation error, not root-finding.
+    np.testing.assert_allclose(gamma, _jeffreys_creep(T_OUT, sigma, eta_s), rtol=2e-6)
 
 
 @pytest.mark.parametrize("eta_s", [1e-9, 1e-6, 1e-2])
