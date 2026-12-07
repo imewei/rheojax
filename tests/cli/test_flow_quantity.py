@@ -28,8 +28,8 @@ def test_stress_model_on_txt_loads_the_stress_column(capsys):
     rc, cap = _fit(capsys, "-m", "bingham")
     assert rc == 0, cap.err
     p = json.loads(cap.out)["parameters"]
-    # stress = 24.66 + 0.79*rate is the best Bingham line through the power-law ramp
-    assert p["sigma_y"] == pytest.approx(24.66, rel=1e-2)
+    # stress = 4.45 + 1.407*rate minimises the relative residuals of all points
+    assert p["sigma_y"] == pytest.approx(4.4502, rel=1e-2)
 
 
 @pytest.mark.unit
@@ -100,7 +100,7 @@ def test_batch_selects_quantity_and_reports_mismatch(tmp_path, capsys):
     out = json.loads(capsys.readouterr().out)
     assert rc == 0
     assert out[0]["status"] == "success"
-    assert out[0]["parameters"]["sigma_y"] == pytest.approx(24.66, rel=1e-2)
+    assert out[0]["parameters"]["sigma_y"] == pytest.approx(4.4502, rel=1e-2)
 
     rc = batch_main([FLOW_TXT, "-m", "bingham", "--y-col", "Viscosity", "--json"])
     out = json.loads(capsys.readouterr().out)
@@ -119,7 +119,7 @@ def test_yaml_quantity_key_selects_the_column(tmp_path, monkeypatch):
     )
     pipeline = config_to_builder(load_config(cfg)).build()
     assert pipeline._last_model.parameters["sigma_y"].value == pytest.approx(
-        24.66, rel=1e-2
+        4.4502, rel=1e-2
     )
 
 

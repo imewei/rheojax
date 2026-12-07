@@ -30,6 +30,7 @@ from rheojax.core.inventory import Protocol
 from rheojax.core.registry import ModelRegistry
 from rheojax.core.test_modes import TestMode, detect_test_mode
 from rheojax.logging import get_logger, log_fit
+from rheojax.models.flow._seed import set_seed
 
 # Module logger
 logger = get_logger(__name__)
@@ -177,9 +178,9 @@ class HerschelBulkley(BaseModel):
                 K_est = np.clip(K_est, 1e-6, 1e6)
                 n_est = np.clip(n_est, 0.01, 2.0)
 
-                self.parameters.set_value("sigma_y", float(sigma_y_est))
-                self.parameters.set_value("K", float(K_est))
-                self.parameters.set_value("n", float(n_est))
+                sigma_y_est = set_seed(self.parameters, "sigma_y", sigma_y_est)
+                K_est = set_seed(self.parameters, "K", K_est)
+                n_est = set_seed(self.parameters, "n", n_est)
 
                 # Determine material type based on parameters
                 if sigma_y_est > 0 and abs(n_est - 1.0) < 0.05:

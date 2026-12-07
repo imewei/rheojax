@@ -29,6 +29,7 @@ from rheojax.core.inventory import Protocol
 from rheojax.core.registry import ModelRegistry
 from rheojax.core.test_modes import TestMode, detect_test_mode
 from rheojax.logging import get_logger, log_fit
+from rheojax.models.flow._seed import set_seed
 
 # Module logger
 logger = get_logger(__name__)
@@ -137,8 +138,8 @@ class PowerLaw(BaseModel):
                 n_fit = np.clip(n_fit, 0.01, 2.0)
                 K_fit = np.clip(K_fit, 1e-6, 1e6)
 
-                self.parameters.set_value("K", float(K_fit))
-                self.parameters.set_value("n", float(n_fit))
+                K_fit = set_seed(self.parameters, "K", K_fit)
+                n_fit = set_seed(self.parameters, "n", n_fit)
 
                 logger.debug(
                     "Power Law fit completed successfully",

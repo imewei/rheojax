@@ -30,6 +30,7 @@ from rheojax.core.inventory import Protocol
 from rheojax.core.registry import ModelRegistry
 from rheojax.core.test_modes import TestMode, detect_test_mode
 from rheojax.logging import get_logger, log_fit
+from rheojax.models.flow._seed import set_seed
 
 # Module logger
 logger = get_logger(__name__)
@@ -164,20 +165,23 @@ class Bingham(BaseModel):
             sigma_y_est = np.clip(sigma_y_est, 0.0, 1e6)
             eta_p_est = np.clip(eta_p_est, 1e-6, 1e12)
 
-            self.parameters.set_value("sigma_y", float(sigma_y_est))
-            self.parameters.set_value("eta_p", float(eta_p_est))
+            sigma_y_est = set_seed(self.parameters, "sigma_y", sigma_y_est)
+            eta_p_est = set_seed(self.parameters, "eta_p", eta_p_est)
 
             # Log fitted parameters
             ctx["sigma_y"] = float(sigma_y_est)
             ctx["eta_p"] = float(eta_p_est)
 
             logger.debug(
-                "Fitting completed successfully",
+                "Heuristic initial guess computed, refining with NLSQ",
                 sigma_y=float(sigma_y_est),
                 eta_p=float(eta_p_est),
             )
 
-        return self
+        # The high-rate polyfit is only a seed: fit every point, within bounds.
+        return self._standard_nlsq_fit(
+            X, y, self.model_function, default_test_mode="rotation", **kwargs
+        )
 
     def _predict(self, X: np.ndarray, **kwargs) -> np.ndarray:
         """Predict stress for given shear rates.

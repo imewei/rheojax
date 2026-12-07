@@ -31,6 +31,7 @@ from rheojax.core.inventory import Protocol
 from rheojax.core.registry import ModelRegistry
 from rheojax.core.test_modes import TestMode, detect_test_mode
 from rheojax.logging import get_logger, log_fit
+from rheojax.models.flow._seed import set_seed
 
 # Module logger
 logger = get_logger(__name__)
@@ -194,11 +195,11 @@ class CarreauYasuda(BaseModel):
                         eta0_adjusted=float(eta0_est),
                     )
 
-                self.parameters.set_value("eta0", float(eta0_est))
-                self.parameters.set_value("eta_inf", float(eta_inf_est))
-                self.parameters.set_value("lambda_", float(lambda_est))
-                self.parameters.set_value("n", float(n_est))
-                self.parameters.set_value("a", float(a_est))
+                eta0_est = set_seed(self.parameters, "eta0", eta0_est)
+                eta_inf_est = set_seed(self.parameters, "eta_inf", eta_inf_est)
+                lambda_est = set_seed(self.parameters, "lambda_", lambda_est)
+                n_est = set_seed(self.parameters, "n", n_est)
+                a_est = set_seed(self.parameters, "a", a_est)
 
                 # Add fit results to context for logging
                 ctx["eta0"] = float(eta0_est)

@@ -328,5 +328,21 @@ class TestBinghamModelFunction:
         np.testing.assert_allclose(mf_result, predict_result, rtol=1e-6)
 
 
+@pytest.mark.unit
+def test_fit_is_least_squares_over_all_points():
+    """fit() must minimise the relative residuals of every point, not polyfit half."""
+    rate = np.linspace(0.01, 150.0, 30)
+    noise = np.random.default_rng(35).standard_normal(rate.size)
+    stress = (9.0 + 0.18 * rate) * (1.0 + 0.08 * noise)
+    design = np.column_stack([np.ones_like(rate), rate]) / stress[:, None]
+    expected = np.linalg.lstsq(design, np.ones_like(rate), rcond=None)[0]
+
+    model = Bingham()
+    model.fit(rate, stress, test_mode="rotation")
+
+    fitted = [model.parameters.get_value(n) for n in ("sigma_y", "eta_p")]
+    np.testing.assert_allclose(fitted, expected, rtol=1e-4)
+    assert model.get_nlsq_result() is not None
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
