@@ -64,6 +64,10 @@ class LogConfig:
         file_max_bytes: Maximum log file size before rotation (default 10MB)
         file_backup_count: Number of backup files to keep (default 5)
         subsystem_levels: Per-subsystem log level overrides
+        explicit_subsystems: Subsystems whose level was set by the user
+            (keyword or environment) rather than taken from the built-in
+            defaults; only these may be more verbose than a stricter global
+            level.
         lazy_formatting: Enable lazy evaluation of log arguments
         include_timestamps: Include timestamps in log output
         include_thread: Include thread name in log output
@@ -79,6 +83,7 @@ class LogConfig:
     subsystem_levels: dict[str, str] = field(
         default_factory=lambda: DEFAULT_SUBSYSTEM_LEVELS.copy()
     )
+    explicit_subsystems: frozenset[str] = frozenset()
     lazy_formatting: bool = True
     include_timestamps: bool = True
     include_thread: bool = False
@@ -120,6 +125,7 @@ class LogConfig:
         # Get subsystem levels from environment using targeted lookups
         # instead of scanning the full os.environ dict.
         subsystem_levels = DEFAULT_SUBSYSTEM_LEVELS.copy()
+        explicit: set[str] = set()
         for subsystem_key in DEFAULT_SUBSYSTEM_LEVELS:
             # rheojax.gui.widgets -> RHEOJAX_LOG_GUI_WIDGETS
             env_suffix = subsystem_key.replace("rheojax.", "").replace(".", "_").upper()
@@ -129,6 +135,7 @@ class LogConfig:
                 level_upper = value.upper()
                 if level_upper in _VALID_LEVELS:
                     subsystem_levels[subsystem_key] = level_upper
+                    explicit.add(subsystem_key)
 
         # Parse file path
         file_path = os.environ.get("RHEOJAX_LOG_FILE")
@@ -155,6 +162,7 @@ class LogConfig:
             format=log_format,
             file=file,
             subsystem_levels=subsystem_levels,
+            explicit_subsystems=frozenset(explicit),
             colorize=colorize,
         )
 
@@ -238,7 +246,13 @@ def configure_logging(
     global _config, _configured
 
     env = LogConfig.from_env()
-    kwargs.setdefault("subsystem_levels", env.subsystem_levels)
+    if "subsystem_levels" in kwargs:
+        # Every key the caller passes is a user choice, even when its value
+        # equals the built-in default.
+        kwargs.setdefault("explicit_subsystems", frozenset(kwargs["subsystem_levels"]))
+    else:
+        kwargs["subsystem_levels"] = env.subsystem_levels
+        kwargs.setdefault("explicit_subsystems", env.explicit_subsystems)
 
     # Create configuration (don't assign to _config yet — _apply_config may raise)
     _fmt = format if format is not None else env.format
@@ -306,7 +320,7 @@ def _apply_config(config: LogConfig) -> None:
     # level wins in either direction.
     for subsystem, level in config.subsystem_levels.items():
         sub_level = getattr(logging, level.upper(), logging.INFO)
-        if level == DEFAULT_SUBSYSTEM_LEVELS.get(subsystem):
+        if subsystem not in config.explicit_subsystems:
             # Built-in defaults must not silence an explicit global DEBUG.
             sub_level = (
                 global_level

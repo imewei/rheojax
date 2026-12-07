@@ -97,3 +97,35 @@ class TestStdlibLoggerContext:
         assert "model=Maxwell" in text  # nosec B101
         assert "elapsed_seconds=" in text  # nosec B101
         assert "R2=" in text  # nosec B101
+
+
+class TestExplicitLevelEqualToDefault:
+    """TPL-3: an explicit level equal to the built-in default is not lifted."""
+
+    def test_keyword_override_equal_to_default_is_kept(self, tmp_path):
+        log = tmp_path / "e.log"
+        configure_logging(
+            level="WARNING",
+            file=str(log),
+            colorize=False,
+            subsystem_levels={"rheojax.models": "INFO"},
+        )
+        get_logger("rheojax.models.m").info("MODEL-INFO")
+        assert "MODEL-INFO" in _read(log)  # nosec B101
+
+    def test_env_override_equal_to_default_is_kept(self, tmp_path, monkeypatch):
+        log = tmp_path / "f.log"
+        monkeypatch.setenv("RHEOJAX_LOG_LEVEL", "WARNING")
+        monkeypatch.setenv("RHEOJAX_LOG_MODELS", "INFO")
+        configure_logging(file=str(log), colorize=False)
+        get_logger("rheojax.models.m").info("MODEL-INFO")
+        get_logger("rheojax.core.m").info("CORE-INFO")
+        text = _read(log)
+        assert "MODEL-INFO" in text  # nosec B101
+        assert "CORE-INFO" not in text  # nosec B101
+
+    def test_no_override_is_still_lifted_to_global(self, tmp_path):
+        log = tmp_path / "g.log"
+        configure_logging(level="WARNING", file=str(log), colorize=False)
+        get_logger("rheojax.models.m").info("MODEL-INFO")
+        assert "MODEL-INFO" not in _read(log)  # nosec B101
