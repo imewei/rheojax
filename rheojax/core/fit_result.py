@@ -475,6 +475,14 @@ class FitResult:
             json.dump(self.to_dict(), f, indent=2, default=str)
 
     def _save_npz(self, path: str) -> None:
+        np.savez(path, **self._npz_arrays())
+
+    def _npz_arrays(self) -> dict[str, Any]:
+        """Arrays of the ``.npz`` archive schema read by :meth:`_load_npz`.
+
+        Shared with ``rheojax.io.writers.npz_writer.save_fit_result_npz`` so
+        both writers persist the same fields.
+        """
         import json as _json
 
         def _str_to_bytes(s: str) -> np.ndarray:
@@ -532,7 +540,7 @@ class FitResult:
             save_dict["y"] = np.asarray(self.y)
         if self.fitted_curve is not None:
             save_dict["fitted_curve"] = np.asarray(self.fitted_curve)
-        np.savez(path, **save_dict)
+        return save_dict
 
     @classmethod
     def load(cls, path: str) -> FitResult:

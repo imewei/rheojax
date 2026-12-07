@@ -978,6 +978,15 @@ class GeneralizedMaxwell(BaseModel):
                 E_double_prime = np.imag(E_star)
             else:
                 # Handle 1D concatenated [G', G"] from element minimization
+                if len(E_star) != 2 * np.shape(omega)[0]:
+                    raise ValueError(
+                        "A 1-D real oscillation y must be the concatenation "
+                        "[G', G\"] of length 2*len(omega) "
+                        f"(got {len(E_star)} values for {np.shape(omega)[0]} "
+                        "frequencies). A single real column (e.g. |G*| or G') "
+                        "is ambiguous and not supported: pass complex G*, an "
+                        "(N, 2) real array [G', G\"], or a (2, N) array."
+                    )
                 M = len(E_star) // 2
                 E_prime = np.real(E_star[:M])
                 E_double_prime = np.real(E_star[M:])
@@ -992,6 +1001,13 @@ class GeneralizedMaxwell(BaseModel):
         else:
             raise ValueError(
                 f"E_star must have shape (2, M), (M, 2), or be 1D concatenated [G', G\"], got {E_star.shape}"
+            )
+
+        if np.shape(E_prime)[0] != np.shape(omega)[0]:
+            raise ValueError(
+                f"Oscillation data has {np.shape(E_prime)[0]} moduli for "
+                f"{np.shape(omega)[0]} frequencies; G' and G\" must be given "
+                "at every frequency (complex G*, (N, 2) or (2, N) real)."
             )
 
         # Precompute log observations for log-residual mode so we avoid a

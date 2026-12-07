@@ -264,22 +264,6 @@ def _detect(rheo_data: RheoData) -> tuple[TestModeEnum, bool]:
     if domain == "frequency":
         return TestModeEnum.OSCILLATION, True
 
-    # Two positive columns (G', G'') over a positive increasing axis: the
-    # real/imag split of a dynamic modulus. Not conclusive on its own.
-    _y2 = np.asarray(rheo_data.y)
-    _x1 = np.asarray(rheo_data.x)
-    if (
-        _y2.ndim == 2
-        and _y2.shape[1] == 2
-        and _x1.ndim == 1
-        and len(_x1) == len(_y2)
-        and np.all(np.isfinite(_y2))
-        and np.all(_y2 > 0)
-        and np.all(_x1 > 0)
-        and np.all(np.diff(_x1) > 0)
-    ):
-        return TestModeEnum.OSCILLATION, False
-
     # Check x_units for frequency indicators
     if x_units is not None:
         x_units_lower = x_units.lower().strip()
@@ -306,6 +290,26 @@ def _detect(rheo_data: RheoData) -> tuple[TestModeEnum, bool]:
                 stacklevel=2,
             )
             return TestModeEnum.ROTATION, True
+
+    # Two positive columns (G', G'') over a positive monotonic axis: the
+    # real/imag split of a dynamic modulus. Explicit evidence (frequency or
+    # shear-rate units, frequency domain, a time unit) is resolved above/below
+    # and wins; this shape guess is not conclusive on its own and does not
+    # depend on the order the sweep is presented in.
+    _y2 = np.asarray(rheo_data.y)
+    _x1 = np.asarray(rheo_data.x)
+    if (
+        not (x_units is not None and x_units.lower().strip() in _TIME_X_UNITS)
+        and _y2.ndim == 2
+        and _y2.shape[1] == 2
+        and _x1.ndim == 1
+        and len(_x1) == len(_y2)
+        and np.all(np.isfinite(_y2))
+        and np.all(_y2 > 0)
+        and np.all(_x1 > 0)
+        and (np.all(np.diff(_x1) > 0) or np.all(np.diff(_x1) < 0))
+    ):
+        return TestModeEnum.OSCILLATION, False
 
     # 3. Time-domain analysis: check monotonicity
     if domain == "time" or domain is None:

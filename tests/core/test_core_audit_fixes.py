@@ -695,3 +695,58 @@ class TestOptimizerStatePersistence:
         np.testing.assert_allclose(
             legacy.optimization_result.residuals, res.y - res.fitted_curve
         )
+
+
+# ---------------------------------------------------------------------------
+# NEW-1: explicit unit evidence outranks the (N, 2) shape heuristic
+# ---------------------------------------------------------------------------
+
+
+def _saos_columns(n=32):
+    w = np.geomspace(0.01, 100, n)
+    g = 1000j * w / (1 + 1j * w)  # G0 = eta = 1000
+    return w, np.column_stack([g.real, g.imag])
+
+
+@pytest.mark.smoke
+class TestTwoColumnModulusEvidence:
+    @pytest.mark.parametrize("order", ["ascending", "descending"])
+    @pytest.mark.parametrize("units", ["rad/s", "Hz"])
+    def test_frequency_units_are_confident_in_either_order(self, order, units):
+        w, y2 = _saos_columns()
+        if order == "descending":
+            w, y2 = w[::-1].copy(), y2[::-1].copy()
+        rd = RheoData(x=w, y=y2, x_units=units)
+        assert rd.test_mode == "oscillation"
+        assert rd.test_mode_confident
+
+    @pytest.mark.parametrize("order", ["ascending", "descending"])
+    def test_fit_recovers_maxwell_and_entry_points_agree(self, order):
+        w, y2 = _saos_columns()
+        if order == "descending":
+            w, y2 = w[::-1].copy(), y2[::-1].copy()
+        rd = RheoData(x=w, y=y2, x_units="rad/s")
+        m = Maxwell()
+        pred = np.asarray(m.fit_predict(rd, None))
+        assert m._test_mode == "oscillation"
+        assert m.parameters.get_value("G0") == pytest.approx(1000, rel=1e-3)
+        assert m.parameters.get_value("eta") == pytest.approx(1000, rel=1e-3)
+        assert pred.shape[0] == len(w)
+        assert m.score(rd, y2) > 0.999
+
+    def test_unitless_pair_is_order_independent_and_heuristic(self):
+        w, y2 = _saos_columns()
+        asc = RheoData(x=w, y=y2)
+        desc = RheoData(x=w[::-1].copy(), y=y2[::-1].copy())
+        assert asc.test_mode == desc.test_mode == "oscillation"
+        assert not asc.test_mode_confident and not desc.test_mode_confident
+
+    def test_shear_rate_units_beat_the_shape_guess(self):
+        w, y2 = _saos_columns()
+        rd = RheoData(x=w, y=y2, x_units="1/s")
+        assert rd.test_mode == "rotation" and rd.test_mode_confident
+
+    def test_time_unit_beats_the_shape_guess(self):
+        w, y2 = _saos_columns()
+        rd = RheoData(x=w, y=y2, x_units="s")
+        assert not (rd.test_mode == "oscillation" and not rd.test_mode_confident)

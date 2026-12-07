@@ -186,3 +186,39 @@ def test_save_creates_parent_dirs(tmp_path):
     assert nested_path.exists()
     loaded = load_npz(nested_path)
     np.testing.assert_allclose(loaded.x, data.x)
+
+
+class TestSaveFitResultNpzPersistsOptimizerState:
+    """save_fit_result_npz writes the same schema as FitResult.save('.npz')."""
+
+    def _result(self):
+        from rheojax.models import Maxwell
+
+        t = np.logspace(-2, 1, 20)
+        rng = np.random.default_rng(0)
+        y = 1e3 * np.exp(-t) * (1 + 0.02 * rng.standard_normal(20))
+        return Maxwell().fit(t, y, test_mode="relaxation", return_result=True)
+
+    def test_iteration_count_covariance_and_residuals_survive(self, tmp_path):
+        from rheojax.core.fit_result import FitResult
+        from rheojax.io.writers.npz_writer import save_fit_result_npz
+
+        res = self._result()
+        assert res.n_iterations is not None
+        path = tmp_path / "r.npz"
+        save_fit_result_npz(res, path)
+        loaded = FitResult.load(str(path))
+        assert loaded.n_iterations == res.n_iterations
+        np.testing.assert_allclose(loaded.covariance, res.covariance)
+        np.testing.assert_allclose(loaded.residuals, res.residuals)
+        assert loaded.r_squared == pytest.approx(res.r_squared)
+
+    def test_matches_fitresult_save_schema(self, tmp_path):
+        from rheojax.io.writers.npz_writer import save_fit_result_npz
+
+        res = self._result()
+        a, b = tmp_path / "a.npz", tmp_path / "b.npz"
+        res.save(str(a))
+        save_fit_result_npz(res, b)
+        with np.load(a) as za, np.load(b) as zb:
+            assert set(za.files) == set(zb.files)
