@@ -96,11 +96,12 @@ def generate_zener_relaxation(n_points: int = 200) -> tuple[np.ndarray, np.ndarr
 
 
 def generate_power_law_flow(n_points: int = 150) -> tuple[np.ndarray, np.ndarray]:
-    """Power-law flow curve: sigma = K * gamma_dot^n."""
+    """Power-law flow curve: eta = K * gamma_dot^(n-1)."""
     K, n_pl = 50.0, 0.5
     gamma_dot = np.logspace(-2, 2, n_points)
-    sigma = K * gamma_dot**n_pl + np.random.normal(0, 0.5, n_points)
-    return gamma_dot, np.maximum(sigma, 1e-6)
+    eta = K * gamma_dot ** (n_pl - 1.0)
+    eta *= 1.0 + np.random.normal(0, 0.01, n_points)
+    return gamma_dot, np.maximum(eta, 1e-6)
 
 
 # -- Model loading (no exec/eval) ---------------------------------------------
