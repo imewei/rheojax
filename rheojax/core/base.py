@@ -883,6 +883,16 @@ class BaseModel(BayesianMixin, ABC):
                 model=self.__class__.__name__,
                 initial_values=initial_values,
             )
+        elif initial_values is None:
+            import warnings
+
+            warnings.warn(
+                "NUTS is starting without an NLSQ warm start. With wide priors it "
+                "can settle in a flat region far from the data and still report "
+                "good R-hat; call fit() first or pass initial_values.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
         # Call BayesianMixin implementation with multi-chain parallelization
         try:

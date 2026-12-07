@@ -217,3 +217,19 @@ def test_reopened_conversion_takes_its_declared_mode(tmp_path, provenance, name)
     loaded = load_project_v2(tmp_path / "p.rheojax").library
     assert loaded.get("d1").protocol_type == "oscillation"
     assert loaded.load_payload("d1") is not None
+
+
+def test_cold_start_bayesian_warns():
+    from rheojax.models import Maxwell
+
+    t = np.linspace(0.1, 2.0, 12)
+    with pytest.warns(RuntimeWarning, match="without an NLSQ warm start"):
+        Maxwell().fit_bayesian(
+            t,
+            np.exp(-t),
+            test_mode="relaxation",
+            num_warmup=20,
+            num_samples=20,
+            num_chains=1,
+            progress_bar=False,
+        )
