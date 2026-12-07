@@ -169,3 +169,42 @@ def test_batch_replay_reports_a_quantity_mismatch(tmp_path):
     )
     assert len(batch.results) == 0
     assert "fits flow-curve stress" in repr(batch.errors)
+
+
+@pytest.mark.unit
+def test_rejected_comparison_rerun_keeps_the_previous_run():
+    from rheojax.pipeline.workflows import ModelComparisonPipeline
+
+    cmp = ModelComparisonPipeline(["bingham"]).run(_stress())
+    first_data, first_result = cmp.data, cmp.results["bingham"]
+    with pytest.raises(ValueError, match="Model comparison needs"):
+        cmp.run(_viscosity())
+    assert cmp.data is first_data
+    assert cmp.results["bingham"] is first_result
+
+
+@pytest.mark.unit
+def test_rejected_compare_models_keeps_pipeline_state():
+    p = Pipeline(data=_stress()).fit("bingham")
+    model, snapshot, mode = p._last_model, p._fit_snapshot, p._fit_test_mode
+    p.data = _viscosity()
+    with pytest.raises(ValueError, match="Model comparison needs"):
+        p.compare_models(["bingham"])
+    assert p._last_model is model
+    assert p._fit_snapshot is snapshot
+    assert p._fit_test_mode == mode
+    assert p._last_comparison is None
+
+
+def test_comparison_rerun_does_not_keep_results_of_the_previous_data():
+    from rheojax.pipeline.workflows import ModelComparisonPipeline
+
+    x = np.geomspace(0.1, 10, 28)
+    flow = RheoData(x=x, y=10 * np.sqrt(x), x_units="1/s", y_units="Pa")
+    relax = RheoData(
+        x=x, y=np.exp(-x), y_units="Pa", metadata={"test_mode": "relaxation"}
+    )
+    comparison = ModelComparisonPipeline(["bingham"]).run(flow)
+    assert "bingham" in comparison.results
+    comparison.run(relax)
+    assert "bingham" not in comparison.results

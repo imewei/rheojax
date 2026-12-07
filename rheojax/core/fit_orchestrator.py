@@ -41,6 +41,18 @@ _VISCOSITY_UNITS = re.compile(r"^[kmgµμu]?pa[.·*\-]?(?:s|sec)$", re.IGNORECAS
 _STRESS_UNITS = re.compile(r"^[kmgµμu]?pa$", re.IGNORECASE)
 
 
+def _implied_flow_mode(model: Any, data: Any) -> str | None:
+    """``"flow_curve"`` for a flow-curve-only model, unless x is a time axis."""
+    from rheojax.core.inventory import Protocol
+    from rheojax.core.registry import ModelRegistry
+    from rheojax.core.test_modes import _TIME_X_UNITS
+
+    if str(getattr(data, "x_units", None) or "").lower().strip() in _TIME_X_UNITS:
+        return None
+    declared = ModelRegistry.declared_protocols(type(model))
+    return "flow_curve" if declared and declared == {Protocol.FLOW_CURVE} else None
+
+
 def _quantity_from_units(units: Any) -> str | None:
     """Classify ``y_units`` as a flow ``"stress"`` or ``"viscosity"`` (else None)."""
     if not isinstance(units, str):
@@ -280,11 +292,19 @@ class FitOrchestrator:
         expected = getattr(model, "flow_quantity", None)
         if expected not in ("stress", "viscosity") or not isinstance(X, RheoData):
             return
+        # "unknown" is the protocol validator's "not declared" sentinel.
+        if str(getattr(test_mode, "value", test_mode)).lower() == "unknown":
+            test_mode = None
         mode = (
             test_mode
             if test_mode is not None
             else declared_test_mode(X, confident_only=True)
         )
+        if mode is None:
+            # Neither the caller nor the data declares a protocol: a model
+            # registered for the flow-curve protocol only implies it, as it
+            # does when it fits.
+            mode = _implied_flow_mode(model, X)
         if str(getattr(mode, "value", mode)).lower() not in _FLOW_MODES:
             return
         declared = X.metadata.get("y_quantity")

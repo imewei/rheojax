@@ -15,7 +15,7 @@ import numpy as np
 
 from rheojax.core._validation import reject_removed_options, validate_predict_input
 from rheojax.core.bayesian import BayesianMixin, BayesianResult
-from rheojax.core.fit_orchestrator import FitOrchestrator
+from rheojax.core.fit_orchestrator import FitOrchestrator, _implied_flow_mode
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.parameters import Parameter, ParameterSet
 from rheojax.core.test_modes import (
@@ -828,10 +828,18 @@ class BaseModel(BayesianMixin, ABC):
                 if X.y is None:
                     raise ValueError("RheoData.y is None; cannot use as fit target")
                 y = np.asarray(X.y)
-            if test_mode is None:
-                test_mode = declared_test_mode(X)
-                self._warn_if_heuristic_mode(X, "fit_bayesian")
+            # Judge the quantity on the caller's mode only: a heuristic guess
+            # resolved below must not stand in for a declared protocol.
             FitOrchestrator._check_flow_quantity(self, X, test_mode)
+            if test_mode is None:
+                # Confident evidence, then a flow-only model's own protocol,
+                # then the shape heuristic.
+                test_mode = declared_test_mode(
+                    X, confident_only=True
+                ) or _implied_flow_mode(self, X)
+                if test_mode is None:
+                    test_mode = declared_test_mode(X)
+                    self._warn_if_heuristic_mode(X, "fit_bayesian")
             if X.x is None:
                 raise ValueError("RheoData.x is None; cannot use as fit input")
             X = jnp.array(_angular_x(X))

@@ -83,14 +83,6 @@ def effective_test_mode(pipeline: Any, entry: str) -> str | None:
     )
 
 
-def _implied_flow_mode(model: Any) -> str | None:
-    """``"flow_curve"`` for a model registered for the flow-curve protocol only."""
-    from rheojax.core.inventory import Protocol
-
-    declared = ModelRegistry.declared_protocols(type(model))
-    return "flow_curve" if declared and declared == {Protocol.FLOW_CURVE} else None
-
-
 def check_flow_quantity(model: Any, data: Any, test_mode: Any = None) -> None:
     """Reject a flow-curve y quantity that is not the one ``model`` fits.
 
@@ -98,14 +90,12 @@ def check_flow_quantity(model: Any, data: Any, test_mode: Any = None) -> None:
     viscosity, from ``metadata['y_quantity']`` or ``y_units``) before a pipeline
     or CLI call reduces the container to bare arrays. When neither the caller
     nor the data declares a protocol, a flow-curve-only model implies the flow
-    protocol, as it does when it fits. Raises ``ValueError``.
+    protocol (resolved in the shared core check). Raises ``ValueError``.
     """
     if not isinstance(data, RheoData):
         return
     from rheojax.core.fit_orchestrator import FitOrchestrator
 
-    if test_mode is None and declared_test_mode(data, confident_only=True) is None:
-        test_mode = _implied_flow_mode(model)
     FitOrchestrator._check_flow_quantity(model, data, test_mode)
 
 

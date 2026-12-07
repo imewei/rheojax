@@ -535,7 +535,6 @@ class ModelComparisonPipeline(Pipeline):
         """
         reject_removed_options(fit_kwargs)
 
-        self.data = data
         X = angular_frequency_x(data)
         y = np.array(data.y)
 
@@ -547,6 +546,11 @@ class ModelComparisonPipeline(Pipeline):
                 fit_kwargs["test_mode"] = _tm
 
         check_flow_quantity_models(self.models, data, fit_kwargs.get("test_mode"))
+
+        # Only now is the run accepted: a rejected rerun leaves the previous
+        # data and results untouched.
+        self.data = data
+        self.results = {}
 
         logger.info(
             "Starting model comparison",

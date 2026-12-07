@@ -826,3 +826,94 @@ class TestFlowQuantityGuard:
             PowerLaw().fit_bayesian(
                 _power_law_flow("Pa"), num_warmup=5, num_samples=5, num_chains=1
             )
+
+
+def _untagged_flow(quantity, units):
+    """Flow data with no protocol, no shear-rate unit and a declared quantity."""
+    x = np.geomspace(0.1, 10, 28)
+    y = 10 * np.sqrt(x)
+    return RheoData(x=x, y=y, y_units=units, metadata={"y_quantity": quantity})
+
+
+@pytest.mark.smoke
+class TestFlowOnlyModelImpliesFlowQuantityCheck:
+    @pytest.mark.parametrize("via", ["fit", "fit_bayesian"])
+    def test_viscosity_model_rejects_untagged_stress(self, via):
+        from rheojax.models import PowerLaw
+
+        rd = _untagged_flow("stress", "Pa")
+        with pytest.raises(ValueError, match="holds stress"):
+            if via == "fit":
+                PowerLaw().fit(rd)
+            else:
+                PowerLaw().fit_bayesian(rd, num_warmup=5, num_samples=5, num_chains=1)
+
+    @pytest.mark.parametrize("via", ["fit", "fit_bayesian"])
+    def test_stress_model_rejects_untagged_viscosity(self, via):
+        from rheojax.models import HerschelBulkley
+
+        rd = _untagged_flow("viscosity", "Pa.s")
+        with pytest.raises(ValueError, match="holds viscosity"):
+            if via == "fit":
+                HerschelBulkley().fit(rd)
+            else:
+                HerschelBulkley().fit_bayesian(
+                    rd, num_warmup=5, num_samples=5, num_chains=1
+                )
+
+    def test_matching_untagged_quantity_still_fits(self):
+        from rheojax.models import PowerLaw
+
+        rd = _untagged_flow("viscosity", "Pa.s")
+        PowerLaw().fit(rd)
+
+    def test_tagged_protocol_still_checked(self):
+        from rheojax.models import PowerLaw
+
+        rd = _untagged_flow("stress", "Pa")
+        rd.metadata["test_mode"] = "flow_curve"
+        with pytest.raises(ValueError, match="holds stress"):
+            PowerLaw().fit(rd)
+
+    def test_multi_protocol_model_is_not_assumed_to_be_flow(self):
+        from rheojax.models import Maxwell
+
+        x = np.geomspace(0.1, 10, 28)
+        # Maxwell is not flow-only; Pa data without a protocol must not raise
+        # the flow-quantity error.
+        rd = RheoData(x=x, y=1e3 * np.exp(-x), y_units="Pa")
+        Maxwell().fit(rd, test_mode="relaxation")
+
+
+def _flow_data(y, **kwargs):
+    from rheojax.core.data import RheoData
+
+    return RheoData(x=np.geomspace(0.1, 10, 24), y=y, **kwargs)
+
+
+def test_unknown_test_mode_does_not_bypass_the_flow_quantity_check():
+    from rheojax.models import PowerLaw
+
+    data = _flow_data(
+        10 * np.sqrt(np.geomspace(0.1, 10, 24)), x_units="1/s", y_units="Pa"
+    )
+    with pytest.raises(ValueError):
+        PowerLaw().fit(data, test_mode="unknown")
+
+
+def test_fit_bayesian_infers_flow_for_a_flow_only_model():
+    from rheojax.models import PowerLaw
+
+    data = _flow_data(20 * np.geomspace(0.1, 10, 24) ** -0.5, y_units="Pa*s")
+    result = PowerLaw().fit_bayesian(
+        data, num_warmup=5, num_samples=5, num_chains=1, seed=0
+    )
+    assert result.posterior_samples
+
+
+def test_flat_time_axis_data_is_not_treated_as_a_flow_curve():
+    from rheojax.core.fit_orchestrator import FitOrchestrator
+    from rheojax.models import PowerLaw
+
+    data = _flow_data(np.full(24, 20.0), x_units="s", y_units="Pa")
+    FitOrchestrator._check_flow_quantity(PowerLaw(), data, None)  # no raise
