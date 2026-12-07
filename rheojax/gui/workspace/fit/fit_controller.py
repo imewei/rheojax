@@ -469,11 +469,17 @@ def build_fit_controller(app_state: AppState, status_bar=None):
             getattr(data_body, "refresh", None),
             getattr(nlsq_body, "load_parameters_from_model", None),
             getattr(nlsq_body, "refresh_display", None),
+            getattr(nuts_body, "clear_priors", None),
         )
         if fn is not None
     ]
     data_downstream = [
-        fn for fn in (getattr(nlsq_body, "refresh_display", None),) if fn is not None
+        fn
+        for fn in (
+            getattr(nlsq_body, "refresh_display", None),
+            getattr(nuts_body, "clear_priors", None),
+        )
+        if fn is not None
     ]
     nlsq_downstream = [
         fn for fn in (getattr(nuts_body, "reset_skip", None),) if fn is not None

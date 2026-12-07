@@ -663,6 +663,8 @@ class PriorsEditor(QWidget):
         self._priors[param] = {"distribution": dist, "params": params}
         self._rebuild_table()
         self._resync_editor()
+        if not self._defer_resync:  # load_numpyro_priors seeds rows, not edits
+            self.prior_changed.emit(param, dist, params)
 
     def get_prior(self, param: str) -> dict[str, Any] | None:
         """Get prior for a parameter.

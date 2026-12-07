@@ -406,6 +406,11 @@ class NutsStep(QWidget):
         self._seed_editor(self.suggested_priors())
         self._state.nuts_config.priors = {}
 
+    def clear_priors(self) -> None:
+        """Drop priors applied to a model or dataset that has since changed."""
+        self._seed_editor({})
+        self._state.nuts_config.priors = {}
+
     def set_target_accept(self, v: float) -> None:
         self._target.setValue(v)
 
@@ -468,8 +473,7 @@ class NutsStep(QWidget):
         # was never seeded via load_suggested_priors(), it's empty and we fall back
         # to the raw suggested_priors(), matching pre-Task-7 behavior exactly.
         applied = self._state.nuts_config.priors
-        # The editor shows what the user sees, so its rows win over the stored
-        # copy (a later set_prior() does not emit prior_changed).
+        # The editor shows what the user sees, so its rows win over the stored copy.
         editor = self._priors_editor.to_numpyro_priors()
         priors = {**applied, **editor} if editor else {
             **self.suggested_priors(),

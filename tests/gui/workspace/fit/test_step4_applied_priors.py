@@ -9,6 +9,7 @@ pytest.importorskip("PySide6")
 
 from rheojax.gui.foundation.project_codec import load_project_v2, save_project_v2
 from rheojax.gui.foundation.state import AppState, FitState
+from rheojax.gui.workspace.fit.fit_controller import build_fit_controller
 from rheojax.gui.workspace.fit.step4_nuts import NutsStep
 
 
@@ -126,3 +127,31 @@ def test_set_prior_after_apply_wins(qtbot):
     )
     step.run()
     assert sent["tau_1"]["loc"] == pytest.approx(s["loc"] + 0.5, abs=2e-6)
+
+
+@pytest.mark.parametrize(
+    "step_index, signal", [(0, "edited"), (0, "config_edited"), (1, "edited")]
+)
+def test_upstream_switch_drops_applied_priors(qtbot, step_index, signal):
+    app = AppState()
+    app.fit = _state()
+    _, bodies = build_fit_controller(app)
+    for body in bodies:
+        qtbot.addWidget(body)
+    nuts = bodies[3]
+    nuts.load_suggested_priors()
+    _apply_loc(nuts, "tau_1", 0.3)
+    assert "tau_1" in app.fit.nuts_config.priors
+
+    getattr(bodies[step_index], signal).emit()
+
+    assert app.fit.nuts_config.priors == {}
+    assert nuts.priors_editor().get_all_priors() == {}
+
+
+def test_set_prior_is_persisted(qtbot):
+    state = _state()
+    step, _ = _step(qtbot, state)
+    step.load_suggested_priors()
+    step.priors_editor().set_prior("tau_1", "lognormal", loc=0.5, scale=1.0)
+    assert state.nuts_config.priors["tau_1"]["loc"] == 0.5
