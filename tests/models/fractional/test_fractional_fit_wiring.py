@@ -363,3 +363,42 @@ def _data_at(name, truth, x):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return np.asarray(m.predict(x, test_mode="oscillation"))
+
+
+# ------------------------------------------------- bounds-free parameters (rv9)
+def _bound_cases():
+    for name in FRACTIONAL:
+        m = ModelRegistry.create(name)
+        for k in m.parameters.keys():
+            for kind in ("none", "lower_only", "upper_only"):
+                yield name, k, kind
+
+
+@pytest.mark.parametrize("name,param,kind", list(_bound_cases()))
+def test_fit_accepts_unbounded_and_half_open_bounds(name, param, kind):
+    """None or (lo, None) / (None, hi) bounds must not break start selection,
+    the log-space transform or its inverse (TypeError on None at 06bf9d70)."""
+    x = np.geomspace(0.01, 10.0, 8)
+    m = ModelRegistry.create(name)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        y = np.asarray(m.predict(x, test_mode="relaxation"))
+    lo, hi = m.parameters[param].bounds
+    m.parameters[param].bounds = {
+        "none": None,
+        "lower_only": (lo, None),
+        "upper_only": (None, hi),
+    }[kind]
+    before = np.asarray(m.parameters.get_values(), dtype=float)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        m.fit(x, y, test_mode="relaxation")
+        yp = np.asarray(m.predict(x, test_mode="relaxation"))
+    assert before.shape == np.asarray(m.parameters.get_values()).shape
+    assert np.all(np.isfinite(m.parameters.get_values()))
+    assert np.all(np.isfinite(yp))
+    if kind == "lower_only" or lo is None or lo <= 0:
+        # The physical domain is intact, so exact data must be recovered.
+        # Dropping a positive lower bound opens a nonphysical region (e.g.
+        # tau < 0) where a local optimiser can stop; only finiteness is required.
+        np.testing.assert_allclose(yp, y, rtol=1e-6)

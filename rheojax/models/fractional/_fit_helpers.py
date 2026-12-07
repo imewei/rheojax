@@ -129,6 +129,7 @@ def fractional_nlsq_fit(
     """
     from rheojax.core.parameters import ParameterSet
     from rheojax.utils.optimization import (
+        _extract_bounds,
         create_least_squares_objective,
         nlsq_multistart_optimize,
         nlsq_optimize,
@@ -136,9 +137,15 @@ def fractional_nlsq_fit(
 
     params = model.parameters
     names = list(params.keys())
+    # None / half-open bounds become -inf / +inf (shared NLSQ normaliser).
+    _, (lower, upper) = _extract_bounds(params)
     if log_params is None:
+        # Only parameters with a finite positive lower bound are log-scaled;
+        # bounds-free parameters stay linear (they may legitimately be <= 0).
         log_params = tuple(
-            n for n in names if n not in _ORDERS and params[n].bounds[0] > 0
+            n
+            for k, n in enumerate(names)
+            if n not in _ORDERS and np.isfinite(lower[k]) and lower[k] > 0
         )
     idx = np.array([names.index(n) for n in log_params], dtype=int)
 
@@ -155,11 +162,11 @@ def fractional_nlsq_fit(
 
         work = ParameterSet()
         for k, n in enumerate(names):
-            lo, hi = params[n].bounds
             if k in idx:
-                work.add(n, value=1.0, bounds=(float(np.log(lo)), float(np.log(hi))))
+                hi = float(np.log(upper[k])) if np.isfinite(upper[k]) else None
+                work.add(n, value=1.0, bounds=(float(np.log(lower[k])), hi))
             else:
-                work.add(n, value=1.0, bounds=(lo, hi))
+                work.add(n, value=1.0, bounds=params[n].bounds)
     else:
         to_obj, fit_fn, work = None, model_fn, params
 
@@ -198,9 +205,7 @@ def fractional_nlsq_fit(
     if idx.size:
         x = np.asarray(result.x, dtype=float).copy()
         x[idx] = np.exp(x[idx])
-        lo = np.array([params[n].bounds[0] for n in names], dtype=float)
-        hi = np.array([params[n].bounds[1] for n in names], dtype=float)
-        x = np.clip(x, lo, hi)  # exp(log(bound)) can round just past the bound
+        x = np.clip(x, lower, upper)  # exp(log(bound)) can round past the bound
         d = np.ones_like(x)
         d[idx] = x[idx]  # dx/dz for x = exp(z)
         result.x = x
