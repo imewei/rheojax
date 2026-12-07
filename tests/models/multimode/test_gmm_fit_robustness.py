@@ -149,7 +149,7 @@ def test_fit_bayesian_recovers_both_modes_and_converges():
     """Both posterior modes sit at the generating taus, with converged chains.
 
     Without a data window on tau the second mode drifted to ~1e26 s under
-    the linear-uniform prior over (1e-6, 1e6)-wide registered bounds.
+    the linear-uniform prior over the registered (1e-30, 1e30) s bounds.
     """
     t = np.logspace(-3, 3, 40)
     # Comparable mode amplitudes and additive noise, matching the
@@ -206,6 +206,75 @@ def test_fit_bayesian_weak_mode_stays_in_the_data_window():
     assert max(result.diagnostics["r_hat"].values()) < 1.05
 
 
+def test_fit_bayesian_flow_curve_tau_is_not_bounded_by_the_rate_axis():
+    """Steady viscosity fixes G_1*tau_1, not a rate window, so tau_1=10 s
+    must be recovered from rates 10..1000 1/s when G_1 is known."""
+    model = GeneralizedMaxwell(1)
+    for name, value in (("G_inf", 0.0), ("G_1", 100.0)):
+        param = model.parameters.get(name)
+        param.value = value
+        param.bounds = (value, value)
+    rate = np.geomspace(10.0, 1000.0, 24)
+    y = 1000.0 * (1 + 0.01 * np.random.default_rng(0).standard_normal(rate.size))
+    result = model.fit_bayesian(
+        rate,
+        y,
+        test_mode="flow_curve",
+        num_warmup=200,
+        num_samples=200,
+        num_chains=2,
+        seed=0,
+        initial_values={"G_inf": 0.0, "G_1": 100.0, "tau_1": 10.0},
+    )
+    tau = result.posterior_samples["tau_1"]
+    assert np.median(tau) == pytest.approx(10.0, rel=0.02)
+    assert result.diagnostics["r_hat"]["tau_1"] < 1.05
+
+
+@pytest.mark.parametrize(
+    ("mode", "taus", "reverse"),
+    [
+        ("relaxation", [0.3], False),
+        ("relaxation", [0.3], True),
+        ("oscillation", [0.022, 0.85], True),
+    ],
+)
+def test_fit_bayesian_locates_modes_in_either_sweep_order(mode, taus, reverse):
+    """The axis-derived window must not depend on the order of x.
+
+    G_inf = 50 Pa keeps every parameter off its bounds, so R-hat measures
+    mixing rather than a boundary pile-up at G_inf = 0.
+    """
+    rng = np.random.default_rng(3)
+    G_i = [1e3] * len(taus)
+    if mode == "relaxation":
+        x = np.logspace(-2, 1, 30)
+        y = _relaxation(x, 50.0, G_i, taus)
+        y = y + 0.005 * np.max(y) * rng.standard_normal(x.size)
+    else:
+        x = np.logspace(-1, 2.5, 30)
+        Gs = _complex_modulus(x, 50.0, G_i, taus)
+        y = np.column_stack([Gs.real, Gs.imag])
+        y = y + 0.005 * np.max(np.abs(Gs)) * rng.standard_normal(y.shape)
+    if reverse:
+        x, y = x[::-1], y[::-1]
+    model = GeneralizedMaxwell(len(taus))
+    model.fit(x, y, test_mode=mode, optimization_factor=None)
+    result = model.fit_bayesian(
+        x,
+        y,
+        test_mode=mode,
+        num_warmup=200,
+        num_samples=200,
+        num_chains=2,
+        seed=0,
+    )
+    samples = result.posterior_samples
+    med = np.sort([np.median(samples[f"tau_{i + 1}"]) for i in range(len(taus))])
+    np.testing.assert_allclose(med, taus, rtol=0.05)
+    assert max(result.diagnostics["r_hat"].values()) < 1.05
+
+
 def test_tau_prior_window_follows_the_data_and_user_prior_overrides():
     """tau bounds shrink to [x_min/10, x_max*10] (1/omega for oscillation)."""
     model = GeneralizedMaxwell(2)
@@ -217,6 +286,9 @@ def test_tau_prior_window_follows_the_data_and_user_prior_overrides():
     w = np.logspace(-1, 2, 10)
     out = model.bayesian_parameter_bounds(dict(bounds), w, w, "oscillation")
     np.testing.assert_allclose(out["tau_2"], (1e-3, 1e2))
+    for mode in ("flow_curve", "laos"):
+        out = model.bayesian_parameter_bounds(dict(bounds), w, w, mode)
+        assert out["tau_1"] == bounds["tau_1"], mode
     assert model.bayesian_prior_factory("tau_1", 1e-3, 1e2) is not None
     model.parameters.get("tau_1").prior = {"type": "lognormal", "loc": 0, "scale": 1}
     out = model.bayesian_parameter_bounds(dict(bounds), t, t, "relaxation")

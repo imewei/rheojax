@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from rheojax.gui.foundation.metrics import worst_chain_bfmi
 from rheojax.gui.foundation.priors import (
+    drop_unedited_model_priors,
     map_centered_priors,
     numpyro_priors_for_editor,
 )
@@ -439,6 +440,13 @@ class NutsStep(QWidget):
         # was never seeded via load_suggested_priors(), it's empty and we fall back
         # to the raw suggested_priors(), matching pre-Task-7 behavior exactly.
         priors = self._priors_editor.to_numpyro_priors() or self.suggested_priors()
+        # Unedited suggestion rows must not override the model's own priors.
+        priors = drop_unedited_model_priors(
+            priors,
+            self.suggested_priors(),
+            self._state.model_key,
+            self._state.model_config,
+        )
         # Guard against re-entrant clicks: _sample_fn pumps a nested event
         # loop (see fit_controller._run_on_thread) while staying responsive,
         # so both buttons must be disabled for the duration -- otherwise a

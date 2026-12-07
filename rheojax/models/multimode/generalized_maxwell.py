@@ -188,20 +188,25 @@ class GeneralizedMaxwell(BaseModel):
     ) -> dict[str, tuple[float | None, float | None]]:
         """Restrict each tau_i to the window the data can resolve.
 
-        Time-domain protocols use [t_min/10, t_max*10]; oscillation and flow
-        curves use the same window on 1/x (x = omega or shear rate). A mode
-        outside it is flat (tau << t_min) or constant (tau >> t_max) over the
-        data, so the likelihood cannot place it, and a uniform prior over the
-        registered (1e-6, 1e6) s bounds lets NUTS drift to the upper edge.
+        Relaxation, creep and startup use [t_min/10, t_max*10]; oscillation
+        uses the same window on 1/omega. A mode outside it is flat
+        (tau << t_min) or constant (tau >> t_max) over the data, so the
+        likelihood cannot place it, and a uniform prior over the registered
+        (1e-30, 1e30) s bounds lets NUTS drift to the upper edge. Other
+        protocols keep their bounds: steady-flow viscosity depends only on
+        the products G_i*tau_i, so the shear-rate axis does not bound tau_i,
+        and a LAOS time axis spans periods, not relaxation times.
         The window is intersected with the registered bounds. A tau with a
         user ``Parameter.prior`` dict keeps its registered bounds.
         """
         mode = str(getattr(test_mode, "value", test_mode))
+        if mode not in ("relaxation", "creep", "startup", "oscillation"):
+            return bounds
         x = np.asarray(X, dtype=float).ravel()
         x = x[np.isfinite(x) & (x > 0)]
         if x.size == 0:
             return bounds
-        if mode in ("oscillation", "steady_shear", "rotation", "flow_curve"):
+        if mode == "oscillation":
             lo, hi = 0.1 / x.max(), 10.0 / x.min()
         else:
             lo, hi = 0.1 * x.min(), 10.0 * x.max()

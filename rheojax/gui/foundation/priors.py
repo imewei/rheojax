@@ -89,3 +89,58 @@ def map_centered_priors(map_estimate: dict[str, float]) -> dict[str, dict]:
             priors[name] = {"type": "lognormal", "loc": loc, "scale": 1.0}
     priors["sigma"] = {"type": "halfnormal", "scale": 1.0}
     return priors
+
+
+def _same_prior(a: dict, b: dict) -> bool:
+    """Equal family and parameters, to the editor's 6-decimal spinbox step."""
+    if a.keys() != b.keys() or str(a.get("type")) != str(b.get("type")):
+        return False
+    return all(
+        math.isclose(float(a[k]), float(b[k]), rel_tol=1e-9, abs_tol=1e-6)
+        for k in a
+        if k != "type"
+    )
+
+
+def drop_unedited_model_priors(
+    priors: dict[str, dict],
+    suggested: dict[str, dict],
+    model_key: str | None,
+    model_config: dict | None = None,
+) -> dict[str, dict]:
+    """Remove suggestion rows the model's own prior should replace.
+
+    A row still equal to the displayed MAP suggestion is not a user setting.
+    When the model supplies a prior for that parameter through
+    ``bayesian_prior_factory`` (and its data-dependent bounds through
+    ``bayesian_parameter_bounds``), sending the row as ``Parameter.prior``
+    would override both. Edited rows, and rows for parameters the model does
+    not cover, are kept.
+    """
+    if not model_key:
+        return priors
+    from rheojax.core.registry import ModelRegistry
+
+    try:
+        model = ModelRegistry.create(model_key, **(model_config or {}))
+    except Exception:  # noqa: BLE001 -- unknown or unbuildable model: keep all
+        return priors
+    factory = getattr(model, "bayesian_prior_factory", None)
+    if not callable(factory):
+        return priors
+    out: dict[str, dict] = {}
+    for name, spec in priors.items():
+        param = model.parameters.get(name)
+        if (
+            param is not None
+            and param.bounds is not None
+            and name in suggested
+            and _same_prior(spec, suggested[name])
+        ):
+            lo, hi = param.bounds
+            lo = -math.inf if lo is None else float(lo)
+            hi = math.inf if hi is None else float(hi)
+            if factory(name, lo, hi) is not None:
+                continue
+        out[name] = spec
+    return out
