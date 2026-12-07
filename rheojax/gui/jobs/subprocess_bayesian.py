@@ -322,19 +322,16 @@ def _run_bayesian_body(
                 if var_name in ss:
                     sample_stats_np[var_name] = np.asarray(ss[var_name].values)
 
-    from rheojax.gui.foundation.metrics import bfmi as _bfmi
+    from rheojax.gui.foundation.metrics import worst_chain_bfmi
 
     energy_arr = sample_stats_np.get("energy")
-    if energy_arr is not None:
-        # energy_arr shape: (chains, draws); compute per-chain BFMI and average
-        if energy_arr.ndim == 2:
-            bfmi_val = float(
-                np.mean([_bfmi(energy_arr[c]) for c in range(energy_arr.shape[0])])
-            )
-        else:
-            bfmi_val = _bfmi(energy_arr)
-    else:
-        bfmi_val = float("nan")
+    # Worst chain (as core's compute_bfmi): a stuck chain must not be averaged
+    # away by healthy ones.
+    bfmi_val = (
+        worst_chain_bfmi(energy_arr, num_chains)
+        if energy_arr is not None
+        else float("nan")
+    )
 
     # Computed eagerly (up to 50 extra model.predict() calls) rather than
     # lazily from step5_visualize.py on first view: this already runs in the
@@ -365,8 +362,8 @@ def _run_bayesian_body(
         "dataset_id": dataset_id,
         "posterior_samples": posterior_samples_np,
         "summary": bayesian_result.summary,
-        "r_hat": dict(bayesian_result.r_hat) if bayesian_result.r_hat else {},
-        "ess": dict(bayesian_result.ess) if bayesian_result.ess else {},
+        "r_hat": _nan_to_none(bayesian_result.r_hat),
+        "ess": _nan_to_none(bayesian_result.ess),
         "divergences": int(bayesian_result.divergences),
         "credible_intervals": credible_intervals,
         "mcmc_time": mcmc_time,
@@ -380,6 +377,21 @@ def _run_bayesian_body(
         "diagnostics_valid": bayesian_result.diagnostics_valid,
         "y_band": y_band,
     }
+
+
+def _nan_to_none(values) -> dict:
+    """Per-parameter diagnostics with non-finite entries replaced by None.
+
+    Finite values are kept as computed; None marks "unavailable" and survives
+    strict JSON, where NaN does not.
+    """
+    out: dict = {}
+    for name, v in (values or {}).items():
+        try:
+            out[name] = float(v) if np.isfinite(v) else None
+        except (TypeError, ValueError):
+            out[name] = None
+    return out
 
 
 def _child_main(result_q, progress_q, kwargs) -> None:

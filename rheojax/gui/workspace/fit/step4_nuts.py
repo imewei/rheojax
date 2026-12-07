@@ -19,8 +19,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from rheojax.gui.foundation.metrics import bfmi
-from rheojax.gui.foundation.priors import map_centered_priors
+from rheojax.gui.foundation.metrics import worst_chain_bfmi
+from rheojax.gui.foundation.priors import (
+    map_centered_priors,
+    numpyro_priors_for_editor,
+)
 from rheojax.gui.foundation.state import FitState
 from rheojax.gui.jobs.cancellation import CancellationError
 from rheojax.gui.utils.layout_helpers import set_panel_margins
@@ -41,13 +44,21 @@ def _diagnostics_verdict(nuts_result: dict) -> dict:
     it to flag a warning badge; NutsStep.is_ready() ignores it entirely.
     """
     reasons: list[str] = []
+    num_chains = nuts_result.get("num_chains")
+    single_chain = num_chains is not None and int(num_chains) < 2
+    if single_chain:
+        # Between-chain R-hat does not exist for one chain; this is not a
+        # "too high" value, so report it as unavailable once.
+        reasons.append("r_hat unavailable (single chain)")
     for name, r_hat in (nuts_result.get("r_hat") or {}).items():
-        if r_hat is None:
+        if r_hat is None or single_chain:
             continue
         # `nan > threshold` is always False in Python, so a degenerate chain
         # (e.g. zero-variance) whose az.rhat() legitimately returns NaN would
         # otherwise silently read as "converged" instead of "unverifiable".
-        if (isinstance(r_hat, float) and math.isnan(r_hat)) or r_hat > _R_HAT_THRESHOLD:
+        if isinstance(r_hat, float) and math.isnan(r_hat):
+            reasons.append(f"r_hat unavailable for {name}")
+        elif r_hat > _R_HAT_THRESHOLD:
             reasons.append(f"r_hat too high for {name}")
     for name, ess in (nuts_result.get("ess") or {}).items():
         if ess is None:
@@ -55,10 +66,10 @@ def _diagnostics_verdict(nuts_result: dict) -> dict:
         if (isinstance(ess, float) and math.isnan(ess)) or ess < _ESS_MIN:
             reasons.append(f"ESS too low for {name}")
     sample_stats = nuts_result.get("sample_stats") or {}
-    # Prefer run_bayesian_isolated's own per-chain-averaged "bfmi" (correct);
-    # only recompute from the flattened multi-chain energy array (biased --
-    # mixes cross-chain energy-level offsets into one variance calc) when
-    # that top-level key is absent, e.g. in standalone/unit-test callers.
+    # Prefer run_bayesian_isolated's own worst-chain "bfmi"; only recompute
+    # from the energy array (worst chain; a flat vector is split by
+    # num_chains) when that top-level key is absent, e.g. in standalone/
+    # unit-test callers.
     top_level_bfmi = nuts_result.get("bfmi")
     if top_level_bfmi is not None:
         if isinstance(top_level_bfmi, float) and math.isnan(top_level_bfmi):
@@ -73,8 +84,10 @@ def _diagnostics_verdict(nuts_result: dict) -> dict:
     else:
         energy = sample_stats.get("energy")
         if energy is not None and len(energy) > 0:
-            b = bfmi(energy)
-            if b < _BFMI_MIN:
+            b = worst_chain_bfmi(energy, nuts_result.get("num_chains"))
+            if math.isnan(b):
+                reasons.append("BFMI unavailable (chain structure unknown)")
+            elif b < _BFMI_MIN:
                 reasons.append("BFMI too low")
     # Prefer run_bayesian_isolated's own top-level "divergences" count --
     # it comes straight from mcmc.get_extra_fields() (BayesianService's
@@ -97,6 +110,10 @@ def _diagnostics_verdict(nuts_result: dict) -> dict:
         n_divergences = int(np.asarray(diverging).sum()) if diverging is not None else 0
     if n_divergences:
         reasons.append(f"{n_divergences} divergent transitions")
+    if nuts_result.get("diagnostics_valid") is False and not reasons:
+        # Core could not validate every diagnostic (or BFMI fell below its
+        # threshold); never report that as converged.
+        reasons.append("diagnostics could not be validated")
     return {
         "converged": not reasons,
         "reasons": reasons,
@@ -141,8 +158,16 @@ class NutsStep(QWidget):
         self._priors_editor = PriorsEditor(self)
         # state.nuts_config.priors holds only priors the user edited; an empty
         # dict means "use the NLSQ-MAP suggestion". Restore them on reopen.
-        if self._state.nuts_config.priors:
-            self._priors_editor.load_numpyro_priors(self._state.nuts_config.priors)
+        # With no stored edits but an NLSQ result (e.g. a reopened project),
+        # show the suggestion in the editor; it is display-only here and is not
+        # written to nuts_config.priors, so "no edits" stays distinguishable.
+        initial = self._state.nuts_config.priors or (
+            self.suggested_priors()
+            if (self._state.nlsq_result or {}).get("params")
+            else {}
+        )
+        if initial:
+            self._priors_editor.load_numpyro_priors(numpyro_priors_for_editor(initial))
         self._priors_editor.prior_changed.connect(self._on_prior_changed)
         self._priors_editor.priors_reset.connect(self._on_priors_reset)
 
@@ -347,7 +372,9 @@ class NutsStep(QWidget):
         A fresh suggestion supersedes earlier user edits, so the stored custom
         priors are cleared (empty means "use the suggestion").
         """
-        self._priors_editor.load_numpyro_priors(self.suggested_priors())
+        self._priors_editor.load_numpyro_priors(
+            numpyro_priors_for_editor(self.suggested_priors())
+        )
         self._state.nuts_config.priors = {}
 
     def set_target_accept(self, v: float) -> None:

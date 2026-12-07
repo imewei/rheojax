@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import uuid
 from pathlib import Path
 
@@ -10,6 +9,7 @@ from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 from rheojax.gui.compat import QFileDialog, QThreadPool
 from rheojax.gui.foundation.library import DatasetLibrary, DatasetRef
 from rheojax.gui.foundation.state import ActiveJobsState, TransformState
+from rheojax.gui.foundation.strict_json import dumps_strict
 from rheojax.gui.jobs.export_worker import ExportWorker
 from rheojax.gui.resources.styles.tokens import field_label_style
 from rheojax.gui.services.export_service import ExportService
@@ -150,15 +150,13 @@ class TransformExportStep(QWidget):
         structured = result.get("result")
         if structured:
             result_path = directory / f"{self._state.transform_key}_result.json"
-            result_path.write_text(json.dumps(structured, default=str, indent=2))
+            result_path.write_text(dumps_strict(structured, indent=2))
             written["result"] = result_path
 
         provenance_path = directory / "provenance.json"
         provenance_path.write_text(
-            json.dumps(
-                self.provenance() if provenance is None else provenance,
-                default=str,
-                indent=2,
+            dumps_strict(
+                self.provenance() if provenance is None else provenance, indent=2
             )
         )
         written["provenance"] = provenance_path

@@ -229,7 +229,17 @@ class VisualizeStep(QWidget):
         # verdict() already guards this exact case), so filter those before
         # aggregating -- max() raises TypeError comparing None to a float.
         r_hat_vals = [v for v in r_hat.values() if v is not None]
-        if r_hat_vals:
+        n_chains = result.get("num_chains")
+        all_nan = bool(r_hat_vals) and all(
+            isinstance(v, float) and math.isnan(v) for v in r_hat_vals
+        )
+        if n_chains is not None and int(n_chains) < 2:
+            self._rhat_label.setText("R-hat: N/A (single chain)")
+            self._rhat_label.setStyleSheet(mono_style)
+        elif all_nan:
+            self._rhat_label.setText("R-hat: N/A (unavailable)")
+            self._rhat_label.setStyleSheet(mono_style)
+        elif r_hat_vals:
             max_rhat = max(r_hat_vals)
             # Check every value for NaN individually rather than only the
             # aggregate: max()/min() are order-dependent with NaN present

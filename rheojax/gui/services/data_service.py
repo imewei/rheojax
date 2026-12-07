@@ -612,6 +612,13 @@ class DataService:
             logger.debug("Detected oscillation from complex y-data")
             return "oscillation"
 
+        # The trend tests below read y against increasing x; a file exported
+        # high-to-low (descending time or frequency) must classify like its
+        # ascending twin, so order by x first.
+        if x.ndim == 1 and y.ndim == 1 and len(x) == len(y) and len(x) > 1:
+            order = np.argsort(x, kind="stable")
+            x, y = x[order], y[order]
+
         # Get basic statistics
         x_min, x_max = np.min(x), np.max(x)
 

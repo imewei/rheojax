@@ -781,7 +781,16 @@ class ArvizCanvas(BaseArviZWidget):
             self._plot_fallback("ArviZ not installed")
 
     def _plot_rank(self) -> None:
-        """Generate rank plot."""
+        """Generate rank plot (a multi-chain diagnostic)."""
+        posterior = getattr(self._inference_data, "posterior", None)
+        n_chains = int(posterior.sizes.get("chain", 1)) if posterior is not None else 1
+        if n_chains < 2:
+            self._plot_fallback(
+                "Rank plots compare chains and need at least 2 chains.\n\n"
+                f"This run has {n_chains}. Re-run NUTS with 2 or more chains "
+                "to see chain-mixing diagnostics (rank, R-hat)."
+            )
+            return
         self._plot_per_variable("plot_rank")
 
     def _plot_ess(self) -> None:

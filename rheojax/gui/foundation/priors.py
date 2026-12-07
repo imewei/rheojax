@@ -38,6 +38,24 @@ def adapt_prior(editor_dict: dict) -> dict:
     return {"type": t, **params}
 
 
+def numpyro_priors_for_editor(priors: dict[str, dict]) -> dict[str, dict]:
+    """Invert :func:`adapt_prior` for every entry, ready for ``PriorsEditor.load_numpyro_priors``.
+
+    The editor keeps ``scale`` for the Exponential family while the sampler
+    (and the project file) use ``rate = 1 / scale``; loading ``rate`` unchanged
+    leaves the editor on its default scale. All other families use the same
+    parameter names on both sides and pass through unchanged.
+    """
+    out: dict[str, dict] = {}
+    for name, spec in priors.items():
+        spec = dict(spec)
+        if str(spec.get("type", "")).lower() == "exponential" and "rate" in spec:
+            rate = float(spec.pop("rate"))
+            spec["scale"] = 1.0 / rate if rate > 0.0 else 1.0
+        out[name] = spec
+    return out
+
+
 def map_centered_priors(map_estimate: dict[str, float]) -> dict[str, dict]:
     """Build LogNormal priors centered on MAP values plus a HalfNormal sigma prior.
 

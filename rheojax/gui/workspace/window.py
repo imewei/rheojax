@@ -411,7 +411,18 @@ class WorkspaceWindow(QMainWindow, _WindowChrome):
             _qc,
         )
 
-        self._build_workspace(app_state)
+        self.startup_error: str | None = None
+        try:
+            self._build_workspace(app_state)
+        except Exception as exc:  # noqa: BLE001 - fall back to an empty project
+            # e.g. ``--project`` naming a file whose restored state a step body
+            # cannot render. An empty, usable window plus a visible error beats
+            # an exception out of the constructor.
+            logger.error("Initial workspace build failed", error=str(exc))
+            self._discard_partial_workspace()
+            self.startup_error = str(exc)
+            self._build_workspace(AppState())
+            self.statusBar().show_message(f"Project could not be opened: {exc}", 10000)
         self._setup_os_theme_watcher()
         QShortcut(QKeySequence("Ctrl+K"), self, self._open_command_palette)
         # Ctrl+1..Ctrl+9 jump to a step in the *current* mode's wizard.
@@ -668,9 +679,38 @@ class WorkspaceWindow(QMainWindow, _WindowChrome):
         self._pipeline_bodies = []
 
     def _rebuild(self, new_state: AppState) -> None:
+        """Replace the workspace; on failure restore the previous one and re-raise.
+
+        Construction of the new workspace can fail on state the loader accepted
+        (a step body raising while it renders restored results). Without the
+        rollback the window is left holding the new state with no step bodies,
+        no project path and a mode it cannot switch to.
+        """
+        old_state = self._state
         self._epoch += 1
         self._dispose_workspace()
-        self._build_workspace(new_state)
+        try:
+            self._build_workspace(new_state)
+        except Exception:
+            self._epoch += 1
+            self._discard_partial_workspace()
+            self._build_workspace(old_state)
+            raise
+
+    def _discard_partial_workspace(self) -> None:
+        """Drop whatever a failed ``_build_workspace`` left behind."""
+        for attr in ("_canvas", "_rail", "_splitter"):
+            widget = getattr(self, attr, None)
+            if widget is not None:
+                try:
+                    widget.deleteLater()
+                except RuntimeError:  # C++ object already deleted
+                    pass
+        self._controllers = {}
+        self._body_lists = {}
+        self._fit_bodies = []
+        self._transform_bodies = []
+        self._pipeline_bodies = []
 
     def _guard(self, epoch_at_connect: int, fn):
         def wrapped(*args, **kwargs):
@@ -713,7 +753,16 @@ class WorkspaceWindow(QMainWindow, _WindowChrome):
                 ) as exc:
                     QMessageBox.critical(self, "Open Failed", str(exc))
                     return
-                self._rebuild(new_state)
+                try:
+                    self._rebuild(new_state)
+                except Exception as exc:  # noqa: BLE001 - previous workspace restored
+                    logger.error("Open project failed", path=str(path), error=str(exc))
+                    QMessageBox.critical(
+                        self,
+                        "Open Failed",
+                        f"The project could not be opened: {exc}",
+                    )
+                    return
                 self._state.project.dirty = False
                 self._state.project.path = path
                 self.statusBar().show_message("Project opened", 2000)
@@ -1213,6 +1262,33 @@ class WorkspaceWindow(QMainWindow, _WindowChrome):
             return test_mode
         return protocol.value if protocol is not None else test_mode
 
+    @classmethod
+    def _resolve_import_test_mode(cls, rheo_data, service) -> str | None:
+        """Protocol for an imported dataset.
+
+        Priority: an explicit ``test_mode`` (manual override), the loader's own
+        detection, a conclusive core detection (declared metadata, complex
+        data, domain, units), and only then the GUI shape heuristic.
+        """
+        from rheojax.core.test_modes import detect_test_mode_with_confidence
+
+        meta = rheo_data.metadata
+        explicit = meta.get("test_mode")
+        if explicit:
+            return cls._normalize_import_test_mode(getattr(explicit, "value", explicit))
+        loader_mode = meta.get("detected_test_mode")
+        if loader_mode:
+            return cls._normalize_import_test_mode(
+                getattr(loader_mode, "value", loader_mode)
+            )
+        try:
+            mode, conclusive = detect_test_mode_with_confidence(rheo_data)
+        except ValueError:
+            conclusive = False
+        if conclusive:
+            return cls._normalize_import_test_mode(mode.value)
+        return cls._normalize_import_test_mode(service.detect_test_mode(rheo_data))
+
     def _on_import_requested(self) -> None:
         """Handle LibraryRail's "+ Import data..." button."""
         from PySide6.QtWidgets import QFileDialog
@@ -1334,8 +1410,7 @@ class WorkspaceWindow(QMainWindow, _WindowChrome):
         for rheo_data in datasets:
             meta = rheo_data.metadata
             source_file = meta.pop("_source_file", None)
-            test_mode = meta.get("test_mode") or service.detect_test_mode(rheo_data)
-            test_mode = self._normalize_import_test_mode(test_mode)
+            test_mode = self._resolve_import_test_mode(rheo_data, service)
             meta["test_mode"] = test_mode
 
             if source_file and source_file not in hash_cache:

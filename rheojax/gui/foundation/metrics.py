@@ -89,3 +89,26 @@ def bfmi(energy) -> float:
     if denom == 0.0:
         return 0.0
     return float(np.mean(np.diff(e) ** 2) / denom)
+
+
+def worst_chain_bfmi(energy, num_chains: int | None = None) -> float:
+    """Worst-chain E-BFMI, matching ``rheojax.core.bayesian_diagnostics``.
+
+    A pathological chain must not be diluted by healthy ones, so the minimum
+    over chains is returned. ``energy`` is ``(chains, draws)``, or a flat
+    vector that is split into ``num_chains`` equal chains. NaN means the
+    chain structure cannot be recovered (flat vector, ``num_chains`` > 1 not
+    dividing its length) or the energy is missing.
+    """
+    e = np.asarray(energy, dtype=float)
+    if e.ndim == 0 or e.size == 0:
+        return float("nan")
+    if e.ndim == 1:
+        n = int(num_chains or 1)
+        if n < 1 or e.size % n:
+            return float("nan")
+        e = e.reshape(n, -1)
+    elif e.ndim != 2:
+        return float("nan")
+    values = [bfmi(chain) for chain in e if chain.size > 1]
+    return float(np.nanmin(values)) if values else float("nan")

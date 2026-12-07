@@ -81,3 +81,19 @@ def test_all_constant_shows_empty_selection_message(qtbot, plot_type, monkeypatc
     assert not called
     texts = [t.get_text() for t in canvas._figure.axes[0].texts]
     assert any("No non-degenerate parameters" in t for t in texts)
+
+
+def test_rank_with_single_chain_shows_explanatory_message(qtbot):
+    canvas = _render(qtbot, "rank", _idata(3, 1))
+
+    assert not _status(canvas).startswith("Error")
+    texts = [t.get_text() for t in canvas._figure.axes[0].texts]
+    assert any("at least 2 chains" in t and "has 1" in t for t in texts)
+
+
+@pytest.mark.parametrize("plot_type", ["ess", "autocorr", "trace", "posterior"])
+def test_other_panels_still_render_with_single_chain(qtbot, plot_type):
+    canvas = _render(qtbot, plot_type, _idata(3, 1))
+
+    assert not _status(canvas).startswith("Error"), _status(canvas)
+    assert len(canvas._figure.get_axes()) >= 3

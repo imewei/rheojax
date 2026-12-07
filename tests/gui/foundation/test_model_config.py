@@ -44,6 +44,8 @@ def test_model_config_none_is_backward_compat() -> None:
     res_no_kwarg = svc.fit("generalized_maxwell", data, {})
     res_none = svc.fit("generalized_maxwell", data, {}, model_config=None)
 
-    # Both default to n_modes=3; tau_3 must be present
-    assert "tau_3" in set(res_no_kwarg.parameters)
-    assert "tau_3" in set(res_none.parameters)
+    # Element minimization may legitimately drop modes of single-exponential
+    # data, so compare the two routes rather than a fixed mode count.
+    assert set(res_no_kwarg.parameters) == set(res_none.parameters)
+    for name, value in res_no_kwarg.parameters.items():
+        np.testing.assert_allclose(res_none.parameters[name], value, rtol=1e-6)

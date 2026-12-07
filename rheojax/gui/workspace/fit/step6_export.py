@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-import json
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +12,7 @@ from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 from rheojax.gui.compat import QFileDialog, QThreadPool
 from rheojax.gui.foundation.library import DatasetLibrary, DatasetRef
 from rheojax.gui.foundation.state import ActiveJobsState, FitState
+from rheojax.gui.foundation.strict_json import dumps_strict
 from rheojax.gui.jobs.export_worker import ExportWorker
 from rheojax.gui.resources.styles.tokens import field_label_style
 from rheojax.gui.services.export_service import ExportService
@@ -262,13 +262,11 @@ class ExportStep(QWidget):
                 for k in ("r_hat", "ess", "bfmi", "divergences", "verdict")
                 if k in nuts_result
             }
-            diagnostics_path.write_text(json.dumps(diagnostics, default=str, indent=2))
+            diagnostics_path.write_text(dumps_strict(diagnostics, indent=2))
             written["diagnostics"] = diagnostics_path
 
         provenance_path = directory / "provenance.json"
-        provenance_path.write_text(
-            json.dumps(snap["provenance"], default=str, indent=2)
-        )
+        provenance_path.write_text(dumps_strict(snap["provenance"], indent=2))
         written["provenance"] = provenance_path
 
         return written

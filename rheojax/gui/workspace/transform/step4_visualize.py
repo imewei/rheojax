@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QTabWidget, QVBoxLayout, QWidget
 
 import rheojax.transforms  # noqa: F401
@@ -9,6 +10,9 @@ from rheojax.core.registry import TransformRegistry
 from rheojax.gui.foundation.state import TransformState
 from rheojax.gui.utils.layout_helpers import set_panel_margins
 from rheojax.gui.widgets.pyqtgraph_canvas import PyQtGraphCanvas
+from rheojax.logging import get_logger
+
+logger = get_logger(__name__)
 
 _DOMAIN_CHANGING = {"spectral", "decomposition"}
 
@@ -35,6 +39,36 @@ def _xy(entry: Any) -> tuple[Any, Any] | None:
     return x, y
 
 
+def _components(name: str, x: Any, y: Any) -> list[tuple[str, Any, Any]]:
+    """Real-valued series to draw for one (x, y) payload entry.
+
+    Complex y (G* = G' + iG'') and paired (N, 2) [G', G''] columns become two
+    labelled real series; a real vector stays one series. The plot canvas takes
+    real data only.
+    """
+    y_arr = np.asarray(y)
+    x_arr = np.asarray(x)
+    if np.iscomplexobj(y_arr):
+        return [
+            (f"{name} G'", x_arr, y_arr.real),
+            (f"{name} G''", x_arr, y_arr.imag),
+        ]
+    if y_arr.ndim == 2 and y_arr.shape[1] == 2 and y_arr.shape[0] == x_arr.shape[0]:
+        return [
+            (f"{name} G'", x_arr, y_arr[:, 0]),
+            (f"{name} G''", x_arr, y_arr[:, 1]),
+        ]
+    return [(name, x_arr, y_arr)]
+
+
+def _draw(canvas: PyQtGraphCanvas, name: str, xy: tuple[Any, Any], *, line: bool):
+    for label, x, y in _components(name, *xy):
+        if line:
+            _plot_as_line(canvas, x, y, name=label)
+        else:
+            canvas.plot_data(x, y, name=label)
+
+
 class TransformVisualizeStep(QWidget):
     def __init__(self, state: TransformState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -59,15 +93,30 @@ class TransformVisualizeStep(QWidget):
         re-plotting onto persistent canvases. Call after RunStep emits
         `finished`.
         """
+        # Build every tab before touching the live ones, and degrade a tab
+        # that cannot be drawn to a message: a plotting error must neither
+        # leave the step with zero tabs nor escape into the Qt event loop.
+        primary = "Input vs output" if self.view_mode() == "overlay" else "Output"
+        built: list[tuple[str, QWidget]] = []
+        for name, builder in (
+            (primary, self._build_primary_tab),
+            ("Result", self._build_result_tab),
+        ):
+            try:
+                built.append((name, builder()))
+            except Exception as exc:  # noqa: BLE001 - shown in place of the plot
+                logger.error("Transform visualize tab failed", tab=name, error=str(exc))
+                label = QLabel(f"Could not draw this view: {exc}", self)
+                label.setWordWrap(True)
+                built.append((name, label))
         while self._tabs.count():
             widget = self._tabs.widget(0)
             self._tabs.removeTab(0)
             if widget is not None:
                 widget.deleteLater()
         self._names = []
-        primary = "Input vs output" if self.view_mode() == "overlay" else "Output"
-        self._add(primary, self._build_primary_tab())
-        self._add("Result", self._build_result_tab())
+        for name, widget in built:
+            self._add(name, widget)
 
     def _add(self, name: str, widget: QWidget) -> None:
         self._tabs.addTab(widget, name)
@@ -99,9 +148,9 @@ class TransformVisualizeStep(QWidget):
         if self.view_mode() == "overlay":
             canvas = PyQtGraphCanvas(self)
             if input_xy is not None:
-                canvas.plot_data(*input_xy, name="Input")
+                _draw(canvas, "Input", input_xy, line=False)
             if output_xy is not None:
-                _plot_as_line(canvas, *output_xy, name="Output")
+                _draw(canvas, "Output", output_xy, line=True)
             return canvas
 
         # Domain-changing transforms (e.g. fft_analysis, spp_decomposer): the
@@ -114,9 +163,9 @@ class TransformVisualizeStep(QWidget):
         input_canvas.set_labels(title="Input")
         output_canvas.set_labels(title="Output")
         if input_xy is not None:
-            input_canvas.plot_data(*input_xy, name="Input")
+            _draw(input_canvas, "Input", input_xy, line=False)
         if output_xy is not None:
-            _plot_as_line(output_canvas, *output_xy, name="Output")
+            _draw(output_canvas, "Output", output_xy, line=True)
         layout.addWidget(input_canvas)
         layout.addWidget(output_canvas)
         return panel

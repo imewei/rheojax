@@ -770,14 +770,30 @@ class ExportService:
                     report_lines.append("| Parameter | R-hat |\n")
                     report_lines.append("|-----------|-------|\n")
                     for param, rhat in diag["r_hat"].items():
-                        report_lines.append(f"| {param} | {rhat:.4f} |\n")
+                        report_lines.append(
+                            f"| {param} | "
+                            + (
+                                "N/A"
+                                if rhat is None or not np.isfinite(rhat)
+                                else f"{rhat:.4f}"
+                            )
+                            + " |\n"
+                        )
                     report_lines.append("\n")
                 if "ess" in diag:
                     report_lines.append("### Effective Sample Size\n")
                     report_lines.append("| Parameter | ESS |\n")
                     report_lines.append("|-----------|-----|\n")
                     for param, ess in diag["ess"].items():
-                        report_lines.append(f"| {param} | {ess:.0f} |\n")
+                        report_lines.append(
+                            f"| {param} | "
+                            + (
+                                "N/A"
+                                if ess is None or not np.isfinite(ess)
+                                else f"{ess:.0f}"
+                            )
+                            + " |\n"
+                        )
                     report_lines.append("\n")
 
             logger.debug(

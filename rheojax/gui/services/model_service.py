@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from rheojax.core.base import _as_complex_if_two_column
 from rheojax.core.data import RheoData
 from rheojax.core.parameters import Parameter
 from rheojax.core.registry import Registry
@@ -103,6 +104,41 @@ _NLSQ_ONLY_KWARGS = frozenset(
 SAMPLING_PROTOCOL_KWARGS = tuple(
     k for k in PROTOCOL_KWARGS if k not in _NLSQ_ONLY_KWARGS
 )
+
+
+# Per-point vectors that must follow x when the axis is sorted at the fit boundary.
+_ALIGNED_FIT_KEYS = (
+    "weights",
+    "sigma",
+    "y_err",
+    "strain",
+    "gamma_dot",
+    "sigma_applied",
+)
+
+
+def _count_observations(y: np.ndarray, weights: Any = None) -> int:
+    """Scalar observations a fit can use: finite values, complex counted twice.
+
+    Points with a non-positive weight are masked out of the fit and not counted.
+    """
+    y = np.asarray(y)
+    keep = np.ones(y.shape[0], dtype=bool) if y.ndim else np.ones(1, dtype=bool)
+    if weights is not None:
+        w = np.asarray(weights, dtype=float)
+        if w.ndim == 1 and w.shape[0] == keep.shape[0]:
+            keep &= w > 0
+    y = np.atleast_1d(y)[keep]
+    per_point = 2 if np.iscomplexobj(y) else (y.shape[1] if y.ndim > 1 else 1)
+    finite = np.isfinite(y)
+    if finite.ndim > 1:
+        finite = finite.all(axis=tuple(range(1, finite.ndim)))
+    return int(finite.sum()) * per_point
+
+
+def _is_unsorted_axis(x: np.ndarray) -> bool:
+    """True for a 1-D axis that is not non-decreasing (predict() rejects it)."""
+    return x.ndim == 1 and len(x) > 1 and bool(np.any(np.diff(x) < 0))
 
 
 def infer_model_kwargs(model_name: str, param_names: list[str]) -> dict[str, Any]:
@@ -1018,13 +1054,61 @@ class ModelService:
             for gui_only in ("use_bounds", "verbose"):
                 fit_kwargs.pop(gui_only, None)
 
+            # Canonical layout at the fit boundary: paired [G', G''] columns
+            # become the complex vector the model fits and predicts, and a
+            # descending axis (frequency sweeps exported high to low) is
+            # sorted ascending once, together with y and any per-point
+            # vectors, because predict() rejects it. Outputs are restored to
+            # the caller's order below.
+            x_caller = x
+            y = _as_complex_if_two_column(y)
+            order = None
+            if canonical_test_mode != "flow_curve" and _is_unsorted_axis(x):
+                order = np.argsort(x, kind="stable")
+                x, y = x[order], y[order]
+                for key in _ALIGNED_FIT_KEYS:
+                    val = fit_kwargs.get(key)
+                    if isinstance(val, np.ndarray | list | tuple):
+                        arr = np.asarray(val)
+                        if arr.ndim >= 1 and arr.shape[0] == len(order):
+                            fit_kwargs[key] = arr[order]
+
+            # Degrees of freedom: fewer scalar observations than free
+            # parameters cannot determine the fit, so it is refused instead of
+            # reporting finite-looking parameters and uncertainties.
+            n_free = sum(
+                not isinstance(p, _PinnedParameter) for p in model.parameters.values()
+            )
+            n_obs = _count_observations(y, fit_kwargs.get("weights"))
+            if n_obs < n_free:
+                msg = (
+                    f"Under-determined fit: {n_obs} usable observation(s) for "
+                    f"{n_free} free parameter(s). Provide more data points or "
+                    "fix some parameters."
+                )
+                logger.warning(msg, model=model_name)
+                return FitResult(
+                    model_name=model_name,
+                    parameters={},
+                    chi_squared=np.inf,
+                    success=False,
+                    message=msg,
+                    timestamp=datetime.now(),
+                    residuals=np.array([]),
+                    x_fit=np.array([]),
+                    y_fit=np.array([]),
+                    metadata={"error": msg, "n_obs": n_obs, "n_free": n_free},
+                )
+
             # Fit (this uses NLSQ by default)
             model.fit(x, y, **fit_kwargs)
             logger.debug("Model fit completed", model=model_name)
 
             # Get fitted values
             _post_fit_predict_kwargs: dict = {"test_mode": test_mode}
-            y_pred = model.predict(x, **_post_fit_predict_kwargs)
+            y_pred = _as_complex_if_two_column(
+                np.asarray(model.predict(x, **_post_fit_predict_kwargs))
+            )
 
             # Calculate residuals
             if np.iscomplexobj(y):
@@ -1095,6 +1179,14 @@ class ModelService:
                     pct_errors = np.abs(residuals / y_real) * 100
                     pct_errors = pct_errors[np.isfinite(pct_errors)]
                     mpe = float(np.mean(pct_errors)) if len(pct_errors) > 0 else 0.0
+
+            # Restore the caller's order for everything that is saved or shown
+            # (metrics above are order-invariant).
+            if order is not None:
+                inverse = np.argsort(order)
+                residuals_out, y_pred_out = residuals[inverse], y_pred[inverse]
+            else:
+                residuals_out, y_pred_out = residuals, y_pred
 
             # Get fitted parameters
             fitted_params = {
@@ -1181,6 +1273,12 @@ class ModelService:
                 ),
             )
 
+            # With as many observations as free parameters there are no
+            # residual degrees of freedom: the covariance is not meaningful.
+            if n_obs == n_free:
+                pcov = None
+                metadata["zero_dof"] = True
+
             # Propagate convergence status from NLSQ result (F-013 fix)
             fit_success = True
             fit_message = "Fit successful"
@@ -1221,6 +1319,13 @@ class ModelService:
                 fit_message = f"{fit_message} (poor fit: R²={r_squared:.3g})"
                 metadata["poor_fit"] = True
 
+            if metadata.get("zero_dof"):
+                fit_message = (
+                    f"{fit_message} (no residual degrees of freedom: "
+                    f"{n_obs} observations for {n_free} free parameters; "
+                    "uncertainties not available)"
+                )
+
             logger.info(
                 "Model fit complete",
                 model=model_name,
@@ -1240,9 +1345,9 @@ class ModelService:
                 timestamp=datetime.now(),
                 r_squared=float(r_squared) if r_squared is not None else 0.0,
                 mpe=float(mpe) if mpe is not None else 0.0,
-                residuals=residuals,
-                x_fit=x,
-                y_fit=y_pred,
+                residuals=residuals_out,
+                x_fit=x_caller,
+                y_fit=y_pred_out,
                 pcov=pcov,
                 rmse=float(rmse) if rmse is not None else None,
                 mae=float(mae) if mae is not None else None,
