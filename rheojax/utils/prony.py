@@ -182,7 +182,8 @@ def create_prony_parameter_set(n_modes: int) -> ParameterSet:
     symbol = "G"
     units = "Pa"
 
-    modulus_upper = 1e9
+    # Glassy polymer moduli reach a few GPa; 1e12 Pa leaves headroom.
+    modulus_upper = 1e12
 
     # Add equilibrium modulus (can be zero for liquids)
     param_set.add(

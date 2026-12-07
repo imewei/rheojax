@@ -124,7 +124,7 @@ Supported Protocols
      - Notes
    * - FLOW_CURVE
      - Analytical
-     - :math:`\sigma_E = 0` at steady state; :math:`\sigma = G_P \gamma + \eta_D \dot{\gamma}`
+     - Quiescent-rate approximation (:math:`V_{act}\to 0`): :math:`\sigma = G_E\dot{\gamma}/(2k_{BER,0}) + \eta_D \dot{\gamma}`, plus the growing elastic :math:`G_P \gamma`
    * - OSCILLATION
      - Analytical
      - Two Maxwell modes + :math:`G_P` plateau; :math:`\tau_{E,eff} = 1/(2k_{BER,0})`

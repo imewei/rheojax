@@ -175,6 +175,59 @@ class GeneralizedMaxwell(BaseModel):
         data_upper = np.broadcast_to(np.asarray(data_upper, dtype=float), len(names))
         return np.minimum(data_upper, np.asarray(registered, dtype=float))
 
+    def _user_prior(self, name: str) -> bool:
+        param = self.parameters.get(name)
+        return param is not None and isinstance(getattr(param, "prior", None), dict)
+
+    def bayesian_parameter_bounds(
+        self,
+        bounds: dict[str, tuple[float | None, float | None]],
+        X: np.ndarray,
+        y: np.ndarray,
+        test_mode,
+    ) -> dict[str, tuple[float | None, float | None]]:
+        """Restrict each tau_i to the window the data can resolve.
+
+        Time-domain protocols use [t_min/10, t_max*10]; oscillation and flow
+        curves use the same window on 1/x (x = omega or shear rate). A mode
+        outside it is flat (tau << t_min) or constant (tau >> t_max) over the
+        data, so the likelihood cannot place it, and a uniform prior over the
+        registered (1e-6, 1e6) s bounds lets NUTS drift to the upper edge.
+        The window is intersected with the registered bounds. A tau with a
+        user ``Parameter.prior`` dict keeps its registered bounds.
+        """
+        mode = str(getattr(test_mode, "value", test_mode))
+        x = np.asarray(X, dtype=float).ravel()
+        x = x[np.isfinite(x) & (x > 0)]
+        if x.size == 0:
+            return bounds
+        if mode in ("oscillation", "steady_shear", "rotation", "flow_curve"):
+            lo, hi = 0.1 / x.max(), 10.0 / x.min()
+        else:
+            lo, hi = 0.1 * x.min(), 10.0 * x.max()
+        for name, (b_lo, b_hi) in bounds.items():
+            if not name.startswith("tau_") or self._user_prior(name):
+                continue
+            new_lo = lo if b_lo is None else max(float(b_lo), lo)
+            new_hi = hi if b_hi is None else min(float(b_hi), hi)
+            if new_lo < new_hi:
+                bounds[name] = (new_lo, new_hi)
+        return bounds
+
+    def bayesian_prior_factory(self, name: str, lower: float, upper: float):
+        """Log-uniform prior on tau_i, so each decade of the window is equal.
+
+        Returns None (default prior) for other parameters, for a tau with a
+        user ``Parameter.prior`` dict, and for non-positive or infinite bounds.
+        """
+        if not name.startswith("tau_") or self._user_prior(name):
+            return None
+        if not (0.0 < lower < upper < np.inf):
+            return None
+        import numpyro.distributions as dist
+
+        return dist.LogUniform(float(lower), float(upper))
+
     def _fit(
         self,
         X: np.ndarray,

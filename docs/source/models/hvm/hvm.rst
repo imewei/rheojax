@@ -274,7 +274,7 @@ closed-form solutions, see :doc:`hvm_protocols`.
      - Key Result
    * - :ref:`Flow Curve <hvm-flow-curve>`
      - Analytical
-     - :math:`\sigma_E = 0` at steady state; :math:`\sigma^{ss} = G_P\gamma + \eta_D\dot{\gamma}`
+     - Quiescent-rate approximation (:math:`V_{act}\to 0`): :math:`\sigma^{ss} = G_E\dot{\gamma}/(2k_{BER,0}) + \eta_D\dot{\gamma}`, plus the growing elastic :math:`G_P\gamma`
    * - :ref:`SAOS <hvm-saos>`
      - Analytical
      - Two Maxwell modes + :math:`G_P` plateau; :math:`\hat{\tau}_E = 1/(2k_{BER,0})`

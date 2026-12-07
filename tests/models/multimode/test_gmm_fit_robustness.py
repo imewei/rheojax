@@ -145,8 +145,43 @@ def test_no_response_before_onset(mode):
         assert out[2] == pytest.approx(10.0 + 1e5 + 1e3)
 
 
-def test_fit_bayesian_posterior_is_located_at_the_data():
-    """NUTS must start from the NLSQ optimum, not a clamped 1e18 s tau."""
+def test_fit_bayesian_recovers_both_modes_and_converges():
+    """Both posterior modes sit at the generating taus, with converged chains.
+
+    Without a data window on tau the second mode drifted to ~1e26 s under
+    the linear-uniform prior over (1e-6, 1e6)-wide registered bounds.
+    """
+    t = np.logspace(-3, 3, 40)
+    # Comparable mode amplitudes and additive noise, matching the
+    # homoscedastic likelihood, so both modes are identifiable.
+    G = _relaxation(t, 10.0, [1e3, 5e2], [0.1, 10.0])
+    y = G + 5.0 * np.random.default_rng(1).standard_normal(t.size)
+    model = GeneralizedMaxwell(2)
+    model.fit(t, y, test_mode="relaxation", optimization_factor=None)
+    result = model.fit_bayesian(
+        t,
+        y,
+        test_mode="relaxation",
+        num_warmup=200,
+        num_samples=200,
+        num_chains=2,
+        seed=0,
+    )
+    samples = result.posterior_samples
+    tau = np.sort([np.median(samples["tau_1"]), np.median(samples["tau_2"])])
+    np.testing.assert_allclose(tau, [0.1, 10.0], rtol=0.1)
+    for name in ("tau_1", "tau_2", "G_1", "G_2"):
+        assert result.diagnostics["r_hat"][name] < 1.05, name
+    assert np.median(samples["sigma"]) == pytest.approx(5.0, rel=0.3)
+
+
+def test_fit_bayesian_weak_mode_stays_in_the_data_window():
+    """A weakly identified mode stays inside the observable window.
+
+    With 1% relative noise the 1e3 Pa mode is near the noise floor of the
+    1e5 Pa mode, so its tau is broad. Under a linear-uniform prior on the
+    registered bounds it drifted to ~1e26 s with R-hat ~2.7.
+    """
     t = np.logspace(-3, 3, 40)
     G = _relaxation(t, 10.0, [1e5, 1e3], [0.1, 10.0])
     y = G * (1 + 0.01 * np.random.default_rng(1).standard_normal(t.size))
@@ -158,10 +193,45 @@ def test_fit_bayesian_posterior_is_located_at_the_data():
         test_mode="relaxation",
         num_warmup=200,
         num_samples=200,
-        num_chains=1,
+        num_chains=2,
         seed=0,
     )
     samples = result.posterior_samples
-    tau = np.sort(np.stack([np.median(samples["tau_1"]), np.median(samples["tau_2"])]))
-    assert tau[0] == pytest.approx(0.1, rel=0.05)
-    assert np.median(samples["sigma"]) < 0.05 * np.max(y)
+    taus = np.stack([samples["tau_1"], samples["tau_2"]])
+    fast = int(np.argmin(np.median(taus, axis=1)))
+    assert np.median(taus[fast]) == pytest.approx(0.1, rel=0.05)
+    lo, hi = np.percentile(taus[1 - fast], [5, 95])
+    assert lo < 10.0 < hi
+    assert hi <= 10.0 * t.max()
+    assert max(result.diagnostics["r_hat"].values()) < 1.05
+
+
+def test_tau_prior_window_follows_the_data_and_user_prior_overrides():
+    """tau bounds shrink to [x_min/10, x_max*10] (1/omega for oscillation)."""
+    model = GeneralizedMaxwell(2)
+    bounds = {n: model.parameters.get(n).bounds for n in model.parameters}
+    t = np.logspace(-2, 1, 10)
+    out = model.bayesian_parameter_bounds(dict(bounds), t, t, "relaxation")
+    np.testing.assert_allclose(out["tau_1"], (1e-3, 1e2))
+    assert out["G_1"] == bounds["G_1"]
+    w = np.logspace(-1, 2, 10)
+    out = model.bayesian_parameter_bounds(dict(bounds), w, w, "oscillation")
+    np.testing.assert_allclose(out["tau_2"], (1e-3, 1e2))
+    assert model.bayesian_prior_factory("tau_1", 1e-3, 1e2) is not None
+    model.parameters.get("tau_1").prior = {"type": "lognormal", "loc": 0, "scale": 1}
+    out = model.bayesian_parameter_bounds(dict(bounds), t, t, "relaxation")
+    assert out["tau_1"] == bounds["tau_1"]
+    assert model.bayesian_prior_factory("tau_1", *bounds["tau_1"]) is None
+
+
+def test_two_gpa_oscillation_is_recovered():
+    """Glassy moduli of a few GPa lie inside the Prony modulus ceiling."""
+    w = np.logspace(-2, 2, 40)
+    Gs = _complex_modulus(w, 0.0, [2e9, 1e7], [0.1, 10.0])
+    y = np.column_stack([Gs.real, Gs.imag])
+    model = GeneralizedMaxwell(2)
+    model.fit(w, y, test_mode="oscillation", optimization_factor=None)
+    assert model._nlsq_result.success
+    pred = np.asarray(model.predict(w, test_mode="oscillation"))
+    pred = pred[:, 0] + 1j * pred[:, 1] if pred.ndim == 2 else pred
+    assert np.linalg.norm(pred - Gs) / np.linalg.norm(Gs) < 1e-6

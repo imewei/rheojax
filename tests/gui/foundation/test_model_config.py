@@ -44,6 +44,8 @@ def test_model_config_none_is_backward_compat() -> None:
     res_no_kwarg = svc.fit("generalized_maxwell", data, {})
     res_none = svc.fit("generalized_maxwell", data, {}, model_config=None)
 
+    assert res_no_kwarg.success and res_none.success
+    assert res_no_kwarg.parameters and res_none.parameters
     # Element minimization may legitimately drop modes of single-exponential
     # data, so compare the two routes rather than a fixed mode count.
     assert set(res_no_kwarg.parameters) == set(res_none.parameters)

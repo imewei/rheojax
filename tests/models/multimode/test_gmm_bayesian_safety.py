@@ -106,6 +106,8 @@ class TestConvergenceClassification:
         model = GeneralizedMaxwell(n_modes=3)
         model.fit(t, G_data, test_mode="relaxation", max_iter=10)
 
+        assert model._nlsq_result is not None and model._nlsq_result.success
+        assert len(list(model.parameters)) > 0
         assert float(model.parameters.get_value("G_inf")) == pytest.approx(1e6)
         np.testing.assert_allclose(np.asarray(model.predict(t)), G_data, rtol=1e-6)
 

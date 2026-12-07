@@ -193,8 +193,8 @@ Use multiple protocols to validate the HVM fit:
    * - :math:`\tau_{E,eff}` from SAOS = :math:`\tau_{E,eff}` from relaxation
      - Loss peak frequency :math:`\approx 1/\tau_{E,eff}`
      - TST feedback distorting linear regime
-   * - :math:`\sigma_E \to 0` at steady state
-     - E-network stress vanishes in long startup
+   * - :math:`\sigma_E` plateaus in long startup
+     - Plateau at or below :math:`G_E\dot\gamma/(2k_{BER,0})` (lower with stress-activated BER)
      - BER rate too slow; increase :math:`\nu_0` or reduce :math:`E_a`
    * - Arrhenius :math:`\ln k_{BER,0}` vs :math:`1/T` is linear
      - :math:`R^2 > 0.99` for 3+ temperatures
@@ -238,7 +238,7 @@ Vitrimer vs Conventional Transient Network
      - Evolving (:math:`\boldsymbol{\mu}^E_{nat}`)
    * - Steady-state stress
      - :math:`\sigma = \eta \dot{\gamma}`
-     - :math:`\sigma_E = 0` (BER erases all E-stress)
+     - :math:`\sigma_E = G_E\dot\gamma/(2k_{BER})` (BER relaxes E-stress at twice the rate)
    * - Permanent memory
      - None (fully relaxes)
      - :math:`G_P` plateau preserved

@@ -120,9 +120,13 @@ For a pure vitrimer with :math:`G_D=0`, the exchangeable term remains. The publi
 
 **Effect of TST kinetics:**
 
-With stress-dependent :math:`k_{BER}`, the approach to steady state is
-modified (faster exchange at higher stress), but the final steady state is
-still :math:`\sigma_E = 0` because the natural state always catches up.
+With stress-dependent :math:`k_{BER}`, faster exchange at higher stress
+lowers the steady exchange stress below :math:`G_E\dot\gamma/(2k_{BER,0})`.
+The difference :math:`\Delta_{xy}` does not vanish: the natural state lags
+the current state by :math:`\dot\gamma/(2k_{BER})`. The public flow curve is
+the quiescent-rate approximation (:math:`V_{act}\to 0`,
+:math:`k_{BER}=k_{BER,0}`), :math:`\sigma_E = G_E\dot\gamma/(2k_{BER,0})`;
+the startup ODE with finite :math:`V_{act}` can settle lower.
 For force-dependent :math:`k_d^D(\boldsymbol{\mu}^D)`, the steady state
 becomes implicit: :math:`\mu^{D,ss}_{xy} = \dot{\gamma}/k_d^D(\mu^{D,ss})`,
 which must be solved iteratively.  This is the mechanism for **shear thinning**.
@@ -645,7 +649,7 @@ Protocol Comparison: HVM vs VLB
      - HVM addition
    * - Flow curve
      - :math:`\sigma = \eta_0 \dot{\gamma}` (Newtonian)
-     - :math:`\sigma_E = 0` at steady state; elastic :math:`G_P \gamma`
+     - :math:`\sigma_E = G_E\dot\gamma/(2k_{BER,0})` (quiescent-rate approximation); elastic :math:`G_P \gamma`
    * - SAOS
      - Single Maxwell mode
      - :math:`G_P` plateau + two Maxwell modes + factor-of-2 in :math:`\tau_E`
