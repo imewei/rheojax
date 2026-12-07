@@ -146,3 +146,64 @@ def test_default_creep_predict_is_diffusion_stable(alpha):
     p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
     Jm = np.asarray(m.model_function(t, p, test_mode="creep", sigma_applied=1.5))
     np.testing.assert_allclose(Jm, ref, rtol=2e-2)
+
+
+_PROTOCOLS = {
+    "creep": (np.linspace(0.0, 0.03, 7), {"sigma_applied": 1.5}),
+    "relaxation": (np.linspace(0.01, 0.05, 5), {"gamma0": 0.5, "_G0_relax": 1.3}),
+    "startup": (np.linspace(0.01, 0.05, 5), {"gamma_dot": 1.0}),
+    "laos": (np.linspace(0.01, 0.05, 5), {"gamma0": 0.5, "omega": 1.0}),
+    "flow_curve": (np.array([0.5, 2.0]), {}),
+    "oscillation": (np.array([1.0, 3.0]), {"gamma0": 0.01, "n_cycles": 2}),
+}
+
+
+@pytest.mark.parametrize("mode", list(_PROTOCOLS))
+def test_model_function_is_jit_and_grad_safe(mode):
+    """The static scan schedule is host arithmetic on concrete values, so the
+    NUTS model function compiles under jit, matches the eager value, and has
+    a finite parameter gradient in every protocol.
+
+    Off-creep cases keep the yield threshold off a grid node (ds = 0.2): a
+    node exactly on it is classified by round-off in the hard |sigma| >
+    sigma_c mask, which differs between eager and jit (reported separately).
+    Creep uses the reported repro values (its widened grid is off-node)."""
+    m = HebraudLequeux()
+    t, kw = _PROTOCOLS[mode]
+    if mode != "creep":
+        m.parameters.set_value("sigma_c", 1.1)
+    m._fit_data_metadata = {"t_max": float(t[-1])}
+    p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
+
+    def f(q):
+        return m.model_function(t, q, test_mode=mode, _n_bins=51, **kw)
+
+    eager = np.asarray(f(p))
+    jitted = np.asarray(jax.jit(f)(p))
+    assert np.all(np.isfinite(eager))
+    np.testing.assert_allclose(jitted, eager, rtol=1e-10, atol=1e-12)
+    g = np.asarray(jax.grad(lambda q: jnp.sum(jnp.real(f(q))))(p))
+    assert np.all(np.isfinite(g))
+
+
+def test_tiny_creep_nuts_run_completes():
+    """A real NUTS creep run traces the model function with sampled
+    parameters; the scan schedule must not need their concrete values."""
+    m = HebraudLequeux()
+    t = np.linspace(0.0, 0.03, 7)
+    p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
+    m._fit_data_metadata = {"t_max": 0.03}
+    y = np.asarray(m.model_function(t, p, test_mode="creep", sigma_applied=1.5))
+    res = m.fit_bayesian(
+        t,
+        y,
+        test_mode="creep",
+        sigma_applied=1.5,
+        num_warmup=4,
+        num_samples=4,
+        num_chains=1,
+        max_tree_depth=3,
+        seed=0,
+    )
+    for k in ("alpha", "tau", "sigma_c"):
+        assert np.all(np.isfinite(np.asarray(res.posterior_samples[k])))

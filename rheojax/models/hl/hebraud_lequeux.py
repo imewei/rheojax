@@ -1287,6 +1287,11 @@ class HebraudLequeux(BaseModel):
 
         alpha, tau, sigma_c = params
         X_jax = jnp.asarray(X, dtype=jnp.float64)
+        # Host copy of X for the static scan schedules (None when X itself is
+        # traced); jnp ops on X_jax are staged under an enclosing jit.
+        X_host = (
+            None if isinstance(X, jax.core.Tracer) else np.asarray(X, dtype=np.float64)
+        )
 
         # Helper: read protocol kwarg from explicit kwargs (forwarded by
         # BayesianMixin), falling back to _last_fit_kwargs, then default.
@@ -1324,15 +1329,12 @@ class HebraudLequeux(BaseModel):
         # Bayesian uses a coarser cap because forward-mode AD through
         # lax.scan is much more expensive than plain evaluation.
         def get_dt_and_n_steps(x_arr, creep=False):
-            try:
+            if x_arr is not None and x_arr.size:
                 t_max = float(x_arr[-1])
-            except Exception as e:
-                if self._fit_data_metadata and "t_max" in self._fit_data_metadata:
-                    t_max = self._fit_data_metadata["t_max"]
-                else:
-                    raise RuntimeError(
-                        "Cannot determine n_steps for Bayesian inference."
-                    ) from e
+            elif self._fit_data_metadata and "t_max" in self._fit_data_metadata:
+                t_max = self._fit_data_metadata["t_max"]
+            else:
+                raise RuntimeError("Cannot determine n_steps for Bayesian inference.")
             cap = (
                 self._max_scan_steps_bayesian_creep
                 if creep
@@ -1368,7 +1370,7 @@ class HebraudLequeux(BaseModel):
                 # avoids np.asarray(X_jax) which can fail during JIT tracing.
                 schedule = self._last_fit_kwargs.get("_precomputed_schedule")
                 if schedule is None or modulus_norm is not None:
-                    X_np = np.asarray(X_jax)
+                    X_np = np.asarray(X_host if X_host is not None else X_jax)
                     schedule = [
                         _compute_dt_and_steps_for_rate(
                             abs(float(X_np[i])),
@@ -1417,7 +1419,7 @@ class HebraudLequeux(BaseModel):
             stress_target = _kw(_STRESS_NAMES, 1.0)
             # Diffusion-stable dt at the current parameter values (alpha, tau
             # and sigma_c may be tracers; the scan length must be static).
-            _dt0, _n0 = get_dt_and_n_steps(X_jax, creep=True)
+            _dt0, _n0 = get_dt_and_n_steps(X_host, creep=True)
             dt = self._creep_stable_dt(
                 _dt0, float(sigma_max), int(n_bins), float(stress_target)
             )
@@ -1438,7 +1440,7 @@ class HebraudLequeux(BaseModel):
             return jnp.interp(X_jax, time_full, gamma_full) / stress_target
 
         elif mode == "relaxation":
-            dt, n_steps = get_dt_and_n_steps(X_jax)
+            dt, n_steps = get_dt_and_n_steps(X_host)
             gamma0 = _kw(_GAMMA0_NAMES, 1.0)
             G0 = modulus
             sigma_c_norm = sigma_c / G0  # Kernel works in σ/G0 units (modulus 1)
@@ -1453,7 +1455,7 @@ class HebraudLequeux(BaseModel):
             return jnp.interp(X_jax, time_full, stress_full) / gamma0 * G0
 
         elif mode == "startup":
-            dt, n_steps = get_dt_and_n_steps(X_jax)
+            dt, n_steps = get_dt_and_n_steps(X_host)
             gdot = _kw(_GDOT_NAMES, 1.0)
             dt, n_steps = self._cfl_dt_steps(
                 dt, n_steps, modulus_est * abs(gdot), sigma_max, n_bins
@@ -1467,7 +1469,7 @@ class HebraudLequeux(BaseModel):
             return jnp.interp(X_jax, time_full, stress_full)
 
         elif mode == "laos":
-            dt, n_steps = get_dt_and_n_steps(X_jax)
+            dt, n_steps = get_dt_and_n_steps(X_host)
             gamma0 = _kw(_GAMMA0_NAMES, 1.0)
             omega = _kw("omega", 1.0)
             dt, n_steps = self._cfl_dt_steps(
@@ -1496,7 +1498,7 @@ class HebraudLequeux(BaseModel):
                 kwargs, self._last_fit_kwargs
             )
             return run_saos(
-                X_jax,
+                X_host if X_host is not None else X_jax,
                 alpha,
                 tau,
                 sigma_c,

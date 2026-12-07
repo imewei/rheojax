@@ -439,9 +439,12 @@ def creep_stable_dt(
     widened creep grid. After the elastic jump beyond sigma_c the activity
     starts at its maximum 1/tau, so this bound is reached at once.
     """
-    sm = float(creep_sigma_max(float(sigma_max), float(stress_target), float(sigma_c)))
+    # Host arithmetic (same value as creep_sigma_max): under jit/NUTS tracing
+    # any jnp op is staged, so float() of it would raise.
+    sc = float(sigma_c)
+    sm = max(float(sigma_max), 12.0 * abs(float(stress_target)) + 2.0 * sc)
     ds = 2.0 * sm / (int(n_bins) - 1)
-    d_max = max(float(alpha), 1e-300) * float(sigma_c) ** 2 / max(float(tau), 1e-300)
+    d_max = max(float(alpha), 1e-300) * sc**2 / max(float(tau), 1e-300)
     return min(float(dt), 0.45 * N_SUB_FIXED * ds**2 / d_max)
 
 
@@ -927,7 +930,8 @@ def saos_kernel(
     G_prime = 2.0 * jnp.sum(s_last * sin_vals) / (n_pts * gamma0)
     G_double_prime = 2.0 * jnp.sum(s_last * cos_vals) / (n_pts * gamma0)
 
-    return float(G_prime), float(G_double_prime)
+    # JAX scalars, not float(): run_saos and NUTS trace through this.
+    return G_prime, G_double_prime
 
 
 def run_saos(
@@ -957,7 +961,9 @@ def run_saos(
     Returns:
         Array of shape (M, 2) with columns [G', G'']
     """
-    omega_np = jnp.asarray(omega)
+    # Host values: the per-frequency schedule is static, and jnp indexing
+    # would be staged under an enclosing jit (omega must be concrete).
+    omega_np = np.asarray(omega, dtype=np.float64)
     n_freqs = len(omega_np)
 
     G_prime_list = []
@@ -965,8 +971,7 @@ def run_saos(
 
     for i in range(n_freqs):
         omega_i = float(omega_np[i])
-        period_i = 2.0 * jnp.pi / omega_i
-        dt_i = min(0.005, float(period_i) / 100.0)
+        dt_i = min(0.005, (2.0 * np.pi / omega_i) / 100.0)
 
         Gp, Gpp = saos_kernel(
             omega_i,
