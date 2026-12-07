@@ -475,10 +475,14 @@ class NutsStep(QWidget):
         applied = self._state.nuts_config.priors
         # The editor shows what the user sees, so its rows win over the stored copy.
         editor = self._priors_editor.to_numpyro_priors()
-        priors = {**applied, **editor} if editor else {
-            **self.suggested_priors(),
-            **applied,
-        }
+        priors = (
+            {**applied, **editor}
+            if editor
+            else {
+                **self.suggested_priors(),
+                **applied,
+            }
+        )
         # Rows the user never applied must not override the model's own priors.
         priors = drop_unedited_model_priors(
             priors,

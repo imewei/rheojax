@@ -1000,8 +1000,7 @@ class FitPlotter:
         x_pred = self._make_pred_grid(
             x_data,
             n_pred_points,
-            log_x=self._infer_log_x(fit_result)
-            or _skips_origin(model, test_mode),
+            log_x=self._infer_log_x(fit_result) or _skips_origin(model, test_mode),
         )
 
         fig, axes = plt.subplots(

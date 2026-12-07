@@ -1108,7 +1108,9 @@ class GeneralizedMaxwell(BaseModel):
 
             if use_log_residuals:
                 resid_p = jnp.log10(jnp.maximum(E_prime_pred, _LOG_FLOOR)) - _log_Ep
-                resid_pp = jnp.log10(jnp.maximum(E_double_prime_pred, _LOG_FLOOR)) - _log_Epp
+                resid_pp = (
+                    jnp.log10(jnp.maximum(E_double_prime_pred, _LOG_FLOOR)) - _log_Epp
+                )
             else:
                 resid_p = (E_prime_pred - E_prime) / _Ep_scale
                 resid_pp = (E_double_prime_pred - E_double_prime) / _Epp_scale
