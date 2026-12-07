@@ -256,7 +256,10 @@ def test_gui_warm_start_does_not_warn():
     assert not [w for w in caught if "warm start" in str(w.message)]
 
 
-def test_gui_value_for_a_fixed_parameter_still_warns():
+@pytest.mark.parametrize(
+    "bounds", [None, {"G0": (1.0, 1.0)}, {"G0": (1.0, 1.00000000005)}]
+)
+def test_gui_partial_warm_start_still_warns(bounds):
     pytest.importorskip("PySide6")
     from rheojax.gui.services.bayesian_service import BayesianService
     from rheojax.models import _ensure_all_registered
@@ -266,9 +269,5 @@ def test_gui_value_for_a_fixed_parameter_still_warns():
     data = RheoData(x=t, y=np.exp(-t), metadata={"test_mode": "relaxation"})
     with pytest.warns(RuntimeWarning, match="without an NLSQ warm start"):
         BayesianService().run_mcmc(
-            "maxwell",
-            data,
-            param_bounds={"G0": (1.0, 1.0)},
-            warm_start={"G0": 1.0},
-            **_QUICK,
+            "maxwell", data, param_bounds=bounds, warm_start={"G0": 1.0}, **_QUICK
         )
