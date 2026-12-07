@@ -262,7 +262,7 @@ def gs_step_conformation(gamma_0, xi):
 def gs_creep_jump_strain(sigma_applied, stress_fn, xi, gamma_guess):
     """Step strain gamma_0 with stress_fn(gs_step_conformation(gamma_0)) = sigma.
 
-    Newton on the monotone branch 0 <= w*gamma_0 <= pi/2 (w^2 = xi*(2-xi)),
+    Newton on the monotone branch 0 <= w*|gamma_0| <= pi/2 (w^2 = xi*(2-xi)),
     fixed iteration count (jit/grad safe). If sigma exceeds the largest
     elastic step stress the strain is clamped at the branch end and the
     creep constraint relaxes the remaining residual.
@@ -270,13 +270,17 @@ def gs_creep_jump_strain(sigma_applied, stress_fn, xi, gamma_guess):
     w = jnp.sqrt(xi * (2.0 - xi))
     g_max = jnp.where(w > 1e-6, 0.5 * jnp.pi / jnp.maximum(w, 1e-6), jnp.inf)
 
-    def h(g):
-        return stress_fn(gs_step_conformation(g, xi)) - sigma_applied
+    # Shear stress is odd in gamma_0 (S_xy odd, diagonals even): solve for
+    # |sigma| on the positive branch and restore the sign
+    sigma_abs = jnp.abs(sigma_applied)
 
-    g = jnp.clip(gamma_guess, 0.0, g_max)
+    def h(g):
+        return stress_fn(gs_step_conformation(g, xi)) - sigma_abs
+
+    g = jnp.clip(jnp.abs(gamma_guess), 0.0, g_max)
     for _ in range(40):
         g = jnp.clip(g - h(g) / jnp.maximum(jax.grad(h)(g), 1e-300), 0.0, g_max)
-    return g
+    return jnp.sign(sigma_applied) * g
 
 
 def creep_initial_state(sigma_applied, G_modes, eta_s, tau_modes):

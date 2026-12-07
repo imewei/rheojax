@@ -73,3 +73,11 @@ def test_xi_small_limit_matches_xi_zero():
     np.testing.assert_allclose(
         _creep(1e-9, 1e-3, 100.0), _creep(0.0, 1e-3, 100.0), rtol=1e-6
     )
+
+
+@pytest.mark.parametrize("xi", [0.0, 0.3])
+@pytest.mark.parametrize("eta_s", [0.0, 9e-5, 1.1e-4, 1e-2])
+def test_creep_odd_in_stress(xi, eta_s):
+    """Reversing the applied stress reverses the strain (shear symmetry)."""
+    pos, neg = _creep(xi, eta_s, 100.0), _creep(xi, eta_s, -100.0)
+    np.testing.assert_allclose(neg, -pos, rtol=1e-12, atol=1e-15)
