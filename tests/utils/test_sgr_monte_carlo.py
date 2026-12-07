@@ -232,3 +232,28 @@ class TestMCStepResolvesAllRenewals:
         f = laos_mc_stress(np.linspace(0.1, 6.0, 20), 0.02, 1.0, 100)
         with pytest.raises(ValueError, match="attempt times"):
             f(1.5, 1.0, 1e-9)
+
+    def test_fit_lower_tau0_bound_is_admissible(self):
+        """The budget-clipped tau0 bound must not trip the budget guard after
+        the log/exp round trip (Codex rv7 repro)."""
+        from rheojax.utils import sgr_monte_carlo as mc
+
+        w = 0.24383540982688284
+        T = 2 * np.pi / w
+        t = np.linspace(0, 0.9 * T, 32)
+        res = mc.fit_laos_mc(t, np.sin(w * t), 0.2, w, 1, 1.5, 1e-9, max_iter=1)
+        assert res.x[2] >= T / mc._MAX_ATTEMPTS_PER_SIM
+
+    def test_forward_mode_derivative_contract(self):
+        """Documented contract: forward-mode AD works (pathwise d sigma / d
+        gamma_dot = dt for elements that do not yield); reverse mode raises."""
+        from rheojax.utils.sgr_monte_carlo import step_mc
+
+        s = SGRMCState(E=jnp.full((16,), 20.0), ell=jnp.zeros(16), time=0.0)
+
+        def f(rate):
+            return step_mc(jax.random.PRNGKey(2), s, rate, 0.1, 1.5)[1]
+
+        assert float(jax.jacfwd(f)(1.0)) == pytest.approx(0.1, rel=1e-12)
+        with pytest.raises(ValueError, match="while_loop"):
+            jax.grad(f)(1.0)

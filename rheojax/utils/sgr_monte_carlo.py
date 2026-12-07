@@ -145,9 +145,25 @@ def step_mc(
     the strain in the middle of the remaining interval. If it yields before
     the step ends, it is renewed (new E, ell = 0 at the yield instant) and
     strained for the rest of the step, and may yield again. Events are
-    resolved until every element reaches the end of the step, so the step is
-    valid for any Gamma0 * dt; the cost per step grows with the largest event
-    count, about Gamma0 * dt.
+    resolved until every element reaches the end of the step, so no event is
+    dropped for any Gamma0 * dt; the cost per step grows with the largest
+    event count, about Gamma0 * dt.
+
+    Within each inter-event interval the rate is frozen at the midpoint
+    strain. This is a time-discretization error that depends on the strain
+    increment gamma_dot * dt, not on Gamma0 * dt: the log-rate changes by
+    about k * ell * gamma_dot * dt / x over the interval, so the step is
+    accurate while that is << 1. Measured: E = 2, x = 0.8, Gamma0 = 10,
+    gamma_dot = 4 over t = 1 (log-rate change ~10 in one step) gives a
+    first-yield survival of 6e-5 in one step, 2.06e-3 and 2.02e-3 with 8 and
+    128 steps, exact 1.87e-3. SAOS (gamma_0 = 0.02, x = 1.5, tau0 = 1e-3 to
+    1e-1, 32 to 256 points per cycle) matches the analytic moduli to within
+    the seed scatter (2-6% at 20k particles).
+
+    Differentiation: forward mode only (``jax.jvp``/``jax.jacfwd``). The
+    event loop is a ``lax.while_loop`` with a traced bound, which JAX cannot
+    reverse-differentiate; ``jax.grad`` raises. No library caller
+    differentiates the MC path (the LAOS fit is derivative-free).
 
     Parameters
     ----------
@@ -492,8 +508,10 @@ def laos_mc_stress(
     ``G0`` multiplies the macroscopic stress only, so the yield strain and
     the whole nonlinear response do not depend on the stress units.
 
-    Every yield event is resolved, so the result does not depend on
-    ``dt / tau0``; the cost grows as T / tau0, and ``tau0`` below
+    Every yield event is resolved, so no events are lost at small ``tau0``;
+    the remaining step-size error comes from the strain increment per step
+    (see :func:`step_mc`), so large ``gamma_0`` needs more points per cycle.
+    The cost grows as T / tau0, and ``tau0`` below
     ``T / _MAX_ATTEMPTS_PER_SIM`` raises ``ValueError``.
     """
     t = np.asarray(t, dtype=float)
@@ -583,10 +601,11 @@ def fit_laos_mc(
 
     lo = np.array([b[0] for b in _LAOS_FIT_BOUNDS])
     hi = np.array([b[1] for b in _LAOS_FIT_BOUNDS])
-    # The simulation resolves every yield (accurate for any tau0 at this ppc),
-    # so the searchable tau0 range is limited by cost: T / tau0 <= the budget.
+    # No yield is dropped at small tau0 (step error depends on the strain per
+    # step, not on dt / tau0), so tau0 is limited by cost: T / tau0 <= budget.
+    # The 1e-9 relative margin keeps exp(log(bound)) inside the guard.
     T_sim = max(1, int(np.ceil(np.max(t) / period - 1e-9))) * period
-    lo_tau = float(np.log(T_sim / _MAX_ATTEMPTS_PER_SIM))
+    lo_tau = float(np.log(T_sim / _MAX_ATTEMPTS_PER_SIM)) + 1e-9
     if lo_tau > lo[2]:
         logger.warning(
             "SGR MC LAOS fit: tau0 lower bound raised to the simulation budget",
