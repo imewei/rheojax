@@ -180,13 +180,14 @@ def main(args: list[str] | None = None) -> int:
         # to stderr so that stdout contains only the result output (JSON or
         # table). Printing to stdout would corrupt JSON output when parsed
         # programmatically.
-        from rheojax.cli._common import load_and_flatten
+        from rheojax.cli._common import load_and_flatten, model_flow_quantity
 
         data = load_and_flatten(
             str(parsed.input_file),
             x_col=parsed.x_col,
             y_col=parsed.y_col,
             y_cols=parsed.y_cols,
+            quantity=model_flow_quantity(parsed.model),
         )
 
         logger.debug("Data loaded", shape=str(data.x.shape))
@@ -245,6 +246,13 @@ def main(args: list[str] | None = None) -> int:
     )
     if shape_error:
         print(f"Error: {shape_error}", file=sys.stderr)
+        return 1
+
+    from rheojax.cli._common import flow_quantity_error
+
+    quantity_error = flow_quantity_error(model, data, test_mode)
+    if quantity_error:
+        print(f"Error: {quantity_error}", file=sys.stderr)
         return 1
 
     # Optional NLSQ warm-start

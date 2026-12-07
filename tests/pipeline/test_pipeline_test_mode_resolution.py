@@ -70,6 +70,38 @@ def test_bayesian_pipeline_runs_nuts_in_oscillation_mode():
 def test_explicit_test_mode_kwarg_still_wins():
     p = Pipeline(data=_tagged()).fit("maxwell", test_mode="relaxation")
     assert str(p._last_model._test_mode).lower().endswith("relaxation")
+    # the result reports the fitted protocol, not the dataset's detected one
+    assert str(p.get_fit_result().protocol).lower().endswith("relaxation")
+
+
+def _relaxation_on_frequency_domain() -> RheoData:
+    t = np.geomspace(0.01, 5, 31)
+    return RheoData(x=t, y=1000 * np.exp(-t), domain="frequency")
+
+
+@pytest.mark.unit
+def test_fit_result_protocol_follows_explicit_mode_over_domain():
+    p = Pipeline(data=_relaxation_on_frequency_domain())
+    p.fit("maxwell", test_mode="relaxation")
+    assert str(p.get_fit_result().protocol).lower().endswith("relaxation")
+    # default overlays predict in the fitted mode too
+    p.plot_fit(show=False)
+    assert p._current_figure is not None
+
+
+@pytest.mark.unit
+def test_bayesian_pipeline_result_protocol_follows_explicit_mode():
+    p = BayesianPipeline(data=_relaxation_on_frequency_domain())
+    p.fit_nlsq("maxwell", test_mode="relaxation")
+    assert str(p.get_fit_result().protocol).lower().endswith("relaxation")
+
+
+@pytest.mark.unit
+def test_later_fit_without_override_reports_its_own_mode():
+    p = Pipeline(data=_tagged())
+    p.fit("maxwell", test_mode="relaxation")
+    p.fit("maxwell")
+    assert str(p.get_fit_result().protocol).lower().endswith("oscillation")
 
 
 @pytest.mark.unit

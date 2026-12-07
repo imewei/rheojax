@@ -65,6 +65,38 @@ def resolve_data_test_mode(data: Any, entry: str = "fit") -> str | None:
     return mode
 
 
+def _mode_label(mode: Any) -> str | None:
+    """Plain string for a test mode given as str or TestModeEnum (None stays None)."""
+    if mode is None:
+        return None
+    return str(getattr(mode, "value", mode))
+
+
+def effective_test_mode(pipeline: Any, entry: str) -> str | None:
+    """Mode the last fit actually used, else the data's resolved mode.
+
+    An explicit ``test_mode=`` passed to a fit overrides the data's own
+    protocol, so reporting and overlays must follow it, not the container.
+    """
+    return getattr(pipeline, "_fit_test_mode", None) or resolve_data_test_mode(
+        pipeline.data, entry
+    )
+
+
+def check_flow_quantity(model: Any, data: Any, test_mode: Any = None) -> None:
+    """Reject a flow-curve y quantity that is not the one ``model`` fits.
+
+    Runs the same container check as ``BaseModel.fit(RheoData)`` (stress versus
+    viscosity, from ``metadata['y_quantity']`` or ``y_units``) before a pipeline
+    or CLI call reduces the container to bare arrays. Raises ``ValueError``.
+    """
+    if not isinstance(data, RheoData):
+        return
+    from rheojax.core.fit_orchestrator import FitOrchestrator
+
+    FitOrchestrator._check_flow_quantity(model, data, test_mode)
+
+
 def _is_jax_array(x: Any) -> bool:
     """Robust check for JAX arrays across JAX versions."""
     return hasattr(x, "devices") and not isinstance(x, np.ndarray)
@@ -86,6 +118,7 @@ class _PipelineState:
         history: list[tuple[Any, ...]]
         _last_model: BaseModel | None
         _fit_snapshot: tuple[np.ndarray, np.ndarray] | None
+        _fit_test_mode: str | None
         _last_fit_result: Any
         _last_bayesian_result: Any
         _transform_results: dict[str, tuple[Any, RheoData | None]]
@@ -743,7 +776,7 @@ class _PipelinePlotting(_PipelineState):
         y = np.asarray(self.data.y)
 
         if "test_mode" not in kwargs:
-            tm = resolve_data_test_mode(self.data, "plot_fit")
+            tm = effective_test_mode(self, "plot_fit")
             if tm is not None:
                 kwargs["test_mode"] = tm
 
@@ -814,7 +847,7 @@ class _PipelinePlotting(_PipelineState):
 
         # Forward metadata
         if "test_mode" not in kwargs:
-            tm = resolve_data_test_mode(self.data, "plot_bayesian")
+            tm = effective_test_mode(self, "plot_bayesian")
             if tm is not None:
                 kwargs["test_mode"] = tm
 
@@ -997,6 +1030,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         self.steps: list[tuple[str, Any]] = []
         self.history: list[tuple[Any, ...]] = []
         self._last_model: BaseModel | None = None
+        self._fit_test_mode: str | None = None
         self._last_fit_result: Any = None
         self._last_bayesian_result: Any = None
         self._transform_results: dict[str, tuple[Any, RheoData | None]] = {}
@@ -1150,6 +1184,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
             model=model_name,
         )
 
+        check_flow_quantity(model_obj, self.data, fit_kwargs.get("test_mode"))
+
         # Fit using model's fit method
         X = angular_frequency_x(self.data)
         y = self.data.y
@@ -1178,6 +1214,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 fit_kwargs["method"] = method
                 model_obj.fit(X, y, **fit_kwargs)
                 self._last_model = model_obj
+                self._fit_test_mode = _mode_label(fit_kwargs.get("test_mode"))
                 self._fit_snapshot = (np.array(X), np.array(y))
                 self._last_fit_result = None  # Lazily built by get_fit_result()
                 self._last_bayesian_result = None  # posterior belongs to old model
@@ -1310,6 +1347,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         else:
             raise ValueError("No model available. Call fit() first or provide a model.")
 
+        check_flow_quantity(model_obj, self.data, bayesian_kwargs.get("test_mode"))
+
         X = angular_frequency_x(self.data)
         y = self.data.y
         if _is_jax_array(X):
@@ -1362,6 +1401,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 result = model_obj.fit_bayesian(X, y, **bayesian_kwargs)
                 self._last_bayesian_result = result
                 self._last_model = model_obj
+                self._fit_test_mode = _mode_label(bayesian_kwargs.get("test_mode"))
                 # Store sampling kwargs on the model so BatchPipeline can
                 # replay with the same configuration.  _last_fit_kwargs only
                 # contains protocol kwargs from NLSQ — Bayesian sampling
@@ -1528,6 +1568,13 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
 
         test_mode = fit_kwargs.pop("test_mode", None)
 
+        for _m in models:
+            try:
+                _cand = ModelRegistry.create(_m) if isinstance(_m, str) else _m
+            except Exception:  # noqa: BLE001 - creation errors surface in _compare
+                continue
+            check_flow_quantity(_cand, self.data, test_mode)
+
         comparison = _compare(
             X,
             y,
@@ -1538,6 +1585,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         )
 
         self._last_comparison = comparison
+        self._fit_test_mode = _mode_label(test_mode)
         self.history.append(("compare_models", comparison.best_model, criterion))
 
         # Set the best model as _last_model if available — reuse the
@@ -1583,7 +1631,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
 
         X = angular_frequency_x(self.data) if self.data is not None else None
         y = self.data.y if self.data is not None else None
-        test_mode = resolve_data_test_mode(self.data, "get_fit_result")
+        test_mode = effective_test_mode(self, "get_fit_result")
 
         return build_fit_result(
             self._last_model,
@@ -1643,6 +1691,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         self.history = []
         self._last_model = None
         self._fit_snapshot = None
+        self._fit_test_mode = None
         self._last_fit_result = None
         self._last_bayesian_result = None
         self._transform_results = {}

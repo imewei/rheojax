@@ -28,7 +28,13 @@ from rheojax.core.data import angular_frequency_x
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger, log_bayesian, log_fit
-from rheojax.pipeline.base import Pipeline, _is_jax_array, resolve_data_test_mode
+from rheojax.pipeline.base import (
+    Pipeline,
+    _is_jax_array,
+    _mode_label,
+    check_flow_quantity,
+    resolve_data_test_mode,
+)
 
 # Safe JAX import (verifies NLSQ was imported first)
 jax, jnp = safe_import_jax()
@@ -131,6 +137,8 @@ class BayesianPipeline(Pipeline):
             model_obj = model
             model_name = model_obj.__class__.__name__
 
+        check_flow_quantity(model_obj, self.data, nlsq_kwargs.get("test_mode"))
+
         # Fit using model's fit method (uses NLSQ by default)
         X = angular_frequency_x(self.data)
         y = self.data.y
@@ -166,6 +174,7 @@ class BayesianPipeline(Pipeline):
             # TypeError since we explicitly pass method="nlsq" below.
             nlsq_kwargs.pop("method", None)
             model_obj.fit(X, y, method="nlsq", **nlsq_kwargs)
+            self._fit_test_mode = _mode_label(nlsq_kwargs.get("test_mode"))
             r_squared = model_obj.score(X, y)
             ctx["r_squared"] = r_squared
             ctx["n_parameters"] = len(model_obj.parameters)
@@ -270,6 +279,8 @@ class BayesianPipeline(Pipeline):
         if self.data.x is None:
             raise ValueError("No data loaded. Call load() first.")
 
+        check_flow_quantity(self._last_model, self.data, nuts_kwargs.get("test_mode"))
+
         # Get data — np.asarray is zero-copy for CPU-backed arrays (JAX or numpy)
         X = angular_frequency_x(self.data)
         y = np.asarray(self.data.y) if self.data.y is not None else None
@@ -321,6 +332,8 @@ class BayesianPipeline(Pipeline):
             }
             _bay_kwargs.update(nuts_kwargs)
             result = self._last_model.fit_bayesian(X, y, **_bay_kwargs)
+            if "test_mode" in nuts_kwargs:
+                self._fit_test_mode = _mode_label(nuts_kwargs["test_mode"])
 
             # Add diagnostics to context
             _div = result.diagnostics.get("divergences")

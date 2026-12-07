@@ -290,6 +290,7 @@ _STEP_ALLOWED_KEYS: dict[str, set[str]] = {
         "y_cols",
         "test_mode",
         "temperature",
+        "quantity",
     },
     "fit": {
         "model",

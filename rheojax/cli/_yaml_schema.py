@@ -54,6 +54,7 @@ STEP_SCHEMAS: dict[str, dict[str, list[str]]] = {
             "y_cols",
             "test_mode",
             "temperature",
+            "quantity",
         ],
     },
     "transform": {

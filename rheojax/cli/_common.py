@@ -27,6 +27,7 @@ def load_and_flatten(
     y_cols: str | None = None,
     file_format: str | None = None,
     warn_on_multi_segment: bool = True,
+    quantity: str | None = None,
 ) -> RheoData:
     """Load a file via auto_load() and flatten multi-segment results.
 
@@ -39,6 +40,10 @@ def load_and_flatten(
             "trios"). None lets auto_load detect it.
         warn_on_multi_segment: Print a stderr note when a multi-segment file
             is flattened to its first segment.
+        quantity: ``"stress"`` or ``"viscosity"``, the flow-curve quantity the
+            model fits. When the file loads as the other quantity and no
+            explicit column is given, a reader that offers both (TRIOS)
+            is asked for this one; otherwise the data is returned unchanged.
 
     Returns:
         The loaded RheoData (first segment, if the file contained several).
@@ -58,25 +63,93 @@ def load_and_flatten(
     if file_format is not None:
         load_kwargs["format"] = file_format
 
-    data = auto_load(input_path, **load_kwargs)
-
-    if isinstance(data, list):
-        if not data:
-            raise ValueError("File contained no data segments")
-        if len(data) > 1:
-            if warn_on_multi_segment:
-                print(
-                    f"Note: File contains {len(data)} segments, using first segment",
-                    file=sys.stderr,
-                )
-            logger.warning(
-                "Multi-segment file: using first segment",
-                input_file=input_path,
-                n_segments=len(data),
-            )
-        data = data[0]
-
+    data = first_segment(
+        auto_load(input_path, **load_kwargs), input_path, warn_on_multi_segment
+    )
+    data = reload_for_quantity(
+        data, input_path, load_kwargs, wanted_quantity(quantity, y_col, y_cols)
+    )
     return data
+
+
+def first_segment(loaded, input_path: str, warn: bool = True) -> RheoData:
+    """First RheoData of an ``auto_load`` result, noting a multi-segment file."""
+    if not isinstance(loaded, list):
+        return loaded
+    if not loaded:
+        raise ValueError("File contained no data segments")
+    if len(loaded) > 1:
+        if warn:
+            print(
+                f"Note: File contains {len(loaded)} segments, using first segment",
+                file=sys.stderr,
+            )
+        logger.warning(
+            "Multi-segment file: using first segment",
+            input_file=input_path,
+            n_segments=len(loaded),
+        )
+    return loaded[0]
+
+
+def wanted_quantity(
+    model_quantity: str | None, y_col: str | None, y_cols: object = None
+) -> str | None:
+    """Flow quantity to load: the named ``y_col``'s, else the model's.
+
+    ``auto_load`` does not forward a generic ``y_col`` to the TRIOS readers, so
+    a column named "Shear Stress" is honoured by asking for its quantity.
+    """
+    if y_cols:
+        return None
+    if y_col:
+        from rheojax.io.readers.trios.common import flow_quantity_from_column
+
+        return flow_quantity_from_column(y_col)
+    return model_quantity
+
+
+def reload_for_quantity(
+    data: RheoData, input_path: str, load_kwargs: dict, quantity: str | None
+) -> RheoData:
+    """Reload a flow curve as the ``quantity`` the model fits, when offered.
+
+    Only a reader that tags ``metadata['y_quantity']`` and can supply the other
+    column (TRIOS) is re-asked; any other data is returned unchanged, and the
+    fit-boundary quantity check then reports a genuine mismatch.
+    """
+    from rheojax.io import auto_load
+
+    held = (getattr(data, "metadata", None) or {}).get("y_quantity")
+    if quantity not in ("stress", "viscosity") or held in (None, quantity):
+        return data
+    try:
+        reloaded = auto_load(input_path, **load_kwargs, quantity=quantity)
+    except ValueError:
+        return data  # no such column
+    return first_segment(reloaded, input_path, warn=False)
+
+
+def model_flow_quantity(model_name: str) -> str | None:
+    """Flow-curve quantity (``"stress"``/``"viscosity"``) a model fits, if any."""
+    try:
+        import rheojax.models  # noqa: F401 - trigger registration
+        from rheojax.core.registry import ModelRegistry
+
+        return getattr(ModelRegistry.create(model_name), "flow_quantity", None)
+    except Exception:  # noqa: BLE001 - unknown model: reported by the caller
+        return None
+
+
+def flow_quantity_error(model, data, test_mode) -> str | None:
+    """Message when ``data``'s flow-curve quantity is not the one ``model`` fits."""
+    from rheojax.pipeline.base import check_flow_quantity
+
+    try:
+        check_flow_quantity(model, data, test_mode)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 NO_TEST_MODE_MSG = (

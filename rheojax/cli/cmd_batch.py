@@ -151,19 +151,29 @@ def _load_and_validate(
 
     Returns (data, test_mode).
     """
+    from rheojax.cli._common import (
+        NO_TEST_MODE_MSG,
+        first_segment,
+        model_flow_quantity,
+        reload_for_quantity,
+        resolve_test_mode,
+        wanted_quantity,
+    )
     from rheojax.io import auto_load
 
-    data = auto_load(str(file_path), **load_kwargs)
-    if isinstance(data, list):
-        if not data:
-            raise ValueError("File contained no data segments")
-        if len(data) > 1:
-            logger.warning(
-                "Multi-segment file, using first segment", file=str(file_path)
-            )
-        data = data[0]
-
-    from rheojax.cli._common import NO_TEST_MODE_MSG, resolve_test_mode
+    data = first_segment(
+        auto_load(str(file_path), **load_kwargs), str(file_path), False
+    )
+    data = reload_for_quantity(
+        data,
+        str(file_path),
+        load_kwargs,
+        wanted_quantity(
+            model_flow_quantity(model_name) if model_name else None,
+            load_kwargs.get("y_col"),
+            load_kwargs.get("y_cols"),
+        ),
+    )
 
     test_mode, inferred = resolve_test_mode(test_mode_override, data)
     if test_mode is None:
@@ -210,6 +220,12 @@ def _fit_loaded(
     result: dict = {"file": str(file_path), "status": "error"}
 
     model = ModelRegistry.create(model_name)
+
+    from rheojax.cli._common import flow_quantity_error
+
+    quantity_error = flow_quantity_error(model, data, test_mode)
+    if quantity_error:
+        raise ValueError(quantity_error)
 
     effective_fit_kwargs = {**fit_kwargs, "test_mode": test_mode}
     start = time.perf_counter()
