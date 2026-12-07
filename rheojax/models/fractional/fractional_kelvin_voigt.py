@@ -271,10 +271,7 @@ class FractionalKelvinVoigt(BaseModel):
         Returns:
             self for method chaining
         """
-        from rheojax.utils.optimization import (
-            create_least_squares_objective,
-            nlsq_optimize,
-        )
+        from rheojax.models.fractional._fit_helpers import fractional_nlsq_fit
 
         # Handle RheoData input
         if isinstance(X, RheoData):
@@ -285,7 +282,9 @@ class FractionalKelvinVoigt(BaseModel):
         else:
             x_data = jnp.array(X)
             y_data = jnp.array(y)
-            test_mode = kwargs.get("test_mode", "relaxation")
+            test_mode = kwargs.get("test_mode") or "relaxation"
+        if test_mode not in ("relaxation", "creep", "oscillation"):
+            raise ValueError(f"Unsupported test mode: {test_mode!r}")
 
         # R13-FKV-001: Store test_mode so Bayesian inference picks up the correct
         # protocol (otherwise _resolve_test_mode defaults to 'relaxation').
@@ -312,30 +311,19 @@ class FractionalKelvinVoigt(BaseModel):
                 initial_alpha=self.parameters.get_value("alpha"),
             )
 
-            # Smart initialization for oscillation mode (Issue #9)
+            # Heuristic starts are candidates; fractional_nlsq_fit keeps one
+            # only if it beats the incoming (default or warm-start) vector.
+            initializers = []
             if test_mode == "oscillation":
-                try:
-                    from rheojax.utils.initialization import (
-                        initialize_fractional_kelvin_voigt,
-                    )
+                from rheojax.utils.initialization import (
+                    initialize_fractional_kelvin_voigt,
+                )
 
-                    success = initialize_fractional_kelvin_voigt(
+                initializers.append(
+                    lambda: initialize_fractional_kelvin_voigt(
                         np.array(X), np.array(y), self.parameters
                     )
-                    if success:
-                        logger.debug(
-                            "Smart initialization applied from frequency-domain features",
-                            Ge=self.parameters.get_value("Ge"),
-                            c_alpha=self.parameters.get_value("c_alpha"),
-                            alpha=self.parameters.get_value("alpha"),
-                        )
-                except Exception as e:
-                    # Silent fallback to defaults - don't break if initialization fails
-                    logger.debug(
-                        "Smart initialization failed, using defaults",
-                        error_type=type(e).__name__,
-                        error_message=str(e),
-                    )
+                )
 
             # Create objective function with stateless predictions
             def model_fn(x, params):
@@ -352,47 +340,7 @@ class FractionalKelvinVoigt(BaseModel):
                 else:
                     raise ValueError(f"Unsupported test mode: {test_mode}")
 
-            logger.debug("Creating least squares objective", normalize=True)
-            objective = create_least_squares_objective(
-                model_fn, x_data, y_data, normalize=True
-            )
-
-            # Optimize using NLSQ
-            logger.debug(
-                "Starting NLSQ optimization",
-                use_jax=kwargs.get("use_jax", True),
-                method=kwargs.get("method", "auto"),
-                max_iter=kwargs.get("max_iter", 1000),
-            )
-
-            try:
-                result = nlsq_optimize(
-                    objective,
-                    self.parameters,
-                    use_jax=kwargs.get("use_jax", True),
-                    method=kwargs.get("method", "auto"),
-                    max_iter=kwargs.get("max_iter", 1000),
-                )
-            except Exception as e:
-                logger.error(
-                    "NLSQ optimization raised exception",
-                    error_type=type(e).__name__,
-                    error_message=str(e),
-                    exc_info=True,
-                )
-                raise
-
-            # Validate optimization succeeded
-            if not result.success:
-                logger.error(
-                    "Optimization failed",
-                    message=result.message,
-                    test_mode=test_mode_str,
-                )
-                raise RuntimeError(
-                    f"Optimization failed: {result.message}. "
-                    f"Try adjusting initial values, bounds, or max_iter."
-                )
+            fractional_nlsq_fit(self, x_data, y_data, model_fn, kwargs, initializers)
 
             self.fitted_ = True
 

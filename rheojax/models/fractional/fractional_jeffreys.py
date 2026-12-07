@@ -399,25 +399,24 @@ class FractionalJeffreysModel(BaseModel):
             Fitted model instance
         """
         from rheojax.core.test_modes import TestMode
-        from rheojax.utils.optimization import (
-            create_least_squares_objective,
-            nlsq_optimize,
+        from rheojax.models.fractional._fit_helpers import (
+            fractional_nlsq_fit,
+            resolve_test_mode,
         )
 
         # Detect test mode
-        test_mode_str = kwargs.get("test_mode", "relaxation")
-
-        # Convert string to TestMode enum
-        if isinstance(test_mode_str, str):
-            test_mode_map = {
+        test_mode_str = kwargs.get("test_mode")
+        test_mode = resolve_test_mode(
+            test_mode_str,
+            {
                 "relaxation": TestMode.RELAXATION,
                 "creep": TestMode.CREEP,
                 "oscillation": TestMode.OSCILLATION,
                 "rotation": TestMode.ROTATION,
-            }
-            test_mode = test_mode_map.get(test_mode_str, TestMode.RELAXATION)
-        else:
-            test_mode = test_mode_str
+                "flow_curve": TestMode.FLOW_CURVE,
+            },
+            TestMode.RELAXATION,
+        )
 
         # Store test mode for model_function
         self._test_mode = test_mode
@@ -445,33 +444,19 @@ class FractionalJeffreysModel(BaseModel):
                 initial_tau1=self.parameters.get_value("tau1"),
             )
 
-            # Smart initialization for oscillation mode (Issue #9)
+            initializers = []
+            # Heuristic starts are candidates; fractional_nlsq_fit keeps one
+            # only if it beats the incoming (default or warm-start) vector.
             if test_mode == TestMode.OSCILLATION:
-                try:
-                    import numpy as np
+                import numpy as np
 
-                    from rheojax.utils.initialization import (
-                        initialize_fractional_jeffreys,
-                    )
+                from rheojax.utils.initialization import initialize_fractional_jeffreys
 
-                    success = initialize_fractional_jeffreys(
+                initializers.append(
+                    lambda: initialize_fractional_jeffreys(
                         np.array(X), np.array(y), self.parameters
                     )
-                    if success:
-                        logger.debug(
-                            "Smart initialization applied from frequency-domain features",
-                            eta1=self.parameters.get_value("eta1"),
-                            eta2=self.parameters.get_value("eta2"),
-                            alpha=self.parameters.get_value("alpha"),
-                            tau1=self.parameters.get_value("tau1"),
-                        )
-                except Exception as e:
-                    # Silent fallback to defaults - don't break if initialization fails
-                    logger.debug(
-                        "Smart initialization failed, using defaults",
-                        error_type=type(e).__name__,
-                        error_message=str(e),
-                    )
+                )
 
             # Create stateless model function for optimization
             def model_fn(x, params):
@@ -485,52 +470,24 @@ class FractionalJeffreysModel(BaseModel):
                     return self._predict_creep(x, eta1, eta2, alpha, tau1)
                 elif test_mode == TestMode.OSCILLATION:
                     return self._predict_oscillation(x, eta1, eta2, alpha, tau1)
-                elif test_mode == TestMode.ROTATION:
+                elif test_mode in (TestMode.ROTATION, TestMode.FLOW_CURVE):
                     return self._predict_rotation(x, eta1, eta2, alpha, tau1)
                 else:
                     raise ValueError(f"Unsupported test mode: {test_mode}")
 
-            # Create objective function
-            logger.debug("Creating least squares objective", normalize=True)
-            objective = create_least_squares_objective(
-                model_fn, jnp.array(X), jnp.array(y), normalize=True
-            )
+            fractional_nlsq_fit(self, X, y, model_fn, kwargs, initializers)
 
-            # Optimize using NLSQ TRF
-            logger.debug(
-                "Starting NLSQ optimization",
-                use_jax=kwargs.get("use_jax", True),
-                method=kwargs.get("method", "auto"),
-                max_iter=kwargs.get("max_iter", 1000),
-            )
+            if test_mode in (TestMode.ROTATION, TestMode.FLOW_CURVE):
+                # Steady flow is the constant viscosity eta1; the other
+                # parameters do not enter and keep their starting values.
+                import warnings
 
-            try:
-                result = nlsq_optimize(
-                    objective,
-                    self.parameters,
-                    use_jax=kwargs.get("use_jax", True),
-                    method=kwargs.get("method", "auto"),
-                    max_iter=kwargs.get("max_iter", 1000),
-                )
-            except Exception as e:
-                logger.error(
-                    "NLSQ optimization raised exception",
-                    error_type=type(e).__name__,
-                    error_message=str(e),
-                    exc_info=True,
-                )
-                raise
-
-            # Validate optimization succeeded
-            if not result.success:
-                logger.error(
-                    "Optimization failed",
-                    message=result.message,
-                    test_mode=test_mode_log,
-                )
-                raise RuntimeError(
-                    f"Optimization failed: {result.message}. "
-                    f"Try adjusting initial values, bounds, or max_iter."
+                warnings.warn(
+                    "FractionalJeffreysModel steady-flow data determine only "
+                    "eta1; eta2, alpha and tau1 are unconstrained and were left "
+                    "at their starting values.",
+                    UserWarning,
+                    stacklevel=3,
                 )
 
             self.fitted_ = True

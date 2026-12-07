@@ -284,10 +284,7 @@ class FractionalMaxwellModel(BaseModel):
         Returns:
             self for method chaining
         """
-        from rheojax.utils.optimization import (
-            create_least_squares_objective,
-            nlsq_optimize,
-        )
+        from rheojax.models.fractional._fit_helpers import fractional_nlsq_fit
 
         # Handle RheoData input
         if isinstance(X, RheoData):
@@ -298,7 +295,9 @@ class FractionalMaxwellModel(BaseModel):
         else:
             x_data = jnp.array(X)
             y_data = jnp.array(y)
-            test_mode = kwargs.get("test_mode", "relaxation")
+            test_mode = kwargs.get("test_mode") or "relaxation"
+        if test_mode not in ("relaxation", "creep", "oscillation"):
+            raise ValueError(f"Unsupported test mode: {test_mode!r}")
 
         # R13-FMM-001: Store test_mode so Bayesian inference picks up the correct
         # protocol (otherwise _resolve_test_mode defaults to 'relaxation').
@@ -320,26 +319,19 @@ class FractionalMaxwellModel(BaseModel):
                 initial_params=self.parameters.to_dict(),
             )
 
-            # Smart initialization for oscillation mode (Issue #9)
+            # Heuristic starts are candidates; fractional_nlsq_fit keeps one
+            # only if it beats the incoming (default or warm-start) vector.
+            initializers = []
             if test_mode == "oscillation":
-                try:
-                    from rheojax.utils.initialization import (
-                        initialize_fractional_maxwell_model,
-                    )
+                from rheojax.utils.initialization import (
+                    initialize_fractional_maxwell_model,
+                )
 
-                    success = initialize_fractional_maxwell_model(
+                initializers.append(
+                    lambda: initialize_fractional_maxwell_model(
                         np.array(X), np.array(y), self.parameters
                     )
-                    if success:
-                        logger.debug(
-                            "Smart initialization applied from frequency-domain features",
-                            initialized_params=self.parameters.to_dict(),
-                        )
-                except Exception as e:
-                    logger.debug(
-                        "Smart initialization failed, using defaults",
-                        error=str(e),
-                    )
+                )
 
             # Smart initialization for creep/relaxation mode
             elif test_mode in ("creep", "relaxation"):
@@ -404,45 +396,7 @@ class FractionalMaxwellModel(BaseModel):
                 else:
                     raise ValueError(f"Unsupported test mode: {test_mode}")
 
-            logger.debug("Creating least squares objective", normalize=True)
-            objective = create_least_squares_objective(
-                model_fn, x_data, y_data, normalize=True
-            )
-
-            # Optimize using NLSQ (JAX enabled by default)
-            logger.debug(
-                "Starting NLSQ optimization",
-                method=kwargs.get("method", "auto"),
-                max_iter=kwargs.get("max_iter", 1000),
-            )
-            try:
-                result = nlsq_optimize(
-                    objective,
-                    self.parameters,
-                    use_jax=kwargs.get("use_jax", True),
-                    method=kwargs.get("method", "auto"),
-                    max_iter=kwargs.get("max_iter", 1000),
-                )
-            except Exception as e:
-                logger.error(
-                    "NLSQ optimization raised exception",
-                    error_type=type(e).__name__,
-                    error=str(e),
-                    exc_info=True,
-                )
-                raise
-
-            # Validate optimization succeeded
-            if not result.success:
-                logger.error(
-                    "Optimization failed",
-                    message=result.message,
-                    final_params=self.parameters.to_dict(),
-                )
-                raise RuntimeError(
-                    f"Optimization failed: {result.message}. "
-                    f"Try adjusting initial values, bounds, or max_iter."
-                )
+            fractional_nlsq_fit(self, x_data, y_data, model_fn, kwargs, initializers)
 
             self.fitted_ = True
             ctx["final_params"] = self.parameters.to_dict()

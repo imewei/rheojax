@@ -58,11 +58,8 @@ from rheojax.core.base import BaseModel
 from rheojax.core.inventory import Protocol
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import ModelRegistry
+from rheojax.models.fractional._creep_inversion import relaxation_from_modulus
 from rheojax.utils.mittag_leffler import mittag_leffler_e
-from rheojax.utils.prony import (
-    fit_relaxation_prony_series,
-    oscillation_grid_for_interconversion,
-)
 
 logger = get_logger(__name__)
 
@@ -211,21 +208,15 @@ class FractionalBurgersModel(BaseModel):
         alpha: float,
         tau_k: float,
     ) -> jnp.ndarray:
-        """Predict relaxation modulus G(t), Volterra-consistent with J(t) to fit accuracy.
+        """Predict relaxation modulus G(t) = L^{-1}[Q(s)/s] by Talbot inversion.
 
-        FBM's creep compliance J(t) above is exact (a sum of the three
-        series-mechanism compliances: glassy spring, Maxwell dashpot, and
-        fractional Kelvin-Voigt retardation -- compliances add directly for
-        elements in series), and G* = 1/J* is an exact LVE identity, so
-        G*(w) = 1/J*(w) is exact too (see _predict_oscillation below, which
-        already computes it this way). But G(t) itself has no elementary
-        Laplace inverse. This recovers G(t) by fitting a fixed-grid Prony
-        series against the exact G*(w) and evaluating it in time -- see
-        rheojax.utils.prony.fit_relaxation_prony_series for the method
-        (Park & Schapery 1999) and rheojax project memory
-        project_fractional_creep_heuristic_blends.md for why this replaced
-        a heuristic two-Mittag-Leffler-stage blend that violated the LVE
-        convolution identity int_0^t G(tau)J(t-tau)dtau = t by ~16.7x.
+        FBM's creep compliance J(t) is exact (glassy spring, Maxwell dashpot
+        and fractional Kelvin-Voigt compliances add in series), so
+        Q(s) = 1 / (Jg + 1/(eta1 s) + Jk/(1 + (s tau_k)^alpha)) is the exact
+        Laplace-domain modulus and G(t) is its exact inverse; G(0) = 1/Jg.
+        This replaced a fixed-grid Prony fit to G*(w) whose ~0.7% error and
+        non-smooth parameter dependence kept fits of exact relaxation data at
+        ~1e-3 relative error.
 
         Parameters
         ----------
@@ -248,33 +239,20 @@ class FractionalBurgersModel(BaseModel):
             Relaxation modulus G(t) (Pa)
         """
         epsilon = 1e-12
+        # Same regularisation as _predict_oscillation, so G and G* agree.
+        alpha_safe = jnp.clip(alpha, epsilon, 1.0 - epsilon)
         tau_k_safe = tau_k + epsilon
-        Jg_safe = Jg + epsilon
         eta1_safe = eta1 + epsilon
-        # Second characteristic time: Maxwell-arm flow decay, tau_M = eta1*Jg.
-        tau_M = eta1_safe * Jg_safe + epsilon
-        # Geometric-mean anchor brackets both timescales the target G*(w)
-        # depends on (retardation tau_k and flow tau_M can differ by orders
-        # of magnitude).
-        anchor_time = jnp.sqrt(tau_k_safe * tau_M)
 
-        omega = oscillation_grid_for_interconversion(anchor_time)
-        G_star = FractionalBurgersModel._predict_oscillation(
-            omega, Jg, eta1, Jk, alpha, tau_k
-        )
-        # Burgers is a liquid (creep has an unbounded t/eta1 flow term, so
-        # J(t) -> infinity and G(t) -> 0 as t -> infinity): pin the fit's
-        # equilibrium modulus to 0 rather than let least squares assign a
-        # spurious nonzero floor that only best-fits the finite omega window.
-        G_t = fit_relaxation_prony_series(
-            G_star[..., 0],
-            G_star[..., 1],
-            omega,
-            t,
-            anchor_time=anchor_time,
-            liquid=True,
-        )
-        return G_t
+        def Q(s):
+            J_bar = (
+                Jg
+                + 1.0 / (s * eta1_safe)
+                + Jk / (1.0 + jnp.power(s * tau_k_safe, alpha_safe))
+            )
+            return 1.0 / (J_bar + epsilon)
+
+        return relaxation_from_modulus(Q, t, 1.0 / (Jg + epsilon))
 
     @staticmethod
     @jax.jit
@@ -359,24 +337,22 @@ class FractionalBurgersModel(BaseModel):
             Fitted model instance
         """
         from rheojax.core.test_modes import TestMode
-        from rheojax.utils.optimization import (
-            create_least_squares_objective,
-            nlsq_optimize,
+        from rheojax.models.fractional._fit_helpers import (
+            fractional_nlsq_fit,
+            resolve_test_mode,
         )
 
         # Detect test mode
-        test_mode_str = kwargs.get("test_mode", "creep")
-
-        # Convert string to TestMode enum
-        if isinstance(test_mode_str, str):
-            test_mode_map = {
+        test_mode_str = kwargs.get("test_mode")
+        test_mode = resolve_test_mode(
+            test_mode_str,
+            {
                 "creep": TestMode.CREEP,
                 "relaxation": TestMode.RELAXATION,
                 "oscillation": TestMode.OSCILLATION,
-            }
-            test_mode = test_mode_map.get(test_mode_str, TestMode.CREEP)
-        else:
-            test_mode = test_mode_str
+            },
+            TestMode.CREEP,
+        )
 
         # Store test mode for model_function
         self._test_mode = test_mode
@@ -390,38 +366,19 @@ class FractionalBurgersModel(BaseModel):
         )
 
         with log_fit(logger, model="FractionalBurgersModel", data_shape=X.shape) as ctx:
-            # Smart initialization for oscillation mode (Issue #9)
+            initializers = []
+            # Heuristic starts are candidates; fractional_nlsq_fit keeps one
+            # only if it beats the incoming (default or warm-start) vector.
             if test_mode == TestMode.OSCILLATION:
-                try:
-                    import numpy as np
+                import numpy as np
 
-                    from rheojax.utils.initialization import (
-                        initialize_fractional_burgers,
-                    )
+                from rheojax.utils.initialization import initialize_fractional_burgers
 
-                    logger.debug(
-                        "Attempting smart initialization for oscillation mode",
-                        data_points=len(X),
-                    )
-                    success = initialize_fractional_burgers(
+                initializers.append(
+                    lambda: initialize_fractional_burgers(
                         np.array(X), np.array(y), self.parameters
                     )
-                    if success:
-                        logger.debug(
-                            "Smart initialization applied from frequency-domain features",
-                            Jg=self.parameters.get_value("Jg"),
-                            eta1=self.parameters.get_value("eta1"),
-                            Jk=self.parameters.get_value("Jk"),
-                            alpha=self.parameters.get_value("alpha"),
-                            tau_k=self.parameters.get_value("tau_k"),
-                        )
-                except Exception as e:
-                    # Silent fallback to defaults - don't break if initialization fails
-                    logger.debug(
-                        "Smart initialization failed, using defaults",
-                        error=str(e),
-                        exc_info=True,
-                    )
+                )
 
             # Create stateless model function for optimization
             def model_fn(x, params):
@@ -444,37 +401,7 @@ class FractionalBurgersModel(BaseModel):
                 else:
                     raise ValueError(f"Unsupported test mode: {test_mode}")
 
-            # Create objective function
-            logger.debug("Creating least squares objective function")
-            objective = create_least_squares_objective(
-                model_fn, jnp.array(X), jnp.array(y), normalize=True
-            )
-
-            # Optimize using NLSQ TRF
-            logger.debug(
-                "Starting NLSQ optimization",
-                method=kwargs.get("method", "auto"),
-                max_iter=kwargs.get("max_iter", 1000),
-            )
-            result = nlsq_optimize(
-                objective,
-                self.parameters,
-                use_jax=kwargs.get("use_jax", True),
-                method=kwargs.get("method", "auto"),
-                max_iter=kwargs.get("max_iter", 1000),
-            )
-
-            # Validate optimization succeeded
-            if not result.success:
-                logger.error(
-                    "NLSQ optimization failed",
-                    message=result.message,
-                    exc_info=True,
-                )
-                raise RuntimeError(
-                    f"Optimization failed: {result.message}. "
-                    f"Try adjusting initial values, bounds, or max_iter."
-                )
+            fractional_nlsq_fit(self, X, y, model_fn, kwargs, initializers)
 
             self.fitted_ = True
             ctx["success"] = True

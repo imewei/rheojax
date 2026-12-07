@@ -280,10 +280,7 @@ class FractionalMaxwellGel(BaseModel):
         Returns:
             self for method chaining
         """
-        from rheojax.utils.optimization import (
-            create_least_squares_objective,
-            nlsq_optimize,
-        )
+        from rheojax.models.fractional._fit_helpers import fractional_nlsq_fit
 
         # Handle RheoData input
         if isinstance(X, RheoData):
@@ -294,7 +291,9 @@ class FractionalMaxwellGel(BaseModel):
         else:
             x_data = jnp.array(X)
             y_data = jnp.array(y)
-            test_mode = kwargs.get("test_mode", "relaxation")
+            test_mode = kwargs.get("test_mode") or "relaxation"
+        if test_mode not in ("relaxation", "creep", "oscillation"):
+            raise ValueError(f"Unsupported test mode: {test_mode!r}")
 
         # R13-FMG-001: Store test_mode so Bayesian inference picks up the correct
         # protocol (otherwise _resolve_test_mode defaults to 'relaxation').
@@ -316,29 +315,19 @@ class FractionalMaxwellGel(BaseModel):
 
                 ctx["test_mode"] = test_mode
 
-                # Smart initialization for oscillation mode (Issue #9)
+                # Heuristic starts are candidates; fractional_nlsq_fit keeps one
+                # only if it beats the incoming (default or warm-start) vector.
+                initializers = []
                 if test_mode == "oscillation":
-                    try:
-                        from rheojax.utils.initialization import (
-                            initialize_fractional_maxwell_gel,
-                        )
+                    from rheojax.utils.initialization import (
+                        initialize_fractional_maxwell_gel,
+                    )
 
-                        success = initialize_fractional_maxwell_gel(
+                    initializers.append(
+                        lambda: initialize_fractional_maxwell_gel(
                             np.array(X), np.array(y), self.parameters
                         )
-                        if success:
-                            logger.debug(
-                                "Smart initialization applied from frequency-domain features",
-                                c_alpha=self.parameters.get_value("c_alpha"),
-                                alpha=self.parameters.get_value("alpha"),
-                                eta=self.parameters.get_value("eta"),
-                            )
-                    except Exception as e:
-                        # Silent fallback to defaults - don't break if initialization fails
-                        logger.debug(
-                            "Smart initialization failed, using defaults",
-                            error=str(e),
-                        )
+                    )
 
                 # Create objective function with stateless predictions
                 def model_fn(x, params):
@@ -355,37 +344,9 @@ class FractionalMaxwellGel(BaseModel):
                     else:
                         raise ValueError(f"Unsupported test mode: {test_mode}")
 
-                objective = create_least_squares_objective(
-                    model_fn, x_data, y_data, normalize=True
+                result = fractional_nlsq_fit(
+                    self, x_data, y_data, model_fn, kwargs, initializers
                 )
-
-                logger.debug(
-                    "Running NLSQ optimization",
-                    use_jax=kwargs.get("use_jax", True),
-                    method=kwargs.get("method", "auto"),
-                    max_iter=kwargs.get("max_iter", 1000),
-                )
-
-                # Optimize using NLSQ (JAX enabled by default)
-                result = nlsq_optimize(
-                    objective,
-                    self.parameters,
-                    use_jax=kwargs.get("use_jax", True),
-                    method=kwargs.get("method", "auto"),
-                    max_iter=kwargs.get("max_iter", 1000),
-                )
-
-                # Validate optimization succeeded
-                if not result.success:
-                    logger.error(
-                        "Optimization failed",
-                        message=result.message,
-                        n_iterations=getattr(result, "nfev", None),
-                    )
-                    raise RuntimeError(
-                        f"Optimization failed: {result.message}. "
-                        f"Try adjusting initial values, bounds, or max_iter."
-                    )
 
                 # Log final parameters
                 c_alpha_val = self.parameters.get_value("c_alpha")

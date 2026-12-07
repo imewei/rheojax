@@ -441,24 +441,20 @@ class FractionalZenerLiquidLiquid(BaseModel):
             Fitted model instance
         """
         from rheojax.core.test_modes import TestMode
-        from rheojax.utils.optimization import (
-            create_least_squares_objective,
-            nlsq_optimize,
+        from rheojax.models.fractional._fit_helpers import (
+            fractional_nlsq_fit,
+            resolve_test_mode,
         )
 
-        # Detect test mode
-        test_mode_str = kwargs.get("test_mode", "oscillation")
-
-        # Convert string to TestMode enum
-        if isinstance(test_mode_str, str):
-            test_mode_map = {
+        test_mode = resolve_test_mode(
+            kwargs.get("test_mode"),
+            {
                 "relaxation": TestMode.RELAXATION,
                 "creep": TestMode.CREEP,
                 "oscillation": TestMode.OSCILLATION,
-            }
-            test_mode = test_mode_map.get(test_mode_str, TestMode.OSCILLATION)
-        else:
-            test_mode = test_mode_str
+            },
+            TestMode.OSCILLATION,
+        )
 
         # Store test mode for model_function
         self._test_mode = test_mode
@@ -474,44 +470,25 @@ class FractionalZenerLiquidLiquid(BaseModel):
         with log_fit(
             logger, model="FractionalZenerLiquidLiquid", data_shape=X.shape
         ) as ctx:
-            # Data-aware initialization for relaxation mode
+            # Heuristic starts are candidates; fractional_nlsq_fit keeps one
+            # only if it beats the incoming (default or warm-start) vector.
+            initializers = []
             if test_mode == TestMode.RELAXATION:
-                logger.debug("Applying relaxation-mode parameter initialization")
-                self._initialize_relaxation_parameters(X, y)
-
-            # Smart initialization for oscillation mode (Issue #9)
+                initializers.append(
+                    lambda: self._initialize_relaxation_parameters(X, y)
+                )
             if test_mode == TestMode.OSCILLATION:
-                try:
-                    import numpy as np
+                import numpy as np
 
-                    from rheojax.utils.initialization import (
-                        initialize_fractional_zener_ll,
-                    )
+                from rheojax.utils.initialization import (
+                    initialize_fractional_zener_ll,
+                )
 
-                    logger.debug(
-                        "Attempting smart initialization for oscillation mode",
-                        data_points=len(X),
-                    )
-                    success = initialize_fractional_zener_ll(
+                initializers.append(
+                    lambda: initialize_fractional_zener_ll(
                         np.array(X), np.array(y), self.parameters
                     )
-                    if success:
-                        logger.debug(
-                            "Smart initialization applied from frequency-domain features",
-                            c1=self.parameters.get_value("c1"),
-                            c2=self.parameters.get_value("c2"),
-                            alpha=self.parameters.get_value("alpha"),
-                            beta=self.parameters.get_value("beta"),
-                            gamma=self.parameters.get_value("gamma"),
-                            tau=self.parameters.get_value("tau"),
-                        )
-                except Exception as e:
-                    # Silent fallback to defaults - don't break if initialization fails
-                    logger.debug(
-                        "Smart initialization failed, using defaults",
-                        error=str(e),
-                        exc_info=True,
-                    )
+                )
 
             # Create stateless model function for optimization
             def model_fn(x, params):
@@ -535,37 +512,7 @@ class FractionalZenerLiquidLiquid(BaseModel):
                 else:
                     raise ValueError(f"Unsupported test mode: {test_mode}")
 
-            # Create objective function
-            logger.debug("Creating least squares objective function")
-            objective = create_least_squares_objective(
-                model_fn, jnp.array(X), jnp.array(y), normalize=True
-            )
-
-            # Optimize using NLSQ TRF
-            logger.debug(
-                "Starting NLSQ optimization",
-                method=kwargs.get("method", "auto"),
-                max_iter=kwargs.get("max_iter", 1000),
-            )
-            result = nlsq_optimize(
-                objective,
-                self.parameters,
-                use_jax=kwargs.get("use_jax", True),
-                method=kwargs.get("method", "auto"),
-                max_iter=kwargs.get("max_iter", 1000),
-            )
-
-            # Validate optimization succeeded
-            if not result.success:
-                logger.error(
-                    "NLSQ optimization failed",
-                    message=result.message,
-                    exc_info=True,
-                )
-                raise RuntimeError(
-                    f"Optimization failed: {result.message}. "
-                    f"Try adjusting initial values, bounds, or max_iter."
-                )
+            fractional_nlsq_fit(self, X, y, model_fn, kwargs, initializers)
 
             self.fitted_ = True
             ctx["success"] = True

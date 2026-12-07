@@ -319,24 +319,22 @@ class FractionalPoyntingThomson(BaseModel):
             Fitted model instance
         """
         from rheojax.core.test_modes import TestMode
-        from rheojax.utils.optimization import (
-            create_least_squares_objective,
-            nlsq_optimize,
+        from rheojax.models.fractional._fit_helpers import (
+            fractional_nlsq_fit,
+            resolve_test_mode,
         )
 
         # Detect test mode
-        test_mode_str = kwargs.get("test_mode", "creep")
-
-        # Convert string to TestMode enum
-        if isinstance(test_mode_str, str):
-            test_mode_map = {
+        test_mode_str = kwargs.get("test_mode")
+        test_mode = resolve_test_mode(
+            test_mode_str,
+            {
                 "relaxation": TestMode.RELAXATION,
                 "creep": TestMode.CREEP,
                 "oscillation": TestMode.OSCILLATION,
-            }
-            test_mode = test_mode_map.get(test_mode_str, TestMode.CREEP)
-        else:
-            test_mode = test_mode_str
+            },
+            TestMode.CREEP,
+        )
 
         # Store test mode for model_function
         self._test_mode = test_mode
@@ -352,37 +350,21 @@ class FractionalPoyntingThomson(BaseModel):
         with log_fit(
             logger, model="FractionalPoyntingThomson", data_shape=X.shape
         ) as ctx:
-            # Smart initialization for oscillation mode (Issue #9)
+            initializers = []
+            # Heuristic starts are candidates; fractional_nlsq_fit keeps one
+            # only if it beats the incoming (default or warm-start) vector.
             if test_mode == TestMode.OSCILLATION:
-                try:
-                    import numpy as np
+                import numpy as np
 
-                    from rheojax.utils.initialization import (
-                        initialize_fractional_poynting_thomson,
-                    )
+                from rheojax.utils.initialization import (
+                    initialize_fractional_poynting_thomson,
+                )
 
-                    logger.debug(
-                        "Attempting smart initialization for oscillation mode",
-                        data_points=len(X),
-                    )
-                    success = initialize_fractional_poynting_thomson(
+                initializers.append(
+                    lambda: initialize_fractional_poynting_thomson(
                         np.array(X), np.array(y), self.parameters
                     )
-                    if success:
-                        logger.debug(
-                            "Smart initialization applied from frequency-domain features",
-                            Ge=self.parameters.get_value("Ge"),
-                            Gk=self.parameters.get_value("Gk"),
-                            alpha=self.parameters.get_value("alpha"),
-                            tau=self.parameters.get_value("tau"),
-                        )
-                except Exception as e:
-                    # Silent fallback to defaults - don't break if initialization fails
-                    logger.debug(
-                        "Smart initialization failed, using defaults",
-                        error=str(e),
-                        exc_info=True,
-                    )
+                )
 
             # Create stateless model function for optimization
             def model_fn(x, params):
@@ -399,37 +381,7 @@ class FractionalPoyntingThomson(BaseModel):
                 else:
                     raise ValueError(f"Unsupported test mode: {test_mode}")
 
-            # Create objective function
-            logger.debug("Creating least squares objective function")
-            objective = create_least_squares_objective(
-                model_fn, jnp.array(X), jnp.array(y), normalize=True
-            )
-
-            # Optimize using NLSQ TRF
-            logger.debug(
-                "Starting NLSQ optimization",
-                method=kwargs.get("method", "auto"),
-                max_iter=kwargs.get("max_iter", 1000),
-            )
-            result = nlsq_optimize(
-                objective,
-                self.parameters,
-                use_jax=kwargs.get("use_jax", True),
-                method=kwargs.get("method", "auto"),
-                max_iter=kwargs.get("max_iter", 1000),
-            )
-
-            # Validate optimization succeeded
-            if not result.success:
-                logger.error(
-                    "NLSQ optimization failed",
-                    message=result.message,
-                    exc_info=True,
-                )
-                raise RuntimeError(
-                    f"Optimization failed: {result.message}. "
-                    f"Try adjusting initial values, bounds, or max_iter."
-                )
+            fractional_nlsq_fit(self, X, y, model_fn, kwargs, initializers)
 
             self.fitted_ = True
             ctx["success"] = True

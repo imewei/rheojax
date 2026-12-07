@@ -330,10 +330,7 @@ class FractionalMaxwellLiquid(BaseModel):
         Returns:
             self for method chaining
         """
-        from rheojax.utils.optimization import (
-            create_least_squares_objective,
-            nlsq_optimize,
-        )
+        from rheojax.models.fractional._fit_helpers import fractional_nlsq_fit
 
         # Handle RheoData input
         if isinstance(X, RheoData):
@@ -379,33 +376,7 @@ class FractionalMaxwellLiquid(BaseModel):
                 initial_params=self.parameters.to_dict(),
             )
 
-            # Smart initialization for oscillation mode (Issue #9)
-            if test_mode == "oscillation":
-                try:
-                    from rheojax.utils.initialization import (
-                        initialize_fractional_maxwell_liquid,
-                    )
-
-                    success = initialize_fractional_maxwell_liquid(
-                        np.array(X), np.array(y), self.parameters
-                    )
-                    if success:
-                        logger.debug(
-                            "Smart initialization applied from frequency-domain features",
-                            initialized_params=self.parameters.to_dict(),
-                        )
-                except Exception as e:
-                    logger.debug(
-                        "Smart initialization failed, using defaults",
-                        error=str(e),
-                    )
-
-            # Apply user-provided initial values so the optimizer starts from
-            # the correct region of parameter space.  Smart init (above) always
-            # fails silently because rheojax.utils.initialization doesn't exist
-            # yet, so without this block the optimizer inherits the class
-            # defaults (Gm=1e6, tau=1) and slides down the Gm·τ^α ridge to a
-            # degenerate local minimum (Gm≈20 Pa, τ≈1e5 s).
+            # Explicit initial values define the incoming start vector.
             _initial_values = kwargs.get("initial_values", None)
             if _initial_values is not None:
                 for _pname, _pval in _initial_values.items():
@@ -413,6 +384,20 @@ class FractionalMaxwellLiquid(BaseModel):
                 logger.debug(
                     "User initial_values applied to parameters",
                     initial_values=dict(_initial_values),
+                )
+
+            # Heuristic starts are candidates; fractional_nlsq_fit keeps one
+            # only if it beats the incoming (default or warm-start) vector.
+            initializers = []
+            if test_mode == "oscillation":
+                from rheojax.utils.initialization import (
+                    initialize_fractional_maxwell_liquid,
+                )
+
+                initializers.append(
+                    lambda: initialize_fractional_maxwell_liquid(
+                        np.array(X), np.array(y), self.parameters
+                    )
                 )
 
             # Create objective function with stateless predictions
@@ -430,82 +415,7 @@ class FractionalMaxwellLiquid(BaseModel):
                 else:
                     raise ValueError(f"Unsupported test mode: {test_mode}")
 
-            # Extract optimization strategy from kwargs (set by BaseModel.fit)
-            use_log_residuals = kwargs.get("use_log_residuals", False)
-            use_multi_start = kwargs.get("use_multi_start", False)
-            n_starts = kwargs.get("n_starts", 5)
-            perturb_factor = kwargs.get("perturb_factor", 0.3)
-
-            logger.debug(
-                "Creating least squares objective",
-                normalize=True,
-                use_log_residuals=use_log_residuals,
-            )
-            objective = create_least_squares_objective(
-                model_fn,
-                x_data,
-                y_data,
-                normalize=True,
-                use_log_residuals=use_log_residuals,
-            )
-
-            # Choose optimization strategy
-            try:
-                if use_multi_start:
-                    from rheojax.utils.optimization import nlsq_multistart_optimize
-
-                    logger.debug(
-                        "Starting multi-start NLSQ optimization",
-                        n_starts=n_starts,
-                        perturb_factor=perturb_factor,
-                        method=kwargs.get("method", "auto"),
-                        max_iter=kwargs.get("max_iter", 1000),
-                    )
-                    result = nlsq_multistart_optimize(
-                        objective,
-                        self.parameters,
-                        n_starts=n_starts,
-                        perturb_factor=perturb_factor,
-                        use_jax=kwargs.get("use_jax", True),
-                        method=kwargs.get("method", "auto"),
-                        max_iter=kwargs.get("max_iter", 1000),
-                        verbose=kwargs.get("verbose", False),
-                    )
-                else:
-                    logger.debug(
-                        "Starting NLSQ optimization",
-                        method=kwargs.get("method", "auto"),
-                        max_iter=kwargs.get("max_iter", 1000),
-                    )
-                    result = nlsq_optimize(
-                        objective,
-                        self.parameters,
-                        use_jax=kwargs.get("use_jax", True),
-                        method=kwargs.get("method", "auto"),
-                        max_iter=kwargs.get("max_iter", 1000),
-                    )
-            except Exception as e:
-                logger.error(
-                    "NLSQ optimization raised exception",
-                    error_type=type(e).__name__,
-                    error=str(e),
-                    exc_info=True,
-                )
-                raise
-
-            # Validate optimization succeeded
-            if not result.success:
-                logger.error(
-                    "Optimization failed",
-                    message=result.message,
-                    final_params=self.parameters.to_dict(),
-                )
-                raise RuntimeError(
-                    f"Optimization failed: {result.message}. "
-                    f"Try adjusting initial values, bounds, or max_iter."
-                )
-
-            self._nlsq_result = result
+            fractional_nlsq_fit(self, x_data, y_data, model_fn, kwargs, initializers)
             self.fitted_ = True
             ctx["final_params"] = self.parameters.to_dict()
             ctx["success"] = True

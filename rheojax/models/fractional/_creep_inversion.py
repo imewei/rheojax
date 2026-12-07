@@ -1,6 +1,7 @@
-"""Creep compliance J(t) = L^{-1}[1/(s Q(s))](t) from a closed-form Q(s) = s G~(s).
+"""Creep J(t) = L^{-1}[1/(s Q(s))] and relaxation G(t) = L^{-1}[Q(s)/s].
 
-Shared by the fractional Zener models whose J(t) has no elementary form.
+Q(s) = s G~(s) is the closed-form modulus (G*(w) with i w -> s). Shared by the
+fractional models whose J(t) or G(t) has no elementary form.
 """
 
 from __future__ import annotations
@@ -60,3 +61,25 @@ def creep_from_modulus(
 
     J = jnp.where(tf >= CREEP_T_LO, J_direct, jnp.where(tf > 0.0, J_tail, 0.0))
     return J.reshape(t.shape)
+
+
+def relaxation_from_modulus(
+    Q: Callable[[jnp.ndarray], jnp.ndarray], t: jnp.ndarray, G0
+) -> jnp.ndarray:
+    """G(t) for any-shaped ``t``; G = ``G0`` (the instantaneous modulus) at t <= 0.
+
+    Each t is inverted at unit time on the rescaled transform Q(u/t)/u.
+    shortcut: 0 < t < CREEP_T_LO uses G(CREEP_T_LO); exact unless the
+    approach to G0 is slower than any power of t (orders ~0).
+    """
+    t = jnp.asarray(t, dtype=jnp.float64)
+    tf = t.ravel()
+
+    def invert_one(tt):
+        return talbot_invert(lambda u: Q(u / tt) / u, jnp.ones(1))[0]
+
+    G = jax.vmap(invert_one)(jnp.maximum(tf, CREEP_T_LO))
+    # G(t) of a passive model is completely monotone (>= 0); Talbot's round-off
+    # floor (~1e-20 G0) can dip below 0 where G is exponentially small.
+    G = jnp.maximum(G, 0.0)
+    return jnp.where(tf > 0.0, G, G0).reshape(t.shape)
