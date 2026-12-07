@@ -22,6 +22,7 @@ from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import TransformRegistry
 from rheojax.io.readers._utils import normalize_units
 from rheojax.logging import get_logger
+from rheojax.transforms._units import angular_frequency_rad_s
 
 jax, jnp = safe_import_jax()
 
@@ -83,9 +84,9 @@ class CoxMerz(BaseTransform):
         # not by itself convert the numeric values, so normalize to rad/s
         # first (mirrors the y_flow SI normalization below).
         omega = np.asarray(osc_data.x)
-        osc_x_units = getattr(osc_data, "x_units", "") or ""
-        if osc_x_units:
-            omega, _ = normalize_units(omega, osc_x_units)
+        omega = angular_frequency_rad_s(
+            omega, getattr(osc_data, "x_units", None), "CoxMerz"
+        )
         y_osc = np.asarray(osc_data.y)
         osc_y_units = getattr(osc_data, "y_units", "") or ""
         if osc_y_units:

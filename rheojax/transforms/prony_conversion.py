@@ -27,6 +27,7 @@ from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import TransformRegistry
 from rheojax.io.readers._utils import normalize_units
 from rheojax.logging import get_logger
+from rheojax.transforms._units import angular_frequency_rad_s, time_to_seconds
 from rheojax.utils.prony import compute_r_squared
 
 jax, jnp = safe_import_jax()
@@ -111,8 +112,7 @@ class PronyConversion(BaseTransform):
         # only correct in seconds, else non-second input (e.g. "min") biases
         # the fitted tau_i and mislabels the resulting rad/s axis.
         input_x_units = data.x_units
-        if input_x_units:
-            t, _ = normalize_units(t, input_x_units)
+        t = time_to_seconds(t, input_x_units, "PronyConversion time_to_freq")
 
         # Determine number of modes
         n_modes = (
@@ -169,8 +169,9 @@ class PronyConversion(BaseTransform):
         # kernel omega*tau below assumes rad/s, so Hz input would bias the
         # fitted tau_i and the resulting relaxation times by a factor of 2*pi.
         input_x_units = data.x_units
-        if input_x_units:
-            omega, _ = normalize_units(omega, input_x_units)
+        omega = angular_frequency_rad_s(
+            omega, input_x_units, "PronyConversion freq_to_time"
+        )
 
         if np.iscomplexobj(y):
             G_prime = y.real

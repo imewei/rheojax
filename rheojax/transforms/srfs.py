@@ -39,6 +39,7 @@ from rheojax.core.inventory import TransformType
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import TransformRegistry
 from rheojax.logging import get_logger
+from rheojax.transforms._units import require_common_x_units
 
 # Safe JAX import (enforces float64)
 jax, jnp = safe_import_jax()
@@ -415,6 +416,8 @@ class SRFS(BaseTransform):
             sgr_tau0=tau0,
             merge=merge,
         )
+
+        require_common_x_units(datasets, "SRFS.create_mastercurve")
 
         # Extract reference shear rates and sort
         ref_gamma_dots = []

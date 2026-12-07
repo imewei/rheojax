@@ -459,3 +459,34 @@ class TestSmoothDerivativeUnsortedX:
             SmoothDerivative(method="spline", smooth_after=True).transform(
                 RheoData(x=x, y=x**2, domain="time")
             )
+
+
+class TestSmoothDerivativeInverseUnsortedX:
+    """inverse_transform integrates in x order and keeps the caller's order."""
+
+    @staticmethod
+    def _roundtrip(perm):
+        x0 = np.linspace(0.0, 10.0, 200)
+        x = x0 if perm is None else x0[perm]
+        y = np.sin(x)
+        sd = SmoothDerivative(method="savgol", window_length=11, polyorder=3)
+        d = sd.transform(RheoData(x=x, y=y, domain="time"))
+        back = sd.inverse_transform(d)
+        np.testing.assert_array_equal(np.asarray(back.x), x)
+        return np.asarray(back.y), y - y[0]
+
+    def test_permuted_matches_sorted_roundtrip(self):
+        perm = np.random.default_rng(1).permutation(200)
+        y_sorted, ref_sorted = self._roundtrip(None)
+        y_perm, ref_perm = self._roundtrip(perm)
+        assert np.max(np.abs(y_sorted - ref_sorted)) < 1e-3
+        assert np.max(np.abs(y_perm - ref_perm)) < 1e-3
+        # same curve, evaluated at the shuffled points
+        assert y_perm[0] == 0.0
+
+    def test_duplicate_x_is_rejected(self):
+        x = np.array([0.0, 1.0, 1.0, 2.0])
+        with pytest.raises(ValueError, match="distinct x"):
+            SmoothDerivative().inverse_transform(
+                RheoData(x=x, y=np.ones(4), domain="time")
+            )

@@ -18,6 +18,7 @@ from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.registry import TransformRegistry
 from rheojax.logging import get_logger, log_transform
+from rheojax.transforms._units import require_common_x_units
 from rheojax.utils.optimization import create_least_squares_objective, nlsq_optimize
 
 # Module logger
@@ -1023,6 +1024,8 @@ class Mastercurve(BaseTransform):
                 "create_mastercurve requires at least one dataset. "
                 "Received an empty list."
             )
+
+        require_common_x_units(datasets, "Mastercurve.create_mastercurve")
 
         if return_shifts and not merge:
             logger.error(

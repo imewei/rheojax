@@ -20,31 +20,12 @@ from rheojax.core.base import BaseTransform
 from rheojax.core.data import RheoData
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import TransformRegistry
-from rheojax.io.readers._utils import normalize_units
 from rheojax.logging import get_logger
+from rheojax.transforms._units import time_to_seconds
 
 jax, jnp = safe_import_jax()
 
 logger = get_logger(__name__)
-
-
-_SECOND_TAGS = {"s", "sec", "secs", "second", "seconds"}
-_HOUR_TAGS = {"h", "hr", "hrs", "hour", "hours"}
-
-
-def _time_in_seconds(t: np.ndarray, units: str | None) -> np.ndarray:
-    """Convert a time axis to seconds; raise for non-time units."""
-    tag = (units or "").strip().lower()
-    if tag == "" or tag in _SECOND_TAGS:
-        return t
-    if tag in _HOUR_TAGS:
-        return np.asarray(t, dtype=np.float64) * 3600.0
-    t_si, unit = normalize_units(t, units)  # type: ignore[arg-type]
-    if unit != "s":
-        raise ValueError(
-            f"LVEEnvelope needs a time axis; x_units={units!r} is not a time unit"
-        )
-    return t_si
 
 
 @dataclass
@@ -147,7 +128,7 @@ class LVEEnvelope(BaseTransform):
         # Time array
         t = self.t_out
         if t is None and data is not None:
-            t = _time_in_seconds(np.asarray(data.x), data.x_units)
+            t = time_to_seconds(np.asarray(data.x), data.x_units, "LVEEnvelope")
         if t is None:
             t_max = 10.0 * np.max(tau_i)
             t = np.logspace(-2, np.log10(t_max), 200)

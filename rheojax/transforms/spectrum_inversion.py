@@ -30,6 +30,7 @@ from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import TransformRegistry
 from rheojax.io.readers._utils import normalize_units
 from rheojax.logging import get_logger
+from rheojax.transforms._units import angular_frequency_rad_s, time_to_seconds
 
 # Relative reconstruction misfit above which a MaxEnt result is flagged.
 _MAXENT_FIDELITY_WARN = 0.1
@@ -97,13 +98,10 @@ class SpectrumInversion(BaseTransform):
         """
         x = np.asarray(data.x)
         y = np.asarray(data.y)
-        if data.x_units:
-            x, x_units = normalize_units(x, data.x_units.strip())
-            expected = "rad/s" if self.source == "oscillation" else "s"
-            if x_units.lower() != expected:
-                raise ValueError(
-                    f"SpectrumInversion expects {expected} on the x axis, got {data.x_units!r}"
-                )
+        if self.source == "oscillation":
+            x = angular_frequency_rad_s(x, data.x_units, "SpectrumInversion")
+        else:
+            x = time_to_seconds(x, data.x_units, "SpectrumInversion")
         if data.y_units:
             # Apply only the pressure scale and preserve the complex SI modulus.
             scale, y_units = normalize_units(np.ones(1), data.y_units.strip())

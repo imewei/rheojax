@@ -560,8 +560,22 @@ class SmoothDerivative(BaseTransform):
         x_np = np.array(x) if isinstance(x, jnp.ndarray) else x
         dy_dx_np = np.array(dy_dx) if isinstance(dy_dx, jnp.ndarray) else dy_dx
 
-        # Numerical integration (cumulative trapezoid)
-        y_integrated = scipy_cumtrapz(dy_dx_np, x_np, initial=0)
+        # Integrate in x order (the forward transform returns dy/dx in the
+        # caller's order), restore caller order, and keep the constant at
+        # zero for the first sample of the input.
+        x_np = np.asarray(x_np)
+        dy_dx_np = np.asarray(dy_dx_np)
+        if x_np.shape[0] > 1 and np.any(np.abs(np.diff(np.sort(x_np))) < 1e-30):
+            raise ValueError(
+                "SmoothDerivative inverse requires distinct x values; data "
+                "contains duplicate/near-duplicate x, so the integral over "
+                "them is ambiguous."
+            )
+        order = np.argsort(x_np, kind="stable")
+        y_sorted = scipy_cumtrapz(dy_dx_np[order], x_np[order], initial=0)
+        y_integrated = np.empty_like(y_sorted)
+        y_integrated[order] = y_sorted
+        y_integrated = y_integrated - y_integrated[0]
 
         logger.debug(
             "Integration completed",
