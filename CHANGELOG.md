@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING:** SpringPot and the FractionalMaxwellGel, FractionalMaxwellModel, FractionalKelvinVoigt, FractionalJeffreys, FractionalZenerSolidLiquid and FractionalZenerLiquidLiquid models reject relaxation data with `t <= 0` in `fit` and `fit_bayesian`. Their G(t) diverges there, and such a row previously produced a badly wrong fit with a success status. Remove the row or give its resolved elapsed time. A flow-curve-only model also rejects data whose x units are a time unit.
+
+- **BREAKING:** `harmonic_reconstruction` and `SPPDecomposer` report harmonic phases with the sign of `A sin(nωt + φ)`. `harmonic_phases` flips sign relative to earlier versions, and `stress_reconstructed` and the transform's output `y` now reproduce the input stress instead of a phase-mirrored waveform. Results saved by earlier versions hold mirrored phases. The Fourier core and the MATLAB-compatible exports are unchanged. Harmonics at or above Nyquist are returned as zero.
+
+- **BREAKING:** EPM lattice images and animations draw array axis 0 (the kernel's x) horizontally, so they are transposed relative to earlier figures.
+
+- `create_spp_report` plots the matched `strain_recon`/`stress_recon`/`rate_recon` arrays when the results hold them, in place of the `strain`/`stress` arguments. `plot_mastercurve` divides time axes by a_T and raises on mixed time/frequency datasets. Relaxation and creep templates label y as modulus and compliance.
+
 - **BREAKING:** WLF constants no longer default to the literature values (17.44, 51.6 K). `Mastercurve(method='wlf')` still constructs without constants, but computing a WLF shift (or running the transform) raises `ValueError` until `C1` and `C2` are supplied or fitted with `optimize_wlf_parameters` (which now requires `method='wlf'` and `auto_shift=False`); `MastercurvePipeline` and the GUI transform service fit them from the data when both are unset and reject a single supplied constant. Fitting needs at least three measured curve temperatures, one of which may be the reference (curves must form a connected overlap chain); it raises instead of reporting constants when the fitted overlap is poor or when the data are uninformative (e.g. flat curves), and a good optimum at the starting guess is accepted. The GUI mastercurve form gains optional WLF C1/C2 fields ("auto" = fit). Migration: pass `C1=...`/`C2=...` (CLI: `--param C1=... --param C2=...`; YAML: `C1:`/`C2:` under the transform step), or, for several temperatures, use `auto_shift=True` (it raises on a single dataset, where the explicit pair is the only route).
 
 - SGR (Conventional/Generic): per-call gamma_0/omega passed to predict()/simulate_laos() no longer persist on the model; on an unfitted model, simulate_laos(...) followed by predict(T, test_mode='laos') without gamma_0/omega now raises ValueError, and a bare predict(T) on a fresh instance needs the LAOS test mode. A fit that raises, or returns a structured error result, leaves the model unchanged; a completed optimisation that reports `success=False` keeps its best iterate.
@@ -84,6 +92,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GUI: the ArviZ rank, ESS and autocorrelation panels skip parameters with no posterior spread and list them, as the other panels do, and they handle more parameters than ArviZ's subplot limit.
 
 ### Fixed
+
+- FractionalZenerSolidSolid, FractionalKelvinVoigtZener and FractionalPoyntingThomson relaxation fits no longer fail on a `t = 0` sample. `test_mode="unknown"` is treated as unset by `fit`, `fit_bayesian` and the fit plots. All time-unit spellings are recognised. `PriorsEditor.set_prior` is persisted like an applied edit.
+- Plotting: master curves of time-domain data shifted the wrong way; `Pipeline.plot` overlaid a complex prediction on the G' panel only; log-axis uncertainty bands were cut where the lower bound was non-positive; two-column [G', G''] data crashed the templates and fit plots; fit figures had no axis labels; the SPP Lissajous panel paired arrays from different time grids; the LVE-envelope overlay ignored time and stress units; `Pipeline.plot_transform` used the generic layout for transform instances.
+- SPP CSV and HDF5 export accept the full `get_results()` dictionary.
+- NUTS warm start: a value pinned on a bound of a narrow range is nudged far enough inside for a short warmup to move.
+- GUI: priors applied to one model or dataset are dropped when it changes.
+- Flow-quantity validation also applies with `test_mode="unknown"` and to `fit_bayesian` on untagged flow data; time-axis data is not treated as a flow curve; a model-comparison rerun no longer keeps the previous data's results.
 
 - **Third audit pass.**
   - **Pipelines:** `Pipeline.fit` and `BayesianPipeline` resolve the test mode with the same confidence-aware detector as `BaseModel.fit`; paired `[G', G'']` data with conclusive evidence (frequency domain, frequency units or an explicit oscillation mode) is no longer fitted as relaxation; a bare shape guess still fits relaxation with a warning. Stress/viscosity quantity mismatches are rejected on the pipeline and CLI paths as on `BaseModel.fit`.
