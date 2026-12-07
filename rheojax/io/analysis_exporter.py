@@ -468,7 +468,9 @@ class AnalysisExporter:
                 unit_str = f" {unit}" if unit else ""
                 ci = ci_dict.get(name)
                 ci_str = f"  CI: [{ci[0]:.4g}, {ci[1]:.4g}]" if ci else ""
-                lines.append(f"  {name} = {value:.6g}{unit_str}{ci_str}")
+                # Non-finite parameters are stored as strings (e.g. "nan").
+                value_str = value if isinstance(value, str) else f"{value:.6g}"
+                lines.append(f"  {name} = {value_str}{unit_str}{ci_str}")
             lines.append("")
             lines.append("Statistics:")
             for metric, value in fit.get("statistics", {}).items():
@@ -841,20 +843,44 @@ class AnalysisExporter:
 
         fr = state["fit_result"]
         residuals = np.asarray(fr.residuals)
+        opt = getattr(fr, "optimization_result", None)
 
-        if np.iscomplexobj(residuals):
+        # Residual space: log10 residuals and normalization weights change what
+        # the numbers mean, so say so in the column labels.
+        space = []
+        if getattr(opt, "_use_log_residuals", False):
+            space.append("log10 space")
+        if getattr(opt, "_normalization_weights", None) is not None:
+            space.append("normalized")
+        tag = f" [{', '.join(space)}]" if space else ""
+
+        if (
+            getattr(opt, "_is_complex_split", False)
+            and residuals.ndim == 1
+            and len(residuals) % 2 == 0
+        ):
+            # Real vector [Re..., Im...] from a complex-modulus fit
+            n = len(residuals) // 2
+            df = pd.DataFrame(
+                {
+                    "Index": np.arange(n),
+                    f"Residual (G'){tag}": residuals[:n],
+                    f"Residual (G''){tag}": residuals[n:],
+                }
+            )
+        elif np.iscomplexobj(residuals):
             df = pd.DataFrame(
                 {
                     "Index": np.arange(len(residuals)),
-                    "Residual (Real)": np.real(residuals),
-                    "Residual (Imag)": np.imag(residuals),
+                    f"Residual (Real){tag}": np.real(residuals),
+                    f"Residual (Imag){tag}": np.imag(residuals),
                 }
             )
         else:
             df = pd.DataFrame(
                 {
                     "Index": np.arange(len(residuals)),
-                    "Residual": residuals,
+                    f"Residual{tag}": residuals,
                 }
             )
 

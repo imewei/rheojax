@@ -65,7 +65,10 @@ import numpy as np
 
 from rheojax.core.data import RheoData
 from rheojax.io.readers._utils import normalize_temperature
-from rheojax.io.readers.trios.common import TRIOS_UNIT_CONVERSIONS, convert_unit
+from rheojax.io.readers.trios.common import (
+    detect_decimal_separator,
+    to_si,
+)
 from rheojax.logging import get_logger
 
 # Configure logger for auto-chunking notifications
@@ -154,20 +157,7 @@ def convert_units(
     return value
 
 
-def _to_si(values: np.ndarray, unit: str) -> tuple[np.ndarray, str]:
-    """Convert *values* to the SI unit registered in TRIOS_UNIT_CONVERSIONS.
-
-    Unknown or empty units are returned unchanged. Mirrors the TRIOS
-    csv/excel/json readers (``min`` -> ``s``, ``%`` -> ``dimensionless``, ...).
-    """
-    u = (unit or "").strip()
-    entry = TRIOS_UNIT_CONVERSIONS.get(u) or next(
-        (v for k, v in TRIOS_UNIT_CONVERSIONS.items() if k.lower() == u.lower()),
-        None,
-    )
-    if entry is None:
-        return values, unit
-    return convert_unit(values, u, entry[0])
+_to_si = to_si
 
 
 def _find_step_name(lines: list[str]) -> str | None:
@@ -733,27 +723,9 @@ def _parse_headers_and_units(header_line: str, unit_line: str) -> tuple[list, li
     return columns, units
 
 
-_COMMA_DECIMAL_RE = re.compile(r"^[+-]?\d+(?:\.\d{3})*,\d+(?:[eE][+-]?\d+)?$")
-_DOT_DECIMAL_RE = re.compile(r"^[+-]?\d*\.\d+(?:[eE][+-]?\d+)?$")
-
-
 def _detect_txt_decimal(lines) -> str:
-    """Return "," when tab fields use decimal commas and none use decimal dots.
-
-    Fields are tab-delimited, so a comma inside a numeric field can only be a
-    decimal (or EU-thousands) separator.
-    """
-    n_comma = n_dot = 0
-    for line in lines:
-        if "\t" not in line:
-            continue
-        for field in line.split("\t"):
-            field = field.strip()
-            if _COMMA_DECIMAL_RE.match(field):
-                n_comma += 1
-            elif _DOT_DECIMAL_RE.match(field):
-                n_dot += 1
-    return "," if n_comma and not n_dot else "."
+    """Return "," when tab-delimited data rows use decimal commas."""
+    return detect_decimal_separator(lines, ("\t",))
 
 
 def _to_float(text: str, decimal_sep: str = ".") -> float:
@@ -1979,10 +1951,17 @@ def _determine_xy_columns(
         return x_col, x_units, storage_col, y_units, loss_col, y_units2
 
     # Otherwise, find single y column (prefer storage/loss modulus for SAOS)
+    # A steady-shear ramp (x = shear rate) loads viscosity, as the TRIOS CSV,
+    # JSON and Excel readers do, so equivalent exports give the same quantity.
+    rotation = x_col is not None and "shear rate" in columns_lower[x_col]
+    if rotation:
+        y_priorities = ["viscosity"] + [p for p in y_priorities if p != "viscosity"]
     y_col = None
     for priority in y_priorities:
         for i, col in enumerate(columns_lower):
             if priority in col and i != x_col:
+                if rotation and priority == "viscosity" and "complex" in col:
+                    continue
                 # "stress" must not pick up the (separate) normal-stress column.
                 if priority == "stress" and "normal stress" in col:
                     continue

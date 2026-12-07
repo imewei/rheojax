@@ -622,6 +622,51 @@ def convert_unit(
     return values, source_unit or target_unit
 
 
+_COMMA_DECIMAL_RE = re.compile(r"^[+-]?\d+(?:\.\d{3})*,\d+(?:[eE][+-]?\d+)?$")
+_DOT_DECIMAL_RE = re.compile(r"^[+-]?\d*\.\d+(?:[eE][+-]?\d+)?$")
+_INT_RE = re.compile(r"^[+-]?\d+$")
+
+
+def detect_decimal_separator(lines, delimiters: tuple[str, ...] = ("\t",)) -> str:
+    """Return "," when numeric data rows use decimal commas and none use dots.
+
+    Only rows with at least two numeric fields (split on a delimiter other
+    than a comma) are considered, so metadata lines such as
+    ``Fluid density<TAB>0.000`` cannot decide the locale. A comma delimiter
+    cannot be told apart from a decimal comma and always gives ".".
+    """
+    n_comma = n_dot = 0
+    for line in lines:
+        for delim in delimiters:
+            if delim == "," or delim not in line:
+                continue
+            fields = [f.strip() for f in line.split(delim)]
+            c = sum(1 for f in fields if _COMMA_DECIMAL_RE.match(f))
+            d = sum(1 for f in fields if _DOT_DECIMAL_RE.match(f))
+            i = sum(1 for f in fields if _INT_RE.match(f))
+            if c + d + i >= 2:
+                n_comma += c
+                n_dot += d
+            break
+    return "," if n_comma and not n_dot else "."
+
+
+def to_si(values: np.ndarray, unit: str | None) -> tuple[np.ndarray, str | None]:
+    """Convert *values* to the SI unit registered in TRIOS_UNIT_CONVERSIONS.
+
+    Unknown or empty units are returned unchanged. Shared by every TRIOS reader
+    so that equivalent exports (TXT, CSV, JSON, Excel) load the same SI values.
+    """
+    u = (unit or "").strip()
+    entry = TRIOS_UNIT_CONVERSIONS.get(u) or next(
+        (v for k, v in TRIOS_UNIT_CONVERSIONS.items() if k.lower() == u.lower()),
+        None,
+    )
+    if entry is None:
+        return values, unit
+    return convert_unit(values, u, entry[0])
+
+
 _STEP_NAME_PATTERN = re.compile(
     r"step|segment|interval|block|run|sequence", re.IGNORECASE
 )

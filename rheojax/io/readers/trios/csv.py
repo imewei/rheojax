@@ -33,11 +33,13 @@ from rheojax.io.readers.trios.common import (
     TRIOSTable,
     construct_complex_modulus,
     convert_unit,
+    detect_decimal_separator,
     detect_step_column,
     detect_test_type,
     segment_to_rheodata,
     select_xy_columns,
     split_by_step,
+    to_si,
 )
 from rheojax.logging import get_logger
 
@@ -429,7 +431,7 @@ def parse_trios_csv(
     filepath: str | Path,
     *,
     encoding: str | None = None,
-    decimal_separator: str = ".",
+    decimal_separator: str | None = None,
     delimiter: str | None = None,
 ) -> TRIOSFile:
     """Low-level CSV parser returning raw TRIOSFile structure.
@@ -440,7 +442,8 @@ def parse_trios_csv(
     Args:
         filepath: Path to TRIOS CSV file
         encoding: File encoding (auto-detected if None)
-        decimal_separator: Decimal separator ("." or ",")
+        decimal_separator: Decimal separator ("." or ","); detected from the
+            numeric data rows if None
         delimiter: Delimiter override (None = auto)
 
     Returns:
@@ -468,6 +471,15 @@ def parse_trios_csv(
 
     lines = content.split("\n")
     logger.debug("File read", num_lines=len(lines), content_bytes=len(content))
+
+    # Detect the decimal separator from numeric rows (tab/semicolon delimited
+    # files only: a comma delimiter cannot carry decimal commas), then the
+    # delimiter, which depends on it.
+    if decimal_separator is None:
+        decimal_separator = detect_decimal_separator(
+            lines, (delimiter,) if delimiter else ("\t", ";")
+        )
+        logger.debug("Detected decimal separator", decimal_separator=decimal_separator)
 
     # Detect delimiter
     if delimiter is None:
@@ -873,7 +885,7 @@ def load_trios_csv(
     return_all_segments: bool = False,
     test_mode: str | None = None,
     encoding: str | None = None,
-    decimal_separator: str = ".",
+    decimal_separator: str | None = None,
     delimiter: str | None = None,
     validate: bool = True,
     progress_callback: Callable[[int, int], None] | None = None,
@@ -892,7 +904,7 @@ def load_trios_csv(
         return_all_segments: Return list for multi-step files
         test_mode: Override auto-detection ("creep", "relaxation", "oscillation", "rotation")
         encoding: File encoding (auto-detected: UTF-8, Latin-1, CP1252)
-        decimal_separator: "." for US, "," for European
+        decimal_separator: "." for US, "," for European (detected if None)
         delimiter: Override delimiter detection (None = auto)
         validate: Validate RheoData on creation
         progress_callback: Progress callback(current, total)
@@ -1032,11 +1044,17 @@ def load_trios_csv(
                     ) from e
                 is_complex = False
 
-            # Convert x units (e.g., Hz to rad/s for oscillation, ensure 1/s for rotation)
+            # Source units are kept in the metadata; values are converted to SI
+            # through the same table as the TXT reader (ms -> s, kPa -> Pa, ...).
+            source_units = {"x": x_units, "y": y_units}
+            if not is_complex:
+                y_data, y_units = to_si(y_data, y_units)
             if detected_mode == "oscillation":
                 x_data, x_units = convert_unit(x_data, x_units, "rad/s")
             elif detected_mode == "rotation":
                 x_data, x_units = convert_unit(x_data, x_units, "1/s")
+            else:
+                x_data, x_units = to_si(x_data, x_units)
 
             # Remove non-finite values (NaN and ±inf) — both poison model
             # fits and violate RheoData's isfinite invariant which raises
@@ -1071,6 +1089,7 @@ def load_trios_csv(
             if y2_col:
                 seg_metadata["y2_column"] = y2_col
             seg_metadata["is_complex"] = is_complex
+            seg_metadata["source_units"] = source_units
 
             # Create DataSegment and convert to RheoData
             segment = DataSegment(

@@ -515,3 +515,208 @@ class TestTriosChunkedFallback:
         p.write_text(body)
         chunks = list(load_trios_chunked(str(p)))
         assert len(chunks) == 1 and len(chunks[0].x) == 2
+
+
+# ---------------------------------------------------------------------------
+# Iteration 3: TRIOS default flow quantity and SI conversion across formats
+# ---------------------------------------------------------------------------
+
+_T_MS = [10, 20, 50, 100, 200]
+_G_KPA = [5.9, 5.8, 5.7, 5.5, 5.0]
+_HDR = (
+    "Filename\tx.tri\nInstrument name\tDiscovery HR-2\nSample name\tS\n"
+    "Geometry name\t40 mm parallel plate\n"
+)
+
+
+def _write_relaxation_files(tmp_path):
+    import json
+
+    rows = "".join(f"Data point\t{a}\t{b}\n" for a, b in zip(_T_MS, _G_KPA))
+    csv = tmp_path / "r.csv"
+    csv.write_text(
+        _HDR
+        + "Number of points\t5\nVariables\tStep time\tRelaxation modulus\n\tms\tkPa\n"
+        + rows
+    )
+    js = {
+        "Experiment": {
+            "Properties": {"Name": "x"},
+            "Procedure": {
+                "Name": "Stress Relaxation",
+                "Steps": [{"Name": "Relaxation", "Type": "Stress Relaxation"}],
+            },
+            "Results": [
+                {
+                    "Properties": {"Name": "r", "Step": 1},
+                    "DataSet": [
+                        {
+                            "Properties": {},
+                            "Data": {
+                                "columns": [
+                                    {
+                                        "name": "Step time",
+                                        "unit": "ms",
+                                        "type": "float",
+                                    },
+                                    {
+                                        "name": "Relaxation Modulus",
+                                        "unit": "kPa",
+                                        "type": "float",
+                                    },
+                                ],
+                                "values": [[a, b] for a, b in zip(_T_MS, _G_KPA)],
+                            },
+                        }
+                    ],
+                }
+            ],
+        }
+    }
+    jpath = tmp_path / "r.json"
+    jpath.write_text(json.dumps(js))
+    return csv, jpath
+
+
+class TestTriosFlowAndUnits:
+    def test_txt_and_csv_flow_ramp_load_same_quantity(self):
+        from rheojax.io.readers import load_trios
+
+        t = load_trios("tests/fixtures/trios/flow_ramp.txt")
+        c = load_trios("tests/fixtures/trios/flow_ramp.csv")
+        assert t.y_units == c.y_units == "Pa.s"
+        np.testing.assert_allclose(np.asarray(t.y), np.asarray(c.y))
+
+    @pytest.mark.parametrize("ext", ["csv", "json"])
+    def test_real_y_and_time_x_converted_to_si(self, tmp_path, ext):
+        from rheojax.io.readers import load_trios
+
+        csv, js = _write_relaxation_files(tmp_path)
+        r = load_trios(str(csv if ext == "csv" else js))
+        r = r[0] if isinstance(r, list) else r
+        np.testing.assert_allclose(np.asarray(r.x), np.array(_T_MS) * 1e-3)
+        np.testing.assert_allclose(np.asarray(r.y), np.array(_G_KPA) * 1e3)
+        assert (r.x_units, r.y_units) == ("s", "Pa")
+        assert r.metadata["source_units"] == {"x": "ms", "y": "kPa"}
+
+    def test_excel_time_x_converted_to_si(self, tmp_path):
+        import openpyxl
+
+        from rheojax.io.readers import load_trios
+
+        src = "tests/fixtures/trios/creep_recovery.xlsx"
+        ref = load_trios(src)
+        ref = ref[0] if isinstance(ref, list) else ref
+        wb = openpyxl.load_workbook(src)
+        for ws in wb:
+            ws["A13"] = "ms"
+        wb.save(tmp_path / "ms.xlsx")
+        got = load_trios(str(tmp_path / "ms.xlsx"))
+        got = got[0] if isinstance(got, list) else got
+        np.testing.assert_allclose(np.asarray(got.x), np.asarray(ref.x) * 1e-3)
+        assert got.x_units == "s"
+
+
+class TestTriosCsvDecimalComma:
+    @staticmethod
+    def _eu(text):
+        import re
+
+        return "\n".join(
+            "\t".join(re.sub(r"^(-?\d+)\.(\d+)$", r"\1,\2", f) for f in ln.split("\t"))
+            for ln in text.split("\n")
+        )
+
+    @pytest.mark.parametrize("loader", ["trios", "auto"])
+    def test_decimal_comma_csv_matches_dot(self, tmp_path, loader):
+        from rheojax.io.readers import auto_load, load_trios
+
+        raw = open("tests/fixtures/trios/frequency_sweep.csv", encoding="utf-8").read()
+        p = tmp_path / "eu.csv"
+        p.write_text(self._eu(raw), encoding="utf-8")
+        fn = load_trios if loader == "trios" else auto_load
+        ref = load_trios("tests/fixtures/trios/frequency_sweep.csv")
+        got = fn(str(p))
+        got = got[0] if isinstance(got, list) else got
+        np.testing.assert_allclose(np.asarray(got.x), np.asarray(ref.x))
+        np.testing.assert_allclose(np.asarray(got.y), np.asarray(ref.y))
+
+    def test_dot_metadata_field_does_not_force_dot_decimal(self, tmp_path):
+        from rheojax.io.readers import load_trios
+
+        raw = open("tests/fixtures/trios/frequency_sweep.csv", encoding="utf-8").read()
+        eu = self._eu(raw).replace("\n", "\nFluid density\t0.0000\n", 1)
+        p = tmp_path / "eu2.csv"
+        p.write_text(eu, encoding="utf-8")
+        ref = load_trios("tests/fixtures/trios/frequency_sweep.csv")
+        np.testing.assert_allclose(np.asarray(load_trios(str(p)).y), np.asarray(ref.y))
+
+
+class TestAnalysisExporterRv3:
+    @staticmethod
+    def _oscillation_pipeline():
+        from rheojax.core.data import RheoData
+        from rheojax.pipeline import Pipeline
+
+        w = np.logspace(-2, 2, 30)
+        G = 1e4 * (1j * w * 0.5) / (1 + 1j * w * 0.5)
+        noise = 1 + 0.01 * np.random.default_rng(0).standard_normal(30)
+        d = RheoData(
+            x=w,
+            y=G * noise,
+            x_units="rad/s",
+            y_units="Pa",
+            domain="frequency",
+            initial_test_mode="oscillation",
+        )
+        p = Pipeline()
+        p.data = d
+        p.fit("maxwell")
+        return p
+
+    def test_excel_residuals_split_into_labelled_components(self, tmp_path):
+        from rheojax.io.analysis_exporter import AnalysisExporter
+
+        p = self._oscillation_pipeline()
+        f = tmp_path / "a.xlsx"
+        AnalysisExporter().export_excel(p, str(f), include_plots=False)
+        sheets = pd.read_excel(f, sheet_name=None)
+        res = sheets["Residuals"]
+        assert len(res) == len(sheets["Predictions"]) == 30
+        cols = [c for c in res.columns if c != "Index"]
+        assert len(cols) == 2 and "G'" in cols[0] and "G''" in cols[1]
+        fr = p.get_fit_result()
+        np.testing.assert_allclose(res[cols[0]], np.asarray(fr.residuals)[:30])
+        np.testing.assert_allclose(res[cols[1]], np.asarray(fr.residuals)[30:])
+
+    def test_export_directory_with_non_finite_parameter(self, tmp_path):
+        import json
+
+        from rheojax.core.fit_result import FitResult
+        from rheojax.io.analysis_exporter import AnalysisExporter
+
+        p = self._oscillation_pipeline()
+        fr = p.get_fit_result()
+        params = dict(fr.params)
+        first = next(iter(params))
+        params[first] = float("nan")
+        bad = FitResult(
+            model_name=fr.model_name,
+            model_class_name=fr.model_class_name,
+            protocol=fr.protocol,
+            params=params,
+            params_units=fr.params_units,
+            n_params=len(params),
+            optimization_result=fr.optimization_result,
+            fitted_curve=fr.fitted_curve,
+            X=fr.X,
+            y=fr.y,
+        )
+        p.get_fit_result = lambda: bad
+        out = tmp_path / "out"
+        AnalysisExporter().export_directory(
+            p, str(out), include_figures=False, include_diagnostics=False
+        )
+        summary = json.loads((out / "summary.json").read_text())
+        assert summary["fit"]["params"][first] == "nan"
+        assert f"{first} = nan" in (out / "summary.txt").read_text()

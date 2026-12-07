@@ -53,6 +53,7 @@ from rheojax.io.readers.trios.common import (
     segment_to_rheodata,
     select_xy_columns,
     split_by_step,
+    to_si,
 )
 from rheojax.io.readers.trios.csv import _default_y_units
 
@@ -823,9 +824,17 @@ def load_trios_excel(
                     ) from e
                 is_complex = False
 
-            # Convert x units (e.g., Hz to rad/s)
+            # Source units are kept in the metadata; values are converted to SI
+            # through the same table as the TXT reader (ms -> s, kPa -> Pa, ...).
+            source_units = {"x": x_units, "y": y_units}
+            if not is_complex:
+                y_data, y_units = to_si(y_data, y_units)
             if detected_mode == "oscillation":
                 x_data, x_units = convert_unit(x_data, x_units, "rad/s")
+            elif detected_mode == "rotation":
+                x_data, x_units = convert_unit(x_data, x_units, "1/s")
+            else:
+                x_data, x_units = to_si(x_data, x_units)
 
             # Remove NaN values
             if is_complex:
@@ -862,6 +871,7 @@ def load_trios_excel(
             if y2_col:
                 seg_metadata["y2_column"] = y2_col
             seg_metadata["is_complex"] = is_complex
+            seg_metadata["source_units"] = source_units
 
             # Create DataSegment and convert to RheoData
             segment = DataSegment(

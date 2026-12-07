@@ -98,7 +98,7 @@ def load_trios(
     return_all_segments: bool = False,
     test_mode: str | None = None,
     encoding: str | None = None,
-    decimal_separator: str = ".",
+    decimal_separator: str | None = None,
     validate: bool = True,
     auto_chunk: bool = True,
     progress_callback: Callable[[int, int], None] | None = None,
@@ -117,7 +117,7 @@ def load_trios(
         return_all_segments: Return list for multi-step files (default: False)
         test_mode: Override auto-detection ("creep", "relaxation", "oscillation", "rotation")
         encoding: File encoding override (auto-detected if None)
-        decimal_separator: "." for US (default), "," for European
+        decimal_separator: "." for US, "," for European (detected from the data if None)
         validate: Validate RheoData on creation (default: True)
         auto_chunk: Auto-chunk large files > 5MB (default: True, TXT only)
         progress_callback: Progress callback(current, total) for large files

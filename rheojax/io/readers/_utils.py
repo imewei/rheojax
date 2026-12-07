@@ -177,7 +177,7 @@ _UNIT_PATTERN = re.compile(r"^(.+?)\s*(?:\(([^()\[\]]+)\)|\[([^()\[\]]+)\])$")
 # Data with x_units="1/s" falls through to header-keyword checks and then
 # defaults to "time" domain, matching RheoData's own default.
 _FREQUENCY_UNITS = {"rad/s", "hz"}
-_TIME_UNITS = {"s", "sec", "min", "ms"}
+_TIME_UNITS = {"s", "sec", "min", "ms", "h", "hr", "hrs", "hour", "hours"}
 _FREQUENCY_KEYWORDS = {"omega", "frequency", "freq", "angular"}
 _TIME_KEYWORDS = {"time", "t"}
 
@@ -825,6 +825,11 @@ UNIFIED_UNIT_CONVERSIONS: dict[str, tuple[str, float | None]] = {
     "min": ("s", 60.0),
     "mins": ("s", 60.0),
     "minutes": ("s", 60.0),
+    "h": ("s", 3600.0),
+    "hr": ("s", 3600.0),
+    "hrs": ("s", 3600.0),
+    "hour": ("s", 3600.0),
+    "hours": ("s", 3600.0),
     # Pressure / Modulus
     "kpa": ("Pa", 1000.0),
     "mpa": ("Pa", 1e6),  # megapascal
