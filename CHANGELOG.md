@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING:** Bingham refines its fit with the same bounded optimiser as the other flow models (relative residuals over all points). It previously reported a straight line through the upper half of the data, so noisy or curved data give different `sigma_y` and `eta_p`.
+
+- **BREAKING:** CSV and Excel readers infer the number format from every value in a column. A column that cannot be read without guessing raises; `1,000` beside dot decimals reads as one thousand. A TRIOS JSON result with several datasets loads each one as its own segment. An explicit `decimal` or `thousands` is applied by the reader itself: a value that is not validly grouped is reported rather than rescaled, naming one mark gives the other the remaining role, and equal marks raise. The single-dataset import helper takes the first TRIOS dataset and warns. With an explicit `y_col`, tables lacking it are skipped across all selected results. Headers that are modulus quotients are no longer auto-picked, so a file holding only `G'` and `G''/G'` needs an explicit mapping.
+
+- **BREAKING:** `preprocess_for_protocol(..., "laos")` assumes strain = gamma0*cos(omega*(t - t[0])); `v3_v1` and `viscous_behavior` change sign for the same input.
+
+- GUI: a pipeline no longer fits the output of a spectral, decomposition or derivative transform; a batch whose export paths collide fails before writing. GeneralizedMaxwell reports R² in the space it fitted. A dataset stored from such a transform output stays unfittable until a protocol is set on it by hand; an unwindowed FFT forward and inverse stays fittable.
+
+- **BREAKING:** `OWChirp.get_harmonics` returns signal amplitudes from a least-squares fit at each harmonic (previously wavelet-spectrum units), and raises for records shorter than one period. LAOS `e3_e1`/`v3_v1` are `None`, labelled `"linear"` or `"undefined"`, where the ratio is only round-off.
+
 - **BREAKING:** SpringPot and the FractionalMaxwellGel, FractionalMaxwellModel, FractionalKelvinVoigt, FractionalJeffreys, FractionalZenerSolidLiquid and FractionalZenerLiquidLiquid models reject relaxation data with a `t = 0` sample in `fit` and `fit_bayesian`. Their G(t) diverges there, and such a row previously produced a badly wrong fit with a success status. Remove the row or give its resolved elapsed time. Negative times are rejected too, except by SpringPot, whose response before the step is exactly zero. A flow-curve-only model also rejects data whose x units are a time unit.
 
 - **BREAKING:** `harmonic_reconstruction` and `SPPDecomposer` report harmonic phases with the sign of `A sin(nωt + φ)`. `harmonic_phases` flips sign relative to earlier versions, and `stress_reconstructed` and the transform's output `y` now reproduce the input stress instead of a phase-mirrored waveform. Results saved by earlier versions hold mirrored phases. The Fourier core and the MATLAB-compatible exports are unchanged. Harmonics at or above Nyquist are returned as zero.
@@ -93,6 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Flow-model fits with narrowed parameter bounds no longer raise on their own starting guess. `OWChirp.get_harmonics` reads each harmonic at its frequency instead of the largest value nearby, the GUI labels its range in Hz and the CLI accepts `frequency_range=MIN,MAX`. Mutation Number GUI choices match the implemented ones; Arrhenius shifting can be given `E_a`; the column mapper can leave Y2 and temperature unset. `ITTMCTIsotropic.get_prony_modes()` no longer raises, and warns that its microscopic correlator is not quantitative. `auto_p0` does not depend on the row order.
 - FractionalZenerSolidSolid, FractionalKelvinVoigtZener and FractionalPoyntingThomson relaxation fits no longer fail on a `t = 0` sample. `test_mode="unknown"` is treated as unset by `fit`, `fit_bayesian` and the fit plots. All time-unit spellings are recognised. `PriorsEditor.set_prior` is persisted like an applied edit.
 - Plotting: master curves of time-domain data shifted the wrong way; `Pipeline.plot` overlaid a complex prediction on the G' panel only; log-axis uncertainty bands were cut where the lower bound was non-positive; two-column [G', G''] data crashed the templates and fit plots; fit figures had no axis labels; the SPP Lissajous panel paired arrays from different time grids; the LVE-envelope overlay ignored time and stress units; `Pipeline.plot_transform` used the generic layout for transform instances.
 - SPP CSV and HDF5 export accept the full `get_results()` dictionary.
