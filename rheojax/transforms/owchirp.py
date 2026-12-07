@@ -568,6 +568,9 @@ class OWChirp(BaseTransform):
             raise ValueError("OWChirp requires time-domain data")
         t = np.asarray(_time_to_seconds(jnp.asarray(data.x), data.x_units))
         signal = np.real(np.asarray(data.y))
+        # The Nyquist and period checks below assume increasing time.
+        order = np.argsort(t, kind="stable")
+        t, signal = t[order], signal[order]
 
         # Find fundamental frequency if not provided
         if fundamental_freq is None:
@@ -618,8 +621,11 @@ class OWChirp(BaseTransform):
         amplitudes = self._fit_harmonics(t, signal, fundamental_freq)
         low, high = sorted(self.frequency_range)
 
+        # A fitted frequency lands within round-off of a band edge, either side.
+        tol = 0.01 / float(np.ptp(t))
+
         def amplitude_of(n: int) -> float:
-            in_band = low <= n * fundamental_freq <= high
+            in_band = low - tol <= n * fundamental_freq <= high + tol
             return amplitudes.get(n, 0.0) if in_band else 0.0
 
         # Extract harmonics
