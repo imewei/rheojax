@@ -94,7 +94,7 @@ class TestThixotropicOvershoot:
         t = np.linspace(0, 20, 500)
         gamma_dot = 10.0
 
-        _, stress, _ = model.simulate_startup(t, gamma_dot, t_wait=0.0)
+        _, stress, _ = model.simulate_startup(t, gamma_dot)  # fully aged
 
         sigma_max = np.max(stress)
         sigma_final = stress[-1]
@@ -108,8 +108,8 @@ class TestThixotropicOvershoot:
         """Test overshoot increases with waiting time (TC-019).
 
         The simulate_startup t_wait parameter models aging from a previously
-        rejuvenated state (f_flow). At t_wait=0, f_init = f_age (fully aged,
-        special case). For t_wait > 0: f_init = f_age + (f_flow - f_age)*exp(-t_wait/t_a).
+        rejuvenated state (f_flow): f_init = f_age + (f_flow - f_age)*exp(-t_wait/t_a)
+        for t_wait >= 0 (t_wait=0 is f_flow); t_wait=None is fully aged (f_age).
         So short positive t_wait = less aged (high f), long t_wait = more aged (low f).
         """
         t = np.linspace(0, 100, 1000)

@@ -190,3 +190,28 @@ class TestNonlocalUnsupportedModes:
         params = [model.parameters.get_value(k) for k in model.parameters.keys()]
         with pytest.raises(ValueError, match="Unsupported test_mode"):
             model.model_function(t, params, test_mode=mode)
+
+
+class TestNonlocalCreepGridInvariance:
+    """Creep strain at a time must not depend on the other requested times."""
+
+    @pytest.mark.parametrize(
+        ("coupling", "sigma"),
+        [("minimal", 200.0), ("full", 2500.0)],  # both above their yield stress
+    )
+    def test_creep_endpoint_independent_of_sampling_grid(self, coupling, sigma):
+        m = FluiditySaramitoNonlocal(coupling=coupling)
+        dense = np.linspace(0.0, 10.0, 2001)[1:]
+        sparse = np.array([1.0, 10.0])
+        nonuniform = np.logspace(-2, 1, 8)
+        ends = [
+            float(np.asarray(m.predict(g, test_mode="creep", sigma_applied=sigma))[-1])
+            for g in (dense, sparse, nonuniform)
+        ]
+        # Flowing, not just the elastic jump sigma/G
+        assert ends[0] > 10.0 * sigma / m.parameters.get_value("G")
+        np.testing.assert_allclose(ends[1:], ends[0], rtol=1e-4)
+        # Shared intermediate time t = 1 s agrees between dense and sparse grids
+        g_dense = np.asarray(m.predict(dense, test_mode="creep", sigma_applied=sigma))
+        g_sparse = np.asarray(m.predict(sparse, test_mode="creep", sigma_applied=sigma))
+        np.testing.assert_allclose(g_sparse[0], g_dense[199], rtol=1e-4)

@@ -233,11 +233,11 @@ class FluidityBase(BaseModel):
             "inactive": ("tau_y", "K", "n_flow"),
         },
         "creep": {
-            # dγ/dt = σ_applied·f — only f is identifiable; G sets elastic jump
-            # at t=0 which is usually not in the data, so G is quasi-inactive.
-            "identifiable": ("f_eq", "f_inf", "theta", "a", "n_rejuv"),
+            # γ(t) = σ/G + ∫σ·f dt: G enters only through the elastic offset
+            # σ/G (weakly determined when early-time strain is not sampled).
+            "identifiable": ("G", "f_eq", "f_inf", "theta", "a", "n_rejuv"),
             "product_degenerate": (),
-            "inactive": ("G", "tau_y", "K", "n_flow"),
+            "inactive": ("tau_y", "K", "n_flow"),
         },
         "laos": {
             # Full ODE with time-varying gamma_dot → all dynamic params active.
@@ -391,6 +391,13 @@ class FluidityBase(BaseModel):
 
         Shared by FluidityLocal and FluidityNonlocal (FL-010): both
         previously carried byte-identical copies of this function.
+
+        FluidityLocal: exact linear response (f relaxes to f_eq at rest).
+        FluidityNonlocal: f relaxes to f_loc(σ≈0) = 0 on the time scale θ,
+        so this kernel is the response of the initial field f = f_eq and
+        holds only while the test lasts much less than θ; at longer times
+        the PDE gives an elastic solid, G' = G, G'' = 0. f_eq from a
+        Nonlocal SAOS fit describes the initial field only.
 
         Note:
             theta parameter is unused (FL-005) but kept for backward

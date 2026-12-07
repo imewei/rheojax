@@ -6,6 +6,7 @@ yield-stress fluids, supporting multiple protocols via JAX and Diffrax.
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, cast
 
 import numpy as np
@@ -40,6 +41,25 @@ _MISSING = object()
 # startup) sharing _MAX_STEPS_TRANSIENT.
 _MAX_STEPS_TRANSIENT = 10_000_000
 _MAX_STEPS_LAOS = 16_000_000
+
+
+def _warn_if_nonfinite(out: np.ndarray, protocol: str) -> None:
+    """Warn when a public transient/LAOS prediction is non-finite.
+
+    The simulators map a failed diffrax solve (step limit or non-finite
+    right-hand side) to NaN so fit and NUTS trials are rejected rather than
+    raised; public prediction surfaces it here instead of returning silent NaN.
+    """
+    bad = int((~np.isfinite(out)).sum())
+    if bad:
+        warnings.warn(
+            f"FluidityLocal {protocol}: ODE solver did not succeed ({bad} of "
+            f"{out.size} points non-finite, returned as NaN). Check the "
+            "parameters against the time span and loading amplitude.",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+
 
 # FL-006: kwargs to pop before forwarding to nlsq_optimize.
 # Start from the central set and add model-specific extras so the two
@@ -270,7 +290,7 @@ class FluidityLocal(FluidityBase):
                 x_data, p_map, mode, gamma_dot, sigma_applied, sigma_0
             )
 
-        # NOTE: normalize=False because creep strain starts at zero and
+        # NOTE: normalize=False because creep strain starts near zero (σ/G) and
         # startup stress crosses zero on the first step, so the relative
         # residuals (default normalize=True) divide by ~0 at the first
         # few points and the optimizer chases noise there instead of
@@ -333,14 +353,19 @@ class FluidityLocal(FluidityBase):
         # Mode-specific setup
         if mode == "creep":
             # Creep: constant stress, track strain
+            if sigma_applied is None:
+                raise ValueError("creep mode requires sigma_applied")
             ode_fn = fluidity_local_creep_ode_rhs
-            args["sigma_applied"] = sigma_applied if sigma_applied is not None else 0.0
-            # State: [strain, f]
-            y0 = jnp.array([0.0, f_init])
+            args["sigma_applied"] = sigma_applied
+            # State: [strain, f]. A step stress gives the elastic strain σ/G
+            # at t=0+ (dσ/dt = G(γ̇ - σf)); the ODE then adds the viscous part.
+            y0 = jnp.array([sigma_applied / params["G"], f_init])
         elif mode == "startup":
             # Startup: constant rate, track stress
+            if gamma_dot is None:
+                raise ValueError("startup mode requires gamma_dot")
             ode_fn = fluidity_local_ode_rhs
-            args["gamma_dot"] = gamma_dot if gamma_dot is not None else 0.0
+            args["gamma_dot"] = gamma_dot
             # State: [sigma, f]
             y0 = jnp.array([0.0, f_init])
         else:  # relaxation
@@ -356,7 +381,9 @@ class FluidityLocal(FluidityBase):
         term = diffrax.ODETerm(
             jax.checkpoint(lambda ti, yi, args_i: ode_fn(cast(float, ti), yi, args_i))
         )
-        solver = diffrax.Tsit5()
+        # Implicit solver: the stiffness scale G*f reaches G*f_inf (~1e7 1/s at
+        # in-bounds parameters), where explicit Tsit5 exhausts max_steps.
+        solver = diffrax.Kvaerno5()
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
         t0 = _protocol_origin(t)
@@ -383,14 +410,10 @@ class FluidityLocal(FluidityBase):
         # For creep: strain; for startup/relaxation: stress
         result = sol.ys[:, 0]
 
-        # Handle solver failure: use zeros (not NaN) so gradients remain
-        # finite.  jnp.where with NaN in the false branch propagates NaN
-        # gradients back through the selector (known JAX issue, P1-1 fix).
-        # The residual-level nan_to_num guard in nlsq_optimize handles the
-        # downstream penalty.
-        result = jnp.where(
-            sol.result == diffrax.RESULTS.successful, result, jnp.zeros_like(result)
-        )
+        # Solver failure -> NaN (as FluidityNonlocal, Saramito and STZ do): the
+        # fit's non-finite residual guard rejects the trial and NUTS treats it
+        # as divergent; public prediction warns via _warn_if_nonfinite.
+        result = jnp.where(sol.result == diffrax.RESULTS.successful, result, jnp.nan)
 
         return result
 
@@ -432,7 +455,9 @@ class FluidityLocal(FluidityBase):
             sigma_applied,
             sigma_0,
         )
-        return np.array(result)
+        out = np.array(result)
+        _warn_if_nonfinite(out, mode)
+        return out
 
     # =========================================================================
     # Oscillatory Protocols (SAOS, LAOS)
@@ -667,7 +692,8 @@ class FluidityLocal(FluidityBase):
             return fluidity_local_ode_rhs(ti, yi, args_with_rate)
 
         term = diffrax.ODETerm(jax.checkpoint(laos_ode))
-        solver = diffrax.Tsit5()
+        # Implicit solver: same stiffness as the transient protocols.
+        solver = diffrax.Kvaerno5()
         # Use same tolerances as transient protocols to avoid O(1%) trajectory
         # error accumulating over oscillation cycles (P1-3 fix).
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
@@ -689,9 +715,12 @@ class FluidityLocal(FluidityBase):
             saveat=saveat,
             stepsize_controller=stepsize_controller,
             max_steps=_MAX_STEPS_LAOS,
+            throw=False,  # failure -> NaN below, not an exception in fit/NUTS
         )
 
-        stress = sol.ys[:, 0]
+        stress = jnp.where(
+            sol.result == diffrax.RESULTS.successful, sol.ys[:, 0], jnp.nan
+        )
         strain = gamma_0 * jnp.sin(omega * t)
 
         return strain, stress
@@ -726,8 +755,10 @@ class FluidityLocal(FluidityBase):
         p = self.get_parameter_dict()
 
         strain, stress = self._simulate_laos_internal(t_jax, p, gamma_0, omega)
+        stress_np = np.array(stress)
+        _warn_if_nonfinite(stress_np, "laos")
 
-        return np.array(strain), np.array(stress)
+        return np.array(strain), stress_np
 
     def extract_harmonics(
         self,
@@ -917,6 +948,8 @@ class FluidityLocal(FluidityBase):
             if gamma_0 is None or omega is None:
                 raise ValueError("LAOS prediction requires gamma_0 and omega")
             _, stress = self._simulate_laos_internal(X_jax, p, gamma_0, omega)
-            return np.array(stress)
+            out = np.array(stress)
+            _warn_if_nonfinite(out, "laos")
+            return out
 
         return np.zeros_like(X)

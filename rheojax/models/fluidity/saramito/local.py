@@ -40,7 +40,10 @@ diffrax = lazy_import("diffrax")
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import log_fit
 from rheojax.models.fluidity._kernels import _protocol_origin
-from rheojax.models.fluidity.saramito._base import FluiditySaramitoBase
+from rheojax.models.fluidity.saramito._base import (
+    FluiditySaramitoBase,
+    waiting_fluidity,
+)
 from rheojax.models.fluidity.saramito._kernels import (
     saramito_flow_curve_steady,
     saramito_local_creep_ode_rhs,
@@ -62,7 +65,7 @@ _MAX_STEPS = 10_000_000
 # kwargs to strip before forwarding to nlsq_optimize (FS-005).
 # Start from the central set and add model-specific extras so the two
 # never drift apart (see _RHEOJAX_RESERVED_KWARGS in optimization.py).
-from rheojax.utils.optimization import _RHEOJAX_RESERVED_KWARGS
+from rheojax.utils.optimization import _RHEOJAX_RESERVED_KWARGS, resolve_nlsq_method
 
 _NLSQ_RESERVED = _RHEOJAX_RESERVED_KWARGS | {
     "use_log_residuals",
@@ -356,7 +359,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         # gamma_0: preferred over sigma_0 for relaxation — keeps IC consistent as G varies
         # during NLSQ (sigma_init = params["G"] * gamma_0 instead of fixed sigma_0).
         gamma_0 = kwargs.pop("gamma_0", None)
-        t_wait = kwargs.pop("t_wait", 0.0)
+        t_wait = kwargs.pop("t_wait", None)
         kwargs.pop("smart_init", None)  # FS-018: consistent across all _fit_* methods
 
         if mode == "startup" and gamma_dot is None:
@@ -399,6 +402,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
 
         # FS-005: Use ODE-specific reserved set to let method='scipy' pass through.
         nlsq_kwargs = {k: v for k, v in kwargs.items() if k not in _NLSQ_RESERVED_ODE}
+        nlsq_kwargs["method"] = resolve_nlsq_method(nlsq_kwargs, "scipy")
         result = nlsq_optimize(objective, self.parameters, **nlsq_kwargs)
         self._last_fit_r_squared = result.r_squared
         if self._last_fit_r_squared is None and result.x is not None:
@@ -427,7 +431,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         gamma_dot: float | None,
         sigma_applied: float | None,
         sigma_0: float | None,
-        t_wait: float = 0.0,
+        t_wait: float | None = None,
         gamma_0: float | None = None,
     ) -> jnp.ndarray:
         """Simulate transient response using Diffrax ODE integration.
@@ -446,8 +450,10 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             Applied stress (for creep)
         sigma_0 : float, optional
             Initial stress (for relaxation). Ignored when ``gamma_0`` is set.
-        t_wait : float, default 0.0
-            Waiting time for initial fluidity
+        t_wait : float or None, default None
+            Rest time before the test (s); f_init = f_age + (f_flow - f_age)
+            exp(-t_wait/t_a), so 0 is just-flowed. None: fully aged (f_age)
+            for startup/creep, just-flowed (f_flow) for relaxation.
         gamma_0 : float, optional
             Step strain (for relaxation); initial stress is ``G * gamma_0``.
             Without either, the initial stress is ``tau_y0``.
@@ -465,17 +471,16 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         f_flow = params["f_flow"]
         t_a = params["t_a"]
 
-        if t_wait > 0:
-            f_init = f_age + (f_flow - f_age) * jnp.exp(-t_wait / t_a)
-        else:
-            f_init = f_age  # Well-aged sample
+        f_init = waiting_fluidity(f_age, f_flow, t_a, t_wait, f_age)
 
         # Mode-specific setup
         G = params["G"]
         if mode == "creep":
             # Creep: constant stress, track strain
+            if sigma_applied is None:
+                raise ValueError("creep mode requires sigma_applied")
             ode_fn = saramito_local_creep_ode_rhs
-            sigma_val = sigma_applied if sigma_applied is not None else 0.0
+            sigma_val = sigma_applied
             args["sigma_applied"] = sigma_val
             # FS-006: Include initial elastic jump γ_e(0) = σ₀/G
             gamma_elastic = sigma_val / (G + 1e-20)
@@ -483,8 +488,10 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             y0 = jnp.array([gamma_elastic, f_init])
         elif mode == "startup":
             # Startup: constant rate, track tensorial stress
+            if gamma_dot is None:
+                raise ValueError("startup mode requires gamma_dot")
             ode_fn = saramito_local_ode_rhs
-            args["gamma_dot"] = gamma_dot if gamma_dot is not None else 0.0
+            args["gamma_dot"] = gamma_dot
             # State: [τ_xx, τ_yy, τ_xy, f, γ]
             y0 = jnp.array([0.0, 0.0, 0.0, f_init, 0.0])
         else:  # relaxation
@@ -500,7 +507,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             else:
                 sigma_init = params["tau_y0"]
             # Start with elevated fluidity (just flowed) and initial stress
-            f_init_relax = f_flow
+            f_init_relax = waiting_fluidity(f_age, f_flow, t_a, t_wait, f_flow)
             # FS-007: Initial normal stress from step strain: τ_xx(0) = σ₀²/G
             tau_xx_init = sigma_init**2 / (G + 1e-20)
             # State: [τ_xx, τ_yy, τ_xy, f]
@@ -572,6 +579,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         gamma_dot: Any = _MISSING,
         sigma_applied: Any = _MISSING,
         gamma_0: float | None = None,
+        t_wait: Any = _MISSING,
     ) -> np.ndarray:
         """Predict transient response.
 
@@ -594,6 +602,8 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         if sigma_applied is _MISSING:
             sigma_applied = getattr(self, "_sigma_applied", None)
         sigma_0, gamma_0 = self._resolve_relaxation_ic(sigma_0, gamma_0)
+        if t_wait is _MISSING:
+            t_wait = getattr(self, "_t_wait", None)
 
         result = self._simulate_transient(
             t_jax,
@@ -602,7 +612,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             gamma_dot,
             sigma_applied,
             sigma_0,
-            self._t_wait,
+            t_wait,
             gamma_0=gamma_0,
         )
         return np.array(result)
@@ -659,7 +669,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         self,
         t: np.ndarray,
         gamma_dot: float,
-        t_wait: float = 0.0,
+        t_wait: float | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Simulate startup response with full trajectory.
 
@@ -669,8 +679,9 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             Time array (s)
         gamma_dot : float
             Applied shear rate (1/s)
-        t_wait : float, default 0.0
-            Waiting time before startup (s)
+        t_wait : float or None, default None
+            Rest time before startup (s); 0 is just-flowed (f_flow).
+            None: fully aged (f_age).
 
         Returns
         -------
@@ -691,10 +702,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         f_flow = p["f_flow"]
         t_a = p["t_a"]
 
-        if t_wait > 0:
-            f_init = f_age + (f_flow - f_age) * np.exp(-t_wait / t_a)
-        else:
-            f_init = f_age
+        f_init = waiting_fluidity(f_age, f_flow, t_a, t_wait, f_age)
 
         # State: [τ_xx, τ_yy, τ_xy, f, γ]
         y0 = jnp.array([0.0, 0.0, 0.0, f_init, 0.0])
@@ -728,7 +736,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         self,
         t: np.ndarray,
         sigma_applied: float,
-        t_wait: float = 0.0,
+        t_wait: float | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Simulate creep response.
 
@@ -738,8 +746,9 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             Time array (s)
         sigma_applied : float
             Applied stress (Pa)
-        t_wait : float, default 0.0
-            Waiting time before creep (s)
+        t_wait : float or None, default None
+            Rest time before creep (s); 0 is just-flowed (f_flow).
+            None: fully aged (f_age).
 
         Returns
         -------
@@ -759,10 +768,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         t_a = p["t_a"]
         G = p["G"]
 
-        if t_wait > 0:
-            f_init = f_age + (f_flow - f_age) * np.exp(-t_wait / t_a)
-        else:
-            f_init = f_age
+        f_init = waiting_fluidity(f_age, f_flow, t_a, t_wait, f_age)
 
         # FS-006: Include initial elastic jump γ_e(0) = σ₀/G
         gamma_elastic = sigma_applied / (G + 1e-20)
@@ -795,7 +801,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         t: np.ndarray,
         gamma_0: float | None = None,
         sigma_0: float | None = None,
-        t_wait: float = 0.0,
+        t_wait: float | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Simulate stress relaxation after a step strain.
 
@@ -817,10 +823,10 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
             given (same rule as ``fit`` and ``predict``).
         sigma_0 : float, optional
             Initial shear stress (Pa) immediately after the step.
-        t_wait : float, default 0.0
+        t_wait : float or None, default None
             Pre-relaxation aging time (s). Sets the initial fluidity
             via the same exponential schedule used by the other
-            simulate_* helpers.
+            simulate_* helpers. None: just-flowed (f_flow).
 
         Returns
         -------
@@ -847,11 +853,8 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         else:
             raise ValueError("simulate_relaxation requires either sigma_0 or gamma_0")
 
-        # Initial fluidity: post-flow material if t_wait==0, else aged.
-        if t_wait > 0:
-            f_init = f_age + (f_flow - f_age) * np.exp(-t_wait / t_a)
-        else:
-            f_init = f_flow
+        # Initial fluidity: just-flowed (f_flow) unless a waiting time is given.
+        f_init = waiting_fluidity(f_age, f_flow, t_a, t_wait, f_flow)
 
         # FS-007: τ_xx(0) = σ₀² / G from the upper-convected step.
         tau_xx_init = sigma_init**2 / (G + 1e-20)
@@ -950,12 +953,17 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         G: float,
         f_eq: float,
     ) -> jnp.ndarray:
-        """SAOS prediction using linear viscoelastic approximation.
+        """Phenomenological SAOS law: Maxwell at the aged fluidity.
 
-        In the linear limit (small strain, σ < τ_y), the model behaves
-        like a Maxwell model with relaxation time τ = 1/(G*f_eq).
+        G*(ω) = G * (iωτ) / (1 + iωτ),  τ = 1/(G*f_age)
 
-        G*(ω) = G * (iωτ) / (1 + iωτ)
+        This is the response with the yield criterion switched off (α = 1)
+        at f = f_age. It is NOT the small-amplitude limit of this model's own
+        equations: below yield α → 0 and the stress equation is elastic,
+        G' = G, G'' = 0 (η_s does not enter the time-domain ODE; see
+        tests/models/fluidity/test_saos_validity.py). A SAOS fit therefore
+        returns an f_age that does not transfer to startup, creep,
+        relaxation or LAOS predictions; only G is shared consistently.
 
         Parameters
         ----------
@@ -1029,7 +1037,9 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
         )
 
         # FS-005: Strip protocol/meta kwargs before forwarding to nlsq_optimize
-        nlsq_kwargs = {k: v for k, v in kwargs.items() if k not in _NLSQ_RESERVED}
+        # LAOS integrates a diffrax ODE: keep "method" and default to scipy.
+        nlsq_kwargs = {k: v for k, v in kwargs.items() if k not in _NLSQ_RESERVED_ODE}
+        nlsq_kwargs["method"] = resolve_nlsq_method(nlsq_kwargs, "scipy")
         result = nlsq_optimize(objective, self.parameters, **nlsq_kwargs)
         self._last_fit_r_squared = result.r_squared
         if not result.success:
@@ -1270,7 +1280,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
 
         t_wait_raw = kwargs.get("t_wait", _MISSING)
         t_wait = (
-            t_wait_raw if t_wait_raw is not _MISSING else getattr(self, "_t_wait", 0.0)
+            t_wait_raw if t_wait_raw is not _MISSING else getattr(self, "_t_wait", None)
         )
 
         if mode in ["steady_shear", "rotation", "flow_curve"]:
@@ -1370,6 +1380,7 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
                 gamma_dot=kwargs.get("gamma_dot", _MISSING),
                 sigma_applied=kwargs.get("sigma_applied", _MISSING),
                 gamma_0=kwargs.get("gamma_0"),
+                t_wait=kwargs.get("t_wait", _MISSING),
             )
 
         elif test_mode == "laos":

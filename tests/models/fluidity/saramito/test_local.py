@@ -194,7 +194,7 @@ class TestStartupFitting:
         t = np.linspace(0, 20, 500)
         gamma_dot = 10.0
 
-        _, stress, _ = model.simulate_startup(t, gamma_dot, t_wait=0.0)
+        _, stress, _ = model.simulate_startup(t, gamma_dot)  # fully aged
 
         sigma_max = np.max(stress)
         sigma_final = stress[-1]
@@ -619,7 +619,7 @@ class TestFitPredictRoundtrip:
         model_with_params._test_mode = "startup"
         model_with_params._gamma_dot_applied = gamma_dot
         model_with_params._sigma_applied = None
-        model_with_params._t_wait = 0.0
+        model_with_params._t_wait = None
         model_with_params.fitted_ = True
 
         pred = model_with_params.predict(t)
@@ -643,7 +643,7 @@ class TestFitPredictRoundtrip:
         model_with_params._test_mode = "creep"
         model_with_params._sigma_applied = sigma_applied
         model_with_params._gamma_dot_applied = None
-        model_with_params._t_wait = 0.0
+        model_with_params._t_wait = None
         model_with_params.fitted_ = True
 
         pred = model_with_params.predict(t)
@@ -718,7 +718,7 @@ class TestFitPredictRoundtrip:
             model_with_params.parameters.get_value(k)
             for k in model_with_params.parameters.keys()
         ]
-        model_with_params._t_wait = 0.0
+        model_with_params._t_wait = None
 
         model_with_params._gamma_0 = 0.05
         model_with_params._sigma_0 = None
@@ -755,7 +755,7 @@ class TestFitPredictRoundtrip:
             model_with_params.parameters.get_value(k)
             for k in model_with_params.parameters.keys()
         ]
-        model_with_params._t_wait = 0.0
+        model_with_params._t_wait = None
         model_with_params._sigma_0 = 500.0
         model_with_params._gamma_0 = None
         mf = model_with_params.model_function(t, params, test_mode="relaxation")

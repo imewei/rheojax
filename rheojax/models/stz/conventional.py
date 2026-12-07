@@ -269,6 +269,7 @@ class STZConventional(STZBase):
         from rheojax.utils.optimization import (
             create_least_squares_objective,
             nlsq_optimize,
+            resolve_nlsq_method,
         )
 
         t_jax = jnp.asarray(t, dtype=jnp.float64)
@@ -312,6 +313,8 @@ class STZConventional(STZBase):
         )
 
         filtered = {k: v for k, v in kwargs.items() if k not in _STZ_RESERVED}
+        # diffrax ODE: its custom_vjp adjoint rejects NLSQ's forward-mode AD.
+        filtered["method"] = resolve_nlsq_method(filtered, "scipy")
         result = nlsq_optimize(objective, self.parameters, **filtered)
         if not result.success:
             logger.warning(f"STZ transient fit warning: {result.message}")
@@ -528,8 +531,10 @@ class STZConventional(STZBase):
                 raise ValueError(
                     "LAOS mode (gamma_0 > 0.01) requires 'omega' to be specified"
                 )
-            # LAOS mode - full ODE integration
-            self._fit_laos_mode(X, y, float(gamma_0), float(omega), **kwargs)
+            # LAOS mode - full ODE integration. gamma_0/omega go positionally,
+            # so drop them from the forwarded kwargs.
+            rest = {k: v for k, v in kwargs.items() if k not in ("gamma_0", "omega")}
+            self._fit_laos_mode(X, y, float(gamma_0), float(omega), **rest)
         else:
             # SAOS mode - linear viscoelastic approximation
             self._fit_saos_mode(X, y, **kwargs)
@@ -672,6 +677,7 @@ class STZConventional(STZBase):
         from rheojax.utils.optimization import (
             create_least_squares_objective,
             nlsq_optimize,
+            resolve_nlsq_method,
         )
 
         t_jax = jnp.asarray(t, dtype=jnp.float64)
@@ -695,6 +701,8 @@ class STZConventional(STZBase):
         )
 
         filtered = {k: v for k, v in kwargs.items() if k not in _STZ_RESERVED}
+        # diffrax ODE: its custom_vjp adjoint rejects NLSQ's forward-mode AD.
+        filtered["method"] = resolve_nlsq_method(filtered, "scipy")
         result = nlsq_optimize(objective, self.parameters, **filtered)
         if not result.success:
             logger.warning(f"STZ LAOS fit warning: {result.message}")

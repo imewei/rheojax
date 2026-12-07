@@ -191,21 +191,31 @@ class FluidityNonlocal(FluidityBase):
             "inactive": ("f_eq", "f_inf", "a", "n_rejuv", "xi"),
         },
         "creep": {
-            # dγ/dt = σ·f_avg. Constant σ ⇒ G drops out entirely (no Maxwell
-            # equation being integrated). f_eq only sets f(t0) which decays
-            # to f_loc in ~θ; rejuvenation absent; field uniform ⇒ ξ inert.
-            "identifiable": ("tau_y", "K", "n_flow", "theta"),
+            # γ(t) = σ/G + ∫σ·f_avg dt. G enters only through the elastic
+            # offset σ/G. f_eq only sets f(t0) which decays to f_loc in ~θ;
+            # rejuvenation absent; field uniform ⇒ ξ inert.
+            "identifiable": ("G", "tau_y", "K", "n_flow", "theta"),
             "product_degenerate": (),
-            "inactive": ("G", "f_eq", "f_inf", "a", "n_rejuv", "xi"),
+            "inactive": ("f_eq", "f_inf", "a", "n_rejuv", "xi"),
         },
         "oscillation": {
-            # SAOS linearisation around f_eq gives the Maxwell-like response
-            # G'(ω), G''(ω) with τ_eff = 1/(G·f_eq). HB params enter through
-            # f_loc at the working point (σ ≈ 0 for SAOS ⇒ f_loc ≈ 0 ⇒
-            # tau_y/K/n_flow gated by softplus, weakly identifiable).
-            "identifiable": ("G", "f_eq", "theta"),
+            # SAOS kernel: Maxwell with τ_eff = 1/(G·f_eq), the response of the
+            # initial field before it relaxes toward f_loc(0) = 0 (valid for
+            # test durations << θ; long-time limit is elastic, G'=G, G''=0).
+            # The kernel uses only G and f_eq (θ and the HB params do not
+            # enter it).
+            "identifiable": ("G", "f_eq"),
             "product_degenerate": (),
-            "inactive": ("tau_y", "K", "n_flow", "f_inf", "a", "n_rejuv", "xi"),
+            "inactive": (
+                "tau_y",
+                "K",
+                "n_flow",
+                "theta",
+                "f_inf",
+                "a",
+                "n_rejuv",
+                "xi",
+            ),
         },
         "laos": {
             # Large-amplitude oscillation excites the full nonlinear response:
@@ -309,6 +319,7 @@ class FluidityNonlocal(FluidityBase):
         params: dict,
         sigma_0: float | None = None,
         N_y: int | None = None,
+        sigma_applied: float | None = None,
     ) -> jnp.ndarray:
         """Get initial state vector for PDE solver.
 
@@ -318,6 +329,7 @@ class FluidityNonlocal(FluidityBase):
             mode: 'startup', 'relaxation', 'creep', or 'laos'
             params: Parameter dictionary
             sigma_0: Initial stress for relaxation
+            sigma_applied: Imposed stress for creep (sets the elastic strain)
 
         Returns:
             Initial state vector
@@ -326,9 +338,11 @@ class FluidityNonlocal(FluidityBase):
         f_inf = params["f_inf"]
 
         if mode == "creep":
-            # State: [γ, f_field] - strain starts at 0
+            # State: [γ, f_field]. A step stress gives the elastic strain σ/G
+            # at t=0+ (dΣ/dt = G(γ̇ - Σf̄)); the PDE then adds the viscous part.
+            gamma_e = 0.0 if sigma_applied is None else sigma_applied / params["G"]
             f_field = self._get_initial_f_field(f_eq, N_y=N_y)
-            return jnp.concatenate([jnp.array([0.0]), f_field])
+            return jnp.concatenate([jnp.array([gamma_e]), f_field])
 
         elif mode == "relaxation":
             # State: [Σ, f_field] - stress starts at sigma_0, f at f_inf
@@ -527,19 +541,25 @@ class FluidityNonlocal(FluidityBase):
 
         # Mode-specific setup
         if mode == "creep":
+            if sigma_applied is None:
+                raise ValueError("creep mode requires sigma_applied")
             pde_fn = fluidity_nonlocal_creep_pde_rhs
-            args["sigma_applied"] = sigma_applied if sigma_applied is not None else 0.0
+            args["sigma_applied"] = sigma_applied
         else:
             pde_fn = fluidity_nonlocal_pde_rhs
             if mode == "startup":
                 args["mode"] = 0  # rate_controlled
-                args["gamma_dot"] = gamma_dot if gamma_dot is not None else 0.0
+                if gamma_dot is None:
+                    raise ValueError("startup mode requires gamma_dot")
+                args["gamma_dot"] = gamma_dot
             else:  # relaxation
                 args["mode"] = 0  # rate_controlled
                 args["gamma_dot"] = 0.0
 
         # Initial state (uses N_y_local for grid size)
-        y0 = self._get_initial_state(mode, params, sigma_0, N_y=N_y_local)
+        y0 = self._get_initial_state(
+            mode, params, sigma_0, N_y=N_y_local, sigma_applied=sigma_applied
+        )
 
         # Diffrax setup - use Dopri5 for stiff PDEs (explicit, avoids tracer issues)
         term = diffrax.ODETerm(

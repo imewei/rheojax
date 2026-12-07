@@ -61,7 +61,7 @@ _MAX_STEPS = 10_000_000
 # kwargs to strip before forwarding to nlsq_optimize (FS-005).
 # Start from the central set and add model-specific extras so the two
 # never drift apart (see _RHEOJAX_RESERVED_KWARGS in optimization.py).
-from rheojax.utils.optimization import _RHEOJAX_RESERVED_KWARGS
+from rheojax.utils.optimization import _RHEOJAX_RESERVED_KWARGS, resolve_nlsq_method
 
 _NLSQ_RESERVED = _RHEOJAX_RESERVED_KWARGS | {
     "use_log_residuals",
@@ -76,6 +76,32 @@ _NLSQ_RESERVED = _RHEOJAX_RESERVED_KWARGS | {
 # jacfwd, which crashes on diffrax's custom_vjp adjoint. Remove "method" from
 # the reserved set so it passes through to nlsq_optimize as an explicit arg.
 _NLSQ_RESERVED_ODE = _NLSQ_RESERVED - {"method"}
+
+
+def _creep_rhs_with_strain(t: float, y: jnp.ndarray, args: dict) -> jnp.ndarray:
+    """Creep PDE RHS with the bulk strain appended as the last state entry.
+
+    dγ/dt = α(σ, τ_y(f̄))·f̄·σ, with f̄ the gap-averaged fluidity, τ_y(f̄) the
+    coupling-mode yield stress and α the same softplus-smoothed plasticity
+    factor the PDE applies locally.
+    """
+    d_pde = saramito_nonlocal_pde_rhs(t, y[:-1], args)
+    sigma = y[0]
+    f_avg = jnp.mean(jnp.maximum(y[1:-1], 1e-20))
+    tau_y = jnp.where(
+        args.get("coupling_mode", 0) == 1,
+        yield_stress_from_fluidity(
+            f_avg,
+            args["tau_y0"],
+            args.get("tau_y_coupling", 0.0),
+            args.get("m_yield", 1.0),
+        ),
+        args["tau_y0"],
+    )
+    raw_alpha = 1.0 - tau_y / (jnp.abs(sigma) + 1e-20)
+    alpha_scale = 0.01
+    alpha = jnp.clip(alpha_scale * jax.nn.softplus(raw_alpha / alpha_scale), 0.0, 1.0)
+    return jnp.concatenate([d_pde, jnp.array([alpha * f_avg * sigma])])
 
 
 @ModelRegistry.register(
@@ -390,6 +416,7 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
         # FS-005: Use _NLSQ_RESERVED_ODE (keeps "method") so method='scipy'
         # reaches nlsq_optimize and bypasses jacfwd on diffrax's custom_vjp.
         nlsq_kwargs = {k: v for k, v in kwargs.items() if k not in _NLSQ_RESERVED_ODE}
+        nlsq_kwargs["method"] = resolve_nlsq_method(nlsq_kwargs, "scipy")
         result = nlsq_optimize(objective, self.parameters, **nlsq_kwargs)
         self._last_fit_r_squared = result.r_squared
         if not result.success:
@@ -440,6 +467,7 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
         # FS-005: Use _NLSQ_RESERVED_ODE (keeps "method") so method='scipy'
         # reaches nlsq_optimize and bypasses jacfwd on diffrax's custom_vjp.
         nlsq_kwargs = {k: v for k, v in kwargs.items() if k not in _NLSQ_RESERVED_ODE}
+        nlsq_kwargs["method"] = resolve_nlsq_method(nlsq_kwargs, "scipy")
         result = nlsq_optimize(objective, self.parameters, **nlsq_kwargs)
         self._last_fit_r_squared = result.r_squared
         if self._last_fit_r_squared is None and result.x is not None:
@@ -570,13 +598,18 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
         f_init = params["f_age"]
         f_field_init = jnp.ones(self.N_y) * f_init
 
-        # For stress-controlled, track strain accumulation
-        # Simplified state: [γ, Σ, f_0, ..., f_{N_y-1}] but Σ is fixed
-        y0 = jnp.concatenate([jnp.array([sigma_applied]), f_field_init])
+        # State: [Σ, f_0, ..., f_{N_y-1}, γ]. Σ is pinned by mode_flag=1 and the
+        # strain is integrated by the adaptive solver alongside the fluidity
+        # field, so γ(t) does not depend on which times are requested.
+        # Elastic jump γ_e(0) = σ₀/G is always present in Maxwell-Saramito creep.
+        gamma_elastic_0 = sigma_applied / params["G"]
+        y0 = jnp.concatenate(
+            [jnp.array([sigma_applied]), f_field_init, jnp.array([gamma_elastic_0])]
+        )
 
         term = diffrax.ODETerm(
             jax.checkpoint(
-                lambda ti, yi, args_i: saramito_nonlocal_pde_rhs(
+                lambda ti, yi, args_i: _creep_rhs_with_strain(
                     cast(float, ti), yi, args_i
                 )
             )
@@ -585,7 +618,9 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
         stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
 
         t0, t1 = _protocol_origin(t), t[-1]
-        dt0 = (t1 - t0) / max(len(t), 1000)
+        # dt0=None: the controller picks the first step, so the step sequence
+        # (and hence γ(t)) does not depend on how many times were requested.
+        dt0 = None
 
         sol = diffrax.diffeqsolve(
             term,
@@ -608,43 +643,8 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
             jnp.nan * jnp.ones_like(sol.ys),
         )
 
-        # Compute strain from average fluidity and stress
-        f_avg = jnp.mean(sol_ys[:, 1:], axis=1)
-
-        # For stress-controlled, compute plasticity using the same dynamic
-        # yield stress the PDE's own fluidity evolution applies for this
-        # coupling mode (previously this always used tau_y0, ignoring "full"
-        # coupling even though saramito_nonlocal_pde_rhs correctly applies it).
-        tau_y0 = params["tau_y0"]
-        if self.coupling == "full":
-            tau_y = yield_stress_from_fluidity(
-                f_avg,
-                tau_y0,
-                params.get("tau_y_coupling", 0.0),
-                params.get("m_yield", 1.0),
-            )
-        else:
-            tau_y = tau_y0
-        # Reuse the same softplus-smoothed alpha as saramito_nonlocal_pde_rhs
-        # (alpha_local); a hard clip disagrees with the PDE's own smooth alpha
-        # within the ~1% softplus window around yield, so the strain computed
-        # here would not match the strain rate implied by f_avg's evolution.
-        raw_alpha = 1.0 - tau_y / (jnp.abs(sigma_applied) + 1e-20)
-        alpha_scale = 0.01
-        alpha = jnp.clip(
-            alpha_scale * jax.nn.softplus(raw_alpha / alpha_scale), 0.0, 1.0
-        )
-
-        # Elastic jump: γ_e(0) = σ₀/G — always present in Maxwell-Saramito creep.
-        # Without this, below-yield (α=0) gives γ=0 instead of the correct σ/G.
-        gamma_elastic_0 = sigma_applied / params["G"]
-
-        # Integrate viscous strain: γ_v = ∫ α * f_avg * σ dt
-        gamma_dot_t = alpha * f_avg * sigma_applied
-        dt_array = jnp.diff(t, prepend=_protocol_origin(t))
-        gamma = gamma_elastic_0 + jnp.cumsum(gamma_dot_t * dt_array)
-
-        f_field_final = sol_ys[-1, 1:]
+        gamma = sol_ys[:, -1]
+        f_field_final = sol_ys[-1, 1:-1]
 
         return gamma, f_field_final
 

@@ -35,6 +35,20 @@ from rheojax.core.parameters import ParameterSet
 # Safe import ensures float64
 jax, jnp = safe_import_jax()
 
+
+def waiting_fluidity(f_age, f_flow, t_a, t_wait, default):
+    """Initial fluidity after resting ``t_wait`` seconds from the flowing state.
+
+    f(t_wait) = f_age + (f_flow - f_age)·exp(-t_wait/t_a) for any t_wait >= 0,
+    so t_wait = 0 is the just-flowed state f_flow and the map is continuous.
+    ``t_wait=None`` means no waiting time was specified and returns
+    ``default`` (f_age, fully aged, for startup/creep; f_flow for relaxation).
+    """
+    if t_wait is None:
+        return default
+    return f_age + (f_flow - f_age) * jnp.exp(-t_wait / t_a)
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -83,7 +97,8 @@ class FluiditySaramitoBase(BaseModel):
         self._sigma_applied: float | None = None
         self._gamma_0: float | None = None
         self._omega_laos: float | None = None
-        self._t_wait: float = 0.0  # Waiting time before test
+        # Waiting time before test; None = not specified (fully aged)
+        self._t_wait: float | None = None
 
     def _setup_parameters(self):
         """Initialize ParameterSet with Saramito-fluidity parameters."""
@@ -206,15 +221,16 @@ class FluiditySaramitoBase(BaseModel):
                 description="Yield stress fluidity exponent",
             )
 
-    def get_initial_fluidity(self, t_wait: float = 0.0) -> float:
+    def get_initial_fluidity(self, t_wait: float | None = None) -> float:
         """Get initial fluidity value based on waiting time.
 
-        For aged samples (t_wait >> t_a): f → f_age
-        For fresh samples (t_wait = 0): f can start at f_flow
+        f(t_wait) = f_age + (f_flow - f_age)·exp(-t_wait/t_a): t_wait = 0 gives
+        the just-flowed f_flow, t_wait >> t_a gives f_age. ``None`` (default)
+        means fully aged, f_age.
 
         Parameters
         ----------
-        t_wait : float, default 0.0
+        t_wait : float or None, default None
             Waiting time before measurement (s)
 
         Returns
@@ -229,16 +245,7 @@ class FluiditySaramitoBase(BaseModel):
         if f_age is None or f_flow is None or t_a is None:
             return 1e-6
 
-        # Exponential aging from f_flow toward f_age
-        # f(t_wait) = f_age + (f_flow - f_age) * exp(-t_wait/t_a)
-        if t_wait > 0:
-            f_init = f_age + (f_flow - f_age) * np.exp(-t_wait / t_a)
-        else:
-            # Fresh sample starts between f_age and f_flow
-            # Default: start at f_age (well-aged)
-            f_init = f_age
-
-        return float(f_init)
+        return float(waiting_fluidity(f_age, f_flow, t_a, t_wait, f_age))
 
     def get_parameter_dict(self) -> dict:
         """Get all parameters as a dictionary.

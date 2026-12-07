@@ -70,13 +70,13 @@ class TestIdentifiabilityAPI:
 
     def test_startup_vs_creep_difference(self):
         """Startup: all 6 dynamic params identifiable (gamma_dot != 0).
-        Creep: G is not identifiable from strain data (elastic jump usually not
-        in the dataset).
+        Creep: G enters only through the elastic offset sigma/G.
         """
         startup = FluidityLocal.identifiability_check("startup", verbose=False)
         creep = FluidityLocal.identifiability_check("creep", verbose=False)
         assert "G" in startup["identifiable"]
-        assert "G" in creep["inactive"]
+        assert "G" in creep["identifiable"]
+        assert {"tau_y", "K", "n_flow"} == set(creep["inactive"])
 
     def test_unknown_mode_raises(self):
         with pytest.raises(ValueError, match="Unknown test_mode"):
@@ -228,9 +228,9 @@ class TestNonlocalIdentifiabilityAPI:
 
     def test_creep_partition(self):
         rep = FluidityNonlocal.identifiability_check("creep", verbose=False)
-        assert set(rep["identifiable"]) == {"tau_y", "K", "n_flow", "theta"}
+        assert set(rep["identifiable"]) == {"G", "tau_y", "K", "n_flow", "theta"}
         assert rep["product_degenerate"] == ()
-        assert set(rep["inactive"]) == {"G", "f_eq", "f_inf", "a", "n_rejuv", "xi"}
+        assert set(rep["inactive"]) == {"f_eq", "f_inf", "a", "n_rejuv", "xi"}
 
     def test_flow_curve_partition(self):
         rep = FluidityNonlocal.identifiability_check("flow_curve", verbose=False)
@@ -282,8 +282,8 @@ def _simulate_nonlocal_creep(
 
 @pytest.mark.smoke
 class TestNonlocalCreepInertParams:
-    """Numerical proof that G, f_inf, a, n_rejuv, xi are inert for the
-    nonlocal creep PDE.
+    """Numerical proof that f_inf, a, n_rejuv, xi are inert for the nonlocal
+    creep PDE, and that G enters only through the elastic offset sigma/G.
 
     This is the regression test guarding the identifiability issue that
     produced a poor-looking fit in examples/fluidity/09_fluidity_nonlocal_creep.ipynb:
@@ -317,8 +317,6 @@ class TestNonlocalCreepInertParams:
     @pytest.mark.parametrize(
         "inert_param,scale",
         [
-            ("G", 10.0),
-            ("G", 0.1),
             ("f_inf", 10.0),
             ("f_inf", 0.1),
             ("a", 10.0),
@@ -366,6 +364,25 @@ class TestNonlocalCreepInertParams:
             f"by max rel err {rel_err.max():.3e}; expected < 1e-4. "
             f"Either the PDE RHS changed (update _IDENTIFIABILITY) or the "
             f"test fixture is incorrect."
+        )
+
+    @pytest.mark.parametrize("scale", [10.0, 0.1])
+    def test_G_enters_only_as_elastic_offset(self, scale: float):
+        """Changing G shifts creep strain by exactly sigma/G' - sigma/G."""
+        sigma = self._SIGMA_ABOVE
+        G = self._PARAMS_TRUTH["G"]
+        gamma_ref = _simulate_nonlocal_creep(self._PARAMS_TRUTH, self._T, sigma)
+        perturbed = dict(self._PARAMS_TRUTH, G=G * scale)
+        gamma_g = _simulate_nonlocal_creep(perturbed, self._T, sigma)
+        # Removing the offset leaves the G-independent viscous strain; the
+        # residual is integrator noise, held to the inert-parameter bound above.
+        shifted = gamma_g - (sigma / (G * scale) - sigma / G)
+        mask = gamma_ref > 1e-6
+        rel_err = np.abs(shifted[mask] - gamma_ref[mask]) / np.abs(gamma_ref[mask])
+        assert rel_err.max() < 1e-4
+        # and the offset itself is resolved at the first sample
+        assert gamma_g[0] - gamma_ref[0] == pytest.approx(
+            sigma / (G * scale) - sigma / G, rel=1e-6
         )
 
     def test_identifiable_params_do_affect_creep(self):
