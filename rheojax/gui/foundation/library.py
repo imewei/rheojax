@@ -6,6 +6,8 @@ from typing import Any
 
 # Transforms whose output is the same quantity as their input.
 SAME_QUANTITY_TRANSFORMS = frozenset({"mastercurve", "srfs"})
+# Output is a modulus or stress whose protocol the transform itself declares.
+DECLARES_MODE_TRANSFORMS = frozenset({"prony_conversion", "lve_envelope"})
 
 
 @dataclass(frozen=True)

@@ -88,6 +88,25 @@ def test_gmm_log_floor_survives_save_and_load(tmp_path):
         assert other.optimization_result.r_squared == pytest.approx(opt.r_squared)
 
 
+def test_owchirp_auto_detection_ignores_shuffled_rows():
+    t, y = _two_tone()
+    order = np.random.default_rng(21).permutation(t.size)
+    out = OWChirp(frequency_range=(0.5, 5.5)).get_harmonics(
+        RheoData(x=t[order], y=y[order], domain="time")
+    )
+    assert out["fundamental"][0] == pytest.approx(1.0, rel=1e-3)
+    assert out["third"][1] == pytest.approx(0.24, rel=1e-3)
+
+
+def test_owchirp_supplied_frequency_outside_the_band_reads_zero():
+    t = np.arange(1000) / 100.0
+    data = RheoData(x=t, y=np.sin(2 * np.pi * 0.9995 * t), domain="time")
+    out = OWChirp(frequency_range=(1.0, 3.0)).get_harmonics(
+        data, fundamental_freq=0.9995
+    )
+    assert out["fundamental"][1] == 0.0
+
+
 @pytest.mark.parametrize(
     "header, quotient",
     [
@@ -99,6 +118,8 @@ def test_gmm_log_floor_survives_save_and_load(tmp_path):
         ("G''/GPa", False),
         ("G' / kPa", False),
         ("G' (N/m^2)", False),
+        ("G' / N/m^2", False),
+        ("G'' / dyn/cm\u00b2", False),
         ("E' [dyn/cm²]", False),
         ("J (m^2/N)", False),
         ("Angular frequency (rad/s)", False),
@@ -145,3 +166,43 @@ def test_reopened_project_retypes_legacy_transform_outputs(
     save_project_v2(state, tmp_path / "p.rheojax")
     ref = load_project_v2(tmp_path / "p.rheojax").library.get("d1")
     assert ref.protocol_type == expected
+
+
+@pytest.mark.parametrize(
+    "provenance, name",
+    [
+        ({"transform_key": "prony_conversion"}, "out"),
+        ({"pipeline_step": "s1"}, "prony_conversion_abc"),
+    ],
+)
+def test_reopened_conversion_takes_its_declared_mode(tmp_path, provenance, name):
+    pytest.importorskip("PySide6")
+    from rheojax.gui.foundation.library import DatasetRef
+    from rheojax.gui.foundation.project_codec import load_project_v2, save_project_v2
+    from rheojax.gui.foundation.state import AppState
+
+    state = AppState()
+    state.library.add(
+        DatasetRef(
+            id="d1",
+            name=name,
+            protocol_type="relaxation",  # copied from the input
+            origin="derived",
+            units={},
+            row_count=2,
+            hash="",
+            provenance=provenance,
+        )
+    )
+    state.library.store_payload(
+        "d1",
+        RheoData(
+            x=np.array([1.0, 2.0]),
+            y=np.array([1.0, 2.0]),
+            metadata={"test_mode": "oscillation"},
+        ),
+    )
+    save_project_v2(state, tmp_path / "p.rheojax")
+    loaded = load_project_v2(tmp_path / "p.rheojax").library
+    assert loaded.get("d1").protocol_type == "oscillation"
+    assert loaded.load_payload("d1") is not None

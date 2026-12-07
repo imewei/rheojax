@@ -27,7 +27,9 @@ _MODULUS_NAME = re.compile(
     re.IGNORECASE,
 )
 _PRESSURE_UNIT = re.compile(
-    r"[\s(\[|]*(?:[kmg]?pa|(?:c|m)?m(?:\^?2|\u00b2))(?![a-z0-9'\"*])", re.IGNORECASE
+    r"[\s(\[|]*(?:[kmg]?pa|(?:(?:[km]?n|dyne?)\s*/\s*)?[cm]?m(?:\^?2|\u00b2))"
+    r"(?![a-z0-9'\"*])",
+    re.IGNORECASE,
 )
 
 

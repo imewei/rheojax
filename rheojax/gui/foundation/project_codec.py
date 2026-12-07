@@ -372,26 +372,35 @@ def _validate_ref_id(ref_id: str) -> str:
     return ref_id
 
 
-def _drop_inherited_protocol(ref_dict: dict) -> None:
-    """Untype transform outputs saved before eligibility was recorded.
+def _drop_inherited_protocol(ref_dict: dict, payload) -> None:
+    """Retype transform outputs saved before eligibility was recorded.
 
-    Those builds copied the input protocol onto spectra and derivatives. Setting
-    a protocol by hand records ``fit_eligible``, so it is kept.
+    Those builds copied the input protocol onto spectra and derivatives. A
+    conversion takes the mode its output declares; setting a protocol by hand
+    records ``fit_eligible``, so it is kept.
     """
-    from rheojax.gui.foundation.library import SAME_QUANTITY_TRANSFORMS
+    from rheojax.gui.foundation.library import (
+        DECLARES_MODE_TRANSFORMS,
+        SAME_QUANTITY_TRANSFORMS,
+    )
 
     provenance = ref_dict.get("provenance") or {}
     if ref_dict.get("origin") != "derived" or "fit_eligible" in provenance:
         return
     if "transform_key" in provenance:
-        same = provenance["transform_key"] in SAME_QUANTITY_TRANSFORMS
+        key = provenance["transform_key"]
     elif "pipeline_step" in provenance:  # named "<transform>_<input id>"
         name = str(ref_dict.get("name", ""))
-        same = any(name.startswith(f"{key}_") for key in SAME_QUANTITY_TRANSFORMS)
+        known = SAME_QUANTITY_TRANSFORMS | DECLARES_MODE_TRANSFORMS
+        key = next((k for k in known if name.startswith(f"{k}_")), None)
     else:
         return
-    if not same:
-        ref_dict["protocol_type"] = ""
+    if key in SAME_QUANTITY_TRANSFORMS:
+        return
+    declared = None
+    if key in DECLARES_MODE_TRANSFORMS:
+        declared = (getattr(payload, "metadata", None) or {}).get("test_mode")
+    ref_dict["protocol_type"] = declared or ""
 
 
 def load_project_v2(path: Path):
@@ -534,13 +543,14 @@ def load_project_v2(path: Path):
                             ref_dict["protocol_type"] = _protocol.value
                     except ValueError:
                         pass
-                _drop_inherited_protocol(ref_dict)
                 ref = DatasetRef(**ref_dict)
                 _validate_ref_id(ref.id)
-                state.library.add(ref)
                 hdf5_path = tmp_root / "library" / f"{ref.id}.hdf5"
-                if hdf5_path.exists():
-                    state.library.store_payload(ref.id, load_hdf5(str(hdf5_path)))
+                payload = load_hdf5(str(hdf5_path)) if hdf5_path.exists() else None
+                _drop_inherited_protocol(ref_dict, payload)
+                state.library.add(DatasetRef(**ref_dict))
+                if payload is not None:
+                    state.library.store_payload(ref.id, payload)
 
             def _restore_result_dict(
                 ref_id: str | None, meta: dict | None, result_dir: str

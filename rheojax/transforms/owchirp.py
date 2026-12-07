@@ -572,10 +572,19 @@ class OWChirp(BaseTransform):
         order = np.argsort(t, kind="stable")
         t, signal = t[order], signal[order]
 
+        low, high = sorted(self.frequency_range)
+        tol = 1e-9 * high  # band-edge round-off, e.g. 3 * 0.1 > 0.3
+
         # Find fundamental frequency if not provided
         if fundamental_freq is None:
+            # A fitted frequency misses a band edge by more than round-off.
+            tol = 0.01 / float(np.ptp(t))
             logger.debug("Auto-detecting fundamental frequency from FFT peak")
-            freq_data = self.transform(data)
+            from rheojax.core.data import RheoData
+
+            freq_data = self.transform(
+                RheoData(x=t, y=signal, domain="time", x_units="s")
+            )
             freqs = np.asarray(freq_data.x)
             spectrum = np.asarray(freq_data.y)
             # Wavelets above Nyquist only see aliases of the drive.
@@ -619,10 +628,6 @@ class OWChirp(BaseTransform):
             )
 
         amplitudes = self._fit_harmonics(t, signal, fundamental_freq)
-        low, high = sorted(self.frequency_range)
-
-        # A fitted frequency lands within round-off of a band edge, either side.
-        tol = 0.01 / float(np.ptp(t))
 
         def amplitude_of(n: int) -> float:
             in_band = low - tol <= n * fundamental_freq <= high + tol
