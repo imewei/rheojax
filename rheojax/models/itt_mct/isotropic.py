@@ -630,6 +630,63 @@ class ITTMCTIsotropic(ITTMCTBase):
         m_k = jnp.dot(self.vertex, phi_k * phi_k)
         return m_k
 
+    def _memory_kernel_series(self, phi_t: jnp.ndarray) -> jnp.ndarray:
+        """m(k*, t) at the representative k* = argmax S(k), from Φ of shape (n_t, n_k).
+
+        Uses the stored physical-unit ``self.vertex``, not the dimensionless
+        vertex of the correlator solve.
+        """
+        peak = int(np.argmax(self.S_k))
+        return (phi_t**2) @ jnp.asarray(self.vertex)[peak]
+
+    def initialize_prony_modes(
+        self,
+        t_max: float = 1000.0,
+        n_points: int = 1000,
+        use_diffrax: bool | None = None,
+    ) -> None:
+        """Fit a Prony series to the memory kernel at the S(k) peak.
+
+        Warning
+        -------
+        The microscopic correlator behind these modes is **not quantitative**:
+        the isotropic MCT vertex is misnormalised and the time solver cannot
+        hold a non-zero (glass) plateau. Use the modes for diagnostics only.
+        The model's predictions do not use them.
+
+        Parameters
+        ----------
+        t_max : float, default 1000.0
+            Maximum time for correlator computation
+        n_points : int, default 1000
+            Number of time points
+        use_diffrax : bool, optional
+            Accepted for interface compatibility; this model uses scipy.
+        """
+        warnings.warn(
+            "ITTMCTIsotropic: the microscopic correlator is not quantitative "
+            "(misnormalised MCT vertex; the solver cannot hold a glass). "
+            "Do not use these Prony modes as physical results.",
+            UserWarning,
+            stacklevel=2,
+        )
+        super().initialize_prony_modes(t_max, n_points, use_diffrax)
+
+    def get_prony_modes(self) -> tuple[np.ndarray, np.ndarray]:
+        """Prony amplitudes and times of the memory kernel at the S(k) peak.
+
+        Computes them on first use via :meth:`initialize_prony_modes`. The
+        underlying microscopic correlator is **not quantitative** (see there).
+
+        Returns
+        -------
+        g : np.ndarray
+            Mode amplitudes
+        tau : np.ndarray
+            Mode relaxation times
+        """
+        return super().get_prony_modes()
+
     def get_glass_transition_info(self) -> dict[str, Any]:
         """Get information about the glass transition state.
 

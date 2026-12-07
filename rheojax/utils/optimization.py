@@ -841,6 +841,9 @@ class OptimizationResult:
     # dimensionally inconsistent SS_res(log)/SS_tot(linear) mismatch that
     # yields spurious R²≈1.0 for poor fits spanning multiple decades.
     _use_log_residuals: bool = field(default=False, repr=False)
+    # Set when the log objective clips signed observations at an absolute floor,
+    # log10(max(y, floor)); None means create_least_squares_objective's clamp.
+    _log_floor: float | None = field(default=None, repr=False)
 
     def _resolve_n_data(self) -> int:
         """Resolve the true observation count N.
@@ -895,16 +898,19 @@ class OptimizationResult:
         # SS_res(log) / SS_tot(linear) — dimensionally inconsistent — which
         # gives spurious R²≈1.0 for poor fits spanning multiple decades.
         use_log = getattr(self, "_use_log_residuals", False)
-        # Same clamp as the log residuals in create_least_squares_objective.
-        log_floor = max(float(np.max(np.abs(y_data), initial=0.0)) * 1e-15, 1e-300)
+        # Observations must be transformed exactly as the objective did.
+        log_floor, magnitude = self._log_floor, np.asarray
+        if log_floor is None:
+            log_floor = max(float(np.max(np.abs(y_data), initial=0.0)) * 1e-15, 1e-300)
+            magnitude = np.abs
 
         if len(residuals) == 2 * len(y_data):
             half = len(y_data)
             ss_res = np.sum(residuals[:half] ** 2) + np.sum(residuals[half:] ** 2)
             if use_log:
                 if np.iscomplexobj(y_data):
-                    log_r = np.log10(np.maximum(np.abs(y_data.real), log_floor))
-                    log_i = np.log10(np.maximum(np.abs(y_data.imag), log_floor))
+                    log_r = np.log10(np.maximum(magnitude(y_data.real), log_floor))
+                    log_i = np.log10(np.maximum(magnitude(y_data.imag), log_floor))
                     # Center each component about its own mean (mirrors the
                     # non-log complex branch below). Concatenating and centering
                     # about one combined mean inflates SS_tot when G' and G''
@@ -913,7 +919,7 @@ class OptimizationResult:
                         (log_i - np.mean(log_i)) ** 2
                     )
                 else:
-                    log_y = np.log10(np.maximum(np.abs(y_data), log_floor))
+                    log_y = np.log10(np.maximum(magnitude(y_data), log_floor))
                     ss_tot = np.sum((log_y - np.mean(log_y)) ** 2)
             elif np.iscomplexobj(y_data):
                 ss_tot = np.sum((y_data.real - np.mean(y_data.real)) ** 2) + np.sum(
@@ -926,7 +932,7 @@ class OptimizationResult:
             if use_log:
                 if np.iscomplexobj(y_data):
                     y_data = np.abs(y_data)
-                log_y = np.log10(np.maximum(np.abs(y_data), log_floor))
+                log_y = np.log10(np.maximum(magnitude(y_data), log_floor))
                 ss_tot = np.sum((log_y - np.mean(log_y)) ** 2)
             else:
                 if np.iscomplexobj(y_data):

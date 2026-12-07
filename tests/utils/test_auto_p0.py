@@ -383,3 +383,35 @@ def test_bounds_midpoint_half_open_is_finite_and_inside(bounds, lo, hi):
     mid = _bounds_midpoint("G0", m)
     assert np.isfinite(mid)
     assert lo <= mid <= hi
+
+
+@pytest.mark.parametrize(
+    "test_mode, response",
+    [
+        ("relaxation", lambda t: 900.0 * np.exp(-t / 1.3)),
+        ("creep", lambda t: 1.0 / 900.0 + t / 2300.0),
+    ],
+)
+def test_time_domain_seed_independent_of_sample_order(test_mode, response):
+    from rheojax.models import Maxwell
+
+    t = np.linspace(0.02, 20.0, 35)
+    y = response(t)
+    t_rev, y_rev = t[::-1].copy(), y[::-1].copy()
+    ascending = auto_p0(t, y, Maxwell(), test_mode=test_mode)
+    descending = auto_p0(t_rev, y_rev, Maxwell(), test_mode=test_mode)
+    assert descending == pytest.approx(ascending, rel=1e-12)
+    np.testing.assert_array_equal(t_rev, t[::-1])
+    np.testing.assert_array_equal(y_rev, y[::-1])
+
+
+@pytest.mark.parametrize(
+    "test_mode, key", [("relaxation", "G_t"), ("creep", "J_t")]
+)
+def test_time_sort_is_stable_for_duplicate_times(test_mode, key):
+    from rheojax.utils.initialization.auto_p0 import _compute_data_features
+
+    t = np.array([2.0, 1.0, 2.0, 1.0])
+    y = np.array([4.0, 1.0, 3.0, 2.0])
+    features = _compute_data_features(t, y, test_mode)
+    np.testing.assert_array_equal(features[key], [1.0, 2.0, 4.0, 3.0])

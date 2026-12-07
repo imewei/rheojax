@@ -307,3 +307,156 @@ def test_two_gpa_oscillation_is_recovered():
     pred = np.asarray(model.predict(w, test_mode="oscillation"))
     pred = pred[:, 0] + 1j * pred[:, 1] if pred.ndim == 2 else pred
     assert np.linalg.norm(pred - Gs) / np.linalg.norm(Gs) < 1e-6
+
+
+def _r2(obs_parts, pred_parts):
+    """R² with each component centred about its own mean."""
+    ss_res = sum(np.sum((p - o) ** 2) for o, p in zip(obs_parts, pred_parts))
+    ss_tot = sum(np.sum((o - o.mean()) ** 2) for o in obs_parts)
+    return 1.0 - ss_res / ss_tot
+
+
+@pytest.mark.parametrize("n_modes, factor", [(1, None), (4, 1.5)])
+def test_log_relaxation_r_squared_is_scored_in_log_space(n_modes, factor):
+    """Log-residual fit: R² must compare log SS_res with log SS_tot."""
+    t = np.logspace(-4, 6, 60)
+    G = _relaxation(t, 10.0, [1e5, 1e3], [0.1, 100.0])
+    if n_modes > 1:
+        # one noisy mode: forces element reduction at R² < 1
+        noise = np.random.default_rng(0).normal(0.0, 0.05, t.size)
+        G = _relaxation(t, 10.0, [1e5], [0.1]) * (1.0 + noise)
+    model = GeneralizedMaxwell(n_modes)
+    model.fit(
+        t,
+        G,
+        test_mode="relaxation",
+        use_log_residuals=True,
+        optimization_factor=factor,
+    )
+    if n_modes > 1:
+        assert model._n_modes < n_modes
+    pred = np.asarray(model.predict(t, test_mode="relaxation"))
+    expected = _r2([np.log10(G)], [np.log10(pred)])
+    assert model._nlsq_result._use_log_residuals is True
+    assert model._nlsq_result.r_squared == pytest.approx(expected, rel=1e-8)
+
+
+@pytest.mark.parametrize("two_column", [False, True])
+@pytest.mark.parametrize("use_log, factor", [(True, None), (False, None), (False, 1.5)])
+def test_oscillation_r_squared_matches_residual_space(use_log, factor, two_column):
+    w = np.logspace(-4, 4, 50)
+    Gs = _complex_modulus(w, 10.0, [1e5, 1e3], [0.1, 100.0])
+    n_modes = 1
+    if factor is not None:
+        noise = np.random.default_rng(0).normal(0.0, 0.05, w.size)
+        Gs = _complex_modulus(w, 10.0, [1e5], [0.1]) * (1.0 + noise)
+        n_modes = 4
+    y = np.column_stack([Gs.real, Gs.imag]) if two_column else Gs
+    model = GeneralizedMaxwell(n_modes)
+    model.fit(
+        w,
+        y,
+        test_mode="oscillation",
+        use_log_residuals=use_log,
+        optimization_factor=factor,
+    )
+    if factor is not None:
+        assert model._n_modes < n_modes
+    pred = np.asarray(model.predict(w, test_mode="oscillation"))
+    if not np.iscomplexobj(pred):
+        pred = pred[:, 0] + 1j * pred[:, 1]
+    obs = [Gs.real, Gs.imag]
+    fit = [pred.real, pred.imag]
+    if use_log:
+        fit = [np.log10(p) for p in fit]
+        obs = [np.log10(o) for o in obs]
+    else:
+        rms = [np.sqrt(np.mean(o**2)) for o in obs]
+        fit = [p / s for p, s in zip(fit, rms)]
+        obs = [o / s for o, s in zip(obs, rms)]
+    result = model._nlsq_result
+    assert result._use_log_residuals is use_log
+    assert result.r_squared == pytest.approx(_r2(obs, fit), abs=1e-9)
+    # RMSE stays in the optimiser's residual units (diagnostics-only change).
+    ss_res = sum(np.sum((p - o) ** 2) for o, p in zip(obs, fit))
+    assert result.rmse == pytest.approx(np.sqrt(ss_res / (2 * w.size)), abs=1e-9)
+
+
+def test_log_flag_does_not_leak_into_a_later_creep_fit():
+    t = np.logspace(-2, 2, 20)
+    model = GeneralizedMaxwell(1)
+    model.fit(
+        t,
+        _relaxation(t, 10.0, [1e3], [1.0]),
+        test_mode="relaxation",
+        use_log_residuals=True,
+    )
+    J = 1e-3 * (1.0 - 0.5 * np.exp(-t))
+    model.fit(t, J, test_mode="creep", use_log_residuals=False, max_iter=20)
+    assert model._nlsq_result._use_log_residuals is False
+
+
+@pytest.mark.parametrize("n_modes", [1, 2])  # 2 -> reduced result
+@pytest.mark.parametrize("test_mode", ["relaxation", "oscillation"])
+def test_log_r_squared_uses_the_objective_floor_for_zero_observations(
+    test_mode, n_modes
+):
+    """The objective clips observations at 1e-30; R² must use the same values."""
+    x = np.geomspace(1e-3, 200.0, 50)
+    if test_mode == "relaxation":
+        y = 1000.0 * np.exp(-x) + 2.0 * np.exp(-x / 35.0)
+        y[-8:] = 0.0
+        obs = [y]
+    else:
+        Gs = _complex_modulus(x, 2.0, [1000.0], [1.0])
+        loss = Gs.imag.copy()
+        loss[:4] = 0.0
+        y = Gs.real + 1j * loss
+        obs = [Gs.real, loss]
+    model = GeneralizedMaxwell(n_modes)
+    model.fit(
+        x,
+        y,
+        test_mode=test_mode,
+        use_log_residuals=True,
+        optimization_factor=1e9,
+        max_iter=100,
+    )
+    assert model._n_modes == 1
+    pred = np.asarray(model.predict(x, test_mode=test_mode))
+    if test_mode == "relaxation":
+        fit = [pred]
+    elif np.iscomplexobj(pred):
+        fit = [pred.real, pred.imag]
+    else:
+        fit = [pred[:, 0], pred[:, 1]]
+
+    def log(values):
+        return [np.log10(np.maximum(v, 1e-30)) for v in values]
+
+    assert model._nlsq_result.r_squared == pytest.approx(
+        _r2(log(obs), log(fit)), abs=1e-9
+    )
+
+
+@pytest.mark.parametrize("use_log", [False, True])
+def test_element_scores_use_the_final_result_r_squared(use_log):
+    w = np.geomspace(1e-3, 1e3, 60)
+    Gs = _complex_modulus(w, 2.0, [1500.0, 20.0], [0.7, 35.0])
+    rng = np.random.default_rng(17)
+    y = Gs.real * (1 + 0.035 * rng.normal(size=w.size)) + 1j * Gs.imag * (
+        1 + 0.035 * rng.normal(size=w.size)
+    )
+    model = GeneralizedMaxwell(2)
+    model.fit(
+        w,
+        y,
+        test_mode="oscillation",
+        use_log_residuals=use_log,
+        optimization_factor=1e9,
+        max_iter=150,
+    )
+    diag = model.get_element_minimization_diagnostics()
+    assert diag["n_optimal"] == 1
+    score = diag["r2"][diag["n_modes"].index(1)]
+    assert score == pytest.approx(model._nlsq_result.r_squared, abs=1e-12)

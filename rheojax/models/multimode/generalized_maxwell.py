@@ -61,6 +61,9 @@ else:
 # Module logger
 logger = get_logger(__name__)
 
+# Observation/prediction clip of the log residuals (also used for their R²).
+_LOG_FLOOR = 1e-30
+
 
 @ModelRegistry.register(
     "generalized_maxwell",
@@ -492,6 +495,10 @@ class GeneralizedMaxwell(BaseModel):
         # over; len(y_data) is M, (M, 2) or 2M depending on the caller.
         if result.residuals is not None:
             result.n_data = int(len(result.residuals))
+        # Residual space of the data residual, so r_squared uses a matching SS_tot.
+        result._use_log_residuals = getattr(self, "_current_use_log_residuals", False)
+        if result._use_log_residuals:
+            result._log_floor = _LOG_FLOOR
 
         logger.debug(
             "NLSQ optimization completed",
@@ -531,11 +538,12 @@ class GeneralizedMaxwell(BaseModel):
         xtol = kwargs.get("xtol", 1e-6)
         gtol = kwargs.get("gtol", 1e-6)
         use_log_residuals = kwargs.get("use_log_residuals", False)
+        self._current_use_log_residuals = bool(use_log_residuals)
 
         symbol = "G"
 
         # Precompute log-space observation once when using log residuals.
-        _log_E_t = jnp.log10(jnp.maximum(jnp.asarray(E_t), 1e-30))
+        _log_E_t = jnp.log10(jnp.maximum(jnp.asarray(E_t), _LOG_FLOOR))
 
         # Define objective function
         def objective(params):
@@ -553,7 +561,7 @@ class GeneralizedMaxwell(BaseModel):
             E_pred = self._predict_relaxation_jit(jnp.asarray(t), E_inf, E_i, tau_i)
 
             if use_log_residuals:
-                return jnp.log10(jnp.maximum(E_pred, 1e-30)) - _log_E_t
+                return jnp.log10(jnp.maximum(E_pred, _LOG_FLOOR)) - _log_E_t
             return E_pred - E_t
 
         # Derive tau range from the actual time data so master curves spanning
@@ -758,12 +766,13 @@ class GeneralizedMaxwell(BaseModel):
         The full-order (N_max) candidate is the fit just completed, scored
         without refitting, so the reduction can never replace a good
         full-order fit with a degraded refit. Every candidate is scored by
-        R² in the residual space of ``objective``.
+        its result's ``r_squared``, the definition reported for the final fit.
 
         Args:
             objective: Data residual of the full-order fit (same residual
                 space, weighting and N_max parameter layout).
-            y_obs: Observations in that residual space (R² baseline).
+            y_obs: Observations in that residual space; only used to rank
+                candidates when R² is undefined (constant data).
             optimization_factor: R² threshold multiplier (e.g., 1.5 means
                 N_opt where R²_N >= 1.5 * R²_min)
             tau_bounds: (lower, upper) relaxation-time bounds of the full fit
@@ -789,16 +798,18 @@ class GeneralizedMaxwell(BaseModel):
             penalty = softmax_penalty(E_i, scale=1e-3)
             return jnp.concatenate([residual, jnp.array([penalty])])
 
-        def r_squared(params) -> float:
-            residual = np.asarray(objective(jnp.asarray(params)), dtype=float)
-            return compute_r_squared(y_obs_np, y_obs_np + residual)
+        def score(result) -> float:
+            r2 = result.r_squared
+            if r2 is not None and np.isfinite(r2):
+                return float(r2)
+            return compute_r_squared(y_obs_np, y_obs_np + result.residuals)
 
         if self._nlsq_result is None:
             raise RuntimeError("Element minimization requires a completed fit")
         current_params = np.asarray(self._nlsq_result.x, dtype=float)
 
         # The full-order candidate is the completed fit itself.
-        r2_max = r_squared(current_params)
+        r2_max = score(self._nlsq_result)
         fit_results: dict = {
             n_max: {
                 "r2": r2_max,
@@ -863,7 +874,7 @@ class GeneralizedMaxwell(BaseModel):
                     )
                     params_opt = np.asarray(result.x, dtype=float)
 
-                r2_n = r_squared(params_opt)
+                r2_n = score(result)
                 fit_results[n_active] = {
                     "r2": r2_n,
                     "params": params_opt.copy(),
@@ -974,6 +985,8 @@ class GeneralizedMaxwell(BaseModel):
                 residuals=slim_residuals,
                 y_data=getattr(optimal_result, "y_data", None),
                 n_data=getattr(optimal_result, "n_data", None),
+                _use_log_residuals=optimal_result._use_log_residuals,
+                _log_floor=optimal_result._log_floor,
             )
 
     def _fit_oscillation_mode(
@@ -995,15 +1008,13 @@ class GeneralizedMaxwell(BaseModel):
                 If None, uses default heuristic initialization
             **kwargs: NLSQ optimizer arguments
         """
-        # OPT-YDATA-001: stash y_data so _nlsq_fit attaches it for r_squared.
-        # E_star may be complex or (M,2); attach as-is, r_squared handles both.
-        self._current_y_data = np.asarray(E_star)
         # Extract kwargs
         max_iter = kwargs.get("max_iter", 1000)
         ftol = kwargs.get("ftol", 1e-6)
         xtol = kwargs.get("xtol", 1e-6)
         gtol = kwargs.get("gtol", 1e-6)
         use_log_residuals = kwargs.get("use_log_residuals", False)
+        self._current_use_log_residuals = bool(use_log_residuals)
 
         symbol = "G"
 
@@ -1050,8 +1061,8 @@ class GeneralizedMaxwell(BaseModel):
 
         # Precompute log observations for log-residual mode so we avoid a
         # jnp.log10 call on every optimizer iteration.
-        _log_Ep = jnp.log10(jnp.maximum(jnp.asarray(E_prime), 1e-30))
-        _log_Epp = jnp.log10(jnp.maximum(jnp.asarray(E_double_prime), 1e-30))
+        _log_Ep = jnp.log10(jnp.maximum(jnp.asarray(E_prime), _LOG_FLOOR))
+        _log_Epp = jnp.log10(jnp.maximum(jnp.asarray(E_double_prime), _LOG_FLOOR))
 
         # Per-component scalar normalization for the linear-residual mode.
         # We divide residuals by the RMS of each component so that E' and E''
@@ -1063,6 +1074,15 @@ class GeneralizedMaxwell(BaseModel):
         _Epp_rms = jnp.sqrt(jnp.mean(jnp.asarray(E_double_prime) ** 2))
         _Ep_scale = jnp.maximum(_Ep_rms, jnp.float64(1e-12))
         _Epp_scale = jnp.maximum(_Epp_rms, jnp.float64(1e-12))
+
+        # OPT-YDATA-001: observations for r_squared. Complex, so each component
+        # is centred separately; in linear mode scaled like the residuals.
+        if use_log_residuals:
+            self._current_y_data = E_prime + 1j * E_double_prime
+        else:
+            self._current_y_data = E_prime / float(_Ep_scale) + 1j * (
+                E_double_prime / float(_Epp_scale)
+            )
 
         # Define objective function
         def objective(params):
@@ -1087,8 +1107,8 @@ class GeneralizedMaxwell(BaseModel):
             E_double_prime_pred = E_star_pred[1]  # Extract G" from (2, M)
 
             if use_log_residuals:
-                resid_p = jnp.log10(jnp.maximum(E_prime_pred, 1e-30)) - _log_Ep
-                resid_pp = jnp.log10(jnp.maximum(E_double_prime_pred, 1e-30)) - _log_Epp
+                resid_p = jnp.log10(jnp.maximum(E_prime_pred, _LOG_FLOOR)) - _log_Ep
+                resid_pp = jnp.log10(jnp.maximum(E_double_prime_pred, _LOG_FLOOR)) - _log_Epp
             else:
                 resid_p = (E_prime_pred - E_prime) / _Ep_scale
                 resid_pp = (E_double_prime_pred - E_double_prime) / _Epp_scale
@@ -1303,6 +1323,7 @@ class GeneralizedMaxwell(BaseModel):
         """
         # OPT-YDATA-001: stash y_data so _nlsq_fit attaches it for r_squared.
         self._current_y_data = np.asarray(J_t)
+        self._current_use_log_residuals = False
         # Extract kwargs
         max_iter = kwargs.get("max_iter", 1000)
         ftol = kwargs.get("ftol", 1e-6)
@@ -2244,6 +2265,7 @@ class GeneralizedMaxwell(BaseModel):
 
         # OPT-YDATA-001: stash y_data so _nlsq_fit attaches it for r_squared.
         self._current_y_data = np.asarray(eta_plus)
+        self._current_use_log_residuals = False
 
         # Extract kwargs
         max_iter = kwargs.get("max_iter", 1000)

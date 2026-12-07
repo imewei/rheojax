@@ -649,7 +649,8 @@ class TestPreprocessLaos:
         t, response = _laos_signal(third=0.15)
         result = preprocess_for_protocol(t, response, "laos")
         ew = result.diagnostics["ewoldt_classification"]
-        assert ew["elastic_behavior"] in ("strain_stiffening", "strain_softening")
+        # sine response against cosine strain: purely viscous, no elastic part
+        assert ew["elastic_behavior"] == "undefined"
         assert ew["viscous_behavior"] in ("shear_thickening", "shear_thinning")
 
 
@@ -708,3 +709,67 @@ def test_diagnostics_contain_no_nan_or_inf(mode):
 
     for value in result.diagnostics.values():
         _check(value)
+
+
+@pytest.mark.parametrize("e3", [0.24, -0.24])
+@pytest.mark.parametrize("v3", [0.07, -0.07])
+def test_laos_chebyshev_ratios_for_cosine_strain(e3, v3):
+    """Stress built from Chebyshev coefficients with strain = g0*cos(wt).
+
+    x = cos(wt), y = rate/(g0 w) = -sin(wt), sigma = e1*(T1+e3*T3)(x)
+    + v1*(T1+v3*T3)(y).
+    """
+    t = np.linspace(0.0, 8 * 2 * np.pi, 1024, endpoint=False)
+    x, y = np.cos(t), -np.sin(t)
+    T3 = lambda u: 4 * u**3 - 3 * u  # noqa: E731
+    sigma = 2.0 * (x + e3 * T3(x)) + 0.8 * (y + v3 * T3(y))
+    ew = preprocess_for_protocol(t, sigma, "laos").diagnostics["ewoldt_classification"]
+    assert ew["e3_e1"] == pytest.approx(e3, abs=1e-10)
+    assert ew["v3_v1"] == pytest.approx(v3, abs=1e-10)
+    assert ew["elastic_behavior"] == (
+        "strain_stiffening" if e3 > 0 else "strain_softening"
+    )
+    assert ew["viscous_behavior"] == (
+        "shear_thickening" if v3 > 0 else "shear_thinning"
+    )
+
+
+@pytest.mark.parametrize("offset", [0.0, 50.0])
+@pytest.mark.parametrize(
+    "e1, e3, v1, v3, elastic, viscous",
+    [
+        (2.0, 0.0, 0.0, 0.0, "linear", "undefined"),
+        (2.0, 0.0, 0.5, 0.0, "linear", "linear"),
+        (2.0, 0.48, 0.0, 0.0, "strain_stiffening", "undefined"),
+        (2.0, 0.0, 0.5, -0.1, "linear", "shear_thinning"),
+        (0.0, 0.0, 0.5, 0.1, "undefined", "shear_thickening"),
+        # third harmonic present but no fundamental to normalise it by
+        (2.0, 0.0, 0.0, 0.1, "linear", "undefined"),
+    ],
+)
+def test_laos_never_labels_round_off(offset, e1, e3, v1, v3, elastic, viscous):
+    t = np.arange(2400) * 0.004
+    theta = 2 * np.pi * 1.25 * t
+    sigma = (
+        offset
+        + e1 * np.cos(theta)
+        + e3 * np.cos(3 * theta)
+        - v1 * np.sin(theta)
+        + v3 * np.sin(3 * theta)
+    )
+    ew = preprocess_for_protocol(t, sigma, "laos").diagnostics["ewoldt_classification"]
+    assert ew["elastic_behavior"] == elastic
+    assert ew["viscous_behavior"] == viscous
+    assert (ew["e3_e1"] is None) == (elastic == "undefined")
+    assert (ew["v3_v1"] is None) == (viscous == "undefined")
+
+
+def test_laos_constant_response_has_no_classification():
+    t = np.arange(2400) * 0.004
+    sigma = np.full_like(t, 3.7)
+    ew = preprocess_for_protocol(t, sigma, "laos").diagnostics.get(
+        "ewoldt_classification"
+    )
+    if ew is not None:
+        assert ew["elastic_behavior"] == "undefined"
+        assert ew["viscous_behavior"] == "undefined"

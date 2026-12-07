@@ -535,12 +535,21 @@ def _preprocess_laos(
     viscous (v₃/v₁) harmonic ratios. These are used to classify the
     nonlinear regime according to Ewoldt et al. (2008).
 
+    Strain-phase convention: the strain is γ₀·cos(ω(t − t[0])), i.e. the
+    first sample is at maximum strain. The strain is not passed in, so the
+    signs of e₃/e₁ and v₃/v₁ are only meaningful for such a record (uniformly
+    sampled, whole number of periods). I₃/I₁ and Q₀ do not depend on phase.
+
+    Components below 1e-8 of the largest spectral magnitude are round-off: a
+    ratio with such a denominator is ``None`` ("undefined"), and one with such a
+    numerator is classified "linear".
+
     Parameters
     ----------
     t : np.ndarray
         Time array (s).
     response : np.ndarray
-        Oscillatory response (stress, strain rate, etc.).
+        Stress response.
     gamma_0 : float, optional
         Strain amplitude. If provided, used for the corrected Q₀ formula
         Q₀ = (I₃/I₁) / γ₀². If omitted, Q₀ is reported as the raw ratio
@@ -607,23 +616,29 @@ def _preprocess_laos(
                     "Consider using full LAOS analysis."
                 )
 
-            # Elastic Chebyshev ratio e₃/e₁ and viscous ratio v₃/v₁
-            # In LAOS the real part of the FFT coefficients (cosine projection)
-            # corresponds to the elastic (storage) component and the imaginary
-            # part corresponds to the viscous (loss) component.
-            # e_n = Re[σ̂_n] / (G' amplitude)  →  ratio e₃/e₁ = Re[σ̂₃]/Re[σ̂₁]
-            # v_n = Im[σ̂_n]                   →  ratio v₃/v₁ = Im[σ̂₃]/Im[σ̂₁]
+            # Chebyshev ratios for strain γ₀·cos(ω(t − t[0])), so that the rate
+            # is −γ₀ω·sin. Then σ = e₁cos θ + e₃cos 3θ − v₁sin θ + v₃sin 3θ,
+            # because T₃(−sin θ) = +sin 3θ: hence the minus sign on v₃/v₁.
             re1 = float(fft_vals[k_fund].real)
             re3 = float(fft_vals[3 * k_fund].real)
             im1 = float(fft_vals[k_fund].imag)
             im3 = float(fft_vals[3 * k_fund].imag)
 
-            e3_e1 = (re3 / re1) if abs(re1) > 1e-30 else 0.0
-            v3_v1 = (im3 / im1) if abs(im1) > 1e-30 else 0.0
+            # DC included: round-off follows the whole signal, not I₁ alone.
+            tol = 1e-8 * float(np.max(magnitudes))
+            e3_e1 = re3 / re1 if abs(re1) > tol else None
+            v3_v1 = -im3 / im1 if abs(im1) > tol else None
 
             # Ewoldt classification (Ewoldt et al. Macromolecules 2008)
-            elastic_type = "strain_stiffening" if e3_e1 > 0 else "strain_softening"
-            viscous_type = "shear_thickening" if v3_v1 > 0 else "shear_thinning"
+            def _label(ratio, numerator, positive, negative):
+                if ratio is None:
+                    return "undefined"
+                if abs(numerator) <= tol:
+                    return "linear"
+                return positive if ratio > 0 else negative
+
+            elastic_type = _label(e3_e1, re3, "strain_stiffening", "strain_softening")
+            viscous_type = _label(v3_v1, im3, "shear_thickening", "shear_thinning")
 
             ewoldt: dict[str, Any] = {
                 "e3_e1": e3_e1,

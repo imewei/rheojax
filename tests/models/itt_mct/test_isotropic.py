@@ -7,6 +7,8 @@ Tests cover:
 - Protocol predictions
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -579,3 +581,60 @@ class TestISMStartupExactIntegration:
         pos = model.predict(t, test_mode="startup", gamma_dot=0.5)
         neg = model.predict(t, test_mode="startup", gamma_dot=-0.5)
         np.testing.assert_allclose(neg, -pos, rtol=1e-14)
+
+
+class TestISMPronyModes:
+    """Public microscopic-correlator entry points of the isotropic model."""
+
+    @staticmethod
+    def _model():
+        return ITTMCTIsotropic(phi=0.58, n_k=10, n_prony_modes=2)
+
+    def test_nonsquare_real_solver_warns_once_and_caches(self):
+        model = self._model()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            model.initialize_prony_modes(t_max=0.01, n_points=7)
+            g, tau = model.get_prony_modes()
+        hits = [w for w in caught if "not quantitative" in str(w.message)]
+        assert len(hits) == 1
+        assert g.shape == tau.shape == (2,)
+        assert model.get_prony_modes()[0] is g
+
+    def test_cold_get_warns_once(self, monkeypatch):
+        model = self._model()
+        monkeypatch.setattr(
+            model,
+            "_compute_equilibrium_correlator",
+            lambda t, use_diffrax=None: np.exp(-np.outer(t, np.arange(1, 11))),
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            model.get_prony_modes()
+            model.get_prony_modes()
+        hits = [w for w in caught if "not quantitative" in str(w.message)]
+        assert len(hits) == 1
+
+    def test_square_input_reduces_over_q_at_the_sk_peak(self, monkeypatch):
+        """n_t == n_k must not silently contract over time."""
+        model = self._model()
+        phi = np.random.default_rng(0).uniform(0.1, 1.0, size=(10, 10))
+        monkeypatch.setattr(
+            model,
+            "_compute_equilibrium_correlator",
+            lambda t, use_diffrax=None: phi,
+        )
+        seen = {}
+
+        def fake_decompose(t, m_t, n_modes, **kwargs):
+            seen["m_t"] = m_t
+            return np.ones(n_modes), np.ones(n_modes)
+
+        monkeypatch.setattr(
+            "rheojax.utils.mct_kernels.prony_decompose_memory", fake_decompose
+        )
+        with pytest.warns(UserWarning, match="not quantitative"):
+            model.initialize_prony_modes(n_points=10)
+        peak = int(np.argmax(model.S_k))
+        expected = (phi**2) @ np.asarray(model.vertex)[peak]
+        np.testing.assert_allclose(seen["m_t"], expected, rtol=1e-12)

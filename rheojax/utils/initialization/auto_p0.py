@@ -500,8 +500,9 @@ def _compute_data_features(
 
     # ---- Relaxation features ---------------------------------------------
     elif test_mode == "relaxation":
-        t = X.astype(float)
-        G_t = y_real
+        order = np.argsort(X, kind="stable")  # G(0) is read from the first sample
+        t = X.astype(float)[order]
+        G_t = y_real[order]
 
         features["G0_relaxation"] = float(G_t[0]) if len(G_t) > 0 else _DEFAULT_MODULUS
         try:
@@ -514,8 +515,9 @@ def _compute_data_features(
 
     # ---- Creep features --------------------------------------------------
     elif test_mode == "creep":
-        t = X.astype(float)
-        J_t = y_real
+        order = np.argsort(X, kind="stable")
+        t = X.astype(float)[order]
+        J_t = y_real[order]
         features["J0"] = float(J_t[0]) if len(J_t) > 0 else 1.0 / _DEFAULT_MODULUS
         features["G0_creep"] = (
             float(1.0 / (J_t[0] + _EPS)) if len(J_t) > 0 else _DEFAULT_MODULUS

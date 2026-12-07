@@ -948,7 +948,7 @@ class ITTMCTBase(BaseModel):
         )
 
         # Compute memory kernel from correlator
-        m_t = np.array(self._compute_memory_kernel(jnp.array(phi_eq)))
+        m_t = np.array(self._memory_kernel_series(jnp.array(phi_eq)))
 
         # Fit Prony series. Warm-start from the previous decomposition when
         # available: during an NLSQ fit, _check_prony_cache() invalidates
@@ -974,6 +974,10 @@ class ITTMCTBase(BaseModel):
             f"Initialized {self.n_prony_modes} Prony modes, "
             f"tau range: [{self._prony_times.min():.2e}, {self._prony_times.max():.2e}]"
         )
+
+    def _memory_kernel_series(self, phi_t: jnp.ndarray) -> jnp.ndarray:
+        """Scalar memory kernel m(t) that the Prony series is fitted to."""
+        return self._compute_memory_kernel(phi_t)
 
     def get_prony_modes(self) -> tuple[np.ndarray, np.ndarray]:
         """Get Prony mode amplitudes and relaxation times.
