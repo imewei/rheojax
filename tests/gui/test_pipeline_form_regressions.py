@@ -431,9 +431,7 @@ def test_derived_dataset_saved_without_transform_provenance_is_refused(
 def test_import_without_protocol_still_fits(qtbot, monkeypatch, protocol):
     lib = _library("d")
     payload = lib.load_payload("d")
-    lib.add(
-        dataclasses.replace(lib.get("d"), protocol_type=protocol), overwrite=True
-    )
+    lib.add(dataclasses.replace(lib.get("d"), protocol_type=protocol), overwrite=True)
     lib.store_payload("d", payload)
 
     result, fitted = _run(monkeypatch, lib, "d")

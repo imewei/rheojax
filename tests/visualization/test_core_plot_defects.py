@@ -346,7 +346,5 @@ def test_diagnostic_suite_applies_style():
 
 @pytest.mark.parametrize("units", ["seconds", "\u00b5s"])
 def test_mastercurve_recognises_every_time_unit_spelling(units):
-    _, ax = plot_mastercurve(
-        [_sweep(50, W, x_units=units)], shift_factors={50: 0.01}
-    )
+    _, ax = plot_mastercurve([_sweep(50, W, x_units=units)], shift_factors={50: 0.01})
     np.testing.assert_allclose(np.asarray(ax.get_lines()[0].get_xdata()), W / 0.01)

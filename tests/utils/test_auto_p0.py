@@ -405,9 +405,7 @@ def test_time_domain_seed_independent_of_sample_order(test_mode, response):
     np.testing.assert_array_equal(y_rev, y[::-1])
 
 
-@pytest.mark.parametrize(
-    "test_mode, key", [("relaxation", "G_t"), ("creep", "J_t")]
-)
+@pytest.mark.parametrize("test_mode, key", [("relaxation", "G_t"), ("creep", "J_t")])
 def test_time_sort_is_stable_for_duplicate_times(test_mode, key):
     from rheojax.utils.initialization.auto_p0 import _compute_data_features
 

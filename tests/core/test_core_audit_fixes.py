@@ -960,9 +960,9 @@ def test_finite_onset_relaxation_has_finite_jacobian_at_zero(name):
     model = getattr(rheojax.models, name)()
     params = np.array([model.parameters.get_value(k) for k in model.parameters.keys()])
     t = np.array([0.0, 0.1, 1.0])
-    jac = jax.jacfwd(
-        lambda p: model.model_function(t, p, test_mode="relaxation")
-    )(params)
+    jac = jax.jacfwd(lambda p: model.model_function(t, p, test_mode="relaxation"))(
+        params
+    )
     assert np.all(np.isfinite(np.asarray(jac)))
 
 
@@ -1000,9 +1000,7 @@ def test_rejected_bayesian_refit_keeps_data_and_cached_creep_mode_is_honoured():
     model.fit(t, 100.0 * t**-0.4, test_mode="relaxation")
     before = model.X_data
     with pytest.raises(ValueError, match="t <= 0"):
-        model.fit_bayesian(
-            np.r_[0.0, t], np.ones(21), num_warmup=2, num_samples=2
-        )
+        model.fit_bayesian(np.r_[0.0, t], np.ones(21), num_warmup=2, num_samples=2)
     assert model.X_data is before
 
 

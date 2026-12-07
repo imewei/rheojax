@@ -233,7 +233,8 @@ class TestOWChirpFrequencyRange:
 
     @pytest.mark.unit
     @pytest.mark.parametrize(
-        "value", ["1", "1,2,3", "a,b", "10,0.1", "1,1", "0,10", "-1,10", "0.1,inf", "nan,1"]
+        "value",
+        ["1", "1,2,3", "a,b", "10,0.1", "1,1", "0,10", "-1,10", "0.1,inf", "nan,1"],
     )
     def test_invalid_range_is_rejected(self, monkeypatch, capsys, value):
         self._pipe(monkeypatch)

@@ -354,7 +354,9 @@ class TestOWChirp:
     def test_harmonic_outside_frequency_range_is_zero(self):
         t = jnp.linspace(0, 96, 9601)
         theta = 2 * jnp.pi * 0.625 * t
-        data = RheoData(x=t, y=jnp.sin(theta) + 0.24 * jnp.sin(3 * theta), domain="time")
+        data = RheoData(
+            x=t, y=jnp.sin(theta) + 0.24 * jnp.sin(3 * theta), domain="time"
+        )
 
         ow = OWChirp(frequency_range=(0.1, 1.8))  # 3 * 0.625 = 1.875 Hz
         harmonics = ow.get_harmonics(data, fundamental_freq=0.625)

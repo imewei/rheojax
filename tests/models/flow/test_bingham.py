@@ -344,5 +344,6 @@ def test_fit_is_least_squares_over_all_points():
     np.testing.assert_allclose(fitted, expected, rtol=1e-4)
     assert model.get_nlsq_result() is not None
 
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
