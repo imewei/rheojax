@@ -298,6 +298,16 @@ class TestMutationNumber:
         assert np.isfinite(delta)
         assert delta > 0
 
+    @pytest.mark.parametrize("declared", ["creep", "oscillation"])
+    def test_complex_data_keeps_declared_protocol(self, declared):
+        """A declared non-relaxation protocol still wins over the real-part probe."""
+        t = np.geomspace(0.01, 20, 60)
+        data = RheoData(x=t, y=(1 + 0.1j) * 1000 * np.exp(-t), domain="time")
+        data.metadata["test_mode"] = declared
+
+        with pytest.raises(ValueError, match="RELAXATION"):
+            MutationNumber().calculate(data)
+
     def test_edge_case_zero_modulus(self):
         """Test error handling for zero initial modulus."""
         t = jnp.linspace(0, 10, 100)

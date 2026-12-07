@@ -251,6 +251,7 @@ class MutationNumber(BaseTransform):
                 x_units=rheo_data.x_units,
                 y_units=rheo_data.y_units,
                 initial_test_mode=getattr(rheo_data, "_explicit_test_mode", None),
+                metadata=dict(rheo_data.metadata),
             )
         mode = detect_test_mode(probe)
         if mode != TestMode.RELAXATION:
