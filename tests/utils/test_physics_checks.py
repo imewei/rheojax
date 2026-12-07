@@ -93,6 +93,10 @@ class TestAtBoundProximity:
             (1e5, (1e-3, 1e9)),  # Maxwell G0 default bounds, exact fit
             (1e4, (1e-6, 1e12)),  # Maxwell eta
             (0.1, (1e-6, 1e6)),
+            (3000.0, (0.0, 1e9)),  # zero-anchored modulus bounds
+            (1e4, (0.0, 1e9)),
+            (-3000.0, (-1e9, 0.0)),
+            (0.0005, (0.0, 1.0)),
         ],
     )
     def test_interior_values_on_log_wide_bounds_do_not_warn(self, value, bounds):
@@ -107,7 +111,13 @@ class TestAtBoundProximity:
             (0.9999e9, (1e-3, 1e9)),
             (-1.0, (-1.0, 1.0)),  # signed interval: linear check
             (0.9995, (-1.0, 1.0)),
-            (0.0005, (0.0, 1.0)),  # zero lower bound: linear check
+            (0.0, (0.0, 1.0)),  # exactly on a zero bound
+            (1e-13, (0.0, 1.0)),  # zero bound counts as 1e-12 x the other end
+            (3.6e-6, (0.0, 1e9)),  # GeneralizedMaxwell G_inf collapsed to 0
+            (0.0, (0.0, 1e9)),
+            (0.9999e9, (0.0, 1e9)),
+            (-1e-6, (-1e9, 0.0)),  # mirrored zero upper bound
+            (-1e9, (-1e9, 0.0)),
             (1.0005, (1.0, 2.0)),  # narrow positive interval: linear check
         ],
     )
@@ -121,3 +131,15 @@ class TestAtBoundProximity:
         m = Maxwell()
         m.fit(t, 1e5 * np.exp(-t / 0.1), test_mode="relaxation")
         assert [v for v in check_fit_physics(m) if v.check == "at_bound"] == []
+
+    def test_exact_generalized_maxwell_fit_does_not_flag_recovered_moduli(self):
+        from rheojax.models import GeneralizedMaxwell
+
+        t = np.logspace(-2, 2, 60)
+        y = 1e4 * np.exp(-t / 0.5) + 3e3 * np.exp(-t / 5.0)
+        m = GeneralizedMaxwell(n_modes=2)
+        m.fit(t, y, test_mode="relaxation")
+        values = {k: m.parameters.get_value(k) for k in m.parameters.keys()}
+        flagged = {v.parameter for v in check_fit_physics(m) if v.check == "at_bound"}
+        moduli = {k for k, v in values.items() if k.startswith("G") and v > 1.0}
+        assert moduli and not (flagged & moduli), (values, flagged)

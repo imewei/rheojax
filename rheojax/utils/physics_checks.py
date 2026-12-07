@@ -68,6 +68,8 @@ class PhysicsViolation:
 # ---------------------------------------------------------------------------
 
 _BOUND_PROXIMITY_FRACTION = 0.001  # 0.1 % of (upper - lower)
+# Effective magnitude of a zero bound relative to the other end (12 decades).
+_ZERO_BOUND_FLOOR = 1e-12
 
 
 def _coerce_float(value: Any) -> float | None:
@@ -423,8 +425,11 @@ def _check_plausibility(
 ) -> list[PhysicsViolation]:
     """Warn when a parameter has converged to within 0.1 % of one of its bounds.
 
-    The 0.1 % is of log10(hi/lo) for positive bounds spanning more than two
-    decades, and of hi - lo otherwise (signed, zero-anchored or narrow ranges).
+    The 0.1 % is of log10(hi/lo) for one-signed bounds spanning more than two
+    decades, and of hi - lo otherwise (sign-crossing or narrow ranges).  A zero
+    end of a one-signed range (e.g. a modulus in (0, 1e9)) counts as
+    1e-12 x the other end, so it is reached only by values ~12 decades below
+    the range; a value of exactly 0 is at the bound.
 
     Optimisers that saturate a bound typically indicate a model mis-specification
     or an inadequate parameter range rather than a genuine physical optimum.
@@ -441,13 +446,25 @@ def _check_plausibility(
         if span <= 0.0:
             # Degenerate (fixed) bound — nothing meaningful to check.
             continue
-        if lo > 0.0 and hi / lo > 100.0 and value > 0.0:
-            # Log-wide positive range: measure the distance in decades, or a
+        # A zero end of a one-signed range is replaced by an effective floor
+        # _ZERO_BOUND_FLOOR * |other end|, so a modulus of 3e3 Pa in (0, 1e9)
+        # is not "at" zero while 1e-6 Pa (15 decades down) still is.
+        if lo == 0.0 and value > 0.0:
+            lo_eff, hi_eff, sign = _ZERO_BOUND_FLOOR * hi, hi, 1.0
+        elif hi == 0.0 and value < 0.0:
+            lo_eff, hi_eff, sign = -_ZERO_BOUND_FLOOR * lo, -lo, -1.0
+        else:
+            lo_eff, hi_eff, sign = lo, hi, 1.0
+        if lo_eff > 0.0 and hi_eff / lo_eff > 100.0 and sign * value > 0.0:
+            # Log-wide one-signed range: measure the distance in decades, or a
             # 1e-3 Pa modulus would count as "at" a bound 12 decades away.
-            log_span = math.log10(hi / lo)
-            tol = _BOUND_PROXIMITY_FRACTION * log_span
-            at_lower = math.log10(value / lo) <= tol
-            at_upper = math.log10(hi / value) <= tol
+            mag = sign * value
+            tol = _BOUND_PROXIMITY_FRACTION * math.log10(hi_eff / lo_eff)
+            near_small = math.log10(mag / lo_eff) <= tol
+            near_large = math.log10(hi_eff / mag) <= tol
+            at_lower, at_upper = (
+                (near_small, near_large) if sign > 0 else (near_large, near_small)
+            )
             scale = "the log-scale"
         else:
             tol = _BOUND_PROXIMITY_FRACTION * span
