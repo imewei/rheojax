@@ -78,6 +78,11 @@ class SpringPot(BaseModel):
         >>> G_t = model.predict(data)
     """
 
+    #: G(t) diverges at the step, so a t <= 0 relaxation row cannot be fitted.
+    relaxation_singular_at_zero = True
+    #: G(t < 0) = 0 exactly, so pre-step rows are valid data.
+    zero_before_step = True
+
     def __init__(self):
         """Initialize SpringPot model with default parameters."""
         super().__init__()

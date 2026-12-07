@@ -27,6 +27,7 @@ from rheojax.core.base import BaseModel
 from rheojax.core.data import angular_frequency_x
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
+from rheojax.core.test_modes import drop_unknown_test_mode
 from rheojax.logging import get_logger, log_bayesian, log_fit
 from rheojax.pipeline.base import (
     Pipeline,
@@ -123,6 +124,7 @@ class BayesianPipeline(Pipeline):
             >>> from rheojax.models import Maxwell
             >>> pipeline.fit_nlsq(Maxwell(), max_iter=1000)
         """
+        drop_unknown_test_mode(nlsq_kwargs)
         if self.data is None:
             logger.error("No data loaded for NLSQ fit")
             raise ValueError("No data loaded. Call load() first.")
@@ -263,6 +265,7 @@ class BayesianPipeline(Pipeline):
             ...     target_accept_prob=0.9
             ... )
         """
+        drop_unknown_test_mode(nuts_kwargs)
         if self._last_model is None:
             logger.error("No model fitted before Bayesian inference")
             raise ValueError(

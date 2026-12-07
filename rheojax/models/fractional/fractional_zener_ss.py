@@ -150,7 +150,10 @@ class FractionalZenerSolidSolid(BaseModel):
         tau_alpha_safe = tau_alpha + epsilon
 
         # Compute argument: z = -(t/τ_α)^α
-        z = -jnp.power(t / tau_alpha_safe, alpha_safe)
+        # t = 0 uses a dummy time so d/dtau and d/dalpha stay finite there.
+        nonzero = t != 0
+        t_eval = jnp.where(nonzero, t, 1.0)
+        z = jnp.where(nonzero, -jnp.power(t_eval / tau_alpha_safe, alpha_safe), 0.0)
 
         # Mittag-Leffler function E_α(z)
         ml_term = mittag_leffler_e(z, alpha_safe)

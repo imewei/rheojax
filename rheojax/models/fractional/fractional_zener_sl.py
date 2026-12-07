@@ -100,6 +100,9 @@ class FractionalZenerSolidLiquid(BaseModel):
     >>> G_star = model.predict(omega)  # Oscillation mode
     """
 
+    #: G(t) diverges at the step, so a t <= 0 relaxation row cannot be fitted.
+    relaxation_singular_at_zero = True
+
     def __init__(self):
         """Initialize Fractional Zener Solid-Liquid model."""
         super().__init__()

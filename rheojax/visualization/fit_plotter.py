@@ -25,9 +25,13 @@ from rheojax.core.arviz_utils import arviz_figure, arviz_plot_kwargs
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.logging import get_logger
 from rheojax.visualization.plotter import (
+    _VISCOSITY_UNITS,
     _apply_style,
+    _band_mask,
     _ensure_numpy,
     _filter_positive,
+    _infer_y_label,
+    _pair_to_complex,
     compute_uncertainty_band,
     save_figure,
 )
@@ -48,6 +52,63 @@ _GRID_LINESTYLE = "--"
 def _reject_removed_plot_options(kwargs: dict[str, Any]) -> None:
     """Reject removed public plotting options before model evaluation."""
     reject_removed_options(kwargs)
+
+
+_X_AXES = {
+    "oscillation": ("Frequency", "rad/s"),
+    "frequency_sweep": ("Frequency", "rad/s"),
+    "rotation": ("Shear Rate", "1/s"),
+    "flow_curve": ("Shear Rate", "1/s"),
+    "relaxation": ("Time", "s"),
+    "creep": ("Time", "s"),
+    "startup": ("Time", "s"),
+    "laos": ("Time", "s"),
+}
+
+
+def _mode_name(test_mode: Any) -> str:
+    return str(getattr(test_mode, "value", test_mode) or "")
+
+
+def _skips_origin(model: Any, test_mode: Any) -> bool:
+    """True when relaxation G(t) diverges at the step, so t = 0 is not drawn."""
+    return _mode_name(test_mode) in ("", "relaxation") and getattr(
+        model, "relaxation_singular_at_zero", False
+    )
+
+
+def _paired_to_complex(y: np.ndarray, test_mode: Any) -> np.ndarray:
+    """[G', G''] columns become G* unless the protocol is known to be non-modulus."""
+    if _mode_name(test_mode) in ("", "oscillation", "frequency_sweep"):
+        return _pair_to_complex(y)
+    return y
+
+
+def _axis_labels(
+    test_mode: Any,
+    x_units: str | None,
+    y_units: str | None,
+    x_label: str | None,
+    y_label: str | None,
+) -> tuple[str, str]:
+    """Axis labels of a scalar fit figure from protocol and units."""
+    mode = _mode_name(test_mode)
+    name, default_unit = _X_AXES.get(mode, ("x", None))
+    unit = x_units or default_unit
+    x_label = x_label or (f"{name} ({unit})" if unit else name)
+
+    y_label = y_label or _infer_y_label(mode, y_units, {})
+    if y_label is None:
+        units = y_units or ("Pa" if mode in ("startup", "laos") else None)
+        if mode in ("oscillation", "frequency_sweep"):
+            y_label = f"Modulus ({y_units or 'Pa'})"
+        elif units in _VISCOSITY_UNITS:
+            y_label = f"Viscosity ({units})"
+        elif units in ("Pa", "kPa", "MPa", "GPa"):
+            y_label = f"Stress ({units})"
+        else:
+            y_label = f"y ({units})" if units else "y"
+    return x_label, y_label
 
 
 def compute_credible_band(
@@ -276,76 +337,77 @@ def generate_diagnostic_suite(
         logger.warning("No non-degenerate parameters for diagnostic plots")
         return {}
 
-    _apply_style(style)
     diagnostics: dict[str, Figure] = {}
 
-    # 1. Pair plot (parameter correlations)
-    try:
-        axes = az.plot_pair(
-            trace,
-            **arviz_plot_kwargs(
-                az,
-                "plot_pair",
-                var_names=var_names,
-                marginals=True,
-                divergences=True,
-            ),
-        )
-        diagnostics["pair"] = arviz_figure(axes)
-    except Exception as e:
-        logger.warning("Pair plot failed", error=str(e))
+    # _apply_style returns rcParams-named keys without applying them
+    with plt.rc_context(_apply_style(style)):  # type: ignore[arg-type]
+        # 1. Pair plot (parameter correlations)
+        try:
+            axes = az.plot_pair(
+                trace,
+                **arviz_plot_kwargs(
+                    az,
+                    "plot_pair",
+                    var_names=var_names,
+                    marginals=True,
+                    divergences=True,
+                ),
+            )
+            diagnostics["pair"] = arviz_figure(axes)
+        except Exception as e:
+            logger.warning("Pair plot failed", error=str(e))
 
-    # 2. Forest plot (parameter estimates with 95% HDI)
-    try:
-        axes = az.plot_forest(
-            trace,
-            **arviz_plot_kwargs(
-                az,
-                "plot_forest",
-                var_names=var_names,
-                combined=True,
-                hdi_prob=0.95,
-            ),
-        )
-        diagnostics["forest"] = arviz_figure(axes)
-    except Exception as e:
-        logger.warning("Forest plot failed", error=str(e))
+        # 2. Forest plot (parameter estimates with 95% HDI)
+        try:
+            axes = az.plot_forest(
+                trace,
+                **arviz_plot_kwargs(
+                    az,
+                    "plot_forest",
+                    var_names=var_names,
+                    combined=True,
+                    hdi_prob=0.95,
+                ),
+            )
+            diagnostics["forest"] = arviz_figure(axes)
+        except Exception as e:
+            logger.warning("Forest plot failed", error=str(e))
 
-    # 3. Energy plot (NUTS diagnostics)
-    try:
-        axes = az.plot_energy(trace)
-        diagnostics["energy"] = arviz_figure(axes)
-    except Exception as e:
-        logger.warning("Energy plot failed", error=str(e))
+        # 3. Energy plot (NUTS diagnostics)
+        try:
+            axes = az.plot_energy(trace)
+            diagnostics["energy"] = arviz_figure(axes)
+        except Exception as e:
+            logger.warning("Energy plot failed", error=str(e))
 
-    # 4. Autocorrelation plot
-    try:
-        axes = az.plot_autocorr(
-            trace,
-            **arviz_plot_kwargs(
-                az,
-                "plot_autocorr",
-                var_names=var_names,
-                combined=False,
-            ),
-        )
-        diagnostics["autocorr"] = arviz_figure(axes)
-    except Exception as e:
-        logger.warning("Autocorrelation plot failed", error=str(e))
+        # 4. Autocorrelation plot
+        try:
+            axes = az.plot_autocorr(
+                trace,
+                **arviz_plot_kwargs(
+                    az,
+                    "plot_autocorr",
+                    var_names=var_names,
+                    combined=False,
+                ),
+            )
+            diagnostics["autocorr"] = arviz_figure(axes)
+        except Exception as e:
+            logger.warning("Autocorrelation plot failed", error=str(e))
 
-    # 5. Rank plot (convergence check)
-    try:
-        axes = az.plot_rank(trace, var_names=var_names)
-        diagnostics["rank"] = arviz_figure(axes)
-    except Exception as e:
-        logger.warning("Rank plot failed", error=str(e))
+        # 5. Rank plot (convergence check)
+        try:
+            axes = az.plot_rank(trace, var_names=var_names)
+            diagnostics["rank"] = arviz_figure(axes)
+        except Exception as e:
+            logger.warning("Rank plot failed", error=str(e))
 
-    # 6. ESS plot (effective sample size)
-    try:
-        axes = az.plot_ess(trace, var_names=var_names, kind="local")
-        diagnostics["ess"] = arviz_figure(axes)
-    except Exception as e:
-        logger.warning("ESS plot failed", error=str(e))
+        # 6. ESS plot (effective sample size)
+        try:
+            axes = az.plot_ess(trace, var_names=var_names, kind="local")
+            diagnostics["ess"] = arviz_figure(axes)
+        except Exception as e:
+            logger.warning("ESS plot failed", error=str(e))
 
     # Save if output directory specified
     if output_dir is not None:
@@ -406,6 +468,10 @@ class FitPlotter:
         show_uncertainty: bool = True,
         n_pred_points: int = 200,
         style: str = "default",
+        x_units: str | None = None,
+        y_units: str | None = None,
+        x_label: str | None = None,
+        y_label: str | None = None,
         **kwargs: Any,
     ) -> tuple[Figure, Axes | np.ndarray]:
         """Plot NLSQ fit with uncertainty band and optional residuals.
@@ -442,6 +508,11 @@ class FitPlotter:
             Number of points for the smooth prediction curve (default: 200).
         style : str
             Plot style ('default', 'publication', 'presentation').
+        x_units, y_units : str, optional
+            Units of the plotted coordinates, used in the axis labels.
+        x_label, y_label : str, optional
+            Full axis labels; override the protocol-based defaults.
+            ``y_label`` is not used for the G'/G'' panels.
         **kwargs
             Additional arguments forwarded to model_function (e.g., test_mode).
 
@@ -458,10 +529,6 @@ class FitPlotter:
         x_data = _ensure_numpy(x_data)
         y_data = _ensure_numpy(y_data)
         style_params = _apply_style(style)
-        is_complex = np.iscomplexobj(y_data)
-
-        # Build prediction grid
-        x_pred = self._make_pred_grid(x_data, n_pred_points)
 
         # Get covariance and optimal params
         pcov = None
@@ -472,10 +539,24 @@ class FitPlotter:
 
         # Resolve test_mode
         test_mode = kwargs.pop("test_mode", None)
+        if _mode_name(test_mode).lower() == "unknown":
+            test_mode = None
         if test_mode is None:
             test_mode = getattr(model, "_test_mode", None)
             if test_mode is None and fit_result.protocol:
                 test_mode = fit_result.protocol
+
+        y_data = _paired_to_complex(y_data, test_mode)
+        is_complex = np.iscomplexobj(y_data)
+
+        # Build prediction grid
+        x_pred = self._make_pred_grid(
+            x_data,
+            n_pred_points,
+            log_x=is_complex
+            or self._infer_log_x(fit_result)
+            or _skips_origin(model, test_mode),
+        )
 
         # Compute predictions on dense grid
         try:
@@ -501,6 +582,11 @@ class FitPlotter:
                 )
             except Exception:
                 y_pred_data = _ensure_numpy(model.predict(x_data))
+
+        if is_complex:
+            y_pred_dense = _pair_to_complex(y_pred_dense)
+            if y_pred_data is not None:
+                y_pred_data = _pair_to_complex(y_pred_data)
 
         # Compute uncertainty band (NLSQ only works for real-valued output)
         y_lower, y_upper = None, None
@@ -546,8 +632,13 @@ class FitPlotter:
                 model_name=model_name,
                 band_label=band_label,
                 style_params=style_params,
+                x_label=_axis_labels("oscillation", x_units, None, x_label, None)[0],
+                y_units=y_units,
             )
         else:
+            x_label, y_label = _axis_labels(
+                test_mode, x_units, y_units, x_label, y_label
+            )
             return self._plot_scalar_fit(
                 x_data,
                 y_data,
@@ -562,6 +653,8 @@ class FitPlotter:
                 style_params=style_params,
                 log_x=self._infer_log_x(fit_result),
                 log_y=self._infer_log_y(fit_result),
+                x_label=x_label,
+                y_label=y_label,
             )
 
     def plot_bayesian(
@@ -578,6 +671,10 @@ class FitPlotter:
         n_pred_points: int = 200,
         show_residuals: bool = False,
         style: str = "default",
+        x_units: str | None = None,
+        y_units: str | None = None,
+        x_label: str | None = None,
+        y_label: str | None = None,
         **kwargs: Any,
     ) -> tuple[Figure, Axes | np.ndarray]:
         """Plot Bayesian posterior predictive with credible interval.
@@ -615,6 +712,11 @@ class FitPlotter:
             If True, add residuals subplot using posterior median.
         style : str
             Plot style.
+        x_units, y_units : str, optional
+            Units of the plotted coordinates, used in the axis labels.
+        x_label, y_label : str, optional
+            Full axis labels; override the protocol-based defaults.
+            ``y_label`` is not used for the G'/G'' panels.
         **kwargs
             Additional arguments forwarded to model_function.
 
@@ -633,14 +735,21 @@ class FitPlotter:
         x_data = _ensure_numpy(x_data)
         y_data = _ensure_numpy(y_data)
         style_params = _apply_style(style)
-        is_complex = np.iscomplexobj(y_data)
-
-        x_pred = self._make_pred_grid(x_data, n_pred_points)
 
         # Resolve test_mode
         test_mode = kwargs.pop("test_mode", None)
+        if _mode_name(test_mode).lower() == "unknown":
+            test_mode = None
         if test_mode is None:
             test_mode = getattr(model, "_test_mode", None)
+
+        y_data = _paired_to_complex(y_data, test_mode)
+        is_complex = np.iscomplexobj(y_data)
+        x_pred = self._make_pred_grid(
+            x_data,
+            n_pred_points,
+            log_x=is_complex or _skips_origin(model, test_mode),
+        )
 
         # Get param names from model
         param_names = list(model.parameters.keys())
@@ -678,6 +787,13 @@ class FitPlotter:
             except Exception:
                 y_pred_data = _ensure_numpy(model.predict(x_data))
 
+        if is_complex:
+            y_median, y_lower, y_upper = map(
+                _pair_to_complex, (y_median, y_lower, y_upper)
+            )
+            if y_pred_data is not None:
+                y_pred_data = _pair_to_complex(y_pred_data)
+
         # Labels
         storage_label, loss_label = "G'", 'G"'
 
@@ -702,8 +818,13 @@ class FitPlotter:
                 band_label=band_label,
                 style_params=style_params,
                 fit_label="Posterior median",
+                x_label=_axis_labels("oscillation", x_units, None, x_label, None)[0],
+                y_units=y_units,
             )
         else:
+            x_label, y_label = _axis_labels(
+                test_mode, x_units, y_units, x_label, y_label
+            )
             fig, axes = self._plot_scalar_fit(
                 x_data,
                 y_data,
@@ -718,6 +839,8 @@ class FitPlotter:
                 style_params=style_params,
                 fit_label="Posterior median",
                 band_color="C0",
+                x_label=x_label,
+                y_label=y_label,
             )
 
         # NLSQ overlay
@@ -801,6 +924,10 @@ class FitPlotter:
         max_draws: int = 500,
         n_pred_points: int = 200,
         style: str = "default",
+        x_units: str | None = None,
+        y_units: str | None = None,
+        x_label: str | None = None,
+        y_label: str | None = None,
         **kwargs: Any,
     ) -> tuple[Figure, np.ndarray]:
         """Side-by-side comparison of NLSQ and Bayesian fits.
@@ -831,6 +958,11 @@ class FitPlotter:
             Prediction grid density.
         style : str
             Plot style.
+        x_units, y_units : str, optional
+            Units of the plotted coordinates, used in the axis labels.
+        x_label, y_label : str, optional
+            Full axis labels; override the protocol-based defaults.
+            ``y_label`` is not used for the G'/G'' panels.
         **kwargs
             Forwarded to model_function.
 
@@ -845,20 +977,32 @@ class FitPlotter:
         x_data = _ensure_numpy(x_data)
         y_data = _ensure_numpy(y_data)
         style_params = _apply_style(style)
-        is_complex = np.iscomplexobj(y_data)
 
-        if is_complex:
+        # Resolve test_mode
+        test_mode = kwargs.pop("test_mode", None)
+        if _mode_name(test_mode).lower() == "unknown":
+            test_mode = None
+        if test_mode is None:
+            test_mode = getattr(model, "_test_mode", None)
+
+        if np.iscomplexobj(_paired_to_complex(y_data, test_mode)):
             raise NotImplementedError(
                 "Comparison plot for complex data is not yet supported. "
                 "Use plot_nlsq() and plot_bayesian() separately."
             )
+        # Check before allocating the figure so a failure cannot leak it
+        if fit_result.optimization_result is None:
+            raise ValueError(
+                "plot_comparison requires a FitResult with a stored optimization_result. "
+                "Fit with compute_diagnostics=True."
+            )
 
-        x_pred = self._make_pred_grid(x_data, n_pred_points)
-
-        # Resolve test_mode
-        test_mode = kwargs.pop("test_mode", None)
-        if test_mode is None:
-            test_mode = getattr(model, "_test_mode", None)
+        x_pred = self._make_pred_grid(
+            x_data,
+            n_pred_points,
+            log_x=self._infer_log_x(fit_result)
+            or _skips_origin(model, test_mode),
+        )
 
         fig, axes = plt.subplots(
             1,
@@ -881,11 +1025,6 @@ class FitPlotter:
         # --- Left: NLSQ ---
         axes[0].scatter(x_data, y_data, label="Data", **marker_kw)
 
-        if fit_result.optimization_result is None:
-            raise ValueError(
-                "plot_comparison requires a FitResult with a stored optimization_result. "
-                "Fit with compute_diagnostics=True."
-            )
         popt = np.asarray(fit_result.optimization_result.x, dtype=np.float64)
         pcov = fit_result.optimization_result.pcov
 
@@ -976,6 +1115,13 @@ class FitPlotter:
         axes[1].set_title("Bayesian (NUTS)")
         axes[1].legend(loc="best", fontsize=style_params["legend.fontsize"])
         axes[1].grid(True, alpha=_GRID_ALPHA, linestyle=_GRID_LINESTYLE)
+
+        x_label, y_label = _axis_labels(
+            test_mode or fit_result.protocol, x_units, y_units, x_label, y_label
+        )
+        for ax in axes:
+            ax.set_xlabel(x_label)
+        axes[0].set_ylabel(y_label)
 
         # Log scales if appropriate
         if self._infer_log_x(fit_result):
@@ -1125,15 +1271,27 @@ class FitPlotter:
 
     # --- Private helpers ---
 
-    def _make_pred_grid(self, x_data: np.ndarray, n_points: int) -> np.ndarray:
-        """Create a dense prediction grid matching the data range."""
-        x_min, x_max = (
-            (np.min(x_data[x_data > 0]) if np.any(x_data > 0) else np.min(x_data)),
-            np.max(x_data),
-        )
+    def _make_pred_grid(
+        self, x_data: np.ndarray, n_points: int, log_x: bool = False
+    ) -> np.ndarray:
+        """Create a dense prediction grid matching the data range.
+
+        Non-positive samples are cut only for a log-x axis, which cannot show them.
+        """
+        positive = x_data[x_data > 0]
+        x_min, x_max = np.min(x_data), np.max(x_data)
+        if log_x and positive.size:
+            x_min = np.min(positive)
         # Use log spacing if data spans > 1.5 decades
-        if x_min > 0 and x_max / x_min > 30:
+        wide = positive.size > 0 and x_max / np.min(positive) > 30
+        if wide and x_min > 0:
             return np.logspace(np.log10(x_min), np.log10(x_max), n_points)
+        if wide and x_min == 0:
+            # origin plus log spacing keeps the early-time resolution
+            tail = np.logspace(
+                np.log10(np.min(positive)), np.log10(x_max), n_points - 1
+            )
+            return np.concatenate([[0.0], tail])
         return np.linspace(x_min, x_max, n_points)
 
     def _infer_log_x(self, fit_result: Any) -> bool:
@@ -1169,6 +1327,8 @@ class FitPlotter:
         band_color: str = "C0",
         log_x: bool = False,
         log_y: bool = False,
+        x_label: str = "x",
+        y_label: str = "y",
     ) -> tuple[Figure, Axes | np.ndarray]:
         """Plot scalar (non-complex) fit with optional uncertainty and residuals."""
         n_rows = 2 if (show_residuals and y_pred_data is not None) else 1
@@ -1191,27 +1351,16 @@ class FitPlotter:
 
         # Uncertainty band (behind everything)
         if y_lower is not None and y_upper is not None:
-            if log_y:
-                mask = (y_lower > 0) & (y_upper > 0)
-                ax_fit.fill_between(
-                    x_pred[mask],
-                    y_lower[mask],
-                    y_upper[mask],
-                    alpha=0.25,
-                    color=band_color,
-                    label=band_label,
-                    zorder=1,
-                )
-            else:
-                ax_fit.fill_between(
-                    x_pred,
-                    y_lower,
-                    y_upper,
-                    alpha=0.25,
-                    color=band_color,
-                    label=band_label,
-                    zorder=1,
-                )
+            ax_fit.fill_between(
+                x_pred,
+                y_lower,
+                y_upper,
+                where=_band_mask(x_pred, y_lower, y_upper, log_x, log_y),
+                alpha=0.25,
+                color=band_color,
+                label=band_label,
+                zorder=1,
+            )
 
         # Fit curve
         ax_fit.plot(
@@ -1267,6 +1416,9 @@ class FitPlotter:
             ax_resid.set_ylabel("Residuals (%)")
             ax_resid.grid(True, alpha=_GRID_ALPHA, linestyle=_GRID_LINESTYLE)
 
+        ax_fit.set_ylabel(y_label)
+        (ax_resid if n_rows == 2 else ax_fit).set_xlabel(x_label)
+
         fig.tight_layout()
         return fig, axes
 
@@ -1286,6 +1438,8 @@ class FitPlotter:
         band_label: str,
         style_params: dict[str, Any],
         fit_label: str = "Fit",
+        x_label: str = "Frequency (rad/s)",
+        y_units: str | None = None,
     ) -> tuple[Figure, np.ndarray]:
         """Plot complex (G'/G'') fit with optional uncertainty and residuals."""
         n_rows = 2 if (show_residuals and y_pred_data is not None) else 1
@@ -1340,19 +1494,20 @@ class FitPlotter:
             if y_lower is not None and y_upper is not None:
                 lower_comp = extract_fn(y_lower)
                 upper_comp = extract_fn(y_upper)
-                mask = (lower_comp > 0) & (upper_comp > 0) & (x_pred > 0)
+                mask = _band_mask(x_pred, lower_comp, upper_comp, True, True)
                 if np.any(mask):
                     ax.fill_between(
-                        x_pred[mask],
-                        lower_comp[mask],
-                        upper_comp[mask],
+                        x_pred,
+                        lower_comp,
+                        upper_comp,
+                        where=mask,
                         alpha=0.25,
                         color=color,
                         label=band_label,
                         zorder=1,
                     )
 
-            ax.set_ylabel(label)
+            ax.set_ylabel(f"{label} ({y_units or 'Pa'})")
             ax.legend(loc="best", fontsize=style_params["legend.fontsize"])
             ax.grid(True, which="both", alpha=_GRID_ALPHA, linestyle=_GRID_LINESTYLE)
 
@@ -1379,6 +1534,9 @@ class FitPlotter:
                 ax_r.axhline(y=0, color="k", linestyle="--", linewidth=0.8)
                 ax_r.set_ylabel(f"{label} Resid. (%)")
                 ax_r.grid(True, alpha=_GRID_ALPHA, linestyle=_GRID_LINESTYLE)
+
+        for ax in axes.flat:
+            ax.set_xlabel(x_label)
 
         if model_name:
             fig.suptitle(

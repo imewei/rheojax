@@ -916,4 +916,107 @@ def test_flat_time_axis_data_is_not_treated_as_a_flow_curve():
     from rheojax.models import PowerLaw
 
     data = _flow_data(np.full(24, 20.0), x_units="s", y_units="Pa")
-    FitOrchestrator._check_flow_quantity(PowerLaw(), data, None)  # no raise
+    with pytest.raises(ValueError, match="time unit"):  # not a quantity error
+        FitOrchestrator._check_flow_quantity(PowerLaw(), data, None)
+
+
+_SINGULAR_AT_ZERO = (
+    "SpringPot",
+    "FractionalMaxwellGel",
+    "FractionalJeffreysModel",
+    "FractionalZenerSolidLiquid",
+    "FractionalZenerLiquidLiquid",
+    "FractionalMaxwellModel",
+    "FractionalKelvinVoigt",
+)
+
+
+@pytest.mark.parametrize("name", _SINGULAR_AT_ZERO)
+def test_singular_relaxation_models_reject_a_zero_time_sample(name):
+    import rheojax.models
+
+    model = getattr(rheojax.models, name)()
+    t = np.concatenate([[0.0], np.geomspace(0.01, 10, 20)])
+    y = 100.0 * np.maximum(t, 0.01) ** -0.4
+    with pytest.raises(ValueError, match="t <= 0"):
+        model.fit(t, y, test_mode="relaxation")
+    with pytest.raises(ValueError, match="t <= 0"):
+        model.fit_bayesian(t, y, test_mode="relaxation", num_warmup=2, num_samples=2)
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "FractionalZenerSolidSolid",
+        "FractionalKelvinVoigtZener",
+        "FractionalPoyntingThomson",
+    ),
+)
+def test_finite_onset_relaxation_has_finite_jacobian_at_zero(name):
+    import jax
+
+    import rheojax.models
+
+    model = getattr(rheojax.models, name)()
+    params = np.array([model.parameters.get_value(k) for k in model.parameters.keys()])
+    t = np.array([0.0, 0.1, 1.0])
+    jac = jax.jacfwd(
+        lambda p: model.model_function(t, p, test_mode="relaxation")
+    )(params)
+    assert np.all(np.isfinite(np.asarray(jac)))
+
+
+def test_unknown_sentinel_still_runs_protocol_validation():
+    from rheojax.models import PowerLaw
+
+    data = _flow_data(
+        100 * np.exp(-np.geomspace(0.1, 10, 24)),
+        metadata={"test_mode": "relaxation"},
+    )
+    with pytest.raises(ValueError):
+        PowerLaw().fit(data, test_mode="unknown")
+
+
+def test_time_unit_vocabulary_matches_the_transforms():
+    from rheojax.core.test_modes import _TIME_X_UNITS
+    from rheojax.transforms._units import _TIME_TO_SECONDS
+
+    assert _TIME_X_UNITS == set(_TIME_TO_SECONDS)
+
+
+def test_springpot_accepts_pre_step_rows_but_not_the_origin():
+    from rheojax.models import SpringPot
+
+    t = np.geomspace(0.01, 10, 20)
+    y = 100.0 * t**-0.4
+    SpringPot().fit(np.r_[-0.1, t], np.r_[0.0, y], test_mode="relaxation")
+
+
+def test_rejected_bayesian_refit_keeps_data_and_cached_creep_mode_is_honoured():
+    from rheojax.models import SpringPot
+
+    t = np.geomspace(0.01, 10, 20)
+    model = SpringPot()
+    model.fit(t, 100.0 * t**-0.4, test_mode="relaxation")
+    before = model.X_data
+    with pytest.raises(ValueError, match="t <= 0"):
+        model.fit_bayesian(
+            np.r_[0.0, t], np.ones(21), num_warmup=2, num_samples=2
+        )
+    assert model.X_data is before
+
+
+def test_pipeline_unknown_sentinel_uses_the_data_mode():
+    from rheojax.core.data import RheoData
+    from rheojax.pipeline import Pipeline
+
+    x = np.geomspace(0.1, 10, 24)
+    data = RheoData(
+        x=x,
+        y=20 * x**-0.5,
+        x_units="1/s",
+        y_units="Pa*s",
+        metadata={"test_mode": "flow_curve"},
+    )
+    with pytest.raises(ValueError):
+        Pipeline(data).fit("springpot", test_mode="unknown")

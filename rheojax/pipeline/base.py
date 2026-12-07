@@ -30,7 +30,11 @@ from rheojax.core.base import BaseModel, BaseTransform
 from rheojax.core.data import RheoData, angular_frequency_x, is_hz_unit
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry, TransformRegistry
-from rheojax.core.test_modes import declared_test_mode, heuristic_test_mode
+from rheojax.core.test_modes import (
+    declared_test_mode,
+    drop_unknown_test_mode,
+    heuristic_test_mode,
+)
 from rheojax.logging import get_logger, log_pipeline_stage
 
 # Safe JAX import (enforces float64)
@@ -123,6 +127,15 @@ def check_flow_quantity_models(models: Any, data: Any, test_mode: Any = None) ->
         )
 
 
+def _transform_registry_name(transform_class: type) -> str | None:
+    """Registry key of exactly this class, or None if it is not registered."""
+    for name in TransformRegistry.list_transforms():
+        info = TransformRegistry.get_info(name)
+        if info is not None and info.plugin_class is transform_class:
+            return name
+    return None
+
+
 def _is_jax_array(x: Any) -> bool:
     """Robust check for JAX arrays across JAX versions."""
     return hasattr(x, "devices") and not isinstance(x, np.ndarray)
@@ -149,6 +162,7 @@ class _PipelineState:
         _last_bayesian_result: Any
         _transform_results: dict[str, tuple[Any, RheoData | None]]
         _last_transform_name: str | None
+        _transform_plot_names: dict[str, str]
         _current_figure: Any
         _diagnostic_results: Any
         _last_comparison: Any
@@ -627,20 +641,32 @@ class _PipelinePlotting(_PipelineState):
                 predictions = self.predict()
                 import matplotlib.pyplot as plt
 
-                # Get the axes (handle both single and multiple axes)
-                if isinstance(ax, np.ndarray):
-                    ax_plot = ax[0]
-                else:
-                    ax_plot = ax
-
-                ax_plot.plot(
-                    predictions.x,
-                    predictions.y,
-                    "--",
-                    label="Model Prediction",
-                    linewidth=2,
+                from rheojax.visualization.plotter import (
+                    _filter_positive,
+                    _pair_to_complex,
                 )
-                ax_plot.legend()
+
+                axes = list(ax) if isinstance(ax, np.ndarray) else [ax]
+                x_pred = np.asarray(predictions.x)
+                y_pred = np.asarray(predictions.y)
+                if len(axes) == 2:  # separate G' and G'' panels
+                    y_pred = _pair_to_complex(y_pred)
+                    overlays = [
+                        _filter_positive(x_pred, part, warn=False)
+                        for part in (y_pred.real, y_pred.imag)
+                    ]
+                else:
+                    overlays = [(x_pred, y_pred)]
+
+                for ax_plot, (x_part, y_part) in zip(axes, overlays, strict=False):
+                    ax_plot.plot(
+                        x_part,
+                        y_part,
+                        "--",
+                        label="Model Prediction",
+                        linewidth=2,
+                    )
+                    ax_plot.legend()
                 ctx["prediction_overlay"] = True
 
             if show:
@@ -760,6 +786,15 @@ class _PipelinePlotting(_PipelineState):
         self.history.append(("save_figure", str(path)))
         return self
 
+    def _set_axis_label_defaults(self, kwargs: dict[str, Any]) -> None:
+        """Axis units of the fit figures; user-supplied values win."""
+        assert self.data is not None  # noqa: S101 - callers check this
+        units = self.data.x_units
+        # angular_frequency_x() has converted an Hz axis to rad/s
+        kwargs.setdefault("x_units", "rad/s" if is_hz_unit(units) else units)
+        kwargs.setdefault("y_units", self.data.y_units)
+        kwargs.setdefault("y_label", (self.data.metadata or {}).get("y_label"))
+
     def plot_fit(
         self,
         confidence: float = 0.95,
@@ -805,6 +840,7 @@ class _PipelinePlotting(_PipelineState):
             tm = effective_test_mode(self, "plot_fit")
             if tm is not None:
                 kwargs["test_mode"] = tm
+        self._set_axis_label_defaults(kwargs)
 
         fig, axes = plotter.plot_nlsq(
             X,
@@ -876,6 +912,7 @@ class _PipelinePlotting(_PipelineState):
             tm = effective_test_mode(self, "plot_bayesian")
             if tm is not None:
                 kwargs["test_mode"] = tm
+        self._set_axis_label_defaults(kwargs)
 
         fit_result = None
         if show_nlsq_overlay:
@@ -997,6 +1034,23 @@ class _PipelinePlotting(_PipelineState):
         if transform_name is None:
             transform_name = self._last_transform_name
 
+        plot_names = self._transform_plot_names
+        if transform_name and transform_name not in self._transform_results:
+            # a registry name or plot alias for an instance cached by class name
+            methods = TransformPlotter._plot_methods
+            transform_name = next(
+                (
+                    key
+                    for key, registered in reversed(plot_names.items())
+                    if registered == transform_name
+                    or (
+                        registered in methods
+                        and methods[registered] == methods.get(transform_name)
+                    )
+                ),
+                transform_name,
+            )
+
         if transform_name is None or transform_name not in self._transform_results:
             available = list(self._transform_results.keys())
             raise ValueError(
@@ -1009,7 +1063,7 @@ class _PipelinePlotting(_PipelineState):
         plotter = TransformPlotter()
 
         fig, axes = plotter.plot(
-            transform_name,
+            plot_names.get(transform_name, transform_name),
             cached_result,
             input_data=pre_data if show_intermediate else None,
             show_intermediate=show_intermediate,
@@ -1061,6 +1115,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         self._last_bayesian_result: Any = None
         self._transform_results: dict[str, tuple[Any, RheoData | None]] = {}
         self._last_transform_name: str | None = None
+        # cache key -> registry key, for plot_transform() dispatch
+        self._transform_plot_names: dict[str, str] = {}
         self._current_figure: Any = None
         self._diagnostic_results: Any = None
         self._last_comparison: Any = None
@@ -1123,6 +1179,9 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 # Cache full result + pre-transform data for plot_transform()
                 self._transform_results[transform_name] = (result, pre_transform_data)
                 self._last_transform_name = transform_name
+                self._transform_plot_names[transform_name] = (
+                    _transform_registry_name(type(transform_obj)) or transform_name
+                )
 
                 if isinstance(result, tuple):
                     self.data = result[0]
@@ -1191,6 +1250,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
             >>> from rheojax.models.linear import Maxwell
             >>> pipeline.fit(Maxwell())
         """
+        drop_unknown_test_mode(fit_kwargs)
         if self.data is None:
             raise ValueError("No data loaded. Call load() first.")
 
@@ -1357,6 +1417,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         Example:
             >>> pipeline.fit('maxwell').fit_bayesian(seed=42, num_warmup=1000)
         """
+        drop_unknown_test_mode(bayesian_kwargs)
         if self.data is None:
             raise ValueError("No data loaded. Call load() first.")
 
@@ -1569,6 +1630,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         Example:
             >>> pipeline.load('data.csv').compare_models(['maxwell', 'zener'])
         """
+        drop_unknown_test_mode(fit_kwargs)
         if self.data is None:
             raise ValueError("No data loaded. Call load() first.")
 
@@ -1690,6 +1752,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         new_pipeline._last_bayesian_result = copy.deepcopy(self._last_bayesian_result)
         new_pipeline._transform_results = copy.deepcopy(self._transform_results)
         new_pipeline._last_transform_name = self._last_transform_name
+        new_pipeline._transform_plot_names = dict(self._transform_plot_names)
         new_pipeline._diagnostic_results = copy.deepcopy(self._diagnostic_results)
         new_pipeline.predictions = copy.deepcopy(self.predictions)
         logger.debug(
@@ -1719,6 +1782,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         self._last_bayesian_result = None
         self._transform_results = {}
         self._last_transform_name = None
+        self._transform_plot_names = {}
         self._current_figure = None
         self._diagnostic_results = None
         self._last_comparison = None

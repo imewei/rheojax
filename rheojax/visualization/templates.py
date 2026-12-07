@@ -19,10 +19,13 @@ if TYPE_CHECKING:
 from rheojax.core.data import RheoData
 from rheojax.logging import get_logger
 from rheojax.visualization.plotter import (
+    _TIME_UNITS,
     _apply_style,
     _ensure_numpy,
     _filter_positive,
+    _infer_y_label,
     _modulus_labels,
+    _pair_to_complex,
     plot_frequency_domain,
     plot_residuals,
     plot_time_domain,
@@ -57,7 +60,9 @@ def plot_stress_strain(
     logger.debug("Generating plot", plot_type="stress_strain", style=style)
 
     try:
-        test_mode = (data.metadata or {}).get("test_mode", "")
+        metadata = data.metadata or {}
+        test_mode = metadata.get("test_mode", "")
+        mode = str(getattr(test_mode, "value", test_mode) or "")
 
         # Determine if log scale is appropriate
         log_x = False
@@ -84,11 +89,12 @@ def plot_stress_strain(
         )
 
         # Update labels based on test mode
-        if test_mode == "relaxation":
-            ax.set_ylabel(f"Stress ({data.y_units})" if data.y_units else "Stress (Pa)")
+        y_label = _infer_y_label(test_mode, data.y_units, metadata)
+        if y_label is not None and "y_label" not in kwargs:
+            ax.set_ylabel(y_label)
+        if mode == "relaxation":
             ax.set_title("Stress Relaxation")
-        elif test_mode == "creep":
-            ax.set_ylabel(f"Strain ({data.y_units})" if data.y_units else "Strain")
+        elif mode == "creep":
             ax.set_title("Creep Compliance")
 
         logger.debug("Figure created", plot_type="stress_strain")
@@ -135,7 +141,7 @@ def plot_modulus_frequency(
 
     try:
         x_data = _ensure_numpy(data.x)
-        y_data = _ensure_numpy(data.y)
+        y_data = _pair_to_complex(_ensure_numpy(data.y))
 
         storage_label, loss_label, _generic = _modulus_labels(data)
 
@@ -218,6 +224,25 @@ def plot_modulus_frequency(
         raise
 
 
+def _is_time_axis(data: RheoData) -> bool:
+    """True when mastercurve x is time (reduced t/a_T), not frequency (w*a_T).
+
+    ``domain`` defaults to "time", so it is no evidence: a time axis needs
+    time-like x units or a relaxation/creep test mode.
+    """
+    mode = (data.metadata or {}).get("test_mode")
+    mode = str(getattr(mode, "value", mode) or "")
+    y = _pair_to_complex(_ensure_numpy(data.y))
+    if (
+        mode in ("oscillation", "frequency_sweep")
+        or data.domain == "frequency"
+        or np.iscomplexobj(y)
+    ):
+        return False
+    units = str(data.x_units or "").strip().lower()
+    return units in _TIME_UNITS or mode in ("relaxation", "creep")
+
+
 def plot_mastercurve(
     datasets: list[RheoData],
     reference_temp: float | None = None,
@@ -229,7 +254,8 @@ def plot_mastercurve(
     """Plot mastercurve from multiple temperature datasets.
 
     This template creates a time-temperature superposition plot, overlaying
-    data from multiple temperatures with optional shift factors.
+    data from multiple temperatures with optional shift factors. Frequency
+    axes are plotted as ``x * a_T``, time axes as ``x / a_T``.
 
     Args:
         datasets: List of RheoData objects at different temperatures
@@ -260,6 +286,16 @@ def plot_mastercurve(
     if not datasets:
         raise ValueError("plot_mastercurve requires at least one dataset")
 
+    time_flags = {_is_time_axis(d) for d in datasets}
+    aliases = {"sec": "s", "hertz": "hz", "s^-1": "1/s"}
+    lowered = [str(d.x_units or "").strip().lower() for d in datasets]
+    if len(time_flags) > 1 or len({aliases.get(u, u) for u in lowered if u}) > 1:
+        raise ValueError(
+            "plot_mastercurve cannot mix time and frequency axes or different "
+            "x_units in one overlay"
+        )
+    time_axis = time_flags.pop()
+
     try:
         style_params = _apply_style(style)
 
@@ -281,7 +317,7 @@ def plot_mastercurve(
         for i, data in enumerate(datasets):
             temp = (data.metadata or {}).get("temperature", None)
             x_data = _ensure_numpy(data.x)
-            y_data = _ensure_numpy(data.y)
+            y_data = _pair_to_complex(_ensure_numpy(data.y))
 
             # VIS-P0-003: strip keys that are passed explicitly to avoid conflicts
             mc_kwargs = {k: v for k, v in kwargs.items() if k not in ("color", "label")}
@@ -289,7 +325,7 @@ def plot_mastercurve(
             # Apply shift factor if provided
             if shift_factors is not None and temp in shift_factors:
                 shift = shift_factors[temp]
-                x_shifted = x_data * shift
+                x_shifted = x_data / shift if time_axis else x_data * shift
             else:
                 x_shifted = x_data
                 shift = 1.0
@@ -352,21 +388,34 @@ def plot_mastercurve(
                 )
 
         # Labels
-        x_units = datasets[0].x_units if datasets[0].x_units else "rad/s"
-        y_units = datasets[0].y_units if datasets[0].y_units else "Pa"
+        x_units = next(
+            (d.x_units for d in datasets if d.x_units), "s" if time_axis else "rad/s"
+        )
 
         # VIS-009: Fix inverted label semantics — shifted when shifts applied
-        ax.set_xlabel(
-            f"Shifted Frequency (a_T x {x_units})"
-            if shift_factors
-            else f"Frequency ({x_units})"
-        )
+        if time_axis:
+            name = "Reduced time t/a_T" if shift_factors else "Time"
+            ax.set_xlabel(f"{name} ({x_units})")
+        else:
+            ax.set_xlabel(
+                f"Shifted Frequency (a_T x {x_units})"
+                if shift_factors
+                else f"Frequency ({x_units})"
+            )
         # VIZ-013: use generic "Modulus" label for complex data (both G' and G'' plotted)
         # Use deformation-mode aware labels
         # _modulus_labels() already embeds units (e.g. "G' (Pa)"), so use directly
         mc_storage_label, _, mc_generic_label = _modulus_labels(datasets[0])
-        has_complex = any(np.iscomplexobj(_ensure_numpy(d.y)) for d in datasets)
-        if has_complex:
+        has_complex = any(
+            np.iscomplexobj(_pair_to_complex(_ensure_numpy(d.y))) for d in datasets
+        )
+        if time_axis:
+            meta = datasets[0].metadata or {}
+            ax.set_ylabel(
+                _infer_y_label(meta.get("test_mode"), datasets[0].y_units, meta)
+                or mc_generic_label
+            )
+        elif has_complex:
             ax.set_ylabel(mc_generic_label)
         else:
             ax.set_ylabel(mc_storage_label)

@@ -16,6 +16,7 @@ from matplotlib.figure import Figure
 
 from rheojax.core.data import RheoData
 from rheojax.core.jax_config import safe_import_jax
+from rheojax.core.test_modes import _TIME_X_UNITS
 from rheojax.logging import get_logger
 
 # Safe JAX import (enforces float64)
@@ -40,6 +41,9 @@ def _modulus_labels(
 # templates.py, spp_plots.py, and epm_plots.py.
 _GRID_ALPHA = 0.3
 _GRID_LINESTYLE = "--"
+
+# x-axis units that mark a time axis
+_TIME_UNITS: frozenset[str] = _TIME_X_UNITS
 
 # Default figure sizes (can be overridden per-call via figsize parameter)
 _DEFAULT_FIGSIZE = (8, 6)
@@ -121,6 +125,29 @@ def _ensure_numpy(data: Any) -> np.ndarray:
     return np.asarray(data)
 
 
+def _pair_to_complex(y: np.ndarray) -> np.ndarray:
+    """Read real [G', G''] columns (N, 2) as complex G*; pass others through."""
+    if np.isrealobj(y) and y.ndim == 2 and y.shape[1] == 2:
+        return y[:, 0] + 1j * y[:, 1]
+    return y
+
+
+def _band_mask(
+    x: np.ndarray, lower: np.ndarray, upper: np.ndarray, log_x: bool, log_y: bool
+) -> np.ndarray:
+    """``fill_between(where=...)`` mask for an uncertainty band; gaps stay gaps.
+
+    A non-positive lower bound on log-y is kept on purpose: matplotlib clips it
+    below the axis floor without widening the view limits.
+    """
+    mask = np.isfinite(x) & np.isfinite(lower) & np.isfinite(upper)
+    if log_x:
+        mask &= x > 0
+    if log_y:
+        mask &= upper > 0
+    return mask
+
+
 def _filter_positive(
     x: np.ndarray, y: np.ndarray, warn: bool = True
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -186,6 +213,8 @@ def _infer_y_label(test_mode: Any, y_units: str | None, meta: dict) -> str | Non
     if mode == "relaxation":
         return f"Relaxation modulus G(t) ({y_units or 'Pa'})"
     if mode == "creep":
+        if str(y_units).strip().lower() in ("unitless", "dimensionless", "-", "%"):
+            return f"Strain ({y_units})"
         return f"Creep compliance J(t) ({y_units or '1/Pa'})"
     if mode in ("rotation", "flow_curve") and not y_units:
         # Stress vs viscosity cannot be told apart without units.
@@ -228,9 +257,8 @@ def plot_rheo_data(
         # with domain=="time" fall back on time-like x units / signed real y
         # (a raw LAOS waveform) to detect a time-domain waveform.
         _y_np = _ensure_numpy(data.y)
-        _time_units = {"s", "ms", "us", "min", "h", "sec"}
         _looks_like_waveform = getattr(data, "domain", None) == "time" and (
-            str(data.x_units or "").strip().lower() in _time_units
+            str(data.x_units or "").strip().lower() in _TIME_UNITS
             or (
                 not np.iscomplexobj(_y_np)
                 and _y_np.size > 0
@@ -452,9 +480,7 @@ def plot_frequency_domain(
     logger.debug("Generating plot", plot_type="frequency_domain", style=style)
 
     # [G', G''] column pairs (N, 2) are treated like complex G* = G' + iG''
-    y = np.asarray(y)
-    if np.isrealobj(y) and y.ndim == 2 and y.shape[1] == 2:
-        y = y[:, 0] + 1j * y[:, 1]
+    y = _pair_to_complex(np.asarray(y))
 
     try:
         style_params = _apply_style(style)
@@ -499,7 +525,11 @@ def plot_frequency_domain(
             # Storage modulus
             x_gp, gp = _filter_positive(x, np.real(y), warn=True)
             axes[0].loglog(
-                x_gp, gp, **plot_kwargs_safe, label=user_storage_label or storage_sym
+                x_gp,
+                gp,
+                **plot_kwargs_safe,
+                label=user_storage_label or storage_sym,
+                **({"color": user_color} if user_color else {}),
             )
             axes[0].set_ylabel(f"{storage_sym} ({units})")
             axes[0].grid(
@@ -1006,28 +1036,16 @@ def plot_fit_with_uncertainty(
         if y_lower is not None and y_upper is not None:
             y_lower = _ensure_numpy(y_lower)
             y_upper = _ensure_numpy(y_upper)
-            if log_y:
-                # Filter positive for log scale
-                mask = (y_lower > 0) & (y_upper > 0) & (x_fit > 0)
-                ax.fill_between(
-                    x_fit[mask],
-                    y_lower[mask],
-                    y_upper[mask],
-                    alpha=0.3,
-                    color="C0",
-                    label=band_label,
-                    zorder=1,
-                )
-            else:
-                ax.fill_between(
-                    x_fit,
-                    y_lower,
-                    y_upper,
-                    alpha=0.3,
-                    color="C0",
-                    label=band_label,
-                    zorder=1,
-                )
+            ax.fill_between(
+                x_fit,
+                y_lower,
+                y_upper,
+                where=_band_mask(x_fit, y_lower, y_upper, log_x, log_y),
+                alpha=0.3,
+                color="C0",
+                label=band_label,
+                zorder=1,
+            )
 
         # Plot fitted curve
         plot_fn(

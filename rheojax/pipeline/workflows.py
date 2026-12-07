@@ -22,6 +22,7 @@ from rheojax.core._validation import reject_removed_options
 from rheojax.core.data import RheoData, angular_frequency_x, is_hz_unit
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
+from rheojax.core.test_modes import drop_unknown_test_mode
 from rheojax.logging import get_logger
 from rheojax.pipeline.base import (
     Pipeline,
@@ -533,6 +534,7 @@ class ModelComparisonPipeline(Pipeline):
         Returns:
             self for method chaining
         """
+        drop_unknown_test_mode(fit_kwargs)
         reject_removed_options(fit_kwargs)
 
         X = angular_frequency_x(data)

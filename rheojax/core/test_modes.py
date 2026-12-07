@@ -176,8 +176,11 @@ def is_monotonic_decreasing(
 
 
 # x-unit spellings that identify a time axis (relaxation/creep evidence).
+# Same spellings as transforms/_units.py (a test keeps the two in step).
 _TIME_X_UNITS = frozenset(
-    {"s", "sec", "second", "seconds", "ms", "min", "minute", "minutes", "h", "hr"}
+    "s sec secs second seconds ms millisecond milliseconds us µs μs "
+    "microsecond microseconds ns nanosecond nanoseconds min mins minute minutes "
+    "h hr hrs hour hours".split()
 )
 
 
@@ -481,6 +484,16 @@ def check_test_mode_supported(
             f"support test_mode={raw!r}; "
             f"supported protocols: {supported}"
         )
+
+
+def drop_unknown_test_mode(kwargs: dict) -> None:
+    """Remove the "unknown" sentinel (no protocol declared) from fit kwargs.
+
+    Must run before a wrapper strips a RheoData, so the data's own mode applies.
+    """
+    mode = kwargs.get("test_mode")
+    if str(getattr(mode, "value", mode)).lower() == "unknown":
+        del kwargs["test_mode"]
 
 
 def declared_test_mode(data: object, *, confident_only: bool = False) -> str | None:

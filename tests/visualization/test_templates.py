@@ -41,7 +41,7 @@ class TestStressStrainTemplate:
         assert fig is not None
         assert ax is not None
         assert "Time" in ax.get_xlabel()
-        assert "Stress" in ax.get_ylabel()
+        assert ax.get_ylabel() == "Relaxation modulus G(t) (Pa)"
         plt.close(fig)
 
     def test_plot_creep(self):

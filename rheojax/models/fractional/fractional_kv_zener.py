@@ -225,7 +225,10 @@ class FractionalKelvinVoigtZener(BaseModel):
         # which reduces to the classical Zener result eta/(Ge+Gk) at alpha=1
         # (creep retardation time eta/Gk rescaled by Gk/(Ge+Gk)).
         tau_relax = tau_safe * jnp.power(Gk / (Ge + Gk + epsilon), 1.0 / alpha_safe)
-        z = -jnp.power(t / tau_relax, alpha_safe)
+        # t = 0 uses a dummy time so d/dtau and d/dalpha stay finite there.
+        nonzero = t != 0
+        t_eval = jnp.where(nonzero, t, 1.0)
+        z = jnp.where(nonzero, -jnp.power(t_eval / tau_relax, alpha_safe), 0.0)
         ml_term = mittag_leffler_e(z, alpha=alpha_safe)
         # Short time modulus
         G_short = Ge

@@ -91,6 +91,10 @@ class FractionalMaxwellModel(BaseModel):
         >>> G_t = model.predict(data)
     """
 
+    #: G(t) ~ t**(beta - alpha) diverges for alpha > beta, which bounds or custom
+    #: priors can allow, so a t <= 0 relaxation row cannot be fitted.
+    relaxation_singular_at_zero = True
+
     def __init__(self):
         """Initialize Fractional Maxwell Model."""
         super().__init__()

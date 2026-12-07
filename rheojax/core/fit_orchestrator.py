@@ -134,6 +134,7 @@ class FitOrchestrator:
         # non-monotonic x warns) so raw-array fit() calls get the same checks
         # a RheoData-wrapped call already received via __post_init__.
         self._validate_fit_data(X, y, kwargs.get("test_mode"))
+        self._check_relaxation_origin(model, X, y, kwargs.get("test_mode"))
 
         # --- fail fast on an invalid uncertainty method ---
         # Must happen before model._fit() runs: a bad method name is a caller
@@ -275,6 +276,30 @@ class FitOrchestrator:
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _check_relaxation_origin(model: Any, X: Any, y: Any, test_mode: Any) -> None:
+        """Reject t <= 0 rows for a model whose G(t) diverges at the step.
+
+        The kernels floor t to stay finite, so such a row is compared with an
+        enormous synthetic modulus that dominates the objective.
+        """
+        if not getattr(model, "relaxation_singular_at_zero", False):
+            return
+        mode = str(getattr(test_mode, "value", test_mode) or "relaxation").lower()
+        if mode != "relaxation" or np.iscomplexobj(y) or np.ndim(y) != 1:
+            return
+        t = np.asarray(getattr(X, "x", X))
+        bad = t == 0
+        if not getattr(model, "zero_before_step", False):
+            bad |= t < 0  # the kernel floors t, so a pre-step row spikes too
+        n_bad = int(np.sum(bad))
+        if n_bad:
+            raise ValueError(
+                f"{model.__class__.__name__} relaxation modulus diverges at t = 0, "
+                f"but the data has {n_bad} sample(s) with t <= 0. Remove them or "
+                "give the elapsed time of the first resolved measurement."
+            )
+
+    @staticmethod
     def _check_flow_quantity(model: Any, X: Any, test_mode: Any) -> None:
         """Reject a flow curve whose y quantity is not the one the model fits.
 
@@ -305,6 +330,11 @@ class FitOrchestrator:
             # registered for the flow-curve protocol only implies it, as it
             # does when it fits.
             mode = _implied_flow_mode(model, X)
+            if mode is None and _implied_flow_mode(model, None):
+                raise ValueError(
+                    f"{model.__class__.__name__} fits flow curves (x = shear rate), "
+                    f"but x_units={X.x_units!r} is a time unit."
+                )
         if str(getattr(mode, "value", mode)).lower() not in _FLOW_MODES:
             return
         declared = X.metadata.get("y_quantity")

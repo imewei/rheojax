@@ -21,6 +21,7 @@ from rheojax.core.parameters import Parameter, ParameterSet
 from rheojax.core.test_modes import (
     check_test_mode_supported,
     declared_test_mode,
+    drop_unknown_test_mode,
     heuristic_test_mode,
 )
 from rheojax.logging import get_logger
@@ -618,6 +619,7 @@ class BaseModel(BayesianMixin, ABC):
             ...                    return_result=True)  # Full pipeline
         """
         reject_removed_options(kwargs)
+        drop_unknown_test_mode(kwargs)
         _tm = kwargs.get("test_mode")
         _explicit = _tm is not None
         if _tm is None:
@@ -822,6 +824,8 @@ class BaseModel(BayesianMixin, ABC):
         # --- RheoData unpacking ---
         from rheojax.core.data import RheoData
 
+        if str(getattr(test_mode, "value", test_mode)).lower() == "unknown":
+            test_mode = None  # "not declared"
         _explicit = test_mode is not None
         if isinstance(X, RheoData):
             if y is None:
@@ -845,6 +849,16 @@ class BaseModel(BayesianMixin, ABC):
             X = jnp.array(_angular_x(X))
 
         check_test_mode_supported(type(self), test_mode, strict=_explicit)
+
+        # Same fallback order as BayesianMixin; checked before X_data is replaced.
+        FitOrchestrator._check_relaxation_origin(
+            self,
+            X,
+            getattr(y, "y", y),
+            test_mode
+            or getattr(self, "_test_mode", None)
+            or (getattr(self, "_last_fit_kwargs", None) or {}).get("test_mode"),
+        )
 
         # Store data for model_function access
         self.X_data = X

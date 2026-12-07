@@ -108,6 +108,9 @@ class FractionalJeffreysModel(BaseModel):
     >>> G_t = model.predict(t)
     """
 
+    #: G(t) diverges at the step, so a t <= 0 relaxation row cannot be fitted.
+    relaxation_singular_at_zero = True
+
     # flow_curve predict() returns the constant viscosity eta1 (Pa.s), not stress.
     flow_quantity = "viscosity"
 

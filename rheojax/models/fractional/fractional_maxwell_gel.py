@@ -90,6 +90,9 @@ class FractionalMaxwellGel(BaseModel):
         >>> G_star = model.predict(data)
     """
 
+    #: G(t) diverges at the step, so a t <= 0 relaxation row cannot be fitted.
+    relaxation_singular_at_zero = True
+
     def __init__(self):
         """Initialize Fractional Maxwell Gel model."""
         super().__init__()
