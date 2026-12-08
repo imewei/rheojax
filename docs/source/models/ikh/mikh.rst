@@ -973,7 +973,8 @@ From flow curve data :math:`\sigma(\dot{\gamma})`, fit the steady-state paramete
    model = MIKH()
 
    # Fix elastic/hardening params, fit thixotropic
-   model.parameters.freeze(['G', 'C', 'gamma_dyn', 'eta', 'mu_p'])
+   for name in ['G', 'C', 'gamma_dyn', 'eta', 'mu_p']:
+       model.parameters.fix(name)
    model.fit(gamma_dot, sigma_ss, test_mode='flow_curve')
 
    # Extract fitted values
@@ -990,11 +991,11 @@ From startup stress overshoot :math:`\sigma(t; \dot{\gamma}_0)`, fit:
 
 .. code-block:: python
 
-   # Unfreeze elastic/hardening parameters
-   model.parameters.unfreeze(['G', 'C', 'gamma_dyn'])
-
-   # Fit startup data with flow curve params fixed
-   model.fit(t_startup, sigma_startup, test_mode='startup')
+   # Fit startup data with the viscosities fixed
+   for name in ['G', 'C', 'gamma_dyn']:
+       model.parameters.unfix(name)
+   model.fit(t_startup, sigma_startup, test_mode='startup',
+             strain=gamma_dot_0 * t_startup)  # gamma_dot_0: imposed rate
 
 **Stage 3: Relaxation/Creep**
 
@@ -1005,8 +1006,10 @@ From stress relaxation :math:`\sigma(t)|_{\gamma=\text{const}}`, fit:
 
 .. code-block:: python
 
-   model.parameters.unfreeze(['eta', 'mu_p'])
-   model.fit(t_relax, sigma_relax, test_mode='relaxation')
+   for name in ['eta', 'mu_p']:
+       model.parameters.unfix(name)
+   model.fit(t_relax, sigma_relax, test_mode='relaxation',
+             sigma_0=sigma_0)  # sigma_0: stress right after the step
 
 Multi-Start Global Optimization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

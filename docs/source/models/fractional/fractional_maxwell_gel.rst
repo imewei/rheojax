@@ -8,7 +8,7 @@ Quick Reference
 
 - **Use when:** Critical gels, power-law viscoelasticity transitioning to terminal flow
 - **Parameters:** 3 (:math:`c_\alpha`, :math:`\alpha`, :math:`\eta`)
-- **Key equation:** :math:`G(t) = c_\alpha t^{-\alpha} E_{1-\alpha,1-\alpha}(-t^{1-\alpha}/\tau)` where :math:`\tau = \eta / c_\alpha^{1/(1-\alpha)}`
+- **Key equation:** :math:`G(t) = c_\alpha t^{-\alpha} E_{1-\alpha,1-\alpha}(-(t/\tau)^{1-\alpha})` where :math:`\tau = (\eta / c_\alpha)^{1/(1-\alpha)}`
 - **Test modes:** Oscillation, relaxation, creep
 - **Material examples:** Critical gels, wormlike micelles, weak polymer networks, polymer solutions near gel point
 
@@ -35,7 +35,7 @@ Notation Guide
    * - :math:`\eta`
      - Dashpot viscosity (Pa·s). Controls terminal flow at long times.
    * - :math:`\tau`
-     - Characteristic relaxation time (s), :math:`\tau = \eta / c_\alpha^{1/(1-\alpha)}`.
+     - Characteristic relaxation time (s), :math:`\tau = (\eta / c_\alpha)^{1/(1-\alpha)}`.
    * - :math:`E_{\alpha,\beta}`
      - Mittag-Leffler function (generalized exponential).
 
@@ -370,7 +370,7 @@ Parameter Interpretation
    - **Low** :math:`\eta` **(< 10 Pa·s)**: Rapid terminal flow. Material levels quickly once
      network relaxes.
 
-   *For practitioners*: The ratio :math:`\tau = \eta/c_\alpha^{1/(1-\alpha)}`
+   *For practitioners*: The ratio :math:`\tau = (\eta/c_\alpha)^{1/(1-\alpha)}`
    is the characteristic time for gel-to-liquid transition. For stability,
    ensure :math:`\tau` exceeds your process timescale.
 
@@ -493,7 +493,7 @@ Usage
    print(f"c_alpha = {model.parameters.get_value('c_alpha'):.2e} Pa·s^α")
    print(f"alpha = {model.parameters.get_value('alpha'):.4f}")
    print(f"eta = {model.parameters.get_value('eta'):.2e} Pa·s")
-   tau = model.parameters.get_value('eta') / model.parameters.get_value('c_alpha')**(1/(1-model.parameters.get_value('alpha')))
+   tau = (model.parameters.get_value('eta') / model.parameters.get_value('c_alpha'))**(1/(1-model.parameters.get_value('alpha')))
    print(f"tau = {tau:.2e} s")
 
    # Predict relaxation modulus

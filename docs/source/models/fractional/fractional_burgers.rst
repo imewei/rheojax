@@ -8,7 +8,7 @@ Quick Reference
 
 - **Use when:** Complex creep with glassy compliance, fractional retardation, and viscous flow
 - **Parameters:** 5 (:math:`J_g, J_k, \alpha, \tau_k, \eta_1`)
-- **Key equation:** :math:`J(t) = J_g + \frac{t^{\alpha}}{\eta_1\Gamma(1+\alpha)} + J_k[1 - E_{\alpha}(-(t/\tau_k)^{\alpha})]`
+- **Key equation:** :math:`J(t) = J_g + \frac{t}{\eta_1} + J_k[1 - E_{\alpha}(-(t/\tau_k)^{\alpha})]`
 - **Test modes:** Relaxation, creep, oscillation
 - **Material examples:** Polymer composites, asphalt binders, bituminous materials, viscoelastic solids under load
 
@@ -453,7 +453,7 @@ Limiting Behavior
 -----------------
 
 - :math:`\alpha \to 1`: Classical Burgers with exponential Kelvin retardation
-- :math:`J_k \to 0`: Maxwell + fractional flow only (no retardation)
+- :math:`J_k \to 0`: Maxwell only (spring plus linear viscous flow, no retardation)
 - :math:`\eta_1 \to \infty`: Fractional Kelvin-Voigt (bounded creep, no flow)
 - :math:`\tau_k \to 0`: Instantaneous Kelvin response, :math:`J(t) = J_g + J_k + t/\eta_1`
 - :math:`\tau_k \to \infty`: Kelvin arm inactive, simple Maxwell

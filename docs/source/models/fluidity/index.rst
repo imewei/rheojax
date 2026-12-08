@@ -179,8 +179,8 @@ Quick Start
    model = FluidityLocal()
    model.fit(gamma_dot, sigma, test_mode='flow_curve')
 
-   # Simulate startup with stress overshoot
-   t, stress, fluidity = model.simulate_startup(t, gamma_dot=1.0, t_wait=100)
+   # Start-up at a constant shear rate
+   stress = model.predict(t, test_mode='startup', gamma_dot=1.0)
 
 **Nonlocal (shear banding) model:**
 
@@ -188,11 +188,13 @@ Quick Start
 
    from rheojax.models.fluidity import FluidityNonlocal
 
-   model = FluidityNonlocal(N_y=51, H=1e-3, xi=1e-5)
-   result = model.simulate_startup(t, gamma_dot=0.1)
+   model = FluidityNonlocal(N_y=51, gap_width=1e-3)
+   model.parameters.set_value('xi', 1e-5)
+   stress = model.predict(t, test_mode='startup', gamma_dot=0.1)
 
-   # Check for shear banding
-   is_banded, cv, ratio = model.detect_shear_bands()
+   # Homogeneity check on the last fluidity field. The public protocols start
+   # from a uniform field, so this reports no banding.
+   print(model.is_banding(), model.get_shear_banding_metric(), model.get_banding_ratio())
 
 **Saramito EVP (tensorial) model:**
 

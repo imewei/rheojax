@@ -207,7 +207,7 @@ use HB-aging only:
 .. math::
 
    \frac{\partial f}{\partial t} = \frac{f_{\rm loc}(\sigma;\, \tau_y, K, n_{\rm flow}) - f}{\theta}
-   + \xi^2 \nabla^2 f,
+   + \frac{\xi^2}{\theta} \nabla^2 f,
 
 and do **not** include the rejuvenation term
 :math:`a |\dot\gamma|^n (f_\infty - f)` that the Local ODE carries.

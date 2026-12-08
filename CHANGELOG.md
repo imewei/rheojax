@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ParameterSet.fix(name, value=None)` and `unfix(name)` hold a parameter in `fit` and `fit_bayesian`. Data-driven initialisers cannot overwrite a fixed value, and fixed parameters do not count in AIC/BIC. `GeneralizedMaxwell` and the HebraudLequeux relaxation and oscillation fits refuse fixed parameters. `fit_with_nlsq` takes a `fixed` mask.
 - CLI `--magnitude` for `rheojax fit`, `rheojax batch` and `rheojax bayesian`. It declares a single real oscillation column (`--y-col`) to be the modulus magnitude |G*|, and only that layout is accepted with it. A single real column is still rejected without the flag, because it cannot be told apart from G'. The NumPyro likelihood then compares |prediction| with the data. `generalized_maxwell` rejects the flag, because it reads a real 1-D y of length 2N as stacked [G'; G''].
 - YAML pipelines (`rheojax run`): a boolean `magnitude` key on `fit`/`bayesian` steps and in `defaults`, with the same meaning as `--magnitude`, and a `temperature` key (K) on the `load` step. `Pipeline.load(..., temperature=...)` stores a validated positive, finite temperature in `metadata['temperature']`.
 - `rheojax.core.test_modes.detect_test_mode_with_confidence(data) -> (mode, confident)`, `RheoData.test_mode_confident`, and `declared_test_mode(data, confident_only=...)` / `heuristic_test_mode(data)`.
@@ -18,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FitResult.save` (JSON, NPZ and HDF5) persists the iteration count (`nit`). Its HDF5 files also persist the residual vector, `use_log_residuals`, `is_complex_split` and the normalisation weights. The separate public writer `rheojax.io.writers.npz_writer.save_fit_result_npz` now writes the same archive as `FitResult.save("x.npz")`, including `nit`, the covariance and the residual state, so its files load back with `FitResult.load`. It previously wrote its own schema without `nit`, which loaded as `None`.
 
 ### Changed
+
+- **BREAKING:** `FMLIKH` treats `sigma_y0`, `delta_sigma_y`, `mu_p`, `Q_iso`, `rho_cp` and `h` as values for the whole material, split equally over the modes. Each mode previously received the full value, so the total yield stress grew with the number of modes. To reproduce an earlier prediction, multiply all six by `n_modes` (or refit). A `rho_cp` or `h` taken from a measurement rather than fitted should stay as it is.
+
+- **BREAKING:** The HebraudLequeux flow curve is the exact stationary solution of the HL equation. The earlier time-marched curve returned stress proportional to the shear rate (about 1.5e4 times it) below about 2e-5/tau and could be off by a factor of three above that. Refit parameters and posteriors obtained from flow curves. `flow_curve_kernel` no longer takes `dt`, `sigma_max`, `n_bins` or `steps`; `run_flow_curve` accepts and ignores them.
+
+- `MLIKH.fit` scales only parameters still at their defaults to the data (`smart_init=None`). `smart_init=True` restores overwriting of values you set.
 
 - **BREAKING:** Bingham refines its fit with the same bounded optimiser as the other flow models (relative residuals over all points). It previously reported a straight line through the upper half of the data, so noisy or curved data give different `sigma_y` and `eta_p`.
 
@@ -103,6 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- HebraudLequeux transient protocols counted the stress bin at `+sigma_c` as yielded but not the one at `-sigma_c`, which stressed a resting sample and shifted the viscosity.
 - `fit_bayesian` warns when it starts without an NLSQ warm start: with wide priors NUTS can report good R-hat for a posterior far from the data.
 - Flow-model fits with narrowed parameter bounds no longer raise on their own starting guess. `OWChirp.get_harmonics` reads each harmonic at its frequency instead of the largest value nearby, the GUI labels its range in Hz and the CLI accepts `frequency_range=MIN,MAX`. Mutation Number GUI choices match the implemented ones; Arrhenius shifting can be given `E_a`; the column mapper can leave Y2 and temperature unset. `ITTMCTIsotropic.get_prony_modes()` no longer raises, and warns that its microscopic correlator is not quantitative. `auto_p0` does not depend on the row order.
 - FractionalZenerSolidSolid, FractionalKelvinVoigtZener and FractionalPoyntingThomson relaxation fits no longer fail on a `t = 0` sample. `test_mode="unknown"` is treated as unset by `fit`, `fit_bayesian` and the fit plots. All time-unit spellings are recognised. `PriorsEditor.set_prior` is persisted like an applied edit.

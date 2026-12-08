@@ -247,7 +247,7 @@ that limits the range of validity or produces extreme behavior:
      - Stress divergence as chains approach maximum extension
    * - :doc:`Loop-Bridge <tnt_loop_bridge>`
      - Concentration-dependent viscosity
-     - :math:`k_{LB}/k_{BL}`
+     - :math:`f_{B,eq}`, :math:`\nu`
      - Loop saturation
      - All chains convert to loops under extreme flow
    * - :doc:`Cates <tnt_cates>`

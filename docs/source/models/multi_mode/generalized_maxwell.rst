@@ -817,7 +817,7 @@ optimization_factor Interpretation
 
 **Recommendation**: Use default 1.5 for most applications. Increase to 2.0 for interpretable models with few modes, decrease to 1.0 when maximum accuracy needed.
 
-Example: N=10 → N_opt=3
+Example: N=10 → N_opt=6
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Scenario**: Fit PS melt relaxation data with ``n_modes=10``.
@@ -828,9 +828,9 @@ Example: N=10 → N_opt=3
 
    N=10: R² = 0.9985
    N=8:  R² = 0.9984
-   N=6:  R² = 0.9980
-   N=4:  R² = 0.9970
-   N=3:  R² = 0.9975  ← Selected
+   N=6:  R² = 0.9980  ← Selected
+   N=4:  R² = 0.9975
+   N=3:  R² = 0.9970
    N=2:  R² = 0.9920
 
 **Threshold calculation** (factor=1.5):
@@ -841,15 +841,9 @@ Example: N=10 → N_opt=3
 
    R^2_{\text{threshold}} = 0.9985 - 0.00075 = 0.99775
 
-**Selection**: N=3 satisfies :math:`0.9975 \geq 0.99775` (**fails**), but N=4 satisfies :math:`0.9970 \geq 0.99775` (**fails**). System selects **N=6** (first N where :math:`R^2 \geq 0.99775`).
-
-Wait—**correction**: Let me recalculate:
-
-.. math::
-
-   0.9980 \geq 0.99775 \quad \text{(N=6 satisfies)}
-
-So **N_opt = 6** is selected, reducing from 10 to 6 modes (40% reduction).
+**Selection**: the smallest N with :math:`R^2 \geq 0.99775` is chosen. N=4
+(0.9975) falls below the threshold and N=6 (0.9980) meets it, so
+**N_opt = 6**, reducing from 10 to 6 modes (40% reduction).
 
 **Access diagnostics**:
 
@@ -859,7 +853,7 @@ So **N_opt = 6** is selected, reducing from 10 to 6 modes (40% reduction).
    print(f"Initial N: {diag['n_initial']}")        # 10
    print(f"Optimal N: {diag['n_optimal']}")        # 6
    print(f"R² values: {diag['r2']}")               # [0.992, 0.9970, 0.9975, 0.9980, ...]
-   print(f"N modes: {diag['n_modes']}")            # [2, 4, 3, 6, 8, 10]
+   print(f"N modes: {diag['n_modes']}")            # [2, 3, 4, 6, 8, 10]
 
 Two-Step NLSQ Fitting
 ----------------------
@@ -1199,7 +1193,7 @@ Test Mode Recommendations
    - Creep recovery reveals viscoelastic character
 
 **Disadvantages**:
-   - Numerical ODE integration (slower than analytical modes)
+   - No scalar closed form: one matrix exponential per time point (slower than the analytical modes)
    - Ill-conditioned for spectrum reconstruction
    - Requires high-precision strain measurement
 

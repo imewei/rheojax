@@ -1038,7 +1038,8 @@ From flow curve :math:`\sigma(\dot{\gamma})`, fit steady-state parameters (:math
    model = FIKH(alpha_structure=0.5)  # α doesn't affect flow curve
 
    # Fix elastic/hardening params, fit thixotropic
-   model.parameters.freeze(['G', 'C', 'gamma_dyn', 'eta', 'mu_p'])
+   for name in ['G', 'C', 'gamma_dyn', 'eta', 'mu_p']:
+       model.parameters.fix(name)
    model.fit(gamma_dot, sigma_ss, test_mode='flow_curve')
 
 **Stage 2: Startup Transients (** :math:`\alpha` **matters here)**
@@ -1047,9 +1048,11 @@ From startup stress overshoot :math:`\sigma(t`; :math:`\dot{\gamma}_0`), fit G a
 
 .. code-block:: python
 
-   # Unfreeze elastic parameters and α
-   model.parameters.unfreeze(['G', 'C', 'gamma_dyn', 'alpha_structure'])
-   model.fit(t_startup, sigma_startup, test_mode='startup')
+   # Elastic parameters and α are free; viscosities stay fixed
+   for name in ['G', 'C', 'gamma_dyn']:
+       model.parameters.unfix(name)
+   model.fit(t_startup, sigma_startup, test_mode='startup',
+             strain=gamma_dot_0 * t_startup)  # gamma_dot_0: imposed rate
 
 **Stage 3: Relaxation (** :math:`\eta` **refinement)**
 
@@ -1057,8 +1060,10 @@ Stress relaxation refines :math:`\eta` and :math:`\mu_p`; it does not constrain 
 
 .. code-block:: python
 
-   model.parameters.unfreeze(['eta', 'mu_p'])
-   model.fit(t_relax, sigma_relax, test_mode='relaxation')
+   for name in ['eta', 'mu_p']:
+       model.parameters.unfix(name)
+   model.fit(t_relax, sigma_relax, test_mode='relaxation',
+             sigma_0=sigma_0)  # sigma_0: stress right after the step
 
 Bayesian Inference with MCMC
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -1174,20 +1174,33 @@ Each mode can be fit semi-independently:
 
    model = MLIKH(n_modes=2, yield_mode='per_mode')
 
+   def fit_only(free, *args, **kwargs):
+       """Fit the parameters in ``free``, holding all others."""
+       held = [n for n in model.parameters.keys() if n not in free]
+       for n in held:
+           model.parameters.fix(n)
+       try:
+           model.fit(*args, **kwargs)
+       finally:
+           for n in held:
+               model.parameters.unfix(n)
+
    # Stage 1: Fit fast mode to short-time data
    mask_fast = t_data < 1.0  # Short times
-   model.parameters.freeze_except(['G_1', 'tau_thix_1', 'sigma_y0_1', 'Gamma_1'])
-   model.fit(X_data[:, mask_fast], y_data[mask_fast], test_mode='startup')
+   fit_only(['G_1', 'tau_thix_1', 'sigma_y0_1', 'Gamma_1'],
+            X_data[:, mask_fast], y_data[mask_fast], test_mode='startup')
 
    # Stage 2: Fit slow mode to long-time data
    mask_slow = t_data > 10.0  # Long times
-   model.parameters.unfreeze_all()
-   model.parameters.freeze_except(['G_2', 'tau_thix_2', 'sigma_y0_2', 'Gamma_2'])
-   model.fit(X_data[:, mask_slow], y_data[mask_slow], test_mode='startup')
+   fit_only(['G_2', 'tau_thix_2', 'sigma_y0_2', 'Gamma_2'],
+            X_data[:, mask_slow], y_data[mask_slow], test_mode='startup')
 
    # Stage 3: Global refinement with all parameters
-   model.parameters.unfreeze_all()
    model.fit(X_data, y_data, test_mode='startup')
+
+Before a start-up or creep fit, ``MLIKH`` scales parameters that are still at
+their defaults to the data. Values you have set are kept; ``smart_init=True``
+rescales them too, and ``smart_init=False`` turns the scaling off.
 
 **Weighted-sum strategy (single yield surface):**
 
@@ -1197,20 +1210,27 @@ Fit mechanical parameters first, then kinetic:
 
    model = MLIKH(n_modes=3, yield_mode='weighted_sum')
 
+   kinetic = ['tau_thix_1', 'tau_thix_2', 'tau_thix_3',
+              'Gamma_1', 'Gamma_2', 'Gamma_3', 'w_1', 'w_2', 'w_3']
+   mechanical = ['G', 'C', 'gamma_dyn', 'sigma_y0', 'k3']
+
    # Stage 1: Mechanical parameters from flow curve
-   model.parameters.freeze(['tau_thix_1', 'tau_thix_2', 'tau_thix_3',
-                           'Gamma_1', 'Gamma_2', 'Gamma_3',
-                           'w_1', 'w_2', 'w_3'])
+   for name in kinetic:
+       model.parameters.fix(name)
    model.fit(gamma_dot, sigma_ss, test_mode='flow_curve')
 
-   # Stage 2: Kinetic parameters from recovery
-   model.parameters.unfreeze_all()
-   model.parameters.freeze(['G', 'C', 'gamma_dyn', 'sigma_y0', 'k3'])
-   model.fit(t_recovery, lambda_recovery, test_mode='relaxation')
+   # Stage 2: Kinetic parameters from stress relaxation
+   for name in kinetic:
+       model.parameters.unfix(name)
+   for name in mechanical:
+       model.parameters.fix(name)
+   model.fit(t_relax, sigma_relax, test_mode='relaxation',
+             sigma_0=sigma_0)  # sigma_0: stress right after the step
 
    # Stage 3: Global refinement
-   model.parameters.unfreeze_all()
-   model.fit(X_combined, y_combined)
+   for name in mechanical:
+       model.parameters.unfix(name)
+   model.fit(X_combined, y_combined, test_mode='startup')
 
 Regularization for Correlated Mode Weights
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

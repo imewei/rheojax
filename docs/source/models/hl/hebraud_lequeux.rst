@@ -410,7 +410,7 @@ Scaling Predictions
      - :math:`\dot{\gamma} \to 0` (Arrest)
    * - **Viscosity**
      - Fluid limit
-     - :math:`\eta \sim (\alpha - 0.5)^{-1}` (Divergence at transition)
+     - :math:`\eta \sim (\alpha - 0.5)^{-2}` (Divergence at transition)
 
 Extended Features
 -----------------
@@ -808,8 +808,10 @@ Common Fitting Issues
 
 **Issue: Numerical oscillations in predictions**
 
-*Cause*: CFL violation in FVM solver (too large dt for given grid and shear rate).
-*Solution*: Reduce ``model.grid_n_bins`` or use adaptive time-stepping (automatic in RheoJAX).
+*Cause*: Time step too large for the grid in a transient protocol. The step is
+limited for advection only; explicit diffusion also needs
+:math:`D\,\Delta t/(25\,\Delta\sigma^2) \le 1/2`. The flow curve is not affected.
+*Solution*: Use fewer bins (``model.grid_n_bins``), which relaxes the limit.
 
 Multi-Protocol Fitting
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -847,12 +849,12 @@ Implementation Details
 
 The RheoJAX implementation uses an explicit **Finite Volume Method (FVM)** solver written in JAX.
 
-*   **Advection**: First-order upwind scheme (stable for hyperbolic transport).
+*   **Advection**: Second-order TVD (minmod-limited) upwind scheme.
 *   **Diffusion**: Central difference scheme.
 *   **Time-stepping**: Adaptive RK2 or Operator Splitting with Forward Euler.
 *   **JIT Compilation**: The entire solver is JIT-compiled for GPU acceleration (100x speedup).
 
-**Numerical Parameters**:
+**Numerical Parameters** (transient protocols only):
 *   `sigma_max`: Default 5.0 (normalized units).
 *   `n_bins`: Default 501.
 *   `dt`: Default 0.005.
@@ -923,7 +925,7 @@ via JAX's ``lax.fori_loop``.
 
 **Accuracy considerations**:
 
-- First-order upwind introduces numerical diffusion proportional to :math:`|v|\Delta\sigma`
+- The minmod limiter falls back to first order, with numerical diffusion, at extrema
 - Central difference for physical diffusion is second-order accurate
 - Overall spatial accuracy: :math:`O(\Delta\sigma)`
 - Temporal accuracy: :math:`O(\Delta t)` (forward Euler)
@@ -936,9 +938,12 @@ Protocol Kernel Details
 Each rheological protocol is implemented as a specialized kernel:
 
 **Flow Curve Kernel** (``flow_curve_kernel``):
-   - Runs simulation until steady state is reached
-   - Default: 20,000 steps at dt=0.005 (100 time units)
-   - Uses ``vmap`` to parallelize over multiple shear rates
+   - Solves the stationary equation directly: the density is piecewise
+     exponential, and the noise :math:`D` is the root of the normalisation condition
+   - No time stepping or stress grid, so it holds in the yield-stress limit and at
+     shear rates where the stress far exceeds :math:`\sigma_c`
+   - Uses ``vmap`` over shear rates; gradients follow from the implicit function
+     theorem
 
 **Startup Kernel** (``startup_kernel``):
    - Initializes with narrow Gaussian at :math:`\sigma = 0` (relaxed state)
@@ -1041,7 +1046,7 @@ As :math:`\alpha \to 0.5^+`, the viscosity diverges:
 
    \eta_0 \sim (\alpha - 0.5)^{-\beta}
 
-with :math:`\beta = 1` in the simple HL model. This divergence signals the approach
+with :math:`\beta = 2` in the simple HL model. This divergence signals the approach
 to the glass transition.
 
 References

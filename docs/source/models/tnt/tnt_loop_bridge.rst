@@ -208,7 +208,7 @@ The model was introduced by:
 
 - **Annable, Buscall, Ettelaie, and Whittlestone (1993)** in *Journal of Rheology* as a two-species extension of the Tanaka-Edwards transient network framework
 - Built on earlier work by **Tanaka & Edwards (1992)** on transient networks
-- Inspired by **Marrucci, Bhatt, and Ball (1993)** on telechelic dynamics
+- Inspired by **Marrucci, Bhargava, and Cooper (1993)** on telechelic dynamics
 - Extended by **Vaccaro & Marrucci (2000)** with detailed stress-population coupling
 - Experimentally validated by **Tripathi, Tam, and McKinley (2006)** for HEUR solutions
 
@@ -424,17 +424,18 @@ At rest (:math:`\mathbf{S} = \mathbf{I}`, :math:`b = 1`), :math:`df_B/dt = 0` ex
 Analytical Bridge Fraction Solution
 -----------------------------------------------------------
 
-For constant shear rate :math:`\dot{\gamma}_0`, the bridge fraction evolves as:
+With :math:`k_{on} = 1/\tau_a` and :math:`k_{off} = k_{off,0}\,b`, the bridge fraction
+obeys :math:`df_B/dt = k_{on}(1 - f_B) - k_{off}\,f_B`. The Bell factor :math:`b`
+depends on the evolving conformation :math:`\mathbf{S}`, so there is no closed-form
+:math:`f_B(t)` in general. Only while :math:`b` is constant does it relax exponentially,
 
 .. math::
 
-   f_B(t) = f_B^{\text{eq}}(\dot{\gamma}_0) + \left[f_B(0) - f_B^{\text{eq}}(\dot{\gamma}_0)\right]
-   \exp\!\left[-(k_{LB} + k_{BL})\,t\right]
+   f_B(t) = f_B^{\infty} + \left[f_B(0) - f_B^{\infty}\right]
+   \exp\!\left[-(k_{on} + k_{off})\,t\right], \qquad
+   f_B^{\infty} = \frac{k_{on}}{k_{on} + k_{off}},
 
-where :math:`f_B^{\text{eq}}(\dot{\gamma}_0) = k_{LB} / (k_{LB} + k_{BL})` is the
-equilibrium bridge fraction at shear rate :math:`\dot{\gamma}_0`. The approach to
-equilibrium occurs on the **kinetic timescale** :math:`\tau_{\text{kin}} = 1/(k_{LB} + k_{BL})`,
-which is independent of the chain relaxation time :math:`\tau_b`.
+which is exact for :math:`\mathbf{S} = \mathbf{I}` (:math:`b = 1`).
 
 Two Characteristic Timescales
 -----------------------------------------------------------
@@ -443,13 +444,12 @@ The loop-bridge model has two distinct timescales:
 
 1. **Chain relaxation** :math:`\tau_b`: Time for individual chain conformation to relax
    (sets the viscoelastic response of bridges)
-2. **Bridge kinetics** :math:`\tau_{\text{kin}} = 1/(k_{LB} + k_{BL})`: Time for the
-   bridge fraction to equilibrate (sets the population dynamics)
+2. **Bridge kinetics** :math:`\tau_{pop} = 1/(k_{on} + k_{off,0})`: Time for the
+   bridge fraction to equilibrate at rest (sets the population dynamics)
 
-When :math:`\tau_b \ll \tau_{\text{kin}}`, chains relax fast but the bridge fraction
-changes slowly — producing a **two-step relaxation** visible in G(t). When
-:math:`\tau_b \gg \tau_{\text{kin}}`, population dynamics are fast but chain relaxation
-is slow — the effective modulus adjusts quickly to :math:`G_{\text{eff}} = G \cdot f_B^{\text{eq}}`.
+In the linear regime :math:`f_B` stays at :math:`f_{B,eq}`, so :math:`G(t)` is a single
+exponential with time :math:`\tau_b`. :math:`\tau_{pop}` enters only once :math:`f_B`
+has been displaced from :math:`f_{B,eq}`.
 
 Bridge Conformation Evolution
 -----------------------------------------------------------
@@ -638,7 +638,7 @@ decay to zero.
      - Inverse detachment rate at equilibrium
    * - Association time
      - :math:`\tau_a`
-     - 0.1
+     - 5.0
      - (1e-6, 1e4)
      - s
      - Time for loop to become bridge
@@ -1078,18 +1078,17 @@ Under sustained applied stress, the bridge fraction can progressively decrease:
 4. Positive feedback: above a critical stress, :math:`f_B \to 0` (all chains become loops)
 
 This **bridge collapse** mechanism produces creep rupture — delayed catastrophic failure
-under sustained load. The critical stress depends on the ratio :math:`k_{BL}/k_{LB}` and
+under sustained load. The critical stress depends on :math:`f_{B,eq}` and
 the force sensitivity of the bridge-to-loop transition.
 
 Oscillatory Shear (SAOS and LAOS)
 -----------------------------------------------------------
 
-**SAOS (small amplitude):** Two relaxation processes:
+**SAOS (small amplitude):** A single Maxwell mode with modulus :math:`G f_{B,eq}` and
+time :math:`\tau_b` (plus the solvent term :math:`i\omega\eta_s`). :math:`f_B` changes only
+at second order in strain, so :math:`\tau_{pop}` does not appear.
 
-1. Bridge conformation (time :math:`\tau_b`)
-2. Population redistribution (time :math:`\tau_{pop} = f_{B,eq}\tau_a` at rest)
-
-**Cole-Cole plot:** :math:`G''` vs :math:`G'` shows deviation from single Maxwell (two arcs).
+**Cole-Cole plot:** a single Maxwell semicircle when :math:`\eta_s = 0`.
 
 **LAOS (large amplitude):** Population cycling — :math:`f_B(t)` oscillates due to periodic stretching/relaxation.
 
@@ -1246,7 +1245,7 @@ exchange does not appear at linear order.)
 
 **Expected features:**
 
-- Two relaxation processes (double-Maxwellian)
+- A single Maxwell relaxation (time :math:`\tau_b`)
 - :math:`G'` plateau at high :math:`\omega` → :math:`G_0' = G f_{B,eq}`
 - Crossover at :math:`\omega_c \sim 1/\tau_b`
 
@@ -1422,7 +1421,9 @@ For stress-controlled flows (creep):
 ODE Right-Hand Side (Rate-Controlled)
 -----------------------------------------------------------
 
-Implemented in ``rheojax.models.tnt._kernels.tnt_loop_bridge_ode_rhs``:
+The shipped kernels are ``_loop_bridge_ode_rhs(t, state, gamma_dot, G, tau_b, tau_a,
+nu, f_B_eq)`` and ``_loop_bridge_creep_ode_rhs`` (private, already ``jax.jit``-compiled) in
+``rheojax.models.tnt.loop_bridge``. The simplified function below has the same equations:
 
 .. code-block:: python
 
@@ -1452,11 +1453,12 @@ Implemented in ``rheojax.models.tnt._kernels.tnt_loop_bridge_ode_rhs``:
 
        return jnp.array([df_B_dt, dS_xx_dt, dS_yy_dt, dS_zz_dt, dS_xy_dt])
 
-**JAX compilation:** Use ``jax.jit`` for 10-50x speedup:
+**JAX compilation:** compile with ``jax.jit``. Keep ``gamma_dot`` a traced argument
+so that it can vary in time (LAOS):
 
 .. code-block:: python
 
-   ode_rhs_jit = jax.jit(tnt_loop_bridge_ode_rhs, static_argnums=(2,))
+   ode_rhs_jit = jax.jit(tnt_loop_bridge_ode_rhs)
 
 ODE Right-Hand Side (Creep)
 -----------------------------------------------------------
@@ -1508,17 +1510,16 @@ For flow curve, solve :math:`dy/dt = 0` using Newton-Raphson:
 
 .. code-block:: python
 
-   from jax.scipy.optimize import root_scalar
-
-   def residual(y_ss, gamma_dot, params):
-       dy_dt = tnt_loop_bridge_ode_rhs(y_ss, 0.0, gamma_dot, params)
-       return dy_dt
+   def steady_state(y_guess, gamma_dot, params, n_iter=30):
+       rhs = lambda y: tnt_loop_bridge_ode_rhs(y, 0.0, gamma_dot, params)
+       y = y_guess
+       for _ in range(n_iter):
+           y = y - jnp.linalg.solve(jax.jacfwd(rhs)(y), rhs(y))
+       return y
 
    # Initial guess: equilibrium
    y_guess = jnp.array([f_B_eq, 1.0, 1.0, 1.0, 0.0])
-
-   # Solve for each gamma_dot
-   y_ss = root_scalar(residual, y_guess, args=(gamma_dot, params))
+   y_ss = steady_state(y_guess, gamma_dot, params)
 
 **Bracketing:** For non-monotonic viscosity, root-finding may fail. Use continuation from low to high :math:`\dot{\gamma}`, using previous solution as initial guess.
 
@@ -1929,7 +1930,7 @@ of the stress-bearing network.
 
 - Flow curve shows a dramatic viscosity drop at high rates
 - Startup stress overshoot followed by near-complete stress collapse
-- Recovery after flow cessation governed by :math:`\tau_{\text{kin}}` (bridge reformation time)
+- Recovery after flow cessation governed by :math:`\tau_{pop}` (bridge reformation time) and :math:`\tau_b`
 
 ----
 
@@ -1991,7 +1992,7 @@ of the stress-bearing network.
    * - ``RELAXATION``
      - Stress relaxation: :math:`\sigma(t)` after step strain (bridge-to-loop conversion)
    * - ``OSCILLATION``
-     - SAOS: :math:`G'(\omega)`, :math:`G''(\omega)` with two relaxations
+     - SAOS: :math:`G'(\omega)`, :math:`G''(\omega)` as a single Maxwell mode (time :math:`\tau_b`)
    * - ``LAOS``
      - Large amplitude: :math:`\sigma(t)` with higher harmonics
 

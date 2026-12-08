@@ -63,7 +63,8 @@ The model resolves fundamental paradoxes in local rheology:
    lists ``xi`` as inactive in all six protocols). The banding, wall-nucleation and confinement behaviour
    described below belongs to the nonlocal PDE class and appears only if a non-uniform initial fluidity is
    supplied to the internal kernels; it is not an output of the public prediction paths.
-   ``detect_shear_banding`` is not implemented.
+   ``is_banding``, ``get_shear_banding_metric`` and
+   ``get_banding_ratio`` inspect the last simulated fluidity field and report homogeneous flow.
 
 Historical Context
 ~~~~~~~~~~~~~~~~~~
@@ -279,8 +280,8 @@ coexisting bands with different local shear rates can form, with an interface of
 :math:`\sim \xi` and no velocity discontinuity.
 
 The shipped model does not realise this: the local closure is Herschel-Bulkley (monotonic) and the
-initial fluidity is uniform, so the public protocols return homogeneous flow and no band
-detector is provided.
+initial fluidity is uniform, so the public protocols return homogeneous flow, and
+``is_banding()`` reports no band.
 
 Start-Up Shear
 ~~~~~~~~~~~~~~
@@ -993,8 +994,11 @@ Basic Example
    gamma_dot = np.logspace(-3, 2, 50)
    sigma = model.predict(gamma_dot, test_mode='steady_shear')
 
-   # Get velocity profile at specific shear rate
-   f_profile, y_grid = model.get_fluidity_profile(gamma_dot=1.0)
+   # Fluidity profile at the end of a transient run
+   t = np.linspace(0, 50, 100)
+   model.predict(t, test_mode='startup', gamma_dot=1.0)
+   f_profile = model.get_fluidity_profile(-1)
+   y_grid = np.linspace(0, 1e-3, f_profile.size)
 
 Gap-Dependence Study
 ~~~~~~~~~~~~~~~~~~~~
@@ -1033,10 +1037,7 @@ Transient Start-Up with Profiles
 
    # Start-up at constant shear rate
    t = np.linspace(0, 100, 1000)
-   gamma_dot_0 = 1.0
-
-   # Simulate startup shear
-   gamma, sigma, fluidity = model.simulate_startup(t, gamma_dot_0)
+   sigma = model.predict(t, test_mode='startup', gamma_dot=1.0)
 
    # Plot stress evolution
    plt.figure(figsize=(10, 6))
@@ -1046,21 +1047,20 @@ Transient Start-Up with Profiles
    plt.ylabel('Stress (Pa)')
    plt.title('Startup Stress')
 
-   # Plot fluidity evolution at different positions
+   # Final fluidity profile across the gap
    plt.subplot(2, 1, 2)
-   y_indices = [0, 25, 50, 75, 99]  # 5 positions across gap
-   for idx in y_indices:
-       y_mm = idx * gap_width / 99 * 1e3  # Convert to mm
-       plt.plot(t, fluidity[:, idx], label=f'y = {y_mm:.2f} mm')
-   plt.xlabel('Time (s)')
-   plt.ylabel('Fluidity (1/s)')
-   plt.legend()
+   f_final = model.get_fluidity_profile(-1)
+   y_mm = np.linspace(0, 1e-3, f_final.size) * 1e3
+   plt.plot(y_mm, f_final)
+   plt.xlabel('y (mm)')
+   plt.ylabel('Fluidity')
    plt.tight_layout()
 
 Shear Banding Analysis
 ~~~~~~~~~~~~~~~~~~~~~~
 
-There is no band detector in the shipped model. To check homogeneity, compare the predictions at several
+``is_banding()``, ``get_shear_banding_metric()`` and ``get_banding_ratio()`` report on the last
+simulated fluidity field. As a second check, compare the predictions at several
 values of :math:`\xi`: because the fluidity stays uniform, the predictions do not depend on it.
 
 ----

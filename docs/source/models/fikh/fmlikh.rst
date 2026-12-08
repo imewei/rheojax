@@ -8,7 +8,7 @@ Quick Reference
 
 - **Parameters:** shared ``sigma_y0``, ``delta_sigma_y``, ``tau_thix``, ``Gamma``, ``m``, ``eta_inf``, ``mu_p`` (and the thermal set), plus per mode ``G_i``, ``eta_i``, ``C_i``, ``gamma_dyn_i`` for ``i = 0..N-1``, and ``alpha_i`` per mode when ``shared_alpha=False`` (otherwise one ``alpha_structure``)
 
-- **Key equation:** N parallel FIKH elements, each with :math:`D_t^\alpha \lambda_i = t_0^{1-\alpha}[(1-\lambda_i)/\tau_{thix} - \Gamma \lambda_i |\dot{\gamma}^p_i|]` using the shared :math:`\tau_{thix}`, :math:`\Gamma`, :math:`\sigma_{y0}` and :math:`\Delta\sigma_y`; the element stresses add. The mode weights :math:`w_i` and mode-specific :math:`\tau_{thix,i}`, :math:`\Gamma_i` used in the multi-timescale discussion below are a conceptual generalisation and are not parameters of the implementation
+- **Key equation:** N parallel FIKH elements, each with :math:`D_t^\alpha \lambda_i = t_0^{1-\alpha}[(1-\lambda_i)/\tau_{thix} - \Gamma \lambda_i |\dot{\gamma}^p_i|]` using the shared :math:`\tau_{thix}`, :math:`\Gamma`, :math:`\sigma_{y0}` and :math:`\Delta\sigma_y`; the element stresses add. The mode weights :math:`w_i` in the recovery-shape comparison below are a conceptual generalisation and are not parameters of the implementation
 
 - **Test modes:** flow_curve, startup, relaxation, creep, oscillation, laos
 
@@ -44,15 +44,15 @@ Notation Guide
    * - :math:`\lambda_i`
      - —
      - Structural parameter for mode i (0 = destructured, 1 = structured)
-   * - :math:`\tau_{thix,i}`
+   * - :math:`\tau_{thix}`
      - s
-     - Rebuilding timescale for mode i
-   * - :math:`\Gamma_i`
+     - Rebuilding timescale (shared by all modes)
+   * - :math:`\Gamma`
      - —
-     - Breakdown coefficient for mode i
+     - Breakdown coefficient (shared by all modes)
    * - :math:`w_i`
      - —
-     - Weight of mode i in total yield stress (:math:`\sum w_i = 1`)
+     - Conceptual mode weight (:math:`\sum w_i = 1`); not a model parameter
    * - :math:`G_i`
      - Pa
      - Shear modulus for mode i
@@ -78,7 +78,7 @@ capturing complex relaxation dynamics:
 This "double spectrum" architecture provides exceptional flexibility for materials
 with hierarchical microstructure where:
 
-- Different structural levels recover on different timescales (captured by :math:`\tau_{\text{thix},i}`)
+- Different structural levels relax on different timescales (the Maxwell times :math:`\eta_i/G_i`)
 - Each level exhibits power-law relaxation (captured by :math:`\alpha` or :math:`\alpha_i`)
 
 **Physical motivation:**
@@ -110,18 +110,18 @@ FMLIKH addresses both by superposing N fractional modes:
 
 .. math::
 
-   \sigma_y = \sigma_{y,0} + \Delta\sigma_y \sum_{i=1}^{N} w_i \lambda_i
+   \sigma_{y,i} = (\sigma_{y,0} + \Delta\sigma_y \lambda_i)/N
 
 where each :math:`\lambda_i` evolves via fractional kinetics:
 
 .. math::
 
-   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix,i}-\Gamma_i\lambda_i|\dot\gamma^p|]
+   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix}-\Gamma\lambda_i|\dot\gamma^p_i|]
 
 As in :doc:`fikh`, the fixed reference time
 :math:`t_0=1\,\mathrm s` gives the numerical seconds convention.
 The physical zero-flow rebuilding scale of mode :math:`i` is
-:math:`t_0(\tau_{thix,i}/t_0)^{1/\alpha_i}`.
+:math:`t_0(\tau_{thix}/t_0)^{1/\alpha_i}`.
 The parameter units and time-unit covariance of :doc:`fikh` apply to a model
 with a **shared** order (``shared_alpha=True``): ``tau_thix`` and ``Gamma`` are
 shared by all modes, so with per-mode orders :math:`\alpha_i` no single
@@ -175,7 +175,7 @@ All modes share a single fractional order:
 
 .. math::
 
-   D_t^\alpha \lambda_i = \frac{1-\lambda_i}{\tau_{thix,i}} - \Gamma_i \lambda_i |\dot{\gamma}^p| \quad \forall i
+   D_t^\alpha \lambda_i = t_0^{1-\alpha}\left[\frac{1-\lambda_i}{\tau_{thix}} - \Gamma \lambda_i |\dot{\gamma}^p_i|\right] \quad \forall i
 
 *Physical interpretation*: The microstructure has a universal memory character
 (e.g., all levels are governed by similar molecular/thermal fluctuations).
@@ -192,7 +192,7 @@ Each mode has its own fractional order :math:`\alpha_i`:
 
 .. math::
 
-   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix,i}-\Gamma_i\lambda_i|\dot\gamma^p|]
+   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix}-\Gamma\lambda_i|\dot\gamma^p_i|]
 
 *Physical interpretation*: Different structural levels have different memory
 characteristics (e.g., fast modes are more Markovian, slow modes are glassy).
@@ -210,17 +210,12 @@ Physical Foundations
 Distributed Fractional Kinetics
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-In FMLIKH, the total structural parameter is a weighted sum:
-
-.. math::
-
-   \lambda_{total} = \sum_{i=1}^{N} w_i \lambda_i
-
 Each :math:`\lambda_i` represents a distinct **structural population** with:
 
-- Its own recovery timescale :math:`\tau_{\text{thix},i}`
-- Its own breakdown coefficient :math:`\Gamma_i`
+- Its own :math:`G_i`, :math:`\eta_i`, :math:`C_i` and :math:`\gamma_{dyn,i}`
 - Its own (or shared) fractional order :math:`\alpha_i`
+
+The kinetic constants :math:`\tau_{thix}` and :math:`\Gamma` are shared.
 
 **Physical examples:**
 
@@ -248,8 +243,7 @@ Each level contributes to mechanical properties differently:
 - **Aggregates**: Intermediate kinetics, moderate memory
 - **Network**: Slow kinetics, strong memory (:math:`\alpha \to 0`)
 
-The weighted sum yield stress reflects how each level contributes to
-macroscopic yielding.
+The element stresses add to give the macroscopic response.
 
 Mode Selection Guidelines
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -306,21 +300,14 @@ Plus N **history buffers** for fractional derivatives:
 Yield Stress Formulation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Weighted-sum yield stress:**
+**Per-element yield stress:**
 
 .. math::
 
-   \sigma_y = \sigma_{y,0} + \Delta\sigma_y \sum_{i=1}^{N} w_i \lambda_i
+   \sigma_{y,i} = (\sigma_{y,0} + \Delta\sigma_y \lambda_i)/N
 
-where :math:`\sum w_i = 1` (normalization).
-
-**Structure-dependent modulus** (optional):
-
-Some materials also exhibit structure-dependent elasticity:
-
-.. math::
-
-   G_{eff} = G_0 + \Delta G \sum_{i=1}^{N} w_i \lambda_i
+Each element has its own yield surface; ``sigma_y0`` and ``delta_sigma_y`` are shared.
+There are no mode weights, and the moduli :math:`G_i` do not depend on structure.
 
 Per-Mode Evolution Equations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -329,7 +316,7 @@ Each structural mode evolves via fractional kinetics:
 
 .. math::
 
-   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix,i}-\Gamma_i\lambda_i|\dot\gamma^p|]
+   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix}-\Gamma\lambda_i|\dot\gamma^p_i|]
 
 The fractional derivative is computed via the general-grid L1 scheme of
 :doc:`fikh` with mode-specific history buffers; ``tau_thix`` and ``Gamma`` are
@@ -356,7 +343,7 @@ The stress and backstress follow standard FIKH equations:
 
 .. math::
 
-   \dot{\gamma}^p = \frac{\langle |\sigma - C \cdot A| - \sigma_y(\{\lambda_i\}) \rangle}{\mu_p} \cdot \text{sign}(\sigma - C \cdot A)
+   \dot{\gamma}^p_i = \frac{\langle |\sigma_i - C_i A_i| - \sigma_{y,i} \rangle}{\mu_p/N} \cdot \text{sign}(\sigma_i - C_i A_i)
 
 Steady-State Analysis
 ~~~~~~~~~~~~~~~~~~~~~
@@ -365,13 +352,21 @@ At steady state (D\ :math:`^{\alpha \lambda}` = 0 for constant :math:`\lambda`):
 
 .. math::
 
-   \lambda_{ss,i} = \frac{1}{1 + \Gamma_i \tau_{thix,i} |\dot{\gamma}|}
+   \lambda_{ss} = \frac{1}{1 + \Gamma \tau_{thix} |\dot{\gamma}|}
 
-The weighted yield stress becomes:
+The flow curve adds the steady stresses of the :math:`N` elements:
 
 .. math::
 
-   \sigma_{y,ss} = \sigma_{y,0} + \Delta\sigma_y \sum_{i=1}^{N} \frac{w_i}{1 + \Gamma_i \tau_{thix,i} |\dot{\gamma}|}
+   \sigma_{ss} = \sigma_{y,0} + \Delta\sigma_y \lambda_{ss}
+   + \sum_{i=1}^{N} (C_i/\gamma_{dyn,i})^{1/m}
+   + (\eta_\infty + \mu_p)\,|\dot{\gamma}|
+
+``sigma_y0``, ``delta_sigma_y`` and ``mu_p`` (and ``Q_iso`` with isotropic hardening)
+describe the whole material: each of the :math:`N` elements carries :math:`1/N` of
+them, so the yield stress does not depend on the number of modes. With thermal
+coupling each element has its own temperature, with ``rho_cp`` and ``h`` split the
+same way.
 
 **Note**: Steady-state flow curve is independent of :math:`\alpha_i` (fractional effects
 only appear in transients).
@@ -380,37 +375,39 @@ only appear in transients).
 Governing Equations
 -------------------
 
-The complete FMLIKH system:
+The implemented system is :math:`N` independent FIKH elements. For element :math:`i`:
 
 **Stress evolution:**
 
 .. math::
 
-   \frac{d\sigma}{dt} = G(\dot{\gamma} - \dot{\gamma}^p) - \frac{G}{\eta}\sigma
+   \frac{d\sigma_i}{dt} = G_i(\dot{\gamma} - \dot{\gamma}^p_i) - \frac{G_i}{\eta_i}\sigma_i
 
 **Backstress evolution:**
 
 .. math::
 
-   \frac{dA}{dt} = \dot{\gamma}^p - q|A|^{m-1}A|\dot{\gamma}^p|
+   \frac{dA_i}{dt} = \dot{\gamma}^p_i - q_i|A_i|^{m-1}A_i|\dot{\gamma}^p_i|
 
-**Fractional structure evolution (for each mode i):**
-
-.. math::
-
-   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix,i}-\Gamma_i\lambda_i|\dot\gamma^p|]
-
-**Weighted yield stress:**
+**Fractional structure evolution:**
 
 .. math::
 
-   \sigma_y = \sigma_{y,0} + \Delta\sigma_y \sum_{i=1}^{N} w_i \lambda_i
+   D_t^{\alpha_i}\lambda_i=t_0^{1-\alpha_i}[(1-\lambda_i)/\tau_{thix}-\Gamma\lambda_i|\dot\gamma^p_i|]
+
+**Yield stress:**
+
+.. math::
+
+   \sigma_{y,i} = (\sigma_{y,0} + \Delta\sigma_y \lambda_i)/N
 
 **Plastic flow rate:**
 
 .. math::
 
-   \dot{\gamma}^p = \frac{\langle |\sigma - C \cdot A| - \sigma_y \rangle}{\mu_p} \cdot \text{sign}(\sigma - C \cdot A)
+   \dot{\gamma}^p_i = \frac{\langle |\sigma_i - C_i A_i| - \sigma_{y,i} \rangle}{\mu_p/N} \cdot \text{sign}(\sigma_i - C_i A_i)
+
+**Total stress:** :math:`\sigma = \sum_i \sigma_i + \eta_\infty \dot{\gamma}`
 
 
 What You Can Learn
@@ -419,19 +416,17 @@ What You Can Learn
 Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Per-Mode Timescales** :math:`\tau_{\text{thix},i}` **:**
+**Per-Mode Maxwell Times** :math:`\eta_i/G_i` **:**
 
-- Span the characteristic recovery times for different structural levels
+- Span the characteristic relaxation times for different structural levels
 - Logarithmic distribution typical: :math:`\tau_1 < \tau_2 < \ldots < \tau_N`
 - :math:`\tau_{\max}/\tau_{\min}` ratio indicates breadth of timescale distribution
 - Compare to experimental timescales to ensure adequate coverage
 
-**Mode Weights** :math:`w_i` **:**
+**Mode stiffness** :math:`G_i` **:**
 
-- Relative contribution of each structural level to yield stress
-- High :math:`w_i` for fast modes :math:`\to` rapid initial recovery dominates
-- High :math:`w_i` for slow modes :math:`\to` long-time aging dominates
-- Relate to microstructural composition (e.g., particle size distribution)
+- The implementation has no mode weights; :math:`G_i` (with :math:`\eta_i`, :math:`C_i`)
+  sets what each element contributes
 
 **Fractional Orders** :math:`\alpha_i` **(per-mode):**
 
@@ -439,12 +434,11 @@ Parameter Interpretation
 - :math:`\alpha_i < 0.5`: Mode i has strong memory (glassy)
 - Typically: :math:`\alpha` decreases with increasing :math:`\tau` (slow modes are more glassy)
 
-**Breakdown Coefficients** :math:`\Gamma_i` **:**
+**Breakdown Coefficient** :math:`\Gamma` **(shared):**
 
-- Mode-specific shear sensitivity
-- High :math:`\Gamma_i`: Structure i breaks easily under shear
-- Low :math:`\Gamma_i`: Structure i is shear-resistant
-- Critical shear rate for mode i: :math:`\dot{\gamma}_{\text{crit},i} = 1/(\Gamma_i \cdot \tau_{\text{thix},i})`
+- High :math:`\Gamma`: structure breaks easily under shear
+- Low :math:`\Gamma`: structure is shear-resistant
+- Critical shear rate: :math:`\dot{\gamma}_{\text{crit}} = 1/(\Gamma \cdot \tau_{\text{thix}})`
 
 Material Classification
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -560,26 +554,6 @@ Global Parameters
      - Bounds
      - Units
      - Description
-   * - ``G``
-     - 1000
-     - (0.1, :math:`10^9`)
-     - Pa
-     - Global shear modulus
-   * - ``eta``
-     - :math:`10^6`
-     - (:math:`10^{-3}`, :math:`10^{12}`)
-     - Pa·s
-     - Maxwell viscosity (:math:`\tau = \eta/G`)
-   * - ``C``
-     - 500
-     - (0, :math:`10^9`)
-     - Pa
-     - Kinematic hardening modulus
-   * - ``gamma_dyn``
-     - 1.0
-     - (0, :math:`10^4`)
-     - —
-     - Dynamic recovery parameter
    * - ``m``
      - 1.0
      - (0.5, 3)
@@ -595,6 +569,16 @@ Global Parameters
      - (0, :math:`10^9`)
      - Pa
      - Total structural yield contribution
+   * - ``tau_thix``
+     - 1.0
+     - (:math:`10^{-6}`, :math:`10^{12}`)
+     - s
+     - Structure rebuilding time
+   * - ``Gamma``
+     - 0.5
+     - (0, :math:`10^4`)
+     - —
+     - Structure breakdown coefficient
    * - ``eta_inf``
      - 0.1
      - (0, :math:`10^9`)
@@ -605,6 +589,9 @@ Global Parameters
      - (:math:`10^{-9}`, :math:`10^3`)
      - Pa·s
      - Plastic viscosity (Perzyna)
+
+With ``include_thermal=True`` (the default) the thermal parameters of :doc:`fikh` are
+also present.
 
 Shared Fractional Order (``shared_alpha=True``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -736,47 +723,48 @@ There are no separate mode weights; the stiffness :math:`G_i` plays that role.
    # Decreasing α with increasing timescale (typical pattern)
    alpha_values = [0.8, 0.6, 0.4]  # Fast → slow modes
 
-   for i, alpha in enumerate(alpha_values, 1):
-       model.parameters.set_value(f"alpha_structure_{i}", alpha)
+   # model must have been built with FMLIKH(n_modes=3, shared_alpha=False)
+   for i, alpha in enumerate(alpha_values):
+       model.parameters.set_value(f"alpha_{i}", alpha)
 
 Sequential Fitting Strategy
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Stage 1: Flow curve (steady state)**
 
-Fit global parameters (:math:`\sigma_{y0}, \Delta\sigma_y, \eta_\infty`) and :math:`\Gamma_i \cdot \tau_{\text{thix},i}` products:
+Fit global parameters (:math:`\sigma_{y0}, \Delta\sigma_y, \eta_\infty`) and the product
+:math:`\Gamma \tau_{\text{thix}}`:
 
 .. code-block:: python
 
-   model.parameters.freeze(['G', 'C', 'gamma_dyn', 'eta', 'mu_p'])
-   if shared_alpha:
-       model.parameters.freeze(['alpha_structure'])
-   else:
-       for i in range(1, n_modes + 1):
-           model.parameters.freeze([f'alpha_structure_{i}'])
+   modal = [f"{k}_{i}" for i in range(model.n_modes)
+            for k in ("G", "C", "gamma_dyn", "eta")]
+   orders = [n for n in model.parameters.keys() if n.startswith("alpha_")]
 
+   for name in modal + orders + ["mu_p"]:
+       model.parameters.fix(name)
    model.fit(gamma_dot, sigma_ss, test_mode='flow_curve')
 
 **Stage 2: Startup transients (** :math:`\alpha` **matters)**
 
-Unfreeze elastic and fractional parameters:
+Free the elastic and fractional parameters:
 
 .. code-block:: python
 
-   model.parameters.unfreeze(['G', 'C', 'gamma_dyn'])
-   if shared_alpha:
-       model.parameters.unfreeze(['alpha_structure'])
+   for name in modal + orders:
+       if not name.startswith("eta_"):
+           model.parameters.unfix(name)
+   model.fit(t_startup, sigma_startup, test_mode='startup',
+             strain=gamma_dot_0 * t_startup)  # gamma_dot_0: imposed rate
 
-   model.fit(t_startup, sigma_startup, test_mode='startup')
-
-**Stage 3: Recovery data (mode separation)**
-
-Use long-time recovery to separate mode contributions:
+**Stage 3: Stress relaxation (all parameters free)**
 
 .. code-block:: python
 
-   model.parameters.unfreeze_all()
-   model.fit(t_recovery, lambda_recovery, test_mode='relaxation')
+   for name in model.parameters.keys():
+       model.parameters.unfix(name)
+   model.fit(t_relax, sigma_relax, test_mode='relaxation',
+             sigma_0=sigma_0)  # sigma_0: stress right after the step
 
 Troubleshooting
 ~~~~~~~~~~~~~~~
@@ -789,7 +777,7 @@ Troubleshooting
      - Solution
    * - Modes collapse to same :math:`\tau`
      - Use logarithmic initialization; add separation constraint
-   * - Weights go to 0 or 1
+   * - A mode's :math:`G_i` runs to a bound
      - Check data spans all timescales; consider reducing N
    * - Per-mode :math:`\alpha` all similar
      - Switch to ``shared_alpha=True``
@@ -924,7 +912,7 @@ Basic Initialization
    # 3-mode model with shared α
    model = FMLIKH(n_modes=3, shared_alpha=True)
 
-   # Set shared parameters (yield and structure kinetics are common to all modes)
+   # Yield stresses are whole-material values; structure kinetics are common to all modes
    model.parameters.set_value("sigma_y0", 20.0)
    model.parameters.set_value("delta_sigma_y", 60.0)
    model.parameters.set_value("tau_thix", 10.0)
@@ -1069,7 +1057,6 @@ Limitations and Considerations
 **Parameter identifiability:**
 
 - Per-mode :math:`\alpha` with similar timescales can be poorly identified
-- Weight-timescale correlations possible
 - Use shared :math:`\alpha` when per-mode :math:`\alpha` values are similar
 
 **Physical interpretation:**
