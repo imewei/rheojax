@@ -142,6 +142,20 @@ class MLIKH(IKHBase):
         self._yield_mode = yield_mode
         self._test_mode = None
         self._create_parameters()
+        # Tells data-driven seeding which values the caller has not changed
+        self._default_values = {
+            n: self.parameters.get_value(n) for n in self.parameters.keys()
+        }
+
+    def _seed(self, name: str, value: float, force: bool) -> None:
+        """Write a data-driven start value, keeping values the caller chose.
+
+        ``force`` (``smart_init=True``) also replaces changed values. Fixed
+        parameters ignore the write while a fit runs.
+        """
+        untouched = self.parameters.get_value(name) == self._default_values.get(name)
+        if force or untouched:
+            self.parameters.set_value(name, value)
 
     def _create_parameters(self):
         """Initialize parameters based on yield_mode."""
@@ -750,8 +764,10 @@ class MLIKH(IKHBase):
         # the objective flat and the Jacobian zero.  Set sigma_y just below
         # sigma_applied AND pick mu_p large enough to keep the ODE non-stiff:
         #   mu_p = sigma_applied × t_span  →  γ̇_p ≈ 0.01 1/s (slow creep, non-stiff)
-        if test_mode == "creep" and kwargs.get("smart_init", True) and sigma_applied:
-            sigma_a = float(sigma_applied)
+        smart_init = kwargs.get("smart_init")  # None: untouched values only
+        if test_mode == "creep" and smart_init is not False and sigma_applied:
+            force = smart_init is True
+            sigma_a = abs(float(sigma_applied))  # seeds are positive scales
             t_list = t.tolist() if hasattr(t, "tolist") else list(t)
             t_span = (
                 max(float(t_list[-1]) - float(t_list[0]), 1.0)
@@ -764,13 +780,13 @@ class MLIKH(IKHBase):
             if self._yield_mode == "per_mode":
                 n = self._n_modes
                 for i in range(1, n + 1):
-                    self.parameters.set_value(f"G_{i}", sigma_a * 5.0 / n)
-                    self.parameters.set_value(f"sigma_y0_{i}", sy_total * 0.4 / n)
-                    self.parameters.set_value(f"delta_sigma_y_{i}", sy_total * 0.6 / n)
-                    self.parameters.set_value(f"C_{i}", sy_total * 0.2 / n)
+                    self._seed(f"G_{i}", sigma_a * 5.0 / n, force)
+                    self._seed(f"sigma_y0_{i}", sy_total * 0.4 / n, force)
+                    self._seed(f"delta_sigma_y_{i}", sy_total * 0.6 / n, force)
+                    self._seed(f"C_{i}", sy_total * 0.2 / n, force)
 
             if "mu_p" in list(self.parameters.keys()):
-                self.parameters.set_value("mu_p", mu_p_init)
+                self._seed("mu_p", mu_p_init, force)
 
         def objective(param_values):
             p_names = list(self.parameters.keys())
@@ -793,13 +809,13 @@ class MLIKH(IKHBase):
         strains: jnp.ndarray,
         sigma_target: jnp.ndarray,
         **kwargs,
-    ) -> None:
+    ) -> bool:
         """Fit single-mode MIKH and distribute its params as MLIKH starting point.
 
         Solves the simpler 11-parameter single-mode problem first, then
         distributes the result across MLIKH modes with logarithmically-spaced
-        tau_thix values.  Silently returns without modifying parameters on any
-        failure so the caller can fall back to amplitude-based init.
+        tau_thix values.  Returns False without modifying parameters if the
+        MIKH fit fails, so the caller can fall back to amplitude-based init.
         """
         from rheojax.models.ikh.mikh import MIKH
 
@@ -828,7 +844,9 @@ class MLIKH(IKHBase):
                 **fit_kwargs,
             )
         except Exception:
-            return
+            return False
+
+        force = kwargs.get("smart_init") is True
 
         def _gv(name: str, default: float) -> float:
             v = mikh.parameters.get_value(name)
@@ -847,21 +865,22 @@ class MLIKH(IKHBase):
         # Distribute across modes: G/n, σ_y/n, τ log-spread around τ_mikh
         n = self._n_modes
         for i in range(1, n + 1):
-            self.parameters.set_value(f"G_{i}", G_m / n)
-            self.parameters.set_value(f"C_{i}", C_m / n)
-            self.parameters.set_value(f"gamma_dyn_{i}", gd_m)
-            self.parameters.set_value(f"sigma_y0_{i}", sy0_m / n)
-            self.parameters.set_value(f"delta_sigma_y_{i}", dsy_m / n)
+            self._seed(f"G_{i}", G_m / n, force)
+            self._seed(f"C_{i}", C_m / n, force)
+            self._seed(f"gamma_dyn_{i}", gd_m, force)
+            self._seed(f"sigma_y0_{i}", sy0_m / n, force)
+            self._seed(f"delta_sigma_y_{i}", dsy_m / n, force)
             # tau_thix spread: mode i offset by 10^(i-1 - (n-1)/2) relative to tau_m
             tau_i = float(
                 jnp.clip(tau_m * (10.0 ** (i - 1 - (n - 1) / 2.0)), 1e-6, 1e12)
             )
-            self.parameters.set_value(f"tau_thix_{i}", tau_i)
-            self.parameters.set_value(f"Gamma_{i}", Gam_m)
+            self._seed(f"tau_thix_{i}", tau_i, force)
+            self._seed(f"Gamma_{i}", Gam_m, force)
 
-        self.parameters.set_value("eta_inf", etainf_m)
+        self._seed("eta_inf", etainf_m, force)
         if "mu_p" in list(self.parameters.keys()):
-            self.parameters.set_value("mu_p", mup_m)
+            self._seed("mu_p", mup_m, force)
+        return True
 
     def _fit_return_mapping(self, X: ArrayLike, y: ArrayLike, **kwargs) -> "MLIKH":
         """Fit using return-mapping algorithm (for startup/LAOS).
@@ -880,35 +899,38 @@ class MLIKH(IKHBase):
         # Fits single-mode MIKH and distributes its params as starting point.
         # Helps when MIKH itself converges cleanly on the target data.
         # Set mikh_warmstart=True to enable: model.fit(..., mikh_warmstart=True)
+        smart_init = kwargs.get("smart_init")  # None: untouched values only
+        force = smart_init is True
         use_warmstart = (
             self._yield_mode == "per_mode"
             and self._n_modes > 1
             and test_mode != "laos"
             and kwargs.get("mikh_warmstart", False)
-            and kwargs.get("smart_init", True)
+            and smart_init is not False
         )
-        if use_warmstart:
-            self._mikh_warmstart(times, strains, sigma_target, **kwargs)
-        elif kwargs.get("smart_init", True):
+        seeded = use_warmstart and self._mikh_warmstart(
+            times, strains, sigma_target, **kwargs
+        )
+        if not seeded and smart_init is not False:
             # Fallback: amplitude-based scaling when warm-start disabled/not applicable
             stress_amp = float(jnp.max(jnp.abs(sigma_target)))
             if stress_amp > 0 and self._yield_mode == "per_mode":
                 for i in range(1, self._n_modes + 1):
                     cur_G = self.parameters.get_value(f"G_{i}")
                     if cur_G is not None and cur_G < stress_amp * 0.1:
-                        self.parameters.set_value(f"G_{i}", stress_amp / self._n_modes)
+                        self._seed(f"G_{i}", stress_amp / self._n_modes, force)
                     cur_sy = self.parameters.get_value(f"sigma_y0_{i}")
                     if cur_sy is not None and cur_sy < stress_amp * 0.01:
-                        self.parameters.set_value(
-                            f"sigma_y0_{i}", stress_amp * 0.1 / self._n_modes
+                        self._seed(
+                            f"sigma_y0_{i}", stress_amp * 0.1 / self._n_modes, force
                         )
             elif stress_amp > 0:
                 cur_G = self.parameters.get_value("G")
                 if cur_G is not None and cur_G < stress_amp * 0.1:
-                    self.parameters.set_value("G", stress_amp)
+                    self._seed("G", stress_amp, force)
                 cur_sy = self.parameters.get_value("sigma_y0")
                 if cur_sy is not None and cur_sy < stress_amp * 0.01:
-                    self.parameters.set_value("sigma_y0", stress_amp * 0.1)
+                    self._seed("sigma_y0", stress_amp * 0.1, force)
 
         def residual(p_dict):
             return self._predict_from_params(times, strains, p_dict) - sigma_target
