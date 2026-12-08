@@ -750,10 +750,10 @@
     "semantic_hash": "cb3fee86630348487c23e69832fa69dd"
   },
   "rheojax/models/classical/maxwell.py": {
-    "mtime": 1796648632.614308,
-    "seen": 1796676330.646771,
-    "ast_hash": "67fa6cd45cd8976e85b664d09130acf1",
-    "semantic_hash": "67fa6cd45cd8976e85b664d09130acf1"
+    "mtime": 1796707374.2445722,
+    "seen": 1796708468.7082894,
+    "ast_hash": "234a348a73aeaf5b377cbfc23f05e724",
+    "semantic_hash": ""
   },
   "rheojax/models/classical/springpot.py": {
     "mtime": 1796648633.365307,
@@ -2094,10 +2094,10 @@
     "semantic_hash": "890c07ecd2dfb0f7a881ef9877e920d2"
   },
   "tests/gui/test_bayesian_long_parity.py": {
-    "mtime": 1784189858.0136168,
-    "seen": 1796427279.1854067,
-    "ast_hash": "dd243ba5d910bcf7fb8fba88eabc1932",
-    "semantic_hash": "dd243ba5d910bcf7fb8fba88eabc1932"
+    "mtime": 1796707976.9624293,
+    "seen": 1796708468.7087665,
+    "ast_hash": "4b264290a3cde6a2f1fd4e67b2f6bdd1",
+    "semantic_hash": ""
   },
   "tests/gui/test_bayesian_visual_parity.py": {
     "mtime": 1786659024.5779502,
@@ -3774,10 +3774,10 @@
     "semantic_hash": "56b2e5c7f1f6f34d083f16e6855a88f5"
   },
   "docs/source/models/classical/maxwell.rst": {
-    "mtime": 1796426707.7255147,
-    "seen": 1796566374.121949,
-    "ast_hash": "11b8dced702bb936061673cb3a87857d",
-    "semantic_hash": "11b8dced702bb936061673cb3a87857d"
+    "mtime": 1796707976.9624293,
+    "seen": 1796708468.7095788,
+    "ast_hash": "90a1c05d2b13bbfbae0511b875ca55d1",
+    "semantic_hash": ""
   },
   "docs/source/models/classical/springpot.rst": {
     "mtime": 1796427837.5089316,
@@ -7143,6 +7143,12 @@
     "mtime": 1796698422.3250413,
     "seen": 1796700958.0177402,
     "ast_hash": "45862af5719aba6bc444d72471550ff4",
+    "semantic_hash": ""
+  },
+  "tests/models/classical/test_maxwell_bayesian_prior.py": {
+    "mtime": 1796707356.9296086,
+    "seen": 1796708468.7090523,
+    "ast_hash": "c01582742144c984aa9d16a5db3cc866",
     "semantic_hash": ""
   }
 }
