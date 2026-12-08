@@ -103,6 +103,39 @@ class Maxwell(BaseModel):
         self._relaxation_offset = 0.0
         self._test_mode = TestMode.RELAXATION  # Store test mode for model_function
 
+    def bayesian_prior_factory(self, name: str, lower: float, upper: float):
+        """Log-uniform default prior on G0 and eta over their bounds.
+
+        Both bounds span 12 or more decades. A linear-uniform prior puts almost
+        all its mass in the top decade, and NUTS started without a prior
+        ``fit()`` can return values orders of magnitude off with R-hat near 1.
+
+        Returns None (the shared default) for noise sites, for a parameter with
+        a usable ``Parameter.prior`` dict, and for bounds that are negative,
+        infinite or pinned. A zero lower bound is replaced by the registered
+        one (1e-3 Pa, 1e-6 Pa·s). To restore the linear-uniform prior, set
+        ``model.parameters.get(name).prior`` to
+        ``{"type": "uniform", "low": lo, "high": hi}``.
+        """
+        if name not in ("G0", "eta"):
+            return None
+        import numpyro.distributions as dist
+
+        from rheojax.core.numpyro_model_builder import prior_dict_to_dist
+
+        # A dict the builder cannot parse would give the linear-uniform prior.
+        spec = getattr(self.parameters.get(name), "prior", None)
+        if isinstance(spec, dict) and prior_dict_to_dist(spec, dist) is not None:
+            return None
+        if lower == 0.0:  # log-uniform has no zero endpoint
+            lower = {"G0": 1e-3, "eta": 1e-6}[name]
+        # Same width tolerance the model builder uses to pin a parameter.
+        if not (0.0 < lower < upper < np.inf) or upper - lower < 1e-10 * max(
+            lower, 1.0
+        ):
+            return None
+        return dist.LogUniform(float(lower), float(upper))
+
     def _fit(self, X, y, **kwargs):
         """Fit Maxwell model to data.
 

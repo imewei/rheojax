@@ -911,6 +911,24 @@ Advanced Usage: Bayesian Inference
    print(f"G0: [{intervals['G0'][0]:.2e}, {intervals['G0'][1]:.2e}] Pa")
    print(f"eta: [{intervals['eta'][0]:.2e}, {intervals['eta'][1]:.2e}] Pa·s")
 
+**Default priors.** :math:`G_0` and :math:`\eta` have log-uniform priors over
+their bounds, so each decade carries the same prior probability. This needs
+finite, non-negative bounds; a zero lower bound is read as the registered one
+(:math:`10^{-3}` Pa, :math:`10^{-6}` Pa·s). The prior follows the bounds, not the data: narrow the bounds or set your own prior when
+you know the scale. A prior set on a parameter replaces the default:
+
+.. code-block:: python
+
+   model.parameters.get("eta").prior = {"type": "lognormal", "loc": 7.0, "scale": 1.0}
+
+Data that do not determine a parameter return its prior. A steady flow curve
+determines only :math:`\eta`, so the :math:`G_0` posterior of a flow fit is not a
+modulus measurement. A relaxation record that shows no decay bounds
+:math:`\eta` only from below; warm-started sampling of such data can report
+divergences, which ``target_accept_prob=0.99`` largely removes.
+Without a prior ``fit()``, keep ``num_warmup`` near its default of 1000: a few
+hundred steps may not carry the chains from the initial values to the data.
+
 Examples
 --------
 

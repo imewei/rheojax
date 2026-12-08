@@ -33,7 +33,8 @@ def test_bayesian_long_parity_relaxation_fixture():
         result = svc.run_mcmc(
             "maxwell",
             data,
-            num_warmup=200,
+            # Cold start: warmup has to travel from the constructor values.
+            num_warmup=500,
             num_samples=400,
             num_chains=2,
             target_accept_prob=0.9,
@@ -51,6 +52,8 @@ def test_bayesian_long_parity_relaxation_fixture():
     ess = diagnostics.get("ess")
     if ess is None:
         pytest.xfail("long bayes unstable (missing ESS)")
+
+    assert 0.9 < np.median(result.posterior_samples["eta"]) < 1.1
 
     # Posterior predictive-style hash: use posterior mean +/- band on fixture x
     # If PPD not available, synthesize from posterior samples of first param

@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING:** `Maxwell` uses log-uniform priors on `G0` and `eta` over their bounds (a zero lower bound is read as the registered one), in every protocol. With the earlier linear-uniform priors, `fit_bayesian` without a prior `fit()` could return values orders of magnitude off with R-hat near 1. Posteriors, including warm-started ones, and `sample_prior` draws change. To restore the old prior, set `model.parameters.get(name).prior = {"type": "uniform", "low": lo, "high": hi}`. In the GUI, suggested rows for `G0` and `eta` that you have not applied no longer replace the model prior.
 - **BREAKING:** `FMLIKH` treats `sigma_y0`, `delta_sigma_y`, `mu_p`, `Q_iso`, `rho_cp` and `h` as values for the whole material, split equally over the modes. Each mode previously received the full value, so the total yield stress grew with the number of modes. To reproduce an earlier prediction, multiply all six by `n_modes` (or refit). A `rho_cp` or `h` taken from a measurement rather than fitted should stay as it is.
 
 - **BREAKING:** The HebraudLequeux flow curve is the exact stationary solution of the HL equation. The earlier time-marched curve returned stress proportional to the shear rate (about 1.5e4 times it) below about 2e-5/tau and could be off by a factor of three above that. Refit parameters and posteriors obtained from flow curves. `flow_curve_kernel` no longer takes `dt`, `sigma_max`, `n_bins` or `steps`; `run_flow_curve` accepts and ignores them.
