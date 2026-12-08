@@ -344,6 +344,7 @@ class DMTLocal(DMTBase):
                 units=param.units,
                 description=param.description,
             )
+            fit_params[name].fixed = param.fixed
 
         # Define model function f(x, params_array) -> y_pred
         def model_fn(x, params_array):
@@ -633,7 +634,13 @@ class DMTLocal(DMTBase):
             "points_per_cycle",
         }
         nlsq_kwargs = {k: v for k, v in kwargs.items() if k not in _dmt_reserved}
-        result = fit_with_nlsq(residual_fn, params_array, bounds=bounds, **nlsq_kwargs)
+        result = fit_with_nlsq(
+            residual_fn,
+            params_array,
+            bounds=bounds,
+            fixed=self.parameters.fixed_mask(),
+            **nlsq_kwargs,
+        )
 
         self._set_params_from_array(result.x)
         self._fitted = True
@@ -842,7 +849,13 @@ class DMTLocal(DMTBase):
             "points_per_cycle",
         }
         nlsq_kwargs = {k: v for k, v in kwargs.items() if k not in _dmt_reserved}
-        result = fit_with_nlsq(residual_fn, params_array, bounds=bounds, **nlsq_kwargs)
+        result = fit_with_nlsq(
+            residual_fn,
+            params_array,
+            bounds=bounds,
+            fixed=self.parameters.fixed_mask(),
+            **nlsq_kwargs,
+        )
 
         self._set_params_from_array(result.x)
         self._fitted = True
@@ -1204,7 +1217,13 @@ class DMTLocal(DMTBase):
             "points_per_cycle",
         }
         nlsq_kwargs = {k: v for k, v in kwargs.items() if k not in _dmt_reserved}
-        result = fit_with_nlsq(residual_fn, params_array, bounds=bounds, **nlsq_kwargs)
+        result = fit_with_nlsq(
+            residual_fn,
+            params_array,
+            bounds=bounds,
+            fixed=self.parameters.fixed_mask(),
+            **nlsq_kwargs,
+        )
 
         self._set_params_from_array(result.x)
         self._fitted = True
@@ -1404,7 +1423,13 @@ class DMTLocal(DMTBase):
             "points_per_cycle",
         }
         nlsq_kwargs = {k: v for k, v in kwargs.items() if k not in _dmt_reserved}
-        result = fit_with_nlsq(residual_fn, params_array, bounds=bounds, **nlsq_kwargs)
+        result = fit_with_nlsq(
+            residual_fn,
+            params_array,
+            bounds=bounds,
+            fixed=self.parameters.fixed_mask(),
+            **nlsq_kwargs,
+        )
 
         self._set_params_from_array(result.x)
         self._fitted = True
@@ -1612,7 +1637,13 @@ class DMTLocal(DMTBase):
             "points_per_cycle",
         }
         nlsq_kwargs = {k: v for k, v in kwargs.items() if k not in _dmt_reserved}
-        result = fit_with_nlsq(residual_fn, params_array, bounds=bounds, **nlsq_kwargs)
+        result = fit_with_nlsq(
+            residual_fn,
+            params_array,
+            bounds=bounds,
+            fixed=self.parameters.fixed_mask(),
+            **nlsq_kwargs,
+        )
 
         self._set_params_from_array(result.x)
         self._fitted = True

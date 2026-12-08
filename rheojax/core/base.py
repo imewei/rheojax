@@ -706,7 +706,8 @@ class BaseModel(BayesianMixin, ABC):
         start_time = time.perf_counter()
 
         try:
-            self._fit(X_arr, y, test_mode=test_mode, max_iter=1)
+            with self.parameters.hold_fixed():
+                self._fit(X_arr, y, test_mode=test_mode, max_iter=1)
         except Exception as e:
             logger.warning(
                 "NLSQ precompilation fit failed — JIT may still have compiled",

@@ -256,6 +256,7 @@ class GeneralizedMaxwell(BaseModel):
         Raises:
             ValueError: If test_mode not provided or invalid
         """
+        self.parameters.require_all_free("GeneralizedMaxwell fitting")
         # Detect test mode
         if test_mode is None:
             logger.error("test_mode must be specified for GMM fitting")

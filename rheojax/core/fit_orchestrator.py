@@ -169,7 +169,8 @@ class FitOrchestrator:
         # --- auto-initialization ---
         test_mode = kwargs.get("test_mode", None)
         if auto_init:
-            self._run_auto_init(model, X, y, test_mode)
+            with model.parameters.hold_fixed():
+                self._run_auto_init(model, X, y, test_mode)
 
         # --- optional compatibility check ---
         if check_compatibility:
@@ -186,7 +187,8 @@ class FitOrchestrator:
         # unconditionally below so a bug in that bookkeeping is never
         # misreported as a fit failure after the optimizer already succeeded.
         try:
-            model._fit(X, y, method=method, **kwargs)
+            with model.parameters.hold_fixed():
+                model._fit(X, y, method=method, **kwargs)
         except RuntimeError as e:
             logger.error(
                 "Fit failed with RuntimeError",

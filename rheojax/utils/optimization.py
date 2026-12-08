@@ -28,6 +28,7 @@ Example:
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -844,6 +845,8 @@ class OptimizationResult:
     # Set when the log objective clips signed observations at an absolute floor,
     # log10(max(y, floor)); None means create_least_squares_objective's clamp.
     _log_floor: float | None = field(default=None, repr=False)
+    # Number of fitted parameters when some of ``x`` were held fixed
+    n_free_params: int | None = None
 
     def _resolve_n_data(self) -> int:
         """Resolve the true observation count N.
@@ -970,7 +973,7 @@ class OptimizationResult:
         if n is None or n == 0:
             return None
 
-        p = self.x.size
+        p = self.x.size if self.n_free_params is None else self.n_free_params
         if n - p - 1 <= 0:
             logger.warning("Not enough degrees of freedom for adjusted R².")
             return np.nan
@@ -1052,7 +1055,7 @@ class OptimizationResult:
         if n == 0:
             return None
 
-        k = self.x.size
+        k = self.x.size if self.n_free_params is None else self.n_free_params
         rss = np.sum(residuals**2)
 
         if rss <= 0:
@@ -1090,7 +1093,7 @@ class OptimizationResult:
         if n == 0:
             return None
 
-        k = self.x.size
+        k = self.x.size if self.n_free_params is None else self.n_free_params
         rss = np.sum(residuals**2)
 
         if rss <= 0:
@@ -1131,7 +1134,7 @@ class OptimizationResult:
         from scipy import stats
 
         n = self._resolve_n_data()
-        p = self.x.size
+        p = self.x.size if self.n_free_params is None else self.n_free_params
 
         # Degrees of freedom
         dof = max(n - p, 1)
@@ -1237,7 +1240,7 @@ class OptimizationResult:
 
         x_eval = np.asarray(x_eval, dtype=np.float64)
         n = self._resolve_n_data()
-        p = self.x.size
+        p = self.x.size if self.n_free_params is None else self.n_free_params
         dof = max(n - p, 1)
 
         # t-value for prediction interval
@@ -1545,6 +1548,140 @@ def _finalize_fallback_result(
     _warn_stuck_parameters(parameters, original_values, result.x, nlsq_bounds)
 
 
+def _hold_residuals(
+    residual_fn: Callable, x_full: np.ndarray, free: np.ndarray
+) -> Callable:
+    """``residual_fn`` of the free parameters only, the rest taken from ``x_full``."""
+    idx = np.flatnonzero(free)
+
+    def reduced(v):
+        if isinstance(v, np.ndarray):  # keep NumPy for host-side objectives
+            full = np.array(x_full, dtype=np.float64)
+            full[idx] = v
+        else:
+            full = jnp.asarray(x_full, dtype=jnp.float64).at[idx].set(v)
+        return residual_fn(full)
+
+    if isinstance(residual_fn, ResidualFunction):
+        return ResidualFunction(
+            reduced,
+            residual_fn._normalization_weights,
+            residual_fn._y_data,
+            residual_fn._use_log_residuals,
+        )
+    reduced.__dict__.update(getattr(residual_fn, "__dict__", {}))
+    return reduced
+
+
+def _data_residuals(y_data: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
+    """``y_data - y_pred``: complex pairs split into [real, imag], and a
+    complex/real mismatch compared by magnitude."""
+    if np.iscomplexobj(y_data):
+        if np.iscomplexobj(y_pred):
+            diff = y_data - y_pred
+            return np.concatenate([np.real(diff), np.imag(diff)])
+        return np.abs(y_data) - y_pred
+    if np.iscomplexobj(y_pred):
+        return y_data - np.abs(y_pred)
+    return y_data - y_pred
+
+
+def _evaluate_held(
+    residuals: Any, objective: Any = None, y_data: Any = None
+) -> OptimizationResult:
+    """Result for a fit in which every parameter is fixed."""
+    raw = np.asarray(residuals)
+    if not np.all(np.isfinite(raw)):
+        raise ValueError("Residuals are not finite at the fixed parameter values")
+    split = np.iscomplexobj(raw)
+    r = np.atleast_1d(np.concatenate([raw.real, raw.imag]) if split else raw)
+    if y_data is None:
+        y_data = getattr(objective, "_y_data", None)
+    if y_data is not None and np.iscomplexobj(np.asarray(y_data)):
+        split = split or r.size == 2 * len(np.asarray(y_data))
+    result = OptimizationResult(
+        x=np.empty(0),
+        fun=float(np.sum(r**2)),
+        success=True,
+        message="All parameters are fixed",
+        nfev=1,
+        residuals=r,
+        jac=np.zeros((r.size, 0)),
+        pcov=np.zeros((0, 0)),
+        grad=np.empty(0),
+        _is_complex_split=split,
+    )
+    attach_y_data_to_result(result, y_data)
+    _attach_y_data_from_objective(result, objective)
+    return result
+
+
+def _expand_held_result(
+    result: OptimizationResult, x_full: np.ndarray, free: np.ndarray
+) -> OptimizationResult:
+    """Map a result over the free parameters back to the full vector.
+
+    Fixed parameters get zero covariance, Jacobian columns and gradient.
+    """
+    idx = np.flatnonzero(free)
+    n = free.size
+    x = np.array(x_full, dtype=np.float64)
+    x[idx] = np.asarray(result.x)
+    result.x = x
+    if result.jac is not None:
+        jac = np.asarray(result.jac)
+        full_jac = np.zeros((jac.shape[0], n))
+        full_jac[:, idx] = jac
+        result.jac = full_jac
+    if result.pcov is not None:
+        full_pcov = np.zeros((n, n))
+        full_pcov[np.ix_(idx, idx)] = np.asarray(result.pcov)
+        result.pcov = full_pcov
+    for attr in ("grad", "active_mask"):
+        part = getattr(result, attr)
+        if part is not None:
+            full = np.zeros(n, dtype=np.asarray(part).dtype)
+            full[idx] = part
+            setattr(result, attr, full)
+    result.n_free_params = int(idx.size)
+    return result
+
+
+def _free_parameter_set(parameters: ParameterSet, free: np.ndarray) -> ParameterSet:
+    subset = ParameterSet()
+    for name, is_free in zip(parameters.keys(), free, strict=True):
+        if is_free:
+            param = parameters[name]
+            subset.add(name, value=param.value, bounds=param.bounds)
+    return subset
+
+
+def _holds_fixed(optimiser: Callable) -> Callable:
+    """Run ``optimiser(objective, parameters, ...)`` over the free parameters."""
+
+    @functools.wraps(optimiser)
+    def wrapper(objective, parameters, *args, **kwargs):
+        if not isinstance(parameters, ParameterSet):
+            return optimiser(objective, parameters, *args, **kwargs)
+        free = ~parameters.fixed_mask()
+        if free.all():
+            return optimiser(objective, parameters, *args, **kwargs)
+        x_full = parameters.get_values()
+        reduced = _hold_residuals(objective, x_full, free)
+        if free.any():
+            result = optimiser(
+                reduced, _free_parameter_set(parameters, free), *args, **kwargs
+            )
+        else:
+            result = _evaluate_held(reduced(np.empty(0)), reduced)
+        result = _expand_held_result(result, x_full, free)
+        parameters.set_values(result.x)
+        return result
+
+    return wrapper
+
+
+@_holds_fixed
 def nlsq_optimize(
     objective: Callable[[np.ndarray], float | np.ndarray],
     parameters: ParameterSet,
@@ -1936,6 +2073,7 @@ def nlsq_optimize(
     return result
 
 
+@_holds_fixed
 def nlsq_multistart_optimize(
     objective: Callable[[np.ndarray], float | np.ndarray],
     parameters: ParameterSet,
@@ -2231,6 +2369,40 @@ def nlsq_multistart_optimize(
     return best_result
 
 
+def _curve_fit_holds_fixed(curve_fit: Callable) -> Callable:
+    """:func:`_holds_fixed` for the ``(model_fn, x, y, parameters)`` signature."""
+
+    @functools.wraps(curve_fit)
+    def wrapper(model_fn, x_data, y_data, parameters, *args, **kwargs):
+        free = ~parameters.fixed_mask()
+        if free.all():
+            return curve_fit(model_fn, x_data, y_data, parameters, *args, **kwargs)
+        x_full = parameters.get_values()
+
+        def reduced(x, v):
+            return _hold_residuals(lambda full: model_fn(x, full), x_full, free)(v)
+
+        if free.any():
+            subset = _free_parameter_set(parameters, free)
+            result = curve_fit(reduced, x_data, y_data, subset, *args, **kwargs)
+        else:
+            predicted = np.asarray(model_fn(x_data, x_full))
+            observed = np.asarray(y_data)
+            result = _evaluate_held(
+                _data_residuals(observed, predicted), y_data=observed
+            )
+        result = _expand_held_result(result, x_full, free)
+        # Prediction intervals must use the full model, not the reduced one
+        result._curve_fit_result = None
+        result._model_fn = model_fn
+        result._x_data = np.asarray(x_data)
+        parameters.set_values(result.x)
+        return result
+
+    return wrapper
+
+
+@_curve_fit_holds_fixed
 def nlsq_curve_fit(
     model_fn: Callable[[np.ndarray, np.ndarray], np.ndarray],
     x_data: np.ndarray,
@@ -2386,23 +2558,7 @@ def nlsq_curve_fit(
         y_pred = model_fn(x_data_np, popt)
         y_pred_np = np.asarray(y_pred)
 
-        # Compute residuals (handle complex data)
-        if np.iscomplexobj(y_data_np):
-            if np.iscomplexobj(y_pred_np):
-                # Both complex: residuals for real and imaginary parts
-                residuals_real = np.real(y_data_np) - np.real(y_pred_np)
-                residuals_imag = np.imag(y_data_np) - np.imag(y_pred_np)
-                residuals = np.concatenate([residuals_real, residuals_imag])
-            else:
-                # Complex data, real pred: use magnitude
-                residuals = np.abs(y_data_np) - y_pred_np
-        else:
-            if np.iscomplexobj(y_pred_np):
-                # Real data, complex pred: use magnitude of pred
-                residuals = y_data_np - np.abs(y_pred_np)
-            else:
-                # Both real
-                residuals = y_data_np - y_pred_np
+        residuals = _data_residuals(y_data_np, y_pred_np)
 
         # Create OptimizationResult - use factory for native CurveFitResult delegation
         if is_curve_fit_result and hasattr(curve_fit_result, "prediction_interval"):
@@ -2570,6 +2726,7 @@ def fit_with_nlsq(
     x0: np.ndarray,
     bounds: tuple[np.ndarray, np.ndarray] | None = None,
     y_data: Any = None,
+    fixed: Any = None,
     **kwargs,
 ) -> OptimizationResult:
     """Fit using nonlinear least squares with residual function.
@@ -2586,11 +2743,30 @@ def fit_with_nlsq(
             property computes correctly.  Without this, callers that pass
             a plain residual function (rather than a ResidualFunction from
             ``create_least_squares_objective``) see ``r_squared = None``.
+        fixed: Optional boolean mask of parameters to hold at their ``x0``
+            value, e.g. ``ParameterSet.fixed_mask()``.
         **kwargs: Additional arguments passed to optimize_with_bounds
 
     Returns:
         OptimizationResult with optimal parameters in .x attribute
     """
+    if fixed is not None and np.any(fixed):
+        free = ~np.asarray(fixed, dtype=bool)
+        x_full = np.asarray(x0, dtype=np.float64)
+        reduced = _hold_residuals(residual_fn, x_full, free)
+        if free.any():
+            sub_bounds = (
+                None
+                if bounds is None
+                else (np.asarray(bounds[0])[free], np.asarray(bounds[1])[free])
+            )
+            result = fit_with_nlsq(
+                reduced, x_full[free], sub_bounds, y_data=y_data, **kwargs
+            )
+        else:
+            result = _evaluate_held(reduced(np.empty(0)), reduced, y_data)
+        return _expand_held_result(result, x_full, free)
+
     # Convert bounds format: (lower_array, upper_array) -> list of tuples
     if bounds is not None:
         lower, upper = bounds

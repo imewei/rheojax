@@ -167,6 +167,7 @@ def fractional_nlsq_fit(
                 work.add(n, value=1.0, bounds=(float(np.log(lower[k])), hi))
             else:
                 work.add(n, value=1.0, bounds=params[n].bounds)
+            work[n].fixed = params[n].fixed
     else:
         to_obj, fit_fn, work = None, model_fn, params
 

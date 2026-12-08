@@ -137,7 +137,9 @@ def build_fit_result(
         except Exception:
             params_units[pname] = ""
 
-    n_params: int = len(param_names)
+    # Fixed parameters were not estimated and do not count in AIC/BIC
+    fixed = [n for n in param_names if getattr(model.parameters.get(n), "fixed", False)]
+    n_params: int = len(param_names) - len(fixed)
 
     # ------------------------------------------------------------------
     # Attached OptimizationResult + Fitted curve
@@ -240,6 +242,7 @@ def build_fit_result(
                 y_data=y_arr,
                 n_data=residuals.size,
                 _is_complex_split=_is_complex,
+                n_free_params=n_params if fixed else None,
             )
         except Exception as exc:
             logger.debug(

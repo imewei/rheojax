@@ -517,6 +517,7 @@ class FluidityLocal(FluidityBase):
                 units=src.units,
                 description=src.description,
             )
+            reduced[name].fixed = src.fixed
 
         def model_fn(x_data, params):
             p_map = dict(zip(reduced.keys(), params, strict=True))

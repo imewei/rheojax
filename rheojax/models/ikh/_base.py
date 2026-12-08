@@ -153,6 +153,7 @@ class IKHBase(BaseModel):
                 units=p.units,
                 description=p.description,
             )
+            sub[name].fixed = p.fixed
         held = dict(
             zip(self.parameters.keys(), self.parameters.get_values(), strict=True)
         )

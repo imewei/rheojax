@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -222,6 +223,8 @@ class Parameter:
         "_clamp_on_set",
         "_was_clamped",
         "prior",
+        "_fixed",
+        "_locked",
     )
 
     def __init__(
@@ -248,6 +251,8 @@ class Parameter:
         self._clamp_on_set = False
         self._was_clamped = False
         self.prior: dict[str, Any] | None = None
+        self._fixed = False
+        self._locked = False  # set while a fit runs: see hold_fixed()
         if logger.isEnabledFor(10):  # logging.DEBUG == 10
             logger.debug(
                 "Creating parameter",
@@ -375,6 +380,15 @@ class Parameter:
             self._clamp_on_set = False
 
     @property
+    def fixed(self) -> bool:
+        """True if NLSQ and Bayesian fits must hold the current value."""
+        return self._fixed or any(c.type == "fixed" for c in self.constraints)
+
+    @fixed.setter
+    def fixed(self, flag: bool) -> None:
+        self._fixed = bool(flag)
+
+    @property
     def value(self) -> float | None:
         """Get parameter value."""
         return self._value
@@ -382,6 +396,8 @@ class Parameter:
     @value.setter
     def value(self, val: float | None) -> None:
         """Set parameter value with validation."""
+        if self._locked:
+            return  # fixed, and a fit is running: data-driven seeds are ignored
         if val is None:
             self._value = None
             self._was_clamped = False
@@ -563,6 +579,8 @@ class Parameter:
         }
         if self.prior is not None:
             d["prior"] = self.prior
+        if self._fixed:
+            d["fixed"] = True
         if self.constraints:
             d["constraints"] = [c.to_dict() for c in self.constraints]
         return d
@@ -595,6 +613,7 @@ class Parameter:
                 )
         if data.get("prior") is not None:
             param.prior = data["prior"]
+        param.fixed = bool(data.get("fixed", False))
         return param
 
 
@@ -739,6 +758,8 @@ class ParameterSet:
             raise KeyError(f"Parameter '{name}' not found")
 
         param = self._parameters[name]
+        if param._locked:  # held for this fit: ignore the write, valid or not
+            return
 
         # Always build context dict so that relative constraints added after
         # initial parameter creation are not bypassed.  The cost is negligible
@@ -800,6 +821,62 @@ class ParameterSet:
         param = self._parameters[name]
         # bounds.setter auto-syncs the associated bounds constraint
         param.bounds = bounds
+
+    def fix(self, name: str, value: float | None = None) -> None:
+        """Hold a parameter at its current (or the given) value in fits.
+
+        Args:
+            name: Parameter name
+            value: New value to hold; ``None`` keeps the current one
+
+        Raises:
+            KeyError: If parameter not found
+            ValueError: If the value is invalid, or there is none to hold
+        """
+        if name not in self._parameters:
+            raise KeyError(f"Parameter '{name}' not found")
+        if value is not None:
+            self.set_value(name, value)
+        param = self._parameters[name]
+        if param.value is None:
+            raise ValueError(f"Parameter '{name}' has no value to hold fixed")
+        param.fixed = True
+
+    def unfix(self, name: str) -> None:
+        """Let a parameter be fitted again (see :meth:`fix`)."""
+        if name not in self._parameters:
+            raise KeyError(f"Parameter '{name}' not found")
+        param = self._parameters[name]
+        param.fixed = False
+        param.constraints = [c for c in param.constraints if c.type != "fixed"]
+
+    def fixed_mask(self) -> np.ndarray:
+        """Boolean array, in parameter order, marking the fixed parameters."""
+        return np.array([self._parameters[n].fixed for n in self._order], dtype=bool)
+
+    @contextmanager
+    def hold_fixed(self):
+        """Ignore writes to fixed parameters for the duration of a fit."""
+        held = [p for p in self._parameters.values() if p.fixed and not p._locked]
+        for p in held:
+            p._locked = True
+        try:
+            yield
+        finally:
+            for p in held:
+                p._locked = False
+
+    def require_all_free(self, what: str) -> None:
+        """Raise if a parameter is fixed in a fit that cannot hold it.
+
+        Raises:
+            NotImplementedError: Naming the fixed parameters
+        """
+        fixed = [n for n in self._order if self._parameters[n].fixed]
+        if fixed:
+            raise NotImplementedError(
+                f"{what} cannot hold fixed parameters {fixed}; unfix them"
+            )
 
     def get_values(self) -> np.ndarray:
         """Get all parameter values as array.
@@ -882,6 +959,11 @@ class ParameterSet:
                 )
             pairs = [(n, float(v)) for n, v in zip(self._order, values, strict=False)]
 
+        # Held parameters keep their value, and their constraints still bind the
+        # free ones, so validate them at that value and skip only the write
+        held = {n for n, _ in pairs if self._parameters[n]._locked}
+        pairs = [(n, self._parameters[n].value if n in held else v) for n, v in pairs]
+
         # All-or-nothing: roll back already-applied values if any one is rejected
         # (e.g. out of bounds) so a failed call never leaves a half-updated set.
         previous = {name: self._parameters[name].value for name, _ in pairs}
@@ -900,7 +982,8 @@ class ParameterSet:
                 )
         try:
             for name, value in pairs:
-                self._parameters[name].value = value
+                if name not in held:
+                    self._parameters[name].value = value
         except Exception:
             for name, old in previous.items():
                 self._parameters[name].value = old

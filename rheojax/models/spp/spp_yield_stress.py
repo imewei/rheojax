@@ -283,10 +283,30 @@ class SPPYieldStress(BaseModel):
         if len(log_gamma) < 2:
             raise ValueError("Need at least 2 valid data points for fitting")
 
-        # Linear regression
-        coeffs = np.polyfit(log_gamma, log_sigma, 1)
-        exponent = float(coeffs[0])
-        scale = float(np.exp(coeffs[1]))
+        # Linear regression, solving only for the coefficients that are not fixed
+        prefix = "sigma_sy" if yield_type == "static" else "sigma_dy"
+        p_scale = self.parameters[f"{prefix}_scale"]
+        p_exp = self.parameters[f"{prefix}_exp"]
+        # One free coefficient: the loss is a parabola in it, so clipping to the
+        # bounds gives the constrained optimum
+        if p_exp.fixed:
+            exponent = float(p_exp.value)
+            if p_scale.fixed:
+                scale = float(p_scale.value)
+            else:
+                scale = float(np.exp(np.mean(log_sigma - exponent * log_gamma)))
+                scale = float(np.clip(scale, *p_scale.bounds))
+        elif p_scale.fixed:
+            scale = float(p_scale.value)
+            norm = float(np.sum(log_gamma**2))
+            if norm == 0.0:
+                raise ValueError("All amplitudes are 1: the exponent is undetermined")
+            exponent = float(np.sum(log_gamma * (log_sigma - np.log(scale))) / norm)
+            exponent = float(np.clip(exponent, *p_exp.bounds))
+        else:
+            coeffs = np.polyfit(log_gamma, log_sigma, 1)
+            exponent = float(coeffs[0])
+            scale = float(np.exp(coeffs[1]))
 
         # Compute NLSQ residual std for data-informed Bayesian noise prior
         predicted = scale * gamma_0_array[valid_mask] ** exponent
@@ -382,10 +402,11 @@ class SPPYieldStress(BaseModel):
             ("K_flow", eta_est),
             ("n_power_law", n_est),
         ):
-            lo, hi = self.parameters[name].bounds
-            flow_params.add(
-                name=name, value=float(np.clip(value, lo, hi)), bounds=(lo, hi)
-            )
+            param = self.parameters[name]
+            lo, hi = param.bounds
+            start = param.value if param.fixed else float(np.clip(value, lo, hi))
+            flow_params.add(name=name, value=start, bounds=(lo, hi))
+            flow_params[name].fixed = param.fixed
 
         names = ("sigma_dy_scale", "K_flow", "n_power_law")
         initial = [flow_params.get_value(name) for name in names]

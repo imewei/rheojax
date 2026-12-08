@@ -227,6 +227,14 @@ def build_numpyro_model(
         getattr(model_self, "_bayesian_nan_safe_grad_reeval", False)
     )
 
+    # Parameters held with ParameterSet.fix() are constants of the model
+    _fixed_values: dict[str, float] = {}
+    if hasattr(model_self, "parameters"):
+        for _pname in param_names:
+            _pobj = model_self.parameters.get(_pname)
+            if _pobj is not None and _pobj.fixed:
+                _fixed_values[_pname] = float(_pobj.value)
+
     # Skip cache when prior_factory or param-level priors are set
     if not has_ndarray_kwargs and prior_factory is None and not _has_param_priors:
         # R5-JAX-007: scale_info values may be JAX Device arrays when a
@@ -266,6 +274,7 @@ def build_numpyro_model(
                     )
                 ),
                 _nan_safe_grad_reeval,
+                tuple(sorted(_fixed_values.items())),
             )
         if cache_key in model_self._closure_cache:
             model_self._closure_cache.move_to_end(cache_key)
@@ -309,6 +318,9 @@ def build_numpyro_model(
         # Sample parameters from priors
         params_dict = {}
         for name in param_names:
+            if name in _fixed_values:  # takes precedence over any prior
+                params_dict[name] = numpyro.deterministic(name, _fixed_values[name])
+                continue
             lower, upper = param_bounds[name]
             # ``None`` means unbounded on that side (same as Parameter.bounds).
             lower = -float("inf") if lower is None else float(lower)

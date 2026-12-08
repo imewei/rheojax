@@ -403,6 +403,7 @@ class ITTMCTBase(BaseModel):
             residual_func,
             initial_values,
             bounds=bounds,
+            fixed=self.parameters.fixed_mask(),
             method="scipy",
             y_data=sigma,
         )
@@ -488,6 +489,7 @@ class ITTMCTBase(BaseModel):
             residual_func,
             initial_values,
             bounds=bounds,
+            fixed=self.parameters.fixed_mask(),
             y_data=G_star,
             **kwargs,
         )
@@ -552,6 +554,7 @@ class ITTMCTBase(BaseModel):
             residual_func,
             initial_values,
             bounds=bounds,
+            fixed=self.parameters.fixed_mask(),
             y_data=sigma,
             **kwargs,
         )
@@ -616,6 +619,7 @@ class ITTMCTBase(BaseModel):
             residual_func,
             initial_values,
             bounds=bounds,
+            fixed=self.parameters.fixed_mask(),
             y_data=J,
             **kwargs,
         )
@@ -680,6 +684,7 @@ class ITTMCTBase(BaseModel):
             residual_func,
             initial_values,
             bounds=bounds,
+            fixed=self.parameters.fixed_mask(),
             y_data=sigma,
             **kwargs,
         )
@@ -747,6 +752,7 @@ class ITTMCTBase(BaseModel):
             residual_func,
             initial_values,
             bounds=bounds,
+            fixed=self.parameters.fixed_mask(),
             y_data=sigma,
             **kwargs,
         )

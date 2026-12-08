@@ -877,15 +877,18 @@ class BayesianMixin:
                 "q95": float(qs[4]),
             }
 
-        # Fixed parameters (equal bounds -> numpyro.deterministic constants, same
-        # tolerance as numpyro_model_builder) have no chain variance, so R-hat/ESS
+        # Fixed parameters (ParameterSet.fix, or equal bounds: both become
+        # numpyro.deterministic constants in numpyro_model_builder) have no chain variance, so R-hat/ESS
         # are undefined (NaN) by construction; exclude them so they do not mark
         # every fit's diagnostics invalid.
         fixed_names = {
             n
             for n in param_names
-            if (b := self.parameters[n].bounds) is not None
-            and abs(float(b[1]) - float(b[0])) < 1e-10 * max(abs(float(b[0])), 1.0)
+            if self.parameters[n].fixed
+            or (
+                (b := self.parameters[n].bounds) is not None
+                and abs(float(b[1]) - float(b[0])) < 1e-10 * max(abs(float(b[0])), 1.0)
+            )
         }
         diag_samples = (
             grouped_samples if len(grouped_samples) > 0 else posterior_samples
@@ -967,6 +970,12 @@ class BayesianMixin:
 
         for param_name in self.parameters:
             param = self.parameters.get(param_name)
+
+            if param is not None and param.fixed:
+                prior_samples[param_name] = np.full(
+                    num_samples, param.value, dtype=np.float64
+                )
+                continue
 
             if param is None or param.bounds is None:
                 logger.error(
