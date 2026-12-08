@@ -111,6 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Maxwell` relaxation `fit` could return its starting values, or a modulus on the upper bound, and report success on noisy data: the starting estimate used the slope between two neighbouring points. Each result is now compared with a search over the relaxation time; if the search halves the cost, the fit is run again from there. Other results are unchanged.
 - HebraudLequeux transient protocols counted the stress bin at `+sigma_c` as yielded but not the one at `-sigma_c`, which stressed a resting sample and shifted the viscosity.
 - `fit_bayesian` warns when it starts without an NLSQ warm start: with wide priors NUTS can report good R-hat for a posterior far from the data.
 - Flow-model fits with narrowed parameter bounds no longer raise on their own starting guess. `OWChirp.get_harmonics` reads each harmonic at its frequency instead of the largest value nearby, the GUI labels its range in Hz and the CLI accepts `frequency_range=MIN,MAX`. Mutation Number GUI choices match the implemented ones; Arrhenius shifting can be given `E_a`; the column mapper can leave Y2 and temperature unset. `ITTMCTIsotropic.get_prony_modes()` no longer raises, and warns that its microscopic correlator is not quantitative. `auto_p0` does not depend on the row order.

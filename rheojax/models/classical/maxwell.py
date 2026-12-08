@@ -261,7 +261,7 @@ class Maxwell(BaseModel):
         # already resolved above (incl. the relaxation baseline-offset
         # correction folded into y_np), so pass it explicitly rather than
         # letting _standard_nlsq_fit re-resolve it from raw X/y.
-        return self._standard_nlsq_fit(
+        self._standard_nlsq_fit(
             x_np,
             y_np,
             model_fn,
@@ -269,6 +269,88 @@ class Maxwell(BaseModel):
             normalize=True,
             **kwargs,
         )
+        if test_mode == TestMode.RELAXATION:
+            self._refit_if_stalled(x_np, y_np, model_fn, kwargs)
+        return self
+
+    def _refit_if_stalled(self, t, g, model_fn, kwargs) -> None:
+        """Refit when a search over tau = eta/G0 halves the first cost.
+
+        The first start uses the slope between two early points. Noise can make
+        that unusable or far too steep, and the optimizer then stops where the
+        model is flat and reports success. A coarse search cannot beat a real
+        minimum, so only fits that missed one are run again. The factor of two
+        keeps noise-level differences from moving a result.
+        """
+        first = self._nlsq_result
+        stopped = "callback" in str(first.message)  # the user asked to stop
+        if stopped or np.ndim(g) != 1 or np.iscomplexobj(g) or not np.max(t) > 0:
+            return
+
+        g0_param = self.parameters.get("G0")
+        eta_param = self.parameters.get("eta")
+        assert g0_param is not None and eta_param is not None, (
+            "Maxwell model must define 'G0' and 'eta' parameters"
+        )
+        fitted = (
+            self.parameters.get_value("G0"),
+            self.parameters.get_value("eta"),
+        )
+
+        from rheojax.utils.optimization import create_least_squares_objective
+
+        after = np.asarray(t) >= 0  # earlier samples cost the same for any fit
+        x, y = jnp.asarray(t[after]), jnp.asarray(g[after])
+        objective = create_least_squares_objective(
+            model_fn,
+            x,
+            y,
+            normalize=True,
+            use_log_residuals=kwargs.get("use_log_residuals", False),
+        )
+        g0_bounds = g0_param.bounds or (1e-3, 1e9)
+        eta_bounds = eta_param.bounds or (1e-6, 1e12)
+        t_min = float(np.min(t[after]))
+
+        def trial(tau):
+            if g0_param.fixed:
+                g0 = fitted[0]
+            elif eta_param.fixed:
+                g0 = fitted[1] / tau
+            else:  # least-squares amplitude, shifted so it cannot underflow
+                basis = jnp.exp(-(x - t_min) / tau)
+                amplitude = jnp.dot(basis, y) / jnp.dot(basis, basis)
+                g0 = amplitude * jnp.exp(jnp.minimum(t_min / tau, 700.0))
+            g0 = jnp.clip(g0, *g0_bounds)
+            eta = fitted[1] if eta_param.fixed else jnp.clip(g0 * tau, *eta_bounds)
+            start = jnp.array([g0, eta])
+            return jnp.sum(objective(start) ** 2), start
+
+        taus = jnp.asarray(np.max(t) * np.logspace(-4, 3, 300))
+        costs, starts = jax.lax.map(trial, taus)
+        costs = np.where(np.isfinite(costs), costs, np.inf)
+        best = int(np.argmin(costs))
+        if not costs[best] < 0.5 * float(jnp.sum(objective(jnp.array(fitted)) ** 2)):
+            return
+        g0, eta = (float(value) for value in starts[best])
+
+        try:
+            # Together: a constraint may relate the two parameters.
+            self.parameters.set_values([g0, eta])
+            self._standard_nlsq_fit(
+                t,
+                g,
+                model_fn,
+                test_mode=self._test_mode,
+                normalize=True,
+                **{**kwargs, "use_multi_start": False},
+            )
+            if self._nlsq_result.fun < first.fun:
+                return
+        except (ValueError, RuntimeError) as exc:  # e.g. a custom constraint
+            logger.debug("Relaxation refit rejected", error_message=str(exc))
+        self._nlsq_result = first
+        self.parameters.set_values(list(fitted))
 
     def _initialize_relaxation_parameters(self, X, y) -> bool:
         """Estimate G0 and eta from relaxation data for faster convergence."""
