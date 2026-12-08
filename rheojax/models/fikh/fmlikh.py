@@ -8,6 +8,7 @@ Key Features:
     - Multiple viscoelastic modes (Prony-series-like)
     - Per-mode: G_i, eta_i, C_i, gamma_dyn_i
     - Shared: sigma_y0, delta_sigma_y, tau_thix, Gamma, thermal params
+      (shared stresses are totals: each mode carries 1/n_modes of them)
     - Optional per-mode or shared fractional order
 
 Use Cases:
@@ -222,7 +223,7 @@ class FMLIKH(FIKHBase):
 
         Returns:
             Dictionary with mode-specific parameters (G, eta, C, gamma_dyn)
-            plus all shared parameters.
+            plus the shared parameters, stress-like ones divided by n_modes.
         """
         # F-030: build a clean dict with only the keys the kernel expects,
         # instead of copying all params (which leaks G_0, G_1, etc.)
@@ -234,6 +235,14 @@ class FMLIKH(FIKHBase):
                 for p in ("G_", "eta_", "C_", "gamma_dyn_", "alpha_")
             )
         }
+
+        # The shared stresses and plastic viscosity describe the whole material,
+        # so each of the parallel modes carries 1/n_modes of them. Heat capacity
+        # and cooling are split too: each mode's temperature then follows the
+        # heat balance of FIKH when the modes are identical.
+        for key in ("sigma_y0", "delta_sigma_y", "Q_iso", "mu_p", "rho_cp", "h"):
+            if key in mode_params:
+                mode_params[key] = mode_params[key] / self._n_modes
 
         # Set modal parameters
         mode_params["G"] = params.get(f"G_{mode_idx}", 1e3)
