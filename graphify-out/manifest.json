@@ -750,9 +750,9 @@
     "semantic_hash": "cb3fee86630348487c23e69832fa69dd"
   },
   "rheojax/models/classical/maxwell.py": {
-    "mtime": 1796707374.2445722,
-    "seen": 1796708468.7082894,
-    "ast_hash": "234a348a73aeaf5b377cbfc23f05e724",
+    "mtime": 1796714492.620447,
+    "seen": 1796715852.859956,
+    "ast_hash": "fca40d45e0ea555c5eba1718aed09af3",
     "semantic_hash": ""
   },
   "rheojax/models/classical/springpot.py": {
@@ -3774,9 +3774,9 @@
     "semantic_hash": "56b2e5c7f1f6f34d083f16e6855a88f5"
   },
   "docs/source/models/classical/maxwell.rst": {
-    "mtime": 1796707976.9624293,
-    "seen": 1796708468.7095788,
-    "ast_hash": "90a1c05d2b13bbfbae0511b875ca55d1",
+    "mtime": 1796708679.499514,
+    "seen": 1796715852.8612607,
+    "ast_hash": "0bb9e80b4c67f0ec1e7ccd15e7673520",
     "semantic_hash": ""
   },
   "docs/source/models/classical/springpot.rst": {
@@ -7149,6 +7149,12 @@
     "mtime": 1796707356.9296086,
     "seen": 1796708468.7090523,
     "ast_hash": "c01582742144c984aa9d16a5db3cc866",
+    "semantic_hash": ""
+  },
+  "tests/models/classical/test_maxwell_relaxation_fit.py": {
+    "mtime": 1796714482.0804622,
+    "seen": 1796715852.8607252,
+    "ast_hash": "58afb8fd2d7844aaf4e777dbdfc4c889",
     "semantic_hash": ""
   }
 }
