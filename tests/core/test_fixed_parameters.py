@@ -8,6 +8,7 @@ from rheojax.core.parameters import Parameter, ParameterConstraint, ParameterSet
 from rheojax.models import (
     DMTLocal,
     GeneralizedMaxwell,
+    HebraudLequeux,
     HerschelBulkley,
     Maxwell,
     SPPYieldStress,
@@ -158,8 +159,15 @@ def test_bayesian_holds_fixed_values_even_with_a_custom_prior():
             {"test_mode": "relaxation"},
             "G_inf",
         ),
+        (
+            HebraudLequeux(),
+            np.linspace(0.1, 2.0, 6),
+            np.exp(-np.linspace(0.1, 2.0, 6)),
+            {"test_mode": "relaxation", "gamma0": 0.1},
+            "alpha",
+        ),
     ],
-    ids=["gmm"],
+    ids=["gmm", "hl_relaxation"],
 )
 def test_unsupported_fit_paths_refuse_fixed_parameters(model, x, y, kwargs, name):
     model.parameters.fix(name)
@@ -269,6 +277,17 @@ def test_spp_amplitude_sweep_honours_a_fixed_exponent():
     assert model.parameters.get_value("sigma_dy_scale") == pytest.approx(
         np.exp(np.mean(np.log(stress)))
     )
+
+
+def test_reconstructed_fit_result_does_not_charge_for_held_parameters():
+    rates = np.geomspace(1e-3, 5.0, 8)
+    model = HebraudLequeux()
+    for name, value in (("alpha", 0.7), ("tau", 0.5), ("sigma_c", 40.0)):
+        model.parameters.fix(name, value)
+    stress = np.asarray(model.predict(rates, test_mode="flow_curve")) + 1.0
+    result = model.fit(rates, stress, test_mode="flow_curve", return_result=True)
+    rss = float(np.sum((stress - np.asarray(model.predict(rates))) ** 2))
+    assert result.aic == pytest.approx(rates.size * np.log(rss / rates.size), abs=1e-6)
 
 
 @pytest.mark.parametrize("complex_data", [False, True])

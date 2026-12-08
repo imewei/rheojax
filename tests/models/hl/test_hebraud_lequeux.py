@@ -313,48 +313,6 @@ class TestHLModelFunction:
         with pytest.raises(ValueError, match="Unknown test mode"):
             model.predict(np.linspace(0, 1, 5))
 
-    def test_model_function_flow_curve_fallback(self, model, monkeypatch):
-        """Flow-curve Bayesian path falls back when the primary solve raises."""
-        import rheojax.models.hl.hebraud_lequeux as hl_mod
-
-        calls = {"n": 0}
-
-        def flaky_flow_curve(
-            gdot,
-            alpha,
-            tau,
-            sigma_c,
-            dt,
-            sigma_max,
-            n_bins,
-            per_rate_schedule=None,
-            modulus=None,
-        ):
-            calls["n"] += 1
-            if per_rate_schedule is not None:
-                # Primary (scheduled) path raises -> triggers fallback branch.
-                raise RuntimeError("forced primary failure")
-            g = np.abs(np.asarray(gdot, dtype=np.float64))
-            return jnp.asarray(0.5 * sigma_c + 0.1 * np.sqrt(g))
-
-        monkeypatch.setattr(hl_mod, "run_flow_curve", flaky_flow_curve)
-
-        model._test_mode = "flow_curve"
-        model._last_fit_kwargs = {
-            "_stress_scale": 1.0,
-            "_sigma_max_min_norm": 5.0,
-            "_n_bins_fit": 51,
-            "_tau_est": 1.0,
-            "_sigma_c_est": 1.0,
-            "_precomputed_schedule": None,
-        }
-        gdot = np.array([0.1, 1.0])
-        out = np.asarray(model.model_function(gdot, self._params()))
-        assert out.shape == gdot.shape
-        assert np.all(np.isfinite(out))
-        # Both the failing primary and the succeeding fallback ran.
-        assert calls["n"] == 2
-
 
 class TestHLOscillation:
     """SAOS/oscillation fit + predict path (exercises _fit_oscillation)."""
@@ -396,95 +354,6 @@ class TestHLOscillation:
         # Fitted parameters land inside their declared bounds.
         assert 0.01 <= model.parameters.get_value("alpha") <= 0.99
         assert model.parameters.get_value("sigma_c") > 0
-
-
-class TestHLSteadyShear:
-    """Steady-shear (flow-curve) fit path (_fit_steady_shear).
-
-    The real HL PDE flow-curve solver is far too slow to run through the
-    hardcoded 5-start x 200-eval Nelder-Mead loop inside a test timeout
-    (the pre-existing slow ``test_flow_curve_prediction`` times out for the
-    same reason). We stub ``run_flow_curve`` with a cheap monotonic surrogate
-    so the fit/predict *orchestration* (normalization, multi-start loop,
-    parameter clipping, schedule precompute, predict rescaling) is exercised
-    without paying for the PDE integration.
-    """
-
-    def test_steady_shear_fit_and_predict(self, monkeypatch):
-        import rheojax.models.hl.hebraud_lequeux as hl_mod
-
-        def fake_flow_curve(
-            gdot,
-            alpha,
-            tau,
-            sigma_c,
-            dt,
-            sigma_max,
-            n_bins,
-            per_rate_schedule=None,
-            modulus=None,
-        ):
-            g = np.abs(np.asarray(gdot, dtype=np.float64))
-            # Herschel-Bulkley-like surrogate: finite yield + sqrt-rate tail.
-            return jnp.asarray(0.5 * sigma_c + 0.1 * np.sqrt(g))
-
-        monkeypatch.setattr(hl_mod, "run_flow_curve", fake_flow_curve)
-
-        model = HebraudLequeux()
-        gdot = np.array([1.0, 3.16, 10.0])
-        stress = np.array([0.6, 0.9, 1.6])
-        model.fit(gdot, stress, test_mode="flow_curve")
-        assert model.fitted_
-        # Multi-start stored the normalization/schedule bookkeeping.
-        assert "_stress_scale" in model._last_fit_kwargs
-        assert "_precomputed_schedule" in model._last_fit_kwargs
-        assert len(model._last_fit_kwargs["_precomputed_schedule"]) == len(gdot)
-
-        pred = model.predict(gdot)
-        assert pred.shape == gdot.shape
-        assert np.all(np.isfinite(pred))
-        # Surrogate is monotonic in shear rate; verifies predict rescaling.
-        assert np.all(np.diff(pred) > 0)
-        assert pred[0] > 0.0
-        # Fitted params respect their declared bounds.
-        assert 0.01 <= model.parameters.get_value("alpha") <= 0.99
-        assert model.parameters.get_value("sigma_c") > 0
-
-    def test_steady_shear_model_function(self, monkeypatch):
-        """Bayesian flow-curve branch (normalized units) with stubbed kernel."""
-        import rheojax.models.hl.hebraud_lequeux as hl_mod
-
-        def fake_flow_curve(
-            gdot,
-            alpha,
-            tau,
-            sigma_c,
-            dt,
-            sigma_max,
-            n_bins,
-            per_rate_schedule=None,
-            modulus=None,
-        ):
-            g = np.abs(np.asarray(gdot, dtype=np.float64))
-            return jnp.asarray(0.5 * sigma_c + 0.1 * np.sqrt(g))
-
-        monkeypatch.setattr(hl_mod, "run_flow_curve", fake_flow_curve)
-
-        model = HebraudLequeux()
-        model._test_mode = "flow_curve"
-        model._last_fit_kwargs = {
-            "_stress_scale": 2.0,
-            "_sigma_max_min_norm": 5.0,
-            "_n_bins_fit": 51,
-            "_tau_est": 1.0,
-            "_sigma_c_est": 2.0,
-            "_precomputed_schedule": None,
-        }
-        gdot = np.array([0.1, 1.0, 10.0])
-        params = jnp.array([0.3, 1.0, 2.0])
-        out = np.asarray(model.model_function(gdot, params))
-        assert out.shape == gdot.shape
-        assert np.all(np.isfinite(out))
 
 
 class TestHLPhaseAndGrid:
@@ -569,46 +438,6 @@ class TestHLCreepWarmStart:
         model._fit_creep(t, compliance, stress_target=50.0, max_iter=1)
 
         assert model.parameters.get_value("sigma_c") == pytest.approx(75.0)
-
-
-class TestHLFlowCurveNormalization:
-    """Regression for the flow-curve stress_scale epsilon-guard (root-cause fix).
-
-    The normalization must use the *magnitude* of the low-rate stress, like
-    every other epsilon-guard in the file, so a small negative low-rate
-    stress sample doesn't collapse stress_scale to ~1e-12.
-    """
-
-    def test_negative_low_rate_stress_normalizes_by_magnitude(self, monkeypatch):
-        import rheojax.models.hl.hebraud_lequeux as hl_mod
-
-        def fake_flow_curve(
-            gdot,
-            alpha,
-            tau,
-            sigma_c,
-            dt,
-            sigma_max,
-            n_bins,
-            per_rate_schedule=None,
-            modulus=None,
-        ):
-            g = np.abs(np.asarray(gdot, dtype=np.float64))
-            return jnp.asarray(0.5 * sigma_c + 0.1 * np.sqrt(g))
-
-        monkeypatch.setattr(hl_mod, "run_flow_curve", fake_flow_curve)
-
-        model = HebraudLequeux()
-        gdot = np.array([-1e-3, 1.0, 3.16, 10.0])
-        # Low-rate sample (nearest gdot=0) has a small negative stress, as
-        # can happen from measurement noise near the yield point.
-        stress = np.array([-0.05, 0.6, 0.9, 1.6])
-        model.fit(gdot, stress, test_mode="flow_curve", max_iter=1)
-
-        stress_scale = model._last_fit_kwargs["_stress_scale"]
-        assert stress_scale == pytest.approx(0.05)
-        # Without the fix stress_scale would collapse to 1e-12.
-        assert stress_scale > 1e-6
 
 
 class TestHLPredictKwargs:

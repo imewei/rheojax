@@ -407,181 +407,90 @@ class HebraudLequeux(BaseModel):
         return super().fit_bayesian(X, y, *args, **_canonical_protocol_kwargs(kwargs))
 
     def _fit_steady_shear(self, gdot: np.ndarray, stress: np.ndarray, **kwargs):
-        """Fit flow curve using derivative-free optimization.
+        """Fit a flow curve with the stationary solution of the HL equation.
 
-        The HL PDE solver has sharp gradients near the glass transition
-        (alpha ~ 0.5) that cause overflow in finite-difference Jacobians.
-        We use Nelder-Mead (derivative-free) with multi-start and log-space
-        MSE to robustly fit flow curves spanning multiple decades.
-
-        Stress is normalized by the low-rate plateau so sigma_c ~ 2
-        (HL yield stress ≈ sigma_c/2), and tau is parameterized in
-        log10-space for better scaling.
+        Least squares in log10(stress), with ``tau`` and ``sigma_c`` varied
+        logarithmically because they span decades. A coarse (alpha, tau) scan,
+        with ``sigma_c`` solved in closed form (stress is proportional to it
+        when G0 = sigma_c), supplies the starting point.
         """
-        import time as _time
+        from rheojax.utils.optimization import nlsq_optimize
 
-        from scipy.optimize import minimize
+        gdot_np = np.asarray(gdot, dtype=np.float64)
+        stress_np = np.abs(np.asarray(stress, dtype=np.float64))
+        used = gdot_np != 0
+        if not used.any():
+            raise ValueError("flow-curve fit needs at least one nonzero shear rate")
+        rates = jnp.asarray(gdot_np[used])
+        log_data = jnp.log10(jnp.maximum(jnp.asarray(stress_np[used]), 1e-20))
 
-        from rheojax.utils.hl_kernels import _compute_dt_and_steps_for_rate
+        g0 = self._last_fit_kwargs.get("_G0_relax")  # same modulus as _predict
 
-        # --- Normalize by low-rate stress ---
-        idx_low = int(np.argmin(np.abs(gdot)))
-        stress_scale = max(abs(float(stress[idx_low])), 1e-12)
-        stress_norm = stress / stress_scale
+        def log_curve(alpha, tau, sigma_c, modulus=None):
+            pred = run_flow_curve(rates, alpha, tau, sigma_c, modulus=modulus)
+            return jnp.log10(jnp.maximum(jnp.abs(pred), 1e-20))
 
-        gdot_jax = jnp.asarray(gdot, dtype=jnp.float64)
-        target = np.asarray(stress_norm, dtype=np.float64)
-        target_safe = np.maximum(target, 1e-10)
-        max_stress_norm = float(np.max(stress_norm))
-
-        # Grid: n_bins=201 for fitting speed (501 for final predictions)
-        n_bins_fit = 201
-        # Minimum sigma_max covers the data stress range
-        sigma_max_min = 1.5 * max_stress_norm
-
-        # --- Cost: log-space MSE with dynamic grid per sigma_c ---
-        def cost_fn(x):
-            alpha_v = x[0]
-            tau_v = 10.0 ** x[1]
-            sigma_c_v = x[2]
-            if not (0.01 <= alpha_v <= 0.99):
-                return 1e6
-            if not (0.1 <= sigma_c_v <= 15.0):
-                return 1e6
-            try:
-                # Dynamic sigma_max: always covers yield boundary AND data
-                sigma_max_v = max(5.0 * sigma_c_v, sigma_max_min)
-                ds_v = 2.0 * sigma_max_v / (n_bins_fit - 1)
-                schedule = [
-                    _compute_dt_and_steps_for_rate(
-                        abs(float(g)),
-                        tau_v,
-                        sigma_c_v,
-                        ds=ds_v,
-                        max_steps=5_000,
-                        bucket_size=5_000,
-                    )
-                    for g in gdot
-                ]
-                pred = np.array(
-                    run_flow_curve(
-                        gdot_jax,
-                        alpha_v,
-                        tau_v,
-                        sigma_c_v,
-                        0.005,
-                        sigma_max_v,
-                        n_bins_fit,
-                        per_rate_schedule=schedule,
-                    )
-                )
-                pred_safe = np.maximum(np.abs(pred), 1e-10)
-                log_resid = np.log10(pred_safe) - np.log10(target_safe)
-                return float(np.mean(log_resid**2))
-            except Exception as exc:
-                logger.debug("Flow curve cost_fn exception: %s", exc)
-                return 1e6
-
-        # --- Multi-start Nelder-Mead ---
-        # x = [alpha, log10(tau), sigma_c_norm]
-        # HL yield stress ≈ sigma_c/2, so sigma_c ~ 2 for normalized data.
-        #
-        # The (alpha, tau, sigma_c) landscape is degenerate: multiple
-        # triplets produce similar normalized flow curves due to the
-        # sigma_c scale invariance.  Using 5 starts spread across the
-        # physically plausible region and 200 function evaluations per
-        # start gives the simplex enough room to escape shallow basins.
-        starts = [
-            [0.10, -1.3, 2.5],  # alpha=0.10, tau=0.05, sigma_c=2.5
-            [0.30, -2.0, 3.0],  # alpha=0.30, tau=0.01, sigma_c=3.0
-            [0.50, -0.5, 2.0],  # alpha=0.50, tau=0.32, sigma_c=2.0
-            [0.20, -1.0, 4.0],  # alpha=0.20, tau=0.10, sigma_c=4.0
-            [0.40, -1.5, 1.5],  # alpha=0.40, tau=0.03, sigma_c=1.5
-        ]
-
-        # Honor max_iter (like SGR's Nelder-Mead path): each PDE cost_fn eval
-        # runs len(gdot) scans of >=5000 steps, so the eval budget dominates
-        # runtime. A small max_iter (warm/quick fit) uses one start with a
-        # tight maxfev; the default full fit keeps 5 starts x 200 evals.
-        max_iter_kw = kwargs.get("max_iter")
-        if max_iter_kw is not None:
-            maxfev = max(int(max_iter_kw), 1)
-            starts = starts if maxfev >= 200 else starts[:1]
-        else:
-            maxfev = 200
-
-        best_x = starts[0]
-        best_cost = np.inf
-        t0 = _time.time()
-
-        # Extract callback for cancellation support (F-HL-009)
-        _callback = kwargs.get("callback")
-
-        for i, x0 in enumerate(starts):
-            try:
-                res = minimize(
-                    cost_fn,
-                    x0,
-                    method="Nelder-Mead",
-                    callback=_callback,
-                    options={
-                        "maxfev": maxfev,
-                        "xatol": 0.01,
-                        "fatol": 0.002,
-                        "adaptive": True,
-                    },
-                )
-                if res.fun < best_cost:
-                    best_cost = res.fun
-                    best_x = res.x.copy()
-                    logger.info(
-                        f"Start {i + 1}/{len(starts)}: cost={res.fun:.5f}, "
-                        f"alpha={res.x[0]:.3f}, tau={10 ** res.x[1]:.3e}, "
-                        f"sigma_c={res.x[2]:.3f} ({res.nfev} evals)"
-                    )
-            except Exception as e:
-                logger.warning(f"Start {i + 1} failed: {e}")
-
-        elapsed = _time.time() - t0
-        logger.info(f"HL fit: {elapsed:.1f}s, best cost={best_cost:.5f}")
-
-        # --- Set fitted parameters ---
-        alpha_fit = float(np.clip(best_x[0], 0.01, 0.99))
-        tau_fit = float(10.0 ** np.clip(best_x[1], -6, 4))
-        sigma_c_fit = float(np.clip(best_x[2], 0.1, 15.0))
-
-        self.parameters.set_value("alpha", alpha_fit)
-        self.parameters.set_value("tau", tau_fit)
-        self.parameters.set_value("sigma_c", sigma_c_fit * stress_scale)
-
-        # Store for predict/Bayesian
-        _tau_val = self.parameters.get_value("tau")
-        self._last_fit_kwargs["_tau_est"] = float(1.0 if _tau_val is None else _tau_val)
-        _sc_val = self.parameters.get_value("sigma_c")
-        self._last_fit_kwargs["_sigma_c_est"] = float(
-            1.0 if _sc_val is None else _sc_val
+        bounds = {n: self.parameters[n].bounds for n in ("alpha", "tau", "sigma_c")}
+        current = {n: float(self.parameters.get_value(n)) for n in bounds}
+        tau_mid = 1.0 / float(np.median(np.abs(gdot_np[used])))
+        held = {n: self.parameters[n].fixed for n in bounds}
+        alphas = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.85, current["alpha"]]
+        taus = [*(tau_mid * np.logspace(-3, 3, 13)), current["tau"]]
+        if held["alpha"]:
+            alphas = [current["alpha"]]
+        if held["tau"]:
+            taus = [current["tau"]]
+        grid = np.array(
+            [
+                (np.clip(a, *bounds["alpha"]), np.clip(t, *bounds["tau"]))
+                for a in alphas
+                for t in taus
+            ]
         )
-        self._last_fit_kwargs["_stress_scale"] = stress_scale
-        self._last_fit_kwargs["_sigma_max_min_norm"] = sigma_max_min
-        self._last_fit_kwargs["_n_bins_fit"] = n_bins_fit
-        _sc_phys_val = self.parameters.get_value("sigma_c")
-        sc_phys = float(1.0 if _sc_phys_val is None else _sc_phys_val)
-        self._last_fit_kwargs["_sigma_max"] = max(5.0, self.grid_sigma_factor * sc_phys)
+        unit = jax.vmap(log_curve, in_axes=(0, 0, None))(
+            jnp.asarray(grid[:, 0]), jnp.asarray(grid[:, 1]), 1.0
+        )
+        log_sc = jnp.clip(
+            jnp.mean(log_data - unit, axis=1), *np.log10(bounds["sigma_c"])
+        )
+        if held["sigma_c"]:
+            log_sc = jnp.full_like(log_sc, np.log10(current["sigma_c"]))
+        cost = jnp.mean((unit + log_sc[:, None] - log_data) ** 2, axis=1)
+        best = int(jnp.argmin(cost))
 
-        # Precompute per-rate schedule for Bayesian model_function.
-        # This avoids np.asarray(X_jax) inside JIT which can fail if
-        # jit_model_args=True or NumPyro traces model arguments.
-        sc_norm_est = (sc_phys / stress_scale) if stress_scale > 0 else 1.0
-        sigma_max_norm = max(5.0 * sc_norm_est, sigma_max_min)
-        ds = 2.0 * sigma_max_norm / (n_bins_fit - 1)
-        _tau_est_val = self.parameters.get_value("tau")
-        tau_est = float(1.0 if _tau_est_val is None else _tau_est_val)
-        self._last_fit_kwargs["_precomputed_schedule"] = [
-            _compute_dt_and_steps_for_rate(
-                abs(float(gdot[i])), tau_est, sc_norm_est, ds=ds
+        tau_start = float(grid[best, 1])
+        if g0 is not None and not held["tau"]:
+            # The scan ran with G0 = sigma_c; keep the same G0 * tau / sigma_c
+            tau_start *= float(10 ** log_sc[best]) / float(g0)
+
+        work = ParameterSet()
+        work.add("alpha", value=float(grid[best, 0]), bounds=bounds["alpha"])
+        for name, start in (("tau", tau_start), ("sigma_c", 10 ** log_sc[best])):
+            low, high = np.log10(bounds[name])
+            work.add(
+                f"log_{name}",
+                value=float(np.clip(np.log10(float(start)), low, high)),
+                bounds=(float(low), float(high)),
             )
-            for i in range(len(gdot))
-        ]
+            work[f"log_{name}"].fixed = held[name]
+        work["alpha"].fixed = held["alpha"]
+
+        def residuals(x):
+            return log_curve(x[0], 10.0 ** x[1], 10.0 ** x[2], g0) - log_data
+
+        result = nlsq_optimize(
+            residuals, work, max_iter=int(kwargs.get("max_iter") or 1000)
+        )
+        if not result.success:
+            logger.warning("HL flow-curve fit did not converge", message=result.message)
+
+        alpha_fit, log_tau, log_sigma_c = np.asarray(result.x, dtype=np.float64)
+        for name, value in (
+            ("alpha", alpha_fit),
+            ("tau", 10.0**log_tau),
+            ("sigma_c", 10.0**log_sigma_c),
+        ):
+            self.parameters.set_value(name, float(np.clip(value, *bounds[name])))
 
     def _fit_creep(self, t: np.ndarray, compliance: np.ndarray, **kwargs):
         """Fit creep compliance."""
@@ -671,6 +580,7 @@ class HebraudLequeux(BaseModel):
         - kernel G_norm = G / G0 ~ O(1) throughout
         - predict() returns G * G0 (in Pa), giving correct physical units
         """
+        self.parameters.require_all_free("HebraudLequeux relaxation fitting")
         import time as _time
 
         from scipy.optimize import minimize as scipy_minimize
@@ -957,6 +867,7 @@ class HebraudLequeux(BaseModel):
             G_star: Complex modulus — either complex array or (M, 2) [G', G'']
             **kwargs: Additional fitting arguments
         """
+        self.parameters.require_all_free("HebraudLequeux oscillation fitting")
         from scipy.optimize import minimize
 
         # Parse complex or (M, 2) format
@@ -1114,42 +1025,15 @@ class HebraudLequeux(BaseModel):
         # So we can use them directly here as X is provided at runtime.
 
         if self._test_mode in ("steady_shear", "rotation", "flow_curve"):
-            from rheojax.utils.hl_kernels import _compute_dt_and_steps_for_rate
-
-            # Predict in normalized units (same as fitting) then scale back
-            stress_scale = self._last_fit_kwargs.get("_stress_scale", 1.0)
-            sigma_max_min_norm = self._last_fit_kwargs.get("_sigma_max_min_norm", 5.0)
-            n_bins_pred = self._last_fit_kwargs.get("_n_bins_fit", 501)
-
-            tau_val = float(1.0 if tau is None else tau)
-            sigma_c_norm = float(1.0 if sigma_c is None else sigma_c) / stress_scale
-            modulus_norm = modulus / stress_scale
-            sigma_max_norm = max(5.0 * sigma_c_norm, sigma_max_min_norm)
-            ds = 2.0 * sigma_max_norm / (n_bins_pred - 1)
-
-            X_np = np.asarray(X_jax)  # Single vectorized transfer
-            per_rate_schedule = [
-                _compute_dt_and_steps_for_rate(
-                    abs(float(X_np[i])),
-                    tau_val,
-                    sigma_c_norm,
-                    ds=ds,
-                    modulus=modulus_norm,
+            return np.array(
+                run_flow_curve(
+                    X_jax,
+                    float(0.5 if alpha is None else alpha),
+                    float(1.0 if tau is None else tau),
+                    sigma_c_f,
+                    modulus=modulus,
                 )
-                for i in range(len(X_np))
-            ]
-            pred_norm = run_flow_curve(
-                X_jax,
-                float(0.5 if alpha is None else alpha),
-                tau_val,
-                sigma_c_norm,
-                0.005,
-                float(sigma_max_norm),
-                int(n_bins_pred),
-                per_rate_schedule=per_rate_schedule,
-                modulus=modulus_norm,
             )
-            return np.array(pred_norm) * stress_scale
 
         elif self._test_mode == "creep":
             stress_target = _kw(_STRESS_NAMES, 1.0)
@@ -1348,74 +1232,7 @@ class HebraudLequeux(BaseModel):
 
         # Dispatch to kernels
         if mode in ("steady_shear", "rotation", "flow_curve"):
-            from rheojax.utils.hl_kernels import _compute_dt_and_steps_for_rate
-
-            dt = (
-                self._min_dt
-            )  # default for flow curve (overridden by per_rate_schedule)
-            # Run in normalized units (same as fitting) for consistency
-            stress_scale = self._last_fit_kwargs.get("_stress_scale", 1.0)
-            sigma_max_min_norm = self._last_fit_kwargs.get("_sigma_max_min_norm", 5.0)
-            n_bins_bayes = self._last_fit_kwargs.get("_n_bins_fit", 501)
-
-            # Use stored NLSQ estimates for schedule (tau/sigma_c are tracers)
-            tau_est = self._last_fit_kwargs.get("_tau_est", 1.0)
-            sc_est = self._last_fit_kwargs.get("_sigma_c_est", 1.0)
-            sc_norm_est = sc_est / stress_scale
-            # Shared modulus in normalized units (sigma_c_norm when none stored).
-            modulus_norm = None if _g0 is None else _g0 / stress_scale
-            sigma_max_norm = max(5.0 * sc_norm_est, sigma_max_min_norm)
-            ds = 2.0 * sigma_max_norm / (n_bins_bayes - 1)
-
-            try:
-                # Use precomputed schedule from _fit() if available —
-                # avoids np.asarray(X_jax) which can fail during JIT tracing.
-                schedule = self._last_fit_kwargs.get("_precomputed_schedule")
-                if schedule is None or modulus_norm is not None:
-                    X_np = np.asarray(X_host if X_host is not None else X_jax)
-                    schedule = [
-                        _compute_dt_and_steps_for_rate(
-                            abs(float(X_np[i])),
-                            tau_est,
-                            sc_norm_est,
-                            ds=ds,
-                            modulus=modulus_norm,
-                        )
-                        for i in range(len(X_np))
-                    ]
-                # sigma_c tracer divided by stress_scale to get normalized
-                sigma_c_norm = sigma_c / stress_scale
-                pred_norm = run_flow_curve(
-                    X_jax,
-                    alpha,
-                    tau,
-                    sigma_c_norm,
-                    dt,
-                    sigma_max_norm,
-                    n_bins_bayes,
-                    per_rate_schedule=schedule,
-                    modulus=modulus_norm,
-                )
-                return pred_norm * stress_scale
-            except Exception as exc:
-                # F-HL-017 fix: fallback also uses normalized units for
-                # consistency. Previously used raw sigma_c without rescaling.
-                logger.warning(
-                    "Flow curve normalized path failed, using fallback",
-                    error=str(exc),
-                )
-                sigma_c_norm_fb = sigma_c / stress_scale
-                pred_fb = run_flow_curve(
-                    X_jax,
-                    alpha,
-                    tau,
-                    sigma_c_norm_fb,
-                    dt,
-                    sigma_max_norm,
-                    n_bins_bayes,
-                    modulus=modulus_norm,
-                )
-                return pred_fb * stress_scale
+            return run_flow_curve(X_jax, alpha, tau, sigma_c, modulus=_g0)
 
         elif mode == "creep":
             stress_target = _kw(_STRESS_NAMES, 1.0)

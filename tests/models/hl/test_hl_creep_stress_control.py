@@ -65,20 +65,17 @@ def test_compliance_does_not_depend_on_any_gain_and_is_monotone():
 
 def test_long_time_creep_rate_matches_the_flow_curve():
     """Independent oracle: above the yield stress the steady creep rate is the
-    shear rate at which the strain-controlled flow curve gives sigma*."""
+    shear rate at which the exact flow curve gives sigma*. The creep grid is
+    widened to 12 sigma*, so it needs many bins (201 bins: 3% high)."""
     alpha, tau, sc, g0 = PARAMS
     stress, dt, n = 1.5, 0.01, 3000
-    _, g_hist, _ = _scan(stress, n_steps=n, dt=dt)
+    _, g_hist, _ = _scan(stress, n_steps=n, dt=dt, n_bins=801)
     g_hist = np.asarray(g_hist)
     rate = (g_hist[-1] - g_hist[-501]) / (500 * dt)
-    # Same (widened) grid as the creep run, so only the control differs.
-    sm = float(hk.creep_sigma_max(5.0, stress, sc))
     sigma_fc = float(
-        hk.run_flow_curve(
-            jnp.asarray([rate]), alpha, tau, sc, dt, sm, 201, steps=n, modulus=g0
-        )[0]
+        hk.run_flow_curve(jnp.asarray([rate]), alpha, tau, sc, modulus=g0)[0]
     )
-    assert sigma_fc == pytest.approx(stress, rel=1e-3)
+    assert sigma_fc == pytest.approx(stress, rel=5e-3)
 
 
 def test_model_creep_prediction_starts_at_one_over_modulus():

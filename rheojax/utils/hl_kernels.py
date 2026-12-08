@@ -116,8 +116,13 @@ def _physics_step(
     sigma, ds, n_bins = grid
 
     # 1. Calculate Activity (Gamma)
-    # Mass in yield regions (|sigma| > sigma_c)
-    mask_yield = jnp.abs(sigma) > sigma_c
+    # Mass in yield regions (|sigma| > sigma_c): the fraction of each cell
+    # beyond the threshold. A strict node test is not mirror-symmetric when a
+    # node lands on +-sigma_c (linspace rounding) and shifts the threshold by ds/2.
+    # Two tails summed: a coarse cell can reach past both +sigma_c and -sigma_c.
+    mask_yield = jnp.clip((sigma + 0.5 * ds - sigma_c) / ds, 0.0, 1.0) + jnp.clip(
+        (-sigma + 0.5 * ds - sigma_c) / ds, 0.0, 1.0
+    )
     yield_mass = jnp.sum(P * mask_yield)  # P >= 0, so |dP_yield| sums to yield_mass/tau
     yield_pop = yield_mass * ds
 
@@ -247,7 +252,7 @@ def step_hl(
     ``dt_sub * |sigma_c * gdot| / ds < 1`` for typical (alpha, tau, sigma_c,
     gdot) combinations (the advection velocity is ``modulus * gdot``; with
     the default ``modulus = sigma_c`` it is ``sigma_c * gdot``). Callers that
-    derive dt from a CFL estimate (e.g. ``_compute_dt_and_steps_for_rate``)
+    derive dt from a CFL estimate (``cfl_outer_dt``)
     must use that effective velocity, not ``gdot`` alone. This function does not
     separately verify the diffusion stability limit
     ``D * dt_sub / ds**2 <= 0.5``; for very small tau (near its 1e-6 s lower
@@ -295,35 +300,118 @@ def step_hl(
 # ============================================================================
 
 
-@partial(jit, static_argnames=["steps", "n_bins"])
+def _phi_functions(k: float) -> tuple:
+    """Integrals of ``exp(-k t)`` weights for ``k >= 0``; Taylor series near 0."""
+    small = k < 1e-2
+    kb = jnp.where(small, 1.0, k)
+    e = jnp.exp(-kb)
+    psi = -jnp.expm1(-kb) / kb
+    chi = (psi - e) / kb
+    closed = (
+        psi,
+        chi,
+        (psi - e) / kb,
+        (1.0 - psi) / kb,
+        (e / 2.0 - chi) / kb,
+        (0.5 - psi + chi) / kb,
+    )
+    chi_series = 0.5 - k / 3 + k**2 / 8 - k**3 / 30 + k**4 / 144
+    series = (
+        1 - k / 2 + k**2 / 6 - k**3 / 24 + k**4 / 120,
+        chi_series,
+        chi_series,
+        0.5 - k / 6 + k**2 / 24 - k**3 / 120 + k**4 / 720,
+        -1.0 / 6 + k / 8 - k**2 / 20 + k**3 / 72 - k**4 / 336,
+        1.0 / 6 - k / 24 + k**2 / 120 - k**3 / 720 + k**4 / 5040,
+    )
+    return tuple(jnp.where(small, a, b) for a, b in zip(series, closed, strict=True))
+
+
+def _stationary_mass_moment(d: float, w: float) -> tuple[float, float]:
+    """Zeroth and first moment of the stationary density per unit yield rate.
+
+    Dimensionless form (``s = sigma/sigma_c``, time in ``tau``) of::
+
+        -w P' + d P'' - H(|s| - 1) P + delta(s) = 0
+
+    The solution is piecewise exponential; every term below is written to stay
+    finite and free of cancellation for ``d -> 0`` and ``w -> 0``.
+    """
+    root = jnp.sqrt(w * w + 4.0 * d)
+    nu = 0.5 * (root + w)  # decay length for s > 1
+    mu = d / nu  # decay length for s < -1
+    k = w / d
+    psi, chi, i2, r2, j2, s2 = _phi_functions(k)
+    em = jnp.exp(-k)
+    z = (nu + psi) + em * (mu * em + psi)
+    p = (nu + psi) / z  # probability flux leaving through s = +1
+    q = (mu * em + psi) / z
+    a = q / mu
+    b = p / nu
+    mass_left = a * (psi + i2 / nu)
+    mass_right = b * (psi + r2 / mu)
+    moment_left = a * (-chi + j2 / nu)
+    moment_right = b * ((psi - chi) + s2 / mu)
+    mass = 1.0 + mass_left + mass_right
+    moment = moment_left + moment_right + p * (1.0 + nu) - em * q * (1.0 + mu)
+    return mass, moment
+
+
+def _stationary_stress(w: float, alpha: float) -> float:
+    """``sigma / sigma_c`` of the stationary state at ``w = G0 gdot tau / sigma_c``.
+
+    The noise ``d = D tau / sigma_c^2 = alpha * (yield rate * tau)`` is the root
+    of ``d * mass(d, w) = alpha``. It is bracketed by bisection without
+    gradients; one Newton step then supplies the implicit-function derivative.
+    """
+    sign = jnp.sign(w)
+    # Below |w| = 1e-12 the moment is lost to cancellation: the value is held.
+    w = jnp.maximum(jnp.abs(w), 1e-12)
+
+    def residual(d, w_, alpha_):
+        return d * _stationary_mass_moment(d, w_)[0] - alpha_
+
+    w0, alpha0 = jax.lax.stop_gradient((w, alpha))
+
+    def bisect(_, bounds):
+        lo, hi = bounds
+        mid = 0.5 * (lo + hi)
+        above = residual(jnp.exp(mid), w0, alpha0) > 0
+        return jnp.where(above, lo, mid), jnp.where(above, mid, hi)
+
+    lo, hi = lax.fori_loop(0, 60, bisect, (jnp.log(1e-40), jnp.log(alpha0 + 1.0)))
+    d0 = jax.lax.stop_gradient(jnp.exp(0.5 * (lo + hi)))
+    d = d0 - residual(d0, w, alpha) / jax.grad(residual)(d0, w, alpha)
+    mass, moment = _stationary_mass_moment(d, w)
+    return sign * moment / mass
+
+
+@jit
 def flow_curve_kernel(
     gdot: float,
     alpha: float,
     tau: float,
     sigma_c: float,
-    dt: float,
-    sigma_max: float,
-    n_bins: int,
-    steps: int,
     modulus: float | None = None,
 ) -> float:
-    """Core flow curve simulation kernel (``modulus=None`` uses ``sigma_c``)."""
-    grid = make_grid(sigma_max, n_bins)
-    sigma, ds, _ = grid
+    """Steady shear stress from the stationary solution of the HL equation.
 
-    # Initialize Gaussian centered at 0. Width scales with sigma_c (clipped
-    # to the grid) so a small yield threshold still starts from a genuinely
-    # quiescent state (little initial mass already beyond |sigma| > sigma_c).
-    ic_scale = jnp.clip(sigma_c, 1e-6, sigma_max) ** 2
-    P0 = jnp.exp(-(sigma**2) / (0.1 * ic_scale))
-    P0 = P0 / (jnp.sum(P0) * ds)
-    init_state = HLState(P0, 0.0, 0.0, 0.0, 0.0)
+    No time stepping or stress grid: the steady state is solved directly, so
+    it holds at any shear rate, including the yield-stress limit.
 
-    def body(state, _):
-        return step_hl(state, gdot, grid, alpha, tau, sigma_c, dt, modulus), None
+    Args:
+        gdot: Shear rate (1/s)
+        alpha: Coupling parameter
+        tau: Yield timescale (s)
+        sigma_c: Yield threshold (Pa)
+        modulus: Elastic modulus G0 (Pa); ``None`` uses ``sigma_c``.
 
-    final_state, _ = lax.scan(body, init_state, None, length=steps)
-    return final_state.stress
+    Returns:
+        Steady state stress (Pa)
+    """
+    if modulus is None:
+        modulus = sigma_c
+    return sigma_c * _stationary_stress(modulus * gdot * tau / sigma_c, alpha)
 
 
 @partial(jit, static_argnames=["n_steps", "n_bins"])
@@ -597,146 +685,29 @@ def laos_kernel(
 # ============================================================================
 
 
-def _compute_dt_and_steps_for_rate(
-    gdot_val: float,
-    tau: float,
-    sigma_c: float,
-    ds: float = 0.02,
-    max_steps: int = 30_000,
-    bucket_size: int = 5_000,
-    modulus: float | None = None,
-) -> tuple[float, int]:
-    """Compute adaptive (dt, steps) for a given shear rate.
-
-    Uses larger dt for low shear rates (CFL allows it) so that all rates
-    converge within max_steps outer steps. The CFL sub-stepping inside
-    step_hl handles numerical stability automatically.
-
-    Returns:
-        (dt, steps) tuple where dt is the outer time step and steps is
-        the number of outer lax.scan iterations.
-    """
-    gdot_abs = abs(gdot_val) if not hasattr(gdot_val, "item") else abs(float(gdot_val))
-    gdot_abs = max(gdot_abs, 1e-9)
-
-    # Target simulation time for steady state.
-    # With the fixed advection velocity sigma_c * gdot (see _physics_step),
-    # the strain needed to reach the yield boundary is O(1) regardless of
-    # sigma_c (previously this scaled strain_target with sigma_c, which
-    # assumed the old unscaled velocity=gdot convention; left in place it
-    # now forces an unnecessarily coarse dt at large sigma_c).
-    strain_target = 10.0
-    time_strain = strain_target / gdot_abs
-    time_relax = 10.0 * tau
-    t_total = max(time_strain, time_relax)
-
-    # Adaptive dt: scale up to fit t_total in max_steps.
-    # Constraint: keep CFL sub-steps per outer step <= 50
-    # so that fori_loop overhead stays manageable.
-    # The CFL bound must use the *effective* advection velocity
-    # sigma_c * gdot (step_hl's advection speed is sigma_c * gdot, not
-    # gdot alone -- see the scale-invariance fix in _physics_step),
-    # otherwise this cap under-restricts dt whenever sigma_c > 1.
-    effective_velocity = abs(sigma_c if modulus is None else modulus) * gdot_abs
-    dt_desired = t_total / max_steps
-    dt_max_cfl = 50 * 0.5 * ds / (effective_velocity + 1e-12)
-
-    dt = max(dt_desired, 0.001)  # minimum dt = 1ms
-    dt = min(dt, dt_max_cfl)  # cap to avoid excessive sub-stepping
-    dt = min(dt, 0.5)  # absolute ceiling
-
-    steps = int(t_total / dt) + 1
-    steps = min(steps, max_steps)
-    steps = max(steps, 5_000)
-
-    # Bucket to nearest bucket_size to minimize JIT recompilations
-    steps = ((steps + bucket_size - 1) // bucket_size) * bucket_size
-    steps = min(steps, max_steps)
-
-    return dt, steps
-
-
-@partial(jit, static_argnames=["steps", "n_bins"])
-def _flow_curve_batch(
-    gdots: Array,
-    dts: Array,
-    alpha: float,
-    tau: float,
-    sigma_c: float,
-    sigma_max: float,
-    n_bins: int,
-    steps: int,
-    modulus: float | None = None,
-) -> Array:
-    """flow_curve_kernel over a batch of (gdot, dt) pairs with equal ``steps``."""
-    return jax.vmap(
-        lambda g, d: flow_curve_kernel(
-            g, alpha, tau, sigma_c, d, sigma_max, n_bins, steps, modulus
-        )
-    )(gdots, dts)
-
-
 def run_flow_curve(
     gdots: Array,
     alpha: float,
     tau: float,
     sigma_c: float,
-    dt: float = 0.005,
-    sigma_max: float = 5.0,
-    n_bins: int = 501,
-    steps: int = 20000,
+    dt: float | None = None,
+    sigma_max: float | None = None,
+    n_bins: int | None = None,
+    steps: int | None = None,
     per_rate_schedule: list[tuple[float, int]] | None = None,
     modulus: float | None = None,
 ) -> Array:
-    """Calculate flow curve (steady state stress vs shear rate).
+    """Flow curve for an array of shear rates (stationary solution).
 
-    Args:
-        modulus: Elastic modulus of the drift (``None`` uses ``sigma_c``).
-        per_rate_schedule: If provided, a list of (dt_i, steps_i) tuples,
-            one per shear rate. Uses adaptive dt so low rates (which need
-            more physical time) use larger dt while high rates use smaller dt.
-            Must be computed outside any JIT context (concrete values).
+    Requires ``alpha > 0``: the result is NaN in the noiseless limit alpha = 0.
+
+    ``dt``, ``sigma_max``, ``n_bins``, ``steps`` and ``per_rate_schedule``
+    configured the former time-marched solver. They are accepted so existing
+    calls keep working, and have no effect.
     """
-    if per_rate_schedule is not None:
-        # Per-rate adaptive schedule. Rates sharing a step count are solved in
-        # ONE vmapped scan (dt is a traced per-rate value): the small-array
-        # per-substep cost is dispatch-bound on CPU, so batching K rates costs
-        # ~1/3 of K sequential scans with identical results. Only the final
-        # stress is carried, so memory is O(K * n_bins).
-        n_rates = len(gdots)
-        groups: dict[int, list[int]] = {}
-        for i in range(n_rates):
-            groups.setdefault(int(per_rate_schedule[i][1]), []).append(i)
-        order: list[int] = []
-        parts = []
-        for steps_g, idx in groups.items():
-            dts_g = jnp.asarray([per_rate_schedule[i][0] for i in idx])
-            parts.append(
-                _flow_curve_batch(
-                    jnp.asarray(gdots)[jnp.asarray(idx)],
-                    dts_g,
-                    alpha,
-                    tau,
-                    sigma_c,
-                    sigma_max,
-                    n_bins,
-                    steps_g,
-                    modulus,
-                )
-            )
-            order.extend(idx)
-        if not parts:  # empty schedule: previous per-rate loop returned shape (0,)
-            return jnp.zeros((0,))
-        inverse = np.argsort(np.asarray(order))
-        return jnp.concatenate(parts)[jnp.asarray(inverse)]
-    else:
-        # Uniform step count: use vmap for efficiency
-        vectorized_kernel = jax.vmap(
-            lambda g: flow_curve_kernel(
-                g, alpha, tau, sigma_c, dt, sigma_max, n_bins, steps, modulus
-            )
-        )
-        return vectorized_kernel(gdots)
+    return jax.vmap(flow_curve_kernel, in_axes=(0, None, None, None, None))(
+        jnp.atleast_1d(jnp.asarray(gdots)), alpha, tau, sigma_c, modulus
+    )
 
 
 def run_startup(
