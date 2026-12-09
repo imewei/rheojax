@@ -30,7 +30,9 @@ the generated form.
      - One list slot. Two or more comparable sweeps, each with its temperature
        in K in its metadata
      - Reference Temperature (298.15 K, range 173.15 to 573.15), Auto Shift
-       (off), Shift Method (``wlf``; also ``arrhenius``, ``manual``)
+       (off), Shift Method (``wlf``; also ``arrhenius``), WLF C1 and WLF C2
+       (``auto``: fitted from the data; give both or neither), Activation
+       Energy E_a (not set; required for ``arrhenius``)
      - :doc:`../../transforms/mastercurve`
    * - ``fft_analysis``
      - One input. Forward: a time series. Inverse: the saved forward result
@@ -42,9 +44,7 @@ the generated form.
      - One input with distinct x, preferably increasing
      - Derivative Order (1), Window Length (11), Polynomial Order (3), Method
        (``savgol``; also ``finite_diff``, ``spline``, ``total_variation``),
-       Smooth Before (off), Smooth After (off). Padding Mode (``mirror``) and
-       Validate Window (on) are shown but are not passed to the transform and
-       have no effect
+       Smooth Before (off), Smooth After (off)
      - :doc:`../../transforms/smooth_derivative`
    * - ``srfs``
      - One list slot. Two or more oscillation-frequency sweeps at distinct
@@ -55,15 +55,15 @@ the generated form.
      - :doc:`../../transforms/srfs`
    * - ``owchirp``
      - One input: a time-domain chirped stress or strain signal
-     - Min Frequency (0.01 rad/s), Max Frequency (100 rad/s), Number of
+     - Min Frequency (0.01 Hz), Max Frequency (100 Hz), Number of
        Frequencies (100), Wavelet Width (5), Extract Harmonics (on), Max
        Harmonic (7)
      - :doc:`../../transforms/owchirp`
    * - ``mutation_number``
      - One input: a relaxation modulus trace G(t) against time
-     - Integration Method (``trapz``; also ``simpson``, ``romberg``),
+     - Integration Method (``trapz``; also ``simpson``),
        Extrapolate (off), Extrapolation Model (``exponential``; also
-       ``power_law``, ``linear``)
+       ``powerlaw``)
      - :doc:`../../transforms/mutation_number`
    * - ``spp_decomposer``
      - One input: a time-domain LAOS waveform, with about 100 points per cycle
@@ -112,13 +112,12 @@ Several details are easy to miss:
   series, not :math:`G'` and :math:`G''`. The form has no zero-padding option.
 - **Mastercurve temperatures are in kelvin**, and every dataset must carry its
   temperature in its metadata. With Auto Shift off, the shift factors follow
-  the chosen law (WLF or Arrhenius) with fixed coefficients, and the form
-  fits no law parameters. With Auto Shift on, the shifts are estimated by
-  curve-intersection analysis and **override the law**; the estimate works on
-  real ordinates, so do not read it as a fit to both :math:`G'` and
-  :math:`G''`. **Manual** cannot be used from the form: it raises ``Manual
-  shift factors not set`` because the workspace never supplies shift factors.
-  There is no overlap or multi-start setting.
+  the chosen law. For WLF, C1 and C2 are fitted from the data unless you give
+  both (needed with fewer than three curve temperatures); Arrhenius needs E_a.
+  With Auto Shift on, the shifts are estimated by curve-intersection analysis
+  and **override the law**; the estimate works on real ordinates, so do not
+  read it as a fit to both :math:`G'` and :math:`G''`. There is no overlap or
+  multi-start setting.
 - **SRFS shifts depend on x only.** The relative shift of a sweep is
   ``(rate / reference rate) ** (2 - x)``, so the SGR Attempt Time cancels and
   changing tau0 does not move the sweeps (it is recorded in the output
@@ -188,9 +187,9 @@ Tips
 ====
 
 - **Mastercurve**: use a sufficient temperature range and check that the
-  material is thermorheologically simple. The law-based route reports shifts
-  from fixed WLF or Arrhenius coefficients, so compare the shifted curves
-  visually before trusting them.
+  material is thermorheologically simple. The law-based route takes its shifts
+  from the WLF or Arrhenius law, so compare the shifted curves visually before
+  trusting them.
 - **FFT**: the input must be evenly spaced in time; check the Nyquist
   frequency and choose a window to reduce leakage.
 - **Derivative**: smooth noisy data first, compare methods on the same data,

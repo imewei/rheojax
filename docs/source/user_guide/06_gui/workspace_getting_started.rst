@@ -81,8 +81,8 @@ of separate pages.
 Transform
 ---------
 
-Single-dataset transform application. Pick a transform (mastercurve, FFT,
-derivative, etc.), configure its inputs, run it, visualize the transformed
+Application of one transform. Pick a transform (mastercurve, FFT,
+derivative, etc.), assign its input datasets, run it, visualize the transformed
 data, and export the result.
 
 Pipeline
@@ -94,6 +94,10 @@ run them against, and click **Run All**. Pipeline mode has no per-step "run"
 button by design — running a single step interactively is what Fit and
 Transform modes are for; Pipeline mode is for repeating a fixed recipe over
 many datasets in the background.
+
+A fit step cannot follow a spectral, decomposition or derivative transform, and
+a batch in which two exports would write the same file fails before running
+anything (put ``{id}`` in the export path).
 
 The File Menu and Projects
 ============================
@@ -133,7 +137,6 @@ Slow Performance
 
 1. Check JAX device (prefer GPU when available)
 2. Reduce data size for initial exploration
-3. Close unnecessary ArviZ diagnostic plots
 
 Display Issues
 ---------------

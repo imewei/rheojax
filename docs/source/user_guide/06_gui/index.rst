@@ -31,7 +31,7 @@ The RheoJAX GUI provides a visual interface for:
 - **Model Fitting**: Interactive NLSQ curve fitting with real-time visualization
 - **Bayesian Inference**: MCMC sampling with ArviZ diagnostics plots
 - **Transforms**: Apply mastercurve, FFT, and derivative transforms
-- **Exporting**: Save results, figures, and reports in various formats
+- **Exporting**: Save result bundles and figures
 
 Installation
 ============
