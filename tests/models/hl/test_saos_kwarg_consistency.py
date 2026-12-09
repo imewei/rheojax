@@ -154,7 +154,8 @@ def test_linear_regime_saos_is_elastic_alpha_06():
 
 @pytest.mark.smoke
 def test_fit_check_context_is_canonical():
-    ctx = HebraudLequeux()._fit_check_context(
-        {"gamma_dot": 3.0, "gdot": 2.0, "stress": 0.5}
-    )
-    assert ctx == {"gdot": 2.0, "stress_target": 0.5}
+    m = HebraudLequeux()
+    m._test_mode = "startup"
+    assert m._fit_check_context({"gamma_dot": 3.0, "gdot": 2.0}) == {"gdot": 2.0}
+    m._test_mode = "creep"
+    assert m._fit_check_context({"stress": 0.5}) == {"stress_target": 0.5}

@@ -45,6 +45,13 @@ logger = get_logger(__name__)
 _STRESS_NAMES = ("stress_target", "sigma_applied", "stress")
 _GAMMA0_NAMES = ("gamma0", "gamma_0")
 _GDOT_NAMES = ("gdot", "gamma_dot")
+# Protocol inputs each time-domain protocol reads (canonical names).
+_PROTOCOL_INPUTS = {
+    "creep": ("stress_target",),
+    "relaxation": ("gamma0",),
+    "startup": ("gdot",),
+    "laos": ("gamma0", "omega"),
+}
 # SAOS defaults shared by _fit_oscillation, _predict and model_function.
 _SAOS_N_CYCLES_DEFAULT = 10
 _SAOS_GAMMA0_DEFAULT = 0.01
@@ -397,8 +404,35 @@ class HebraudLequeux(BaseModel):
         return self
 
     def _fit_check_context(self, protocol_kwargs: dict) -> dict:
-        """Canonical protocol kwargs, as ``predict``/``model_function`` read them."""
-        return _canonical_protocol_kwargs(protocol_kwargs)
+        """Fit-ready protocol inputs of the active protocol, as the sampler reads them.
+
+        ``model_function`` takes each input from the call kwargs, else from the
+        state of the last fit, so the cached value is resolved here into the
+        explicit kwarg a copy fit needs (the orchestrator clears the stored
+        state before it fits). Only inputs the active protocol uses appear, in
+        canonical names; the fit's own grid and modulus are model state, not
+        protocol input. SAOS reads its fitted amplitude and cycle count from
+        the dedicated ``_saos_*`` keys and maps them to ``gamma0``/``n_cycles``.
+        """
+        call = _canonical_protocol_kwargs(protocol_kwargs)
+        cached = _canonical_protocol_kwargs(self._last_fit_kwargs)
+        mode = getattr(self._test_mode, "value", self._test_mode)
+        if mode in ("oscillation", "saos"):
+            names = ("gamma0", "n_cycles")
+            cached = {
+                "gamma0": cached.get("_saos_gamma0"),
+                "n_cycles": cached.get("_saos_n_cycles"),
+            }
+        else:
+            names = _PROTOCOL_INPUTS.get(mode, ())
+        ctx = {}
+        for name in names:
+            value = call.get(name)
+            if value is None:
+                value = cached.get(name)
+            if value is not None:
+                ctx[name] = value
+        return ctx
 
     def fit_bayesian(self, X, y=None, *args, **kwargs):
         """Bayesian fit; alias protocol kwargs are canonicalized first.

@@ -775,7 +775,7 @@ def test_order_sensitive_model_does_not_reuse_a_reference_for_reversed_pairs():
     model = HebraudLequeux().fit(t, g, test_mode="relaxation", gamma0=0.1)
     assert model._fit_reference is not None
     kw = dict(
-        test_mode=MODE, protocol=dict(model._last_fit_kwargs), initial_values=None,
+        test_mode=MODE, protocol=model._fit_check_context({}), initial_values=None,
         warm_start=False, fit_check="warn",
     )  # fmt: skip
     same = plan(model, X=t, y=g, **kw)
