@@ -1,0 +1,271 @@
+"""``fit_check`` and ``warm_start`` of ``BaseModel.fit_bayesian``.
+
+Zener data with 1% noise; a cold start leaves NUTS in a flat region far from
+the data (draws about 50 times further from the data than a least-squares
+fit) while R-hat stays at 1.
+"""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pytest
+
+from rheojax.core.bayesian import BayesianMixin
+from rheojax.core.fit_check import FitCheckError
+from rheojax.core.jax_config import safe_import_jax
+from rheojax.core.test_modes import TestMode
+from rheojax.models import HebraudLequeux, LatticeEPM, SPPYieldStress, Zener
+
+_, jnp = safe_import_jax()
+
+# 200 draws per chain always trip the mixin's own ESS notice.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:Bayesian fit has questionable convergence:RuntimeWarning"
+)
+
+# Ge, Gm, eta; the model defaults are (1e4, 1e5, 1e3), far from these
+TRUE = np.array([100.0, 1000.0, 1000.0])
+KW = {"num_warmup": 200, "num_samples": 200, "num_chains": 2, "progress_bar": False}
+COLD_NOTICE = "NUTS is starting without an NLSQ warm start"
+
+
+def zener_data(mode: str, n: int = 30):
+    x = np.logspace(-2.0, 2.0, n)
+    pred = np.asarray(
+        Zener().model_function(x, jnp.asarray(TRUE), TestMode(mode)), dtype=complex
+    )
+    rng = np.random.default_rng(0)
+    if mode == "oscillation":
+        y = pred.real * (1 + 0.01 * rng.standard_normal(n)) + 1j * pred.imag * (
+            1 + 0.01 * rng.standard_normal(n)
+        )
+    else:
+        y = pred.real * (1 + 0.01 * rng.standard_normal(n))
+    return x, y
+
+
+def values(model) -> dict[str, float]:
+    return {n: model.parameters.get_value(n) for n in model.parameters}
+
+
+def run(model, mode, **kw):
+    x, y = zener_data(mode)
+    return model.fit_bayesian(x, y, test_mode=mode, **{**KW, **kw})
+
+
+@pytest.mark.parametrize("mode", ["relaxation", "oscillation"])
+def test_cold_zener_relaxation_and_oscillation_are_suspect_and_warn(mode):
+    model = Zener()
+    with pytest.warns(RuntimeWarning, match="fit check"):
+        result = run(model, mode, fit_check="warn")
+    assert result.fit_check.status == "suspect"
+    assert result.fit_check.reference_source == "copy_fit"
+    assert model._bayesian_result is result
+
+
+def test_cold_zener_raise_carries_draws():
+    model = Zener()
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message=COLD_NOTICE)
+        with pytest.raises(FitCheckError) as e:
+            run(model, "relaxation", fit_check="raise")
+    draws = e.value.result.posterior_samples
+    assert set(draws) >= {"Ge", "Gm", "eta"}
+    assert draws["Ge"].shape == (KW["num_samples"] * KW["num_chains"],)
+    assert e.value.check.status == "suspect"
+    assert model._bayesian_result is not None
+    assert model._bayesian_result.fit_check is e.value.check
+
+
+def test_warm_start_makes_it_ok_and_leaves_model_unchanged():
+    model = Zener()
+    before = values(model)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=COLD_NOTICE)  # not emitted
+        result = run(model, "relaxation", fit_check="warn", warm_start=True)
+    assert result.fit_check.status == "ok", result.fit_check
+    assert result.fit_check.init.requested and result.fit_check.init.applied
+    assert model.fitted_ is False
+    assert values(model) == before
+
+
+def test_noise_free_data_is_not_suspect():
+    # The reference error is rounding noise; the floor keeps it from making
+    # every draw look bad.
+    x = np.logspace(-2.0, 2.0, 30)
+    y = np.asarray(
+        Zener().model_function(x, jnp.asarray(TRUE), TestMode.RELAXATION)
+    ).real
+    result = Zener().fit_bayesian(
+        x, y, test_mode="relaxation", fit_check="warn", warm_start=True, **KW
+    )
+    assert result.fit_check.status == "ok", result.fit_check
+
+
+def test_fitted_model_runs_no_extra_fit(monkeypatch):
+    calls = []
+    original = Zener.fit
+
+    def counting(self, *a, **k):
+        calls.append(1)
+        return original(self, *a, **k)
+
+    monkeypatch.setattr(Zener, "fit", counting)
+    model = Zener()
+    x, y = zener_data("relaxation")
+    model.fit(x, y, test_mode="relaxation")
+    result = model.fit_bayesian(x, y, test_mode="relaxation", fit_check="warn", **KW)
+    assert len(calls) == 1
+    assert result.fit_check.status == "ok"
+    assert result.fit_check.reference_source == "fitted"
+
+
+def test_failing_reference_fit_is_not_checked(monkeypatch):
+    def broken(self, *a, **k):
+        raise RuntimeError("no fit today")
+
+    monkeypatch.setattr(Zener, "fit", broken)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = run(Zener(), "relaxation", fit_check="warn")
+    assert result.fit_check.status == "not_checked"
+    assert "reference fit failed" in result.fit_check.reason
+    assert not [w for w in caught if "fit check" in str(w.message)]
+
+
+def test_second_cold_call_still_gets_verdict():
+    model = Zener()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        first = run(model, "relaxation", fit_check="warn")
+        second = run(model, "relaxation", fit_check="warn")
+    assert first.fit_check.status == "suspect"
+    assert second.fit_check.status == "suspect"
+    assert model._bayesian_result is second
+
+
+def test_warnings_as_errors_keep_result():
+    model = Zener()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", message=COLD_NOTICE)
+        warnings.filterwarnings("ignore", message="Bayesian fit has questionable")
+        with pytest.raises(RuntimeWarning, match="fit check"):
+            run(model, "relaxation", fit_check="warn")
+    stored = model._bayesian_result
+    assert stored is not None and stored.fit_check.status == "suspect"
+
+
+def test_warm_start_uses_warm_start_nuts_defaults():
+    # Intended and pinned: a successful auto start samples with the settings
+    # fit() followed by fit_bayesian() gets (bayesian.py, has_explicit_warm_start).
+    model = Zener()
+    result = run(model, "relaxation", fit_check="off", warm_start=True)
+    kernel = result.mcmc.sampler
+    assert kernel._target_accept_prob == 0.90
+    assert kernel._max_tree_depth == 8
+    cold = run(Zener(), "relaxation", fit_check="off").mcmc.sampler
+    assert cold._target_accept_prob == 0.99
+
+
+def test_partial_initial_values_keep_the_given_value(monkeypatch):
+    seen = []
+    original = BayesianMixin._build_warm_start_values
+
+    def spy(self, **kw):
+        seen.append(kw["initial_values"])
+        return original(self, **kw)
+
+    monkeypatch.setattr(BayesianMixin, "_build_warm_start_values", spy)
+    result = run(
+        Zener(),
+        "relaxation",
+        fit_check="off",
+        warm_start=True,
+        initial_values={"Ge": 1e5},
+    )
+    assert seen == [{"Ge": 1e5}]
+    init = result.fit_check.init
+    assert init.requested and not init.attempted
+    assert "initial_values given" in init.note
+
+
+def test_start_outside_the_support_is_not_applied():
+    model = Zener()
+    model.parameters["Ge"].prior = {"type": "uniform", "low": 1.0, "high": 10.0}
+    result = run(model, "relaxation", fit_check="warn", warm_start=True)
+    init = result.fit_check.init
+    assert init.attempted and not init.applied
+    assert "outside the sampler's support" in init.note
+    assert result.fit_check.status == "not_checked"
+    assert "outside the sampler's support" in result.fit_check.reason
+
+
+def test_data_gate_gives_not_checked_after_sampling():
+    model = Zener()
+    x, y = zener_data("relaxation")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = model.fit_bayesian(
+            x[:3], y[:3], test_mode="relaxation", fit_check="warn", **KW
+        )
+    assert result.posterior_samples["Ge"].size == KW["num_samples"] * KW["num_chains"]
+    assert result.fit_check.status == "not_checked"
+    assert "free parameters" in result.fit_check.reason
+    assert not [w for w in caught if "fit check" in str(w.message)]
+
+
+def test_invalid_fit_check_value_raises_before_sampling():
+    model = Zener()
+    with pytest.raises(ValueError, match="fit_check"):
+        run(model, "relaxation", fit_check="strict")
+    assert model._bayesian_result is None
+
+
+def test_default_is_off_and_old_call_unchanged():
+    result = run(Zener(), "relaxation")
+    assert result.fit_check.status == "off"
+
+
+def _epm():
+    m = LatticeEPM(L=4)
+    t = np.array([0.0, 0.05, 0.5, 1.0])
+    y = np.asarray(m.predict(t, test_mode="relaxation", gamma=0.5, smooth=True).y)
+    return m, t, y, {"test_mode": "relaxation", "gamma": 0.5}
+
+
+def _hl():
+    m = HebraudLequeux()
+    t = np.linspace(0.0, 0.03, 7)
+    p = jnp.asarray([m.parameters.get_value(k) for k in m.parameters.keys()])
+    m._fit_data_metadata = {"t_max": 0.03}
+    y = np.asarray(m.model_function(t, p, test_mode="creep", sigma_applied=1.5))
+    return m, t, y, {"test_mode": "creep", "sigma_applied": 1.5, "max_tree_depth": 3}
+
+
+def _spp():
+    gamma_0 = np.logspace(-2, 0, 8)
+    kw = {"test_mode": TestMode.OSCILLATION, "yield_type": "static"}
+    return SPPYieldStress(), gamma_0, 60.0 * gamma_0**0.7, kw
+
+
+@pytest.mark.filterwarnings(
+    "ignore:NUTS is starting without an NLSQ warm start:RuntimeWarning",
+    "ignore:invalid value encountered in divide:RuntimeWarning",
+)
+@pytest.mark.parametrize("factory", [_epm, _hl, _spp], ids=["epm", "hl", "spp"])
+def test_overrides_pass_options_through(factory):
+    model, x, y, kw = factory()
+    result = model.fit_bayesian(
+        x,
+        y,
+        num_warmup=2,
+        num_samples=2,
+        num_chains=1,
+        progress_bar=False,
+        fit_check="off",
+        **kw,
+    )
+    assert result.fit_check.status == "off"

@@ -83,8 +83,10 @@ stalled reference) passes: the documented limit.
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 import hashlib
+import warnings
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -95,10 +97,14 @@ from scipy import stats
 
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.numpyro_model_builder import (
+    model_returns_2col,
     observation_loc,
     observation_log_loc,
 )
 from rheojax.core.test_modes import TestMode
+from rheojax.logging import get_logger
+
+logger = get_logger(__name__)
 
 jax, jnp = safe_import_jax()
 
@@ -1089,3 +1095,374 @@ def snapshot_after_fit(
         units=units,
     )
     return FitReference(values=values, key=key, source="fitted", converged=converged)
+
+
+# ---------------------------------------------------------------------------
+# Wiring into ``BaseModel.fit_bayesian``
+# ---------------------------------------------------------------------------
+
+REFERENCE_FLOOR = 1e-3  # of the data's RMS (linear parts); absolute in log space
+
+
+class FitCheckError(RuntimeError):
+    """A suspect fit check under ``fit_check="raise"``.
+
+    Carries the verdict (``check``) and the finished result as plain data
+    (``transport``, see ``BayesianResult.to_transport``) because the result
+    itself holds the live sampler and cannot cross a process boundary.
+    """
+
+    def __init__(self, message: str, check: FitCheck, transport: dict):
+        super().__init__(message)
+        self.check = check
+        self.transport = transport
+
+    @property
+    def result(self):
+        """The sampled result, rebuilt from the transport payload (no sampler)."""
+        from rheojax.core.bayesian_result import BayesianResult
+
+        return BayesianResult.from_transport(self.transport)
+
+    def __reduce__(self):
+        return (FitCheckError, (str(self), self.check, self.transport))
+
+
+def suspect_message(check: FitCheck) -> str:
+    """Warning / error text for a suspect verdict."""
+    parts = ", ".join(
+        f"{p}: samples {check.sample_error[p]:.3g} vs reference "
+        f"{check.reference_error[p]:.3g}"
+        for p in check.sample_error
+    )
+    return (
+        f"fit check: {check.reason} (median RMS error per part, {parts}). "
+        "The sampled curves are further from the data than a least-squares fit "
+        "gets. Possible causes: sampling that missed the best fit (try "
+        "warm_start=True or call fit() first) or strong priors that disagree "
+        "with the data. The check measures in-sample curve fit only, not "
+        "predictive adequacy, noise parameters or identification."
+    )
+
+
+def floored_reference_error(
+    ref: DrawScores, y_jax, *, complex_data: bool, log_space: bool
+) -> dict[str, float]:
+    """The reference's RMS error per part, raised to a floor.
+
+    The floor is ``REFERENCE_FLOOR`` times the RMS of the part's observations
+    (likelihood units; ``REFERENCE_FLOOR`` itself in log space), so noise-free
+    data, whose reference error is rounding noise, do not make every draw
+    look bad. ``evaluate`` applies no floor of its own.
+    """
+    y = np.asarray(y_jax, dtype=np.float64)
+    if complex_data:
+        half = y.shape[0] // 2
+        scales = (y[:half], y[half:])
+    elif log_space:
+        scales = (None,)
+    else:
+        scales = (y,)
+    out = {}
+    for i, (part, obs) in enumerate(zip(ref.parts, scales, strict=True)):
+        scale = 1.0 if obs is None else float(np.sqrt(np.mean(obs**2)))
+        out[part] = float(max(ref.err[0, i], REFERENCE_FLOOR * scale))
+    return out
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """Outcome of the pre-sampling stage of ``fit_bayesian``.
+
+    ``initial_values``: what to hand the sampler (the caller's, or the copy
+    fit's when the warm start applies). ``reference``/``source``: parameter
+    values to score against, or ``None``. ``skip_reason``: the ``not_checked``
+    reason, when there is no verdict to compute.
+    """
+
+    initial_values: dict[str, float] | None
+    reference: dict[str, float] | None
+    source: Literal["fitted", "caller_values", "copy_fit"] | None
+    n_latent: int
+    skip_reason: str | None
+    init: InitProvenance
+
+
+def _join(*notes: str | None) -> str | None:
+    return "; ".join(n for n in notes if n) or None
+
+
+def prepare(
+    model,
+    *,
+    X,
+    y,
+    test_mode,
+    protocol_kwargs: dict,
+    likelihood_space: str,
+    units,
+    initial_values,
+    warm_start: bool,
+    fit_check: str,
+) -> Prepared:
+    """Plan the reference and start values, and fit the copy if one is needed.
+
+    Planning, tracing and the copy fit run on clones, so the caller's model
+    (parameters, ``fitted_``, closure cache, fit state) is not touched. Never
+    raises: a failure becomes ``skip_reason`` (and, when a warm start was
+    asked for, a warning and a cold start).
+    """
+    given = dict(initial_values) if initial_values else None
+    if fit_check == "off" and not warm_start:
+        return Prepared(given, None, None, 0, None, InitProvenance())
+    try:
+        return _prepare(
+            model,
+            X=X,
+            y=y,
+            test_mode=test_mode,
+            protocol_kwargs=protocol_kwargs,
+            likelihood_space=likelihood_space,
+            units=units,
+            given=given,
+            warm_start=warm_start,
+            fit_check=fit_check,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Fit check setup failed",
+            model=type(model).__name__,
+            error=str(exc),
+            exc_info=True,
+        )
+        reason = f"fit check setup failed: {type(exc).__name__}: {exc}"
+        note = _warm_start_skipped(warm_start, reason, stacklevel=4)
+        init = InitProvenance(
+            requested=warm_start, attempted=warm_start and not given, note=note
+        )
+        return Prepared(given, None, None, 0, reason, init)
+
+
+def _warm_start_skipped(
+    warm_start: bool, reason: str, *, stacklevel: int = 5
+) -> str | None:
+    """Warn that a requested warm start was dropped; the provenance note."""
+    if not warm_start:
+        return None
+    warnings.warn(
+        f"warm start skipped ({reason}); sampling starts from the model's "
+        "default start values",
+        RuntimeWarning,
+        stacklevel=stacklevel,
+    )
+    return f"warm start not applied: {reason}"
+
+
+def _prepare(
+    model,
+    *,
+    X,
+    y,
+    test_mode,
+    protocol_kwargs,
+    likelihood_space,
+    units,
+    given,
+    warm_start,
+    fit_check,
+) -> Prepared:
+    if likelihood_space not in ("linear", "log"):
+        # fit_bayesian rejects it with its own message right after this.
+        return Prepared(
+            given, None, None, 0, "unsupported likelihood space", InitProvenance()
+        )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # the sampler call warns for real
+        _, _, mode = model._resolve_test_mode(X, test_mode)
+
+    probe = model._fit_check_clone()
+    probe._fit_reference = getattr(model, "_fit_reference", None)
+    probe._test_mode = mode
+    probe._bayes_likelihood_space = likelihood_space
+    ctx = probe._fit_check_context(protocol_kwargs)
+    p = plan(
+        probe,
+        X=X,
+        y=y,
+        test_mode=mode,
+        protocol=ctx,
+        initial_values=given,
+        warm_start=warm_start,
+        fit_check=fit_check,
+        units=units,
+    )
+    if p.skip_reason:
+        return Prepared(given, None, None, 0, p.skip_reason, p.init)
+    support = sampler_support(probe, X, y, mode, ctx)
+    n_latent = len(support.free)
+    if p.use_snapshot is not None:
+        snap = p.use_snapshot
+        return Prepared(given, dict(snap.values), snap.source, n_latent, None, p.init)
+    if not p.copy_fit_needed:
+        return Prepared(given, None, None, n_latent, None, p.init)
+
+    want_start = warm_start and not given  # the copy's values would be the start
+    values: dict[str, float] | None = None
+    reason: str | None = None
+    clone = None
+    try:
+        clone = model._fit_check_clone()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # the caller did not ask for this fit
+            clone.fit(X, y, **{**ctx, "test_mode": getattr(mode, "value", mode)})
+    except Exception as exc:
+        logger.warning(
+            "Fit check reference fit failed",
+            model=type(model).__name__,
+            error=str(exc),
+            exc_info=True,
+        )
+        reason = f"reference fit failed: {type(exc).__name__}: {exc}"
+    if reason is None:
+        names = list(model.parameters)
+        raw = {n: clone.parameters.get_value(n) for n in clone.parameters}
+        snap = getattr(clone, "_fit_reference", None)
+        converged = snap.converged if snap is not None else clone._fit_success
+        if list(raw) != names:
+            reason = "reference fit changed the parameter set"
+        elif any(v is None or not np.isfinite(v) for v in raw.values()):
+            reason = "reference fit result is not finite"
+        elif converged is False:
+            reason = "reference fit did not converge"
+        else:
+            values = {n: float(v) for n, v in raw.items()}
+            bad = support.outside(values)
+            if bad:
+                reason = "reference outside the sampler's support: " + ", ".join(bad)
+    if reason is not None:
+        init = p.init
+        if warm_start:
+            note = _warm_start_skipped(True, reason, stacklevel=6)
+            init = dataclasses.replace(
+                p.init,
+                attempted=want_start,
+                applied=False,
+                note=_join(p.init.note, note),
+            )
+        return Prepared(given, None, None, n_latent, reason, init)
+    init = p.init
+    start = given
+    if want_start:
+        start = dict(values)
+        init = dataclasses.replace(p.init, attempted=True, applied=True)
+    return Prepared(start, values, "copy_fit", n_latent, None, init)
+
+
+def check_posterior(
+    model, result, prep: Prepared, *, X, y, test_mode, init: InitProvenance
+) -> FitCheck:
+    """Score every posterior draw against the reference and apply the rule.
+
+    The reference and the draws go through the same forward as the sampler:
+    ``model_function`` with the call's protocol kwargs and likelihood space.
+    May raise; ``finish_check`` turns that into ``not_checked``.
+    """
+
+    def unchecked(reason: str) -> FitCheck:
+        return FitCheck(
+            status="not_checked", reason=reason, reference_source=prep.source, init=init
+        )
+
+    data = model._prepare_jax_data(X, y)
+    complex_data = data["is_complex"]
+    log_space = getattr(model, "_bayes_likelihood_space", "linear") == "log"
+    gate = data_gate(X, y, complex_data=complex_data, n_latent=prep.n_latent)
+    if gate is not None:
+        return unchecked(gate)
+
+    names = list(model.parameters)
+    protocol = dict(getattr(model, "_bayes_protocol_kwargs", None) or {})
+    X_jax, y_jax = data["X_jax"], data["y_jax"]
+    two_col = model_returns_2col(
+        model,
+        jax.ShapeDtypeStruct(X_jax.shape, jnp.float64),
+        jax.ShapeDtypeStruct((len(names),), jnp.float64),
+        test_mode,
+        protocol,
+    )
+    loc_fn = make_loc_fn(
+        model,
+        X_jax,
+        test_mode,
+        protocol,
+        is_complex_data=complex_data,
+        returns_2col=two_col,
+    )
+    try:
+        draws = full_draw_matrix(model, result.posterior_samples)
+    except FitCheckUnavailable:
+        sampler = getattr(result.mcmc, "sampler", None)
+        if sampler is None:
+            raise
+        resolved = resolved_site_values(sampler.model, X_jax, names)
+        draws = full_draw_matrix(model, result.posterior_samples, resolved)
+    reference = np.array([prep.reference[n] for n in names], dtype=np.float64)
+
+    kw = {"complex_data": complex_data, "log_space": log_space}
+    ref_scores = score_draws(loc_fn, y_jax, reference[None, :], **kw)
+    if ref_scores.nonfinite[0] or not np.all(np.isfinite(ref_scores.err)):
+        return unchecked("the reference's prediction is not finite")
+    ref_err = floored_reference_error(ref_scores, y_jax, **kw)
+    scores = score_draws(loc_fn, y_jax, draws, **kw)
+    check = evaluate(
+        scores,
+        ref_err,
+        n_values=int(y_jax.shape[0]),
+        n_latent=prep.n_latent,
+        n_chains=result.num_chains,
+    )
+    return dataclasses.replace(check, reference_source=prep.source, init=init)
+
+
+def finish_check(
+    model, result, prep: Prepared, *, fit_check: str, X, y, test_mode
+) -> FitCheck:
+    """The verdict for a finished sampler run; never raises."""
+    init = prep.init
+    if (
+        init.applied
+        and init.attempted
+        and getattr(model, "_nuts_init_strategy", None) == "uniform_fallback"
+    ):
+        init = dataclasses.replace(
+            init,
+            applied=False,
+            note=_join(init.note, "sampler fell back to uniform initialisation"),
+        )
+    if fit_check == "off":
+        return FitCheck(status="off", init=init)
+    if prep.skip_reason:
+        check = FitCheck(status="not_checked", reason=prep.skip_reason, init=init)
+    else:
+        try:
+            check = check_posterior(
+                model, result, prep, X=X, y=y, test_mode=test_mode, init=init
+            )
+        except Exception as exc:
+            logger.warning(
+                "Fit check failed", model=type(model).__name__, exc_info=True
+            )
+            check = FitCheck(
+                status="not_checked",
+                reason=f"fit check failed: {type(exc).__name__}: {exc}",
+                reference_source=prep.source,
+                init=init,
+            )
+    logger.info(
+        "Fit check",
+        model=type(model).__name__,
+        status=check.status,
+        reason=check.reason,
+        bad_fraction=check.bad_fraction,
+    )
+    return check

@@ -7,9 +7,10 @@ for all models and transforms in the rheojax package, with full JAX support.
 from __future__ import annotations
 
 import copy
+import warnings
 from abc import ABC, abstractmethod
 from collections import OrderedDict
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 import numpy as np
 
@@ -856,6 +857,8 @@ class BaseModel(BayesianMixin, ABC):
         initial_values: dict[str, float] | None = None,
         test_mode: str | None = None,
         seed: int | None = None,
+        fit_check: Literal["warn", "raise", "off"] = "off",
+        warm_start: bool = False,
         **nuts_kwargs,
     ) -> BayesianResult:
         """Perform Bayesian inference using NumPyro NUTS sampler.
@@ -886,12 +889,37 @@ class BaseModel(BayesianMixin, ABC):
                 to 'relaxation'. Overrides RheoData metadata if provided.
             seed: Random seed for reproducibility. If None, uses seed=0 for
                 deterministic results. Set to different values for independent runs.
+            fit_check: ``"off"`` (default) skips the check. ``"warn"`` scores
+                every posterior draw against a least-squares reference and
+                emits a ``RuntimeWarning`` when more than 2% of the draws fit
+                the data much worse than it; ``"raise"`` raises
+                ``FitCheckError`` instead (the finished result is first stored
+                on the model and carried by the error). The verdict is
+                ``result.fit_check``. The reference is the fitted values of a
+                model that was fitted (no extra fit), else one fit of a copy.
+                The check measures in-sample curve fit only; it is
+                ``not_checked`` when the data cannot support it (fewer than 4
+                distinct abscissae per free parameter) or the reference fit
+                fails, and then neither warns nor raises. Any other value is a
+                ``ValueError`` before sampling.
+            warm_start: If True, fit a copy of the model (same data, test mode
+                and protocol inputs) and start NUTS from its parameter values.
+                The model itself is left unchanged. Skipped, with the reason
+                in ``result.fit_check.init.note``, when the model is already
+                fitted, ``initial_values`` are given, or the app wrote start
+                values onto it. Like ``fit()`` followed by ``fit_bayesian()``,
+                it samples with the warm-start NUTS defaults
+                (``target_accept_prob=0.90``, ``max_tree_depth=8``).
             **nuts_kwargs: Additional arguments passed to NUTS sampler
                 (e.g., target_accept_prob, chain_method)
 
         Returns:
             BayesianResult containing posterior samples, summary statistics,
             and convergence diagnostics (R-hat, ESS, divergences)
+
+        Raises:
+            FitCheckError: ``fit_check="raise"`` and the check is ``suspect``.
+                ``not_checked`` never raises.
 
         Example:
             >>> model = Maxwell()
@@ -911,6 +939,10 @@ class BaseModel(BayesianMixin, ABC):
             ... )
         """
         reject_removed_options(nuts_kwargs)
+        if fit_check not in ("warn", "raise", "off"):
+            raise ValueError(
+                f"fit_check must be 'warn', 'raise' or 'off', got {fit_check!r}"
+            )
         # Get data shape for logging
         _shape = getattr(X, "shape", None)
         data_shape = (
@@ -934,6 +966,12 @@ class BaseModel(BayesianMixin, ABC):
         if str(getattr(test_mode, "value", test_mode)).lower() == "unknown":
             test_mode = None  # "not declared"
         _explicit = test_mode is not None
+        # Source unit labels (before any conversion), as ``fit`` records them.
+        units = (
+            (X.x_units, X.y_units if y is None else None)
+            if isinstance(X, RheoData)
+            else None
+        )
         if isinstance(X, RheoData):
             if y is None:
                 if X.y is None:
@@ -977,6 +1015,33 @@ class BaseModel(BayesianMixin, ABC):
         if isinstance(self.y_data, _RheoData):
             self.y_data = self.y_data.y
 
+        # Fit check and optional warm start: plan, then fit a copy if needed.
+        # Runs before the auto warm start so a successful copy fit replaces the
+        # cold-start warning below.
+        from rheojax.core.bayesian import PROTOCOL_KEYS
+        from rheojax.core.fit_check import (
+            FitCheckError,
+            finish_check,
+            prepare,
+            suspect_message,
+        )
+
+        prep = prepare(
+            self,
+            X=X,
+            y=y,
+            test_mode=test_mode,
+            protocol_kwargs={
+                k: v for k, v in nuts_kwargs.items() if k in PROTOCOL_KEYS
+            },
+            likelihood_space=nuts_kwargs.get("likelihood_space", "linear"),
+            units=units,
+            initial_values=initial_values,
+            warm_start=warm_start,
+            fit_check=fit_check,
+        )
+        initial_values = prep.initial_values
+
         # Auto warm-start from NLSQ if available and no explicit initial values
         if initial_values is None and self.fitted_:
             # Extract current parameter values as initial values, filtering out None
@@ -996,8 +1061,6 @@ class BaseModel(BayesianMixin, ABC):
             # set by callers that write start values onto the parameters
             and not getattr(self, "_warm_start_applied", False)
         ):
-            import warnings
-
             warnings.warn(
                 "NUTS is starting without an NLSQ warm start. With wide priors it "
                 "can settle in a flat region far from the data and still report "
@@ -1020,8 +1083,18 @@ class BaseModel(BayesianMixin, ABC):
                 **nuts_kwargs,
             )
 
-            # Store result for later access
+            # Store result for later access (before any fit-check warning or
+            # error, so the draws survive them)
             self._bayesian_result = result
+            result.fit_check = finish_check(
+                self,
+                result,
+                prep,
+                fit_check=fit_check,
+                X=X,
+                y=y,
+                test_mode=self._test_mode,
+            )
             self._warn_if_inadmissible(result.posterior_samples)
 
             # Log completion with diagnostics
@@ -1042,8 +1115,18 @@ class BaseModel(BayesianMixin, ABC):
                 diagnostics=result.diagnostics,
             )
 
+            if result.fit_check.status == "suspect":
+                message = suspect_message(result.fit_check)
+                if fit_check == "raise":
+                    raise FitCheckError(
+                        message, result.fit_check, result.to_transport()
+                    )
+                warnings.warn(message, RuntimeWarning, stacklevel=2)
+
             return result
 
+        except FitCheckError:
+            raise
         except Exception as e:
             logger.error(
                 "Bayesian fit failed",
