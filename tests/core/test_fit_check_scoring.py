@@ -370,7 +370,9 @@ def _maxwell_sites(model):
     """Build the sampler for ``model`` and return (resolved, posterior-with-eta-only)."""
     t = jnp.logspace(-3.0, 1.0, 8)
     sampler, _ = _build_sampler(model, t, TestMode.RELAXATION, is_complex=False)
-    return resolved_site_values(sampler, t), {"eta": np.array([1.0, 2.0, 3.0])}
+    return resolved_site_values(sampler, t, list(model.parameters)), {
+        "eta": np.array([1.0, 2.0, 3.0])
+    }
 
 
 def test_full_draw_matrix_fills_fixed_parameters():
@@ -378,7 +380,7 @@ def test_full_draw_matrix_fills_fixed_parameters():
     model.parameters.fix("G0", 7.0)
     resolved, posterior = _maxwell_sites(model)
 
-    assert resolved["G0"] == 7.0
+    assert resolved == {"G0": 7.0}
     matrix = full_draw_matrix(model, posterior, resolved)
 
     assert matrix.shape == (3, 2)
@@ -425,7 +427,7 @@ def test_full_draw_matrix_rejects_a_near_pinned_fractional_order():
     model.parameters["alpha"].bounds = (0.5, 0.5 + 1e-11)
     X = jnp.logspace(-1.0, 2.0, 8)
     sampler, _ = _build_sampler(model, X, TestMode.OSCILLATION, is_complex=True)
-    resolved = resolved_site_values(sampler, X)
+    resolved = resolved_site_values(sampler, X, list(model.parameters))
 
     assert "alpha" not in resolved  # the builder samples alpha from a Beta
     posterior = {

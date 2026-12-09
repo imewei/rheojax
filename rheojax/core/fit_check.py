@@ -8,7 +8,7 @@ are processed in chunks to bound memory, never subsampled.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -145,14 +145,19 @@ def score_draws(
     return DrawScores(np.concatenate(errs), parts, np.concatenate(flags))
 
 
-def resolved_site_values(numpyro_model, X, *, seed: int = 0) -> dict[str, float]:
+def resolved_site_values(
+    numpyro_model, X, names: Sequence[str], *, seed: int = 0
+) -> dict[str, float]:
     """Values of the sites the sampler holds constant, read from its own closure.
 
     ``numpyro_model`` is the function returned by ``build_numpyro_model`` and
-    ``X`` its independent variable. The model is traced once (no MCMC, no
+    ``X`` its independent variable; ``names`` are the parameter names (the
+    ``param_names`` it was built with). The model is traced once (no MCMC, no
     observations) with sampled sites initialised by ``init_to_uniform``, which
-    also works for improper priors; every scalar deterministic site (fixed
-    parameters and parameters pinned by equal bounds) is returned. A parameter
+    also works for improper priors; every parameter in ``names`` that the
+    sampler records as a deterministic site (fixed parameters and parameters
+    pinned by equal bounds) is returned. Other deterministic sites, such as
+    ``num_nonfinite``, depend on the draw and are not constants. A parameter
     drawn from a prior, including one with equal bounds, is not.
     """
     import numpyro
@@ -164,7 +169,9 @@ def resolved_site_values(numpyro_model, X, *, seed: int = 0) -> dict[str, float]
     return {
         name: float(site["value"])
         for name, site in trace.items()
-        if site["type"] == "deterministic" and np.ndim(site["value"]) == 0
+        if name in names
+        and site["type"] == "deterministic"
+        and np.ndim(site["value"]) == 0
     }
 
 
