@@ -83,8 +83,10 @@ stalled reference) passes: the documented limit.
 
 from __future__ import annotations
 
+import enum
 import hashlib
-from collections.abc import Callable, Mapping, Sequence
+from collections import OrderedDict
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -451,18 +453,24 @@ def evaluate(
 
 DATA_PER_LATENT = 4  # provisional, revisited in Task 9 (see data_gate)
 
+# Names the planner or the sampler's builder owns: never forward-model inputs.
+_RESERVED = frozenset(
+    {"test_mode", "model_self", "param_names", "param_bounds", "is_complex_data"}
+    | {"scale_info"}
+)
+
 
 def data_gate(X, y, *, complex_data: bool, n_latent: int) -> str | None:
     """Reason the data cannot support the fit check, or ``None``.
 
     ``n_effective`` is the number of distinct abscissa values (columns, for a
-    protocol-encoded ``X`` of shape ``(k, N)``) among the rows with a finite
-    observation, times two for complex data (real and imaginary part). The
-    gate fails when ``n_effective < 4 * n_latent``. Distinct abscissae, not
-    rows: 60 rows over 3 timestamps carry the information of 3, so repeated
-    timestamps cannot pass on count alone. Correlated records (distinct
-    abscissae that are not independent) are not detected; that is a documented
-    limit.
+    protocol-encoded ``X`` of shape ``(k, N)``) among the rows whose abscissa
+    and observation are both finite, times two for complex data (real and
+    imaginary part). The gate fails when ``n_effective < 4 * n_latent``, so
+    empty input fails (it never raises). Distinct abscissae, not rows: 60 rows
+    over 3 timestamps carry the information of 3, so repeated timestamps
+    cannot pass on count alone. Correlated records (distinct abscissae that are
+    not independent) are not detected; that is a documented limit.
 
     The rule keeps at least ``3 * n_latent`` residual degrees of freedom per
     real part (``n_latent`` per part for complex data), so ``evaluate`` never
@@ -479,15 +487,17 @@ def data_gate(X, y, *, complex_data: bool, n_latent: int) -> str | None:
     permissive for few-parameter models. ``n_latent = 0`` always passes (the
     caller handles it before).
     """
-    x = np.asarray(X)
-    obs = np.asarray(y)
-    cols = x.reshape(1, -1) if x.ndim <= 1 else x.reshape(-1, x.shape[-1])
+    x = np.atleast_1d(np.asarray(X, dtype=np.float64))
+    obs = np.atleast_1d(np.asarray(y))
+    rows = int(np.prod(x.shape[:-1]))
+    cols = x.reshape(rows if x.ndim > 1 else 1, x.shape[-1])
     if obs.shape[0] != cols.shape[1]:
         raise ValueError(
             f"X has {cols.shape[1]} rows but y has {obs.shape[0]}; they must match"
         )
-    finite = np.isfinite(obs).reshape(obs.shape[0], -1).all(axis=1)
-    distinct = np.unique(cols[:, finite].T, axis=0).shape[0]
+    ok = np.isfinite(obs).reshape(obs.shape[0], int(np.prod(obs.shape[1:])))
+    finite = ok.all(axis=1) & np.isfinite(cols).all(axis=0)
+    distinct = np.unique(cols[:, finite].T, axis=0).shape[0] if finite.any() else 0
     n_effective = distinct * (2 if complex_data else 1)
     need = DATA_PER_LATENT * n_latent
     if n_effective >= need:
@@ -501,31 +511,200 @@ def data_gate(X, y, *, complex_data: bool, n_latent: int) -> str | None:
     )
 
 
+class FrozenValues(Mapping):
+    """Read-only, pickle- and deepcopy-safe mapping of parameter values."""
+
+    def __init__(self, items: Mapping[str, float] = ()):
+        object.__setattr__(
+            self, "_items", tuple((str(k), float(v)) for k, v in dict(items).items())
+        )
+
+    def __setattr__(self, name, value):
+        raise AttributeError("FrozenValues is immutable")
+
+    def __getitem__(self, key: str) -> float:
+        for name, value in self._items:
+            if name == key:
+                return value
+        raise KeyError(key)
+
+    def __iter__(self) -> Iterator[str]:
+        return (name for name, _ in self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __hash__(self) -> int:
+        return hash(self._items)
+
+    def __repr__(self) -> str:
+        return f"FrozenValues({dict(self._items)!r})"
+
+
 @dataclass(frozen=True)
 class FitReference:
-    """Immutable record of parameter values that fit the observations."""
+    """Immutable record of parameter values that fit the observations.
 
-    values: dict[str, float]
+    ``values`` is copied on construction and exposed as a read-only mapping.
+    """
+
+    values: Mapping[str, float]
     key: str  # reference_key of the observations and configuration it was made on
     source: Literal["fitted", "caller_values", "copy_fit"]
     converged: bool | None  # None: the fit did not report it
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "values", FrozenValues(self.values))
 
-def _protocol_text(value: Any) -> str:
-    if value is None or isinstance(value, (str, bool)):
-        return repr(value)
-    try:
-        arr = np.asarray(value)
-        if arr.dtype.kind in "biuf":
-            arr = np.ascontiguousarray(arr, dtype=np.float64)
-            return f"{arr.shape}:{arr.tobytes().hex()}"
-    except (TypeError, ValueError):
-        pass
-    return repr(value)
+
+# -- canonical key -----------------------------------------------------------
+
+
+def _f64(x: np.ndarray) -> np.ndarray:
+    """Float64 with ``-0.0`` mapped to ``0.0`` and every NaN to the same NaN."""
+    x = np.asarray(x, dtype=np.float64) + 0.0
+    return np.where(np.isnan(x), np.nan, x)
+
+
+def _encode(h, obj: Any) -> None:
+    """Feed a typed, order-independent (for mappings) encoding of ``obj``.
+
+    Numbers use fixed-width big-endian encodings; ``-0.0`` equals ``0.0`` and
+    all NaNs are one value; mappings are sorted by their encoded keys; arrays
+    are hashed by value (dtype class, shape, bytes). Any other object falls
+    back to its ``repr`` (a ``repr`` containing an address never matches: an
+    extra copy fit, never a false reuse).
+    """
+
+    def put(tag: bytes, payload: bytes = b"") -> None:
+        h.update(tag + len(payload).to_bytes(8, "big") + payload)
+
+    if obj is None:
+        put(b"N")
+    elif isinstance(obj, enum.Enum):
+        put(b"E", type(obj).__qualname__.encode())
+        _encode(h, obj.value)
+    elif isinstance(obj, (bool, np.bool_)):
+        put(b"B", b"\x01" if obj else b"\x00")
+    elif isinstance(obj, (int, np.integer)):
+        put(b"I", str(int(obj)).encode())
+    elif isinstance(obj, (float, np.floating)):
+        put(b"F", _f64(float(obj)).astype(">f8").tobytes())
+    elif isinstance(obj, (complex, np.complexfloating)):
+        z = complex(obj)
+        put(b"C", _f64([z.real, z.imag]).astype(">f8").tobytes())
+    elif isinstance(obj, str):
+        put(b"S", obj.encode())
+    elif isinstance(obj, bytes):
+        put(b"Y", obj)
+    elif isinstance(obj, Mapping):
+        encoded = []
+        for k, v in obj.items():
+            sub = hashlib.sha256()
+            _encode(sub, k)
+            encoded.append((sub.digest(), k, v))
+        encoded.sort(key=lambda item: item[0])
+        put(b"M", str(len(encoded)).encode())
+        for _, k, v in encoded:
+            _encode(h, k)
+            _encode(h, v)
+    elif isinstance(obj, (list, tuple)):
+        put(b"L", str(len(obj)).encode())
+        for item in obj:
+            _encode(h, item)
+    elif hasattr(obj, "shape") and hasattr(obj, "dtype"):
+        a = np.asarray(obj)
+        head = f"{a.dtype.kind}{a.shape}".encode()
+        if a.dtype.kind == "c":
+            data = _f64(np.stack([a.real, a.imag], axis=-1)).astype(">f8").tobytes()
+        elif a.dtype.kind == "f":
+            data = _f64(a).astype(">f8").tobytes()
+        elif a.dtype.kind in "iu":
+            data = a.astype(">i8").tobytes()
+        elif a.dtype.kind == "b":
+            data = a.astype(np.uint8).tobytes()
+        else:
+            data = repr(a.tolist()).encode()
+        put(b"A", head + b":" + data)
+    else:
+        put(b"R", f"{type(obj).__qualname__}:{obj!r}".encode())
+
+
+def _canonical_pair(X, y) -> tuple[np.ndarray, np.ndarray]:
+    """The observations as the sampler reads them, in a canonical row order.
+
+    A two-column real ``y`` is the sampler's complex ``G' + iG''``; real data is
+    float64, complex data complex128. A 1-D abscissa is put in ascending order
+    (the deterministic fit sorts its observations, so fit-then-sample of
+    unsorted data must see the same pairs), ties broken by the observation.
+    """
+    x = np.asarray(X)
+    obs = np.asarray(y)
+    if obs.dtype.kind != "c" and obs.ndim == 2 and obs.shape[1] == 2:
+        obs = obs[:, 0] + 1j * obs[:, 1]
+    if obs.dtype.kind == "c":
+        obs = obs.astype(np.complex128)
+    elif obs.dtype.kind in "biuf":
+        obs = obs.astype(np.float64)
+    if x.dtype.kind in "biuf":
+        x = x.astype(np.float64)
+    if x.ndim == 1 and obs.ndim == 1 and x.shape[0] == obs.shape[0] and x.size > 1:
+        keys = (obs.imag, obs.real) if obs.dtype.kind == "c" else (obs,)
+        order = np.lexsort((*keys, x))
+        x, obs = x[order], obs[order]
+    return x, obs
 
 
 def _mode_text(test_mode: Any) -> str:
     return "" if test_mode is None else str(getattr(test_mode, "value", test_mode))
+
+
+def _as_mode(test_mode: Any) -> TestMode | None:
+    if test_mode is None or isinstance(test_mode, TestMode):
+        return test_mode
+    return TestMode(str(test_mode).lower())
+
+
+def _resolve_mode(test_mode: Any, protocol: Mapping | None) -> Any:
+    """The test mode, taken once from the argument or the protocol's own entry."""
+    inner = (protocol or {}).get("test_mode")
+    if test_mode is None:
+        return inner
+    if inner is not None and _mode_text(inner) != _mode_text(test_mode):
+        raise ValueError(
+            f"test_mode={_mode_text(test_mode)!r} conflicts with "
+            f"protocol['test_mode']={_mode_text(inner)!r}"
+        )
+    return test_mode
+
+
+def _forward_protocol(protocol: Mapping | None) -> dict:
+    """Protocol entries that reach the forward model (reserved names removed)."""
+    return {
+        k: v
+        for k, v in (protocol or {}).items()
+        if k not in _RESERVED and v is not None
+    }
+
+
+def _model_config(model, X, y, mode: TestMode | None) -> dict:
+    try:
+        bounds = model._get_parameter_bounds(np.asarray(X), np.asarray(y), mode)
+    except Exception:  # noqa: BLE001 - raw bounds are the fallback
+        bounds = {}
+    params = []
+    for name in model.parameters:
+        p = model.parameters[name]
+        params.append(
+            {
+                "name": name,
+                "bounds": tuple(bounds.get(name, p.bounds) or ()),
+                "fixed": bool(p.fixed),
+                "prior": getattr(p, "prior", None),
+                "units": getattr(p, "units", None),
+            }
+        )
+    return {"class": type(model).__qualname__, "parameters": params}
 
 
 def reference_key(
@@ -533,79 +712,121 @@ def reference_key(
 ) -> str:
     """Hash of what a reference is a reference *for*.
 
-    Covers the observation bytes (shape and float64 or complex128 content of
-    ``X`` and ``y``, in the order given), the test mode (axis), the protocol
-    entries (``test_mode``, ``None`` values and keys starting with ``_`` are
-    left out: they are fit-internal state, so the protocol stored by a fit and
-    the one handed to ``fit_bayesian`` agree), the likelihood space, the model
-    class, and each parameter's name, bounds and fixed flag (not its value).
+    Covers the observations in canonical form (``_canonical_pair``), the test
+    mode (axis), every protocol entry that reaches the forward model (all but
+    ``test_mode`` and the builder's own argument names, and ``None`` values;
+    private entries such as Maxwell's ``_relaxation_offset`` count), the
+    likelihood space, the model class and, for each parameter, its name,
+    effective bounds (``bayesian_parameter_bounds`` applied), fixed flag,
+    declared prior and units (not its value). Numbers are encoded at fixed
+    width, mappings by sorted key, so equal configurations give equal keys.
+    Priors from code (``bayesian_prior_factory``) cannot be hashed; ``plan``
+    checks the reference against the sampler's traced support instead.
     """
-    digest = hashlib.sha256()
-
-    def put(tag: str, payload: bytes) -> None:
-        digest.update(tag.encode() + len(payload).to_bytes(8, "little") + payload)
-
-    for tag, arr in (("X", X), ("y", y)):
-        a = np.asarray(arr)
-        a = np.ascontiguousarray(
-            a, dtype=np.complex128 if a.dtype.kind == "c" else np.float64
-        )
-        put(tag, f"{a.shape}{a.dtype}".encode() + a.tobytes())
-    put("mode", _mode_text(test_mode).encode())
-    put("likelihood", str(likelihood_space).encode())
-    items = sorted(
-        (k, v)
-        for k, v in (protocol or {}).items()
-        if k != "test_mode" and not str(k).startswith("_") and v is not None
+    mode = _resolve_mode(test_mode, protocol)
+    xs, ys = _canonical_pair(X, y)
+    h = hashlib.sha256()
+    try:
+        resolved = _as_mode(mode)
+    except ValueError:
+        resolved = None
+    _encode(
+        h,
+        {
+            "X": xs,
+            "y": ys,
+            "mode": _mode_text(mode),
+            "likelihood": str(likelihood_space),
+            "protocol": _forward_protocol(protocol),
+            "model": _model_config(model, xs, ys, resolved),
+        },
     )
-    put("protocol", repr([(k, _protocol_text(v)) for k, v in items]).encode())
-    cfg = [(type(model).__qualname__,)] + [
-        (n, repr(model.parameters[n].bounds), bool(model.parameters[n].fixed))
-        for n in model.parameters
-    ]
-    put("model", repr(cfg).encode())
-    return digest.hexdigest()
+    return h.hexdigest()
 
 
-def _sampler_sites(model, X, y, test_mode, protocol) -> tuple[list[str], dict]:
-    """Free sample-site names and effective bounds of the sampler's own model.
+# -- the sampler's own sites ------------------------------------------------
 
-    Builds the NumPyro model as ``fit_bayesian`` does and traces it once with
-    no observations (sites initialised by ``init_to_uniform``, which also works
-    for improper priors).
+
+@dataclass(frozen=True, eq=False)
+class SamplerSupport:
+    """Parameter sites of the sampler's model, from its own trace.
+
+    ``free``: names drawn from a prior (``list(model.parameters)`` order).
+    ``bounds``: the effective bounds handed to the sampler.
+    ``outside`` answers, per site, whether a value is one the sampler can
+    reach: a free site's value must be finite and in the prior's support
+    (custom priors included, closed at the edges); a constant site (fixed
+    parameter, equal bounds) only admits its own value.
+    """
+
+    free: tuple[str, ...]
+    bounds: dict
+    _sites: dict
+
+    def outside(self, values: Mapping[str, float]) -> list[str]:
+        """``name=value`` for each value the sampler cannot reach (unknown
+        names are ignored)."""
+        out = []
+        for name, raw in values.items():
+            site = self._sites.get(name)
+            if site is None:
+                continue
+            x = float(raw)
+            if site["type"] == "deterministic":
+                ok = bool(
+                    np.isfinite(x)
+                    and np.isclose(x, float(site["value"]), rtol=1e-9, atol=0.0)
+                )
+            else:
+                ok = bool(np.isfinite(x) and site["fn"].support(jnp.asarray(x)))
+            if not ok:
+                out.append(f"{name}={x!r}")
+        return out
+
+
+def sampler_support(model, X, y, test_mode, protocol) -> SamplerSupport:
+    """Build the NumPyro model as ``fit_bayesian`` does and trace it once.
+
+    No observations; sites are initialised by ``init_to_uniform`` (which also
+    works for improper priors). The model's closure cache is not touched: the
+    builder runs against a scratch cache.
     """
     import numpyro
     from numpyro.infer import init_to_uniform
 
-    if test_mode is None:
-        raise ValueError("test_mode must be resolved before counting latent sites")
-    mode = (
-        test_mode
-        if isinstance(test_mode, TestMode)
-        else TestMode(str(test_mode).lower())
-    )
+    mode = _as_mode(_resolve_mode(test_mode, protocol))
+    if mode is None:
+        raise ValueError("test_mode must be resolved before tracing the sampler")
     data = model._prepare_jax_data(X, y)
     names = list(model.parameters)
     bounds = model._get_parameter_bounds(np.asarray(X), np.asarray(y), mode)
-    sampler = model._build_numpyro_model(
-        param_names=names,
-        param_bounds=bounds,
-        test_mode=mode,
-        is_complex_data=data["is_complex"],
-        scale_info=data["scale_info"],
-        **(protocol or {}),
-    )
+    had_cache = hasattr(model, "_closure_cache")
+    saved = getattr(model, "_closure_cache", None)
+    model._closure_cache = OrderedDict()
+    try:
+        sampler = model._build_numpyro_model(
+            param_names=names,
+            param_bounds=bounds,
+            test_mode=mode,
+            is_complex_data=data["is_complex"],
+            scale_info=data["scale_info"],
+            **_forward_protocol(protocol),
+        )
+    finally:
+        if had_cache:
+            model._closure_cache = saved
+        else:
+            del model._closure_cache
     seeded = numpyro.handlers.seed(sampler, 0)
     substituted = numpyro.handlers.substitute(seeded, substitute_fn=init_to_uniform)
     trace = numpyro.handlers.trace(substituted).get_trace(data["X_jax"])
-    free = [
-        n
+    sites = {
+        n: trace[n]
         for n in names
-        if n in trace
-        and trace[n]["type"] == "sample"
-        and not trace[n].get("is_observed", False)
-    ]
-    return free, bounds
+        if n in trace and not trace[n].get("is_observed", False)
+    }
+    free = tuple(n for n in names if n in sites and sites[n]["type"] == "sample")
+    return SamplerSupport(free=free, bounds=bounds, _sites=sites)
 
 
 def count_latent_sites(model, X, y, test_mode, protocol) -> int:
@@ -617,27 +838,7 @@ def count_latent_sites(model, X, y, test_mode, protocol) -> int:
     bounds. Noise scales (``sigma``...) are not parameters and do not count; a
     parameter the protocol does not use still counts.
     """
-    return len(_sampler_sites(model, X, y, test_mode, protocol)[0])
-
-
-def support_violations(
-    values: Mapping[str, float], bounds: Mapping[str, tuple[Any, Any]]
-) -> list[str]:
-    """``name=value`` for each start value that is not finite or lies outside
-    the sampler's effective bounds (``None`` bound: open on that side)."""
-    out = []
-    for name, value in values.items():
-        if name not in bounds:
-            continue
-        lo, hi = bounds[name]
-        v = float(value)
-        if (
-            not np.isfinite(v)
-            or (lo is not None and v < lo)
-            or (hi is not None and v > hi)
-        ):
-            out.append(f"{name}={v!r}")
-    return out
+    return len(sampler_support(model, X, y, test_mode, protocol).free)
 
 
 @dataclass(frozen=True)
@@ -650,9 +851,10 @@ class Plan:
     time (the caller's ``initial_values``, or the app's values); ``None``
     leaves the sampler's construction as today, and a warm start taken from a
     copy fit is filled in by the caller after that fit. ``init``: provenance
-    at plan time (``requested`` as asked, ``attempted`` and ``applied`` stay
-    ``False`` until the caller has run the copy fit). ``skip_reason``: the
-    ``not_checked`` reason, when there is no verdict to compute.
+    at plan time (``requested`` as asked; ``attempted`` and ``applied`` stay
+    ``False``, and ``note`` may carry a *planned* start-value preview).
+    ``skip_reason``: the ``not_checked`` reason, when there is no verdict to
+    compute.
     """
 
     copy_fit_needed: bool
@@ -689,16 +891,21 @@ def plan(
 ) -> Plan:
     """Decide the reference and the start values for one ``fit_bayesian`` call.
 
-    Rows are exclusive and the first match wins:
+    ``protocol`` is the resolved forward context (the entries the sampler's
+    ``model_function`` receives); its ``test_mode`` entry, if any, must agree
+    with the ``test_mode`` argument and is resolved once. Rows are exclusive
+    and the first match wins:
 
     1. ``fit_check="off"`` and not ``warm_start``: no reference, nothing else.
     2. No free latent site: ``skip_reason="no free parameter"``, no copy fit.
     3. A snapshot whose key matches the observations and configuration:
-       a non-finite or non-converged one gives ``skip_reason`` starting
-       ``"reference"``; one whose values equal the model's current values
-       (the model's own fit, or values the app wrote and marked with
-       ``_warm_start_applied``) is the reference, with no extra fit; the
-       start is the current values (the app's, when it wrote them).
+       a non-finite or non-converged one, or one that lies outside what the
+       sampler can reach (traced support, ``SamplerSupport.outside``), gives
+       ``skip_reason`` starting ``"reference"``; one whose values equal the
+       model's current values is the reference, with no extra fit. If it came
+       from the app (``source="caller_values"``) and the app's
+       ``_warm_start_applied`` marker is set, the start is the app's values;
+       otherwise the current values, as today.
     4. A fitted (or app-marked) model without a usable snapshot (missing, other
        data or configuration, edited values): copy fit for the reference; the
        start stays the current values, a requested warm start is skipped.
@@ -709,10 +916,22 @@ def plan(
        ``fit_check != "off"``, no start values.
 
     Given ``initial_values`` (also partial: the sampler fills the missing
-    names as today) are always returned in ``init_values``. Start values known
-    here (the caller's, the app's) outside the sampler's effective support are
-    recorded in ``init.note``; the copy fit's values are checked by the caller
-    with ``support_violations``.
+    names as today) are always returned in ``init_values``.
+
+    Start-value preview and the handoff to the caller. The start the sampler
+    will receive from information known here (``initial_values`` over the
+    model's current values, which are the implicit start; not a start still to
+    come from a copy fit) is checked against the traced support, and a
+    conflict is appended to ``init.note`` as "planned start values outside the
+    sampler's support: ...". That is a preview: ``fit_bayesian``'s sanitizer
+    moves such values afterwards and NumPyro may still fall back to its own
+    initialisation. The caller owns the outcome and records it with
+    ``dataclasses.replace(plan.init, ...)``: after a copy fit, ``attempted``
+    is ``True`` and ``applied`` is ``True`` only if its values were handed to
+    the sampler, with ``SamplerSupport.outside(copy_values)`` (from
+    ``sampler_support``) deciding whether they were usable; after sampling, a
+    clamp or NumPyro fallback it observed is added to ``note``, and ``applied``
+    is ``False`` if the sampler did not start from the planned values.
     """
     if fit_check not in ("warn", "raise", "off"):
         raise ValueError(
@@ -721,29 +940,32 @@ def plan(
     checking = fit_check != "off"
     given = dict(initial_values) if initial_values else None
     asked = InitProvenance(requested=bool(warm_start))
+    mode = _resolve_mode(test_mode, protocol)
 
     if not checking and not warm_start:
         return Plan(False, None, given, InitProvenance(), None)
 
-    sites, bounds = _sampler_sites(model, X, y, test_mode, protocol)
-    if not sites:
+    support = sampler_support(model, X, y, mode, protocol)
+    if not support.free:
         return Plan(False, None, given, asked, "no free parameter")
 
-    def provenance(*notes: str | None, start: Mapping[str, float] | None = None):
+    def current() -> dict[str, float]:
+        values = {n: model.parameters.get_value(n) for n in model.parameters}
+        return {n: float(v) for n, v in values.items() if v is not None}
+
+    def provenance(*notes: str | None, planned: Mapping[str, float] | None = None):
         parts = [n for n in notes if n]
-        if start:
-            bad = support_violations(start, bounds)
-            if bad:
-                parts.append(
-                    "start values outside the sampler's support (clamped): "
-                    + ", ".join(bad)
-                )
+        bad = support.outside(planned) if planned else []
+        if bad:
+            parts.append(
+                "planned start values outside the sampler's support: " + ", ".join(bad)
+            )
         return InitProvenance(requested=bool(warm_start), note="; ".join(parts) or None)
 
     key = reference_key(
         X,
         y,
-        _mode_text(test_mode) or None,
+        _mode_text(mode) or None,
         protocol,
         getattr(model, "_bayes_likelihood_space", "linear"),
         model,
@@ -751,20 +973,25 @@ def plan(
     snap = getattr(model, "_fit_reference", None)
     app_marked = bool(getattr(model, "_warm_start_applied", False))
     skipped = "warm start skipped: " if warm_start else ""
+    planned = {**current(), **(given or {})}
 
     if snap is not None and snap.key == key:
         why = _untrusted(snap)
         if why is not None:
             return Plan(False, None, given, provenance(), why if checking else None)
         if _same_values(snap, model):
-            if snap.source == "caller_values":
+            bad = support.outside(snap.values)
+            if bad and checking:
+                reason = "reference outside the sampler's support: " + ", ".join(bad)
+                return Plan(False, None, given, provenance(), reason)
+            if snap.source == "caller_values" and app_marked:
                 start = {**snap.values, **(given or {})}
                 note = skipped and f"{skipped}start values were written onto the model"
                 return Plan(
                     False,
                     snap if checking else None,
                     start,
-                    provenance(note or None, start=start),
+                    provenance(note or None, planned=start),
                     None,
                 )
             note = skipped and f"{skipped}model is already fitted"
@@ -772,7 +999,7 @@ def plan(
                 False,
                 snap if checking else None,
                 given,
-                provenance(note or None, start=given),
+                provenance(note or None, planned=planned),
                 None,
             )
 
@@ -783,15 +1010,21 @@ def plan(
             else "model is already fitted"
         )
         note = skipped and f"{skipped}{what}"
-        return Plan(checking, None, given, provenance(note or None, start=given), None)
+        return Plan(
+            checking, None, given, provenance(note or None, planned=planned), None
+        )
 
     if warm_start:
         note = "initial_values given" if given else None
-        # Given values win over the copy's, so the copy only serves the check.
+        # Given values win over the copy's, so the copy then only serves the check.
         return Plan(
-            checking or not given, None, given, provenance(note, start=given), None
+            checking or not given,
+            None,
+            given,
+            provenance(note, planned=planned if given else None),
+            None,
         )
-    return Plan(checking, None, given, provenance(start=given), None)
+    return Plan(checking, None, given, provenance(planned=planned), None)
 
 
 def snapshot_after_fit(model, *, converged: bool | None) -> FitReference:
