@@ -28,6 +28,7 @@ from rheojax.logging import get_logger
 
 if TYPE_CHECKING:
     from rheojax.core.data import RheoData
+    from rheojax.core.fit_check import FitReference
 
 # Module-level logger
 logger = get_logger(__name__)
@@ -81,6 +82,9 @@ class BaseModel(BayesianMixin, ABC):
     The fit() method uses NLSQ optimization by default for fast point estimation,
     which can be used to warm-start Bayesian inference.
     """
+
+    # Values and key of the last successful fit(), for the Bayesian fit check.
+    _fit_reference: FitReference | None = None
 
     def __init__(self):
         """Initialize base model."""
@@ -628,6 +632,7 @@ class BaseModel(BayesianMixin, ABC):
         # The orchestrator calls predict() to build a FitResult; silence the
         # advisory there so a fit reports the domain once.
         was_quiet, self._passive_quiet = self._passive_quiet, True
+        nlsq_before = self._nlsq_result
         try:
             fitted = FitOrchestrator().execute(
                 self,
@@ -647,9 +652,36 @@ class BaseModel(BayesianMixin, ABC):
             )
         finally:
             self._passive_quiet = was_quiet
+        self._store_fit_reference(fitted, nlsq_before)
         if not check_physics:  # check_fit_physics reports the same domain
             self._warn_if_inadmissible()
         return fitted
+
+    def _store_fit_reference(self, fitted: Any, nlsq_before: Any) -> None:
+        """Snapshot the fitted values for the Bayesian fit check.
+
+        Runs after every ``fit()`` that returned (not after a failed one that
+        ``return_result=True`` turned into an error result) and never raises:
+        without a snapshot the check simply fits a copy.
+        """
+        meta = getattr(fitted, "metadata", None)
+        if fitted is not self and isinstance(meta, dict) and "error" in meta:
+            return
+        try:
+            from rheojax.core.fit_check import snapshot_after_fit
+
+            result = self._nlsq_result
+            flag = None if result is nlsq_before else getattr(result, "success", None)
+            self._fit_reference = snapshot_after_fit(
+                self, converged=None if flag is None else bool(flag)
+            )
+        except Exception:
+            logger.warning(
+                "Could not record the fit reference; fit_bayesian will fit a copy",
+                model=self.__class__.__name__,
+                exc_info=True,
+            )
+            self._fit_reference = None
 
     def precompile(
         self,
