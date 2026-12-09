@@ -718,6 +718,7 @@ def make_bayesian_worker(
     target_accept: float = 0.8,
     max_tree_depth: int | None = None,
     model_config: dict[str, Any] | None = None,
+    fit_reference: dict[str, Any] | None = None,
 ) -> Any:
     """Create a Bayesian worker (subprocess or thread mode).
 
@@ -772,6 +773,7 @@ def make_bayesian_worker(
             target_accept=target_accept,
             max_tree_depth=max_tree_depth,
             model_config=model_config,
+            fit_reference=fit_reference,
         )
 
     # Subprocess mode — use functools.partial with module-level entry
@@ -813,6 +815,7 @@ def make_bayesian_worker(
         target_accept=target_accept,
         max_tree_depth=max_tree_depth,
         model_config=model_config,
+        fit_reference=fit_reference,
     )
 
     return ProcessWorkerAdapter(work_fn)

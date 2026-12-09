@@ -452,6 +452,7 @@ class PipelineExecutionService(QObject):
             max_tree_depth=nuts_cfg.get("max_tree_depth"),
             model_config=config.get("model_config"),
             fitted_model_state=(nlsq_phase.result or {}).get("fitted_model_state"),
+            fit_reference=(nlsq_phase.result or {}).get("fit_reference"),
         )
         self.phase_worker_ready.emit(dataset_id, step.id, "nuts", nuts_worker)
         nuts_phase = self._run_worker_phase(nuts_worker)
@@ -785,6 +786,7 @@ class PipelineExecutionService(QObject):
         # Build warm-start param dict from the prior NLSQ fit result.
         warm_start_params: dict[str, float] | None = None
         fitted_model_state: dict | None = None
+        fit_reference: dict | None = None
 
         fit_result = context.get("fit_result")
         if fit_result is not None and use_warm_start:
@@ -796,6 +798,7 @@ class PipelineExecutionService(QObject):
                 fit_result.metadata, dict
             ):
                 fitted_model_state = fit_result.metadata.get("fitted_model_state")
+                fit_reference = fit_result.metadata.get("fit_reference")
 
         # Collect remaining kwargs (e.g. target_accept_prob, custom_priors).
         _RESERVED = {"num_warmup", "num_samples", "num_chains", "warm_start"}
@@ -804,6 +807,8 @@ class PipelineExecutionService(QObject):
         }
         if fitted_model_state is not None:
             extra_kwargs["fitted_model_state"] = fitted_model_state
+        if fit_reference is not None:
+            extra_kwargs["fit_reference"] = fit_reference
 
         if "test_mode" not in extra_kwargs:
             _tm: str | None = None

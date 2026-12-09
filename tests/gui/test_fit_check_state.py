@@ -102,9 +102,49 @@ def test_codec_round_trip_with_and_without_fit_check(tmp_path):
     assert bayesian_result_from_dict(loaded.fit.nuts_result).fit_check is None
 
 
-def test_service_attaches_snapshot_with_warm_start(monkeypatch):
-    if os.environ.get("RHEOJAX_SKIP_MCMC"):
-        pytest.skip("MCMC disabled via env")
+_X = np.linspace(0.01, 1.0, 12)
+_Y = 1.0e3 * np.exp(-_X / 0.5)
+
+
+def _relaxation(y=_Y) -> RheoData:
+    return RheoData(x=_X, y=y, metadata={"test_mode": "relaxation"}, validate=False)
+
+
+def _nlsq_payload() -> dict:
+    """What the NLSQ subprocess hands to the NUTS step (real fit, real snapshot)."""
+    import queue
+    import threading
+
+    from rheojax.gui.jobs.subprocess_fit import run_fit_isolated
+
+    return run_fit_isolated(
+        "maxwell",
+        _X,
+        _Y,
+        test_mode="relaxation",
+        initial_params={},
+        options={},
+        progress_queue=queue.Queue(),
+        cancel_event=threading.Event(),
+    )
+
+
+def _sample(fit_reference, *, data=None, warm_start=None, **kwargs):
+    return BayesianService().run_mcmc(
+        "maxwell",
+        data or _relaxation(),
+        num_warmup=10,
+        num_samples=10,
+        num_chains=1,
+        max_tree_depth=3,
+        warm_start=_NLSQ["parameters"] if warm_start is None else warm_start,
+        test_mode="relaxation",
+        fit_reference=fit_reference,
+        **kwargs,
+    )
+
+
+def _count_fits(monkeypatch) -> dict:
     from rheojax.models.classical.maxwell import Maxwell
 
     calls = {"fit": 0}
@@ -115,21 +155,34 @@ def test_service_attaches_snapshot_with_warm_start(monkeypatch):
         return original(self, *a, **k)
 
     monkeypatch.setattr(Maxwell, "fit", counting_fit)
+    return calls
 
-    x = np.linspace(0.01, 1.0, 12)
-    y = 1.0e3 * np.exp(-x / 0.5)
-    data = RheoData(x=x, y=y, metadata={"test_mode": "relaxation"}, validate=False)
-    result = BayesianService().run_mcmc(
-        "maxwell",
-        data,
-        num_warmup=10,
-        num_samples=10,
-        num_chains=1,
-        max_tree_depth=3,
-        warm_start={"G0": 1.0e3, "eta": 5.0e2},
-        test_mode="relaxation",
-    )
-    # The app's own start values are the reference: no second fit, no copy fit.
+
+_NLSQ: dict = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _nlsq_snapshot():
+    global _NLSQ
+    _NLSQ = _nlsq_payload()
+    yield
+
+
+def test_nlsq_payload_carries_the_fit_time_snapshot():
+    ref = _NLSQ["fit_reference"]
+    assert set(ref) == {"values", "key", "source", "converged"}
+    assert ref["source"] == "fitted"
+    assert ref["converged"] in (True, None)
+    assert ref["values"] == pytest.approx(_NLSQ["parameters"])
+    assert ref["key"] == _NLSQ["metadata"]["fit_reference"]["key"]
+
+
+def test_service_attaches_snapshot_with_warm_start(monkeypatch):
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    calls = _count_fits(monkeypatch)
+    result = _sample(_NLSQ["fit_reference"])
+    # The transported fit-time reference is accepted: no second fit.
     assert calls["fit"] == 0
     assert result.fit_check is not None
     assert result.fit_check["reference_source"] == "caller_values"
@@ -137,37 +190,167 @@ def test_service_attaches_snapshot_with_warm_start(monkeypatch):
     assert isinstance(result.fit_check["init"], dict)
 
 
-def test_service_without_full_warm_start_attaches_no_snapshot(monkeypatch):
-    # Partial/absent warm start: no snapshot (and no exception); the core
-    # check then falls back to its own copy fit or reports not_checked.
+def test_service_without_fit_reference_fits_a_copy(monkeypatch):
+    # Complete start values alone no longer stand for a reference: nothing says
+    # what data or fit they came from.
     if os.environ.get("RHEOJAX_SKIP_MCMC"):
         pytest.skip("MCMC disabled via env")
-    from rheojax.gui.services import bayesian_service as svc
+    calls = _count_fits(monkeypatch)
+    result = _sample(None)
+    assert calls["fit"] == 1
+    assert result.fit_check["reference_source"] == "copy_fit"
 
-    seen = []
-    orig = svc._attach_warm_start_reference
-    monkeypatch.setattr(
-        svc,
-        "_attach_warm_start_reference",
-        lambda model, *a, **k: seen.append(model) or orig(model, *a, **k),
-    )
-    x = np.linspace(0.01, 1.0, 12)
-    y = 1.0e3 * np.exp(-x / 0.5)
-    data = RheoData(x=x, y=y, metadata={"test_mode": "relaxation"}, validate=False)
-    result = BayesianService().run_mcmc(
-        "maxwell",
-        data,
-        num_warmup=10,
-        num_samples=10,
-        num_chains=1,
-        max_tree_depth=3,
-        warm_start={"G0": 1.0e3},
-        test_mode="relaxation",
-    )
-    assert seen and seen[0]._fit_reference is None
-    assert result.fit_check is None or result.fit_check["reference_source"] != (
-        "caller_values"
-    )
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"data": _relaxation(_Y * 1.5)}, id="other-observations"),
+        pytest.param(
+            {"param_bounds": {"G0": (1.0, 5.0e3), "eta": (1.0, 1.0e6)}},
+            id="changed-bounds",
+        ),
+    ],
+)
+def test_reference_from_another_problem_is_not_reused(monkeypatch, change):
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    calls = _count_fits(monkeypatch)
+    result = _sample(_NLSQ["fit_reference"], **change)
+    assert calls["fit"] == 1  # the core's mismatch policy: fit a copy
+    assert result.fit_check["reference_source"] == "copy_fit"
+    assert result.posterior_samples
+
+
+def test_unconverged_reference_is_not_checked_and_keeps_the_posterior(monkeypatch):
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    calls = _count_fits(monkeypatch)
+    ref = {**_NLSQ["fit_reference"], "converged": False}
+    result = _sample(ref)
+    assert calls["fit"] == 0
+    assert result.fit_check["status"] == "not_checked"
+    assert result.fit_check["reason"] == "reference fit did not converge"
+    assert result.posterior_samples
+
+
+def test_malformed_fit_reference_is_ignored(monkeypatch):
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    calls = _count_fits(monkeypatch)
+    result = _sample({"key": "x"})  # not a FitReference payload
+    assert calls["fit"] == 1
+    assert result.posterior_samples
+
+
+def test_suspect_warning_promoted_to_error_keeps_the_result():
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    # Too few warmup draws on a reference-fit start: the verdict is suspect
+    # (precondition checked with the default filters).
+    ref = _NLSQ["fit_reference"]
+    with pytest.warns(RuntimeWarning, match="fit check") as seen:
+        first = _sample(ref)
+    if first.fit_check["status"] != "suspect":
+        pytest.skip("this tiny run did not come out suspect")
+    assert any("fit check" in str(w.message) for w in seen)
+
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message="fit check")
+        again = _sample(ref)
+    assert again.fit_check["status"] == "suspect"
+    assert again.posterior_samples
+
+
+def test_epm_alias_protocol_reuses_the_fit_time_reference():
+    """EPM resolves ``sigma_applied``/``stress`` itself before the core keys the
+    check; the transported fit-time key must match through either alias, and a
+    different stress is another problem (copy fit)."""
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    from rheojax.models import LatticeEPM
+
+    t = np.linspace(0.5, 5.0, 8)
+    y = np.full(8, 0.5)
+    fitted = LatticeEPM(L=8, dt=0.1)
+    # The snapshot ModelService exports, made on the model directly (the
+    # service's post-fit predict step does not handle EPM creep yet).
+    fitted.fit(t, y, test_mode="creep", sigma_applied=0.5, max_iter=3)
+    ref = fitted._fit_reference
+    payload = {
+        "values": dict(ref.values),
+        "key": ref.key,
+        "source": ref.source,
+        "converged": ref.converged,
+    }
+    calls = {"fit": 0}
+    original = LatticeEPM.fit
+
+    def counting_fit(self, *a, **k):
+        calls["fit"] += 1
+        return original(self, *a, **k)
+
+    LatticeEPM.fit = counting_fit
+    try:
+
+        def sample(**protocol):
+            return BayesianService().run_mcmc(
+                "lattice_epm",
+                RheoData(x=t, y=y, initial_test_mode="creep", metadata={}),
+                num_warmup=2,
+                num_samples=2,
+                num_chains=1,
+                warm_start=payload["values"],
+                test_mode="creep",
+                model_config={"L": 8, "dt": 0.1},
+                fit_reference=payload,
+                **protocol,
+            )
+
+        for alias in ({"sigma_applied": 0.5}, {"stress": 0.5}):
+            assert sample(**alias).fit_check["reference_source"] == "caller_values"
+            assert calls["fit"] == 0
+        other = sample(sigma_applied=0.9)
+        assert other.fit_check["reference_source"] == "copy_fit"
+        assert calls["fit"] == 1
+    finally:
+        LatticeEPM.fit = original
+
+
+def test_fit_reference_reaches_run_mcmc_through_the_nuts_subprocess_body(monkeypatch):
+    import queue
+
+    from rheojax.gui.jobs import subprocess_bayesian as sb
+
+    seen = {}
+
+    class _Stop(Exception):
+        pass
+
+    def fake_run_mcmc(self, **kwargs):
+        seen.update(kwargs)
+        raise _Stop
+
+    monkeypatch.setattr(BayesianService, "run_mcmc", fake_run_mcmc)
+    ref = _NLSQ["fit_reference"]
+    with pytest.raises(_Stop):
+        sb._run_bayesian_body(
+            "maxwell",
+            _X,
+            _Y,
+            "relaxation",
+            1,
+            1,
+            1,
+            _NLSQ["parameters"],
+            {},
+            0,
+            queue.Queue(),
+            None,
+            fit_reference=ref,
+        )
+    assert seen["fit_reference"] == ref
 
 
 def _step_with(qtbot, fit_check):
@@ -213,3 +396,38 @@ def test_suspect_line_hides_when_next_result_is_clean(qtbot):
     step._state.nuts_result = _nuts_dict(verdict={"converged": True, "reasons": []})
     step.refresh()
     assert step._fit_check_label.isHidden()
+
+
+@pytest.mark.parametrize("with_reference", [True, False])
+def test_sample_fn_forwards_the_nlsq_snapshot(monkeypatch, with_reference):
+    """NLSQ result -> NUTS sampler call: the snapshot is forwarded when the NLSQ
+    result carries one and omitted (old project) when it does not."""
+    from rheojax.gui.foundation.library import DatasetLibrary
+    from rheojax.gui.workspace.fit.fit_controller import _make_sample_fn
+
+    seen = {}
+
+    def fake_run_bayesian_isolated(*args, **kwargs):
+        seen.update(kwargs)
+        return {"posterior_samples": {}}
+
+    monkeypatch.setattr(
+        "rheojax.gui.workspace.fit.fit_controller.run_bayesian_isolated",
+        fake_run_bayesian_isolated,
+    )
+    lib = DatasetLibrary()
+    lib.store_payload("d1", _relaxation())
+    ref = {"values": {"G0": 1.0}, "key": "k", "source": "fitted", "converged": True}
+    st = FitState(
+        protocol="relaxation",
+        model_key="maxwell",
+        data_ref="d1",
+        nlsq_result={
+            "params": {"G0": 1.0},
+            **({"fit_reference": ref} if with_reference else {}),
+        },
+    )
+    _make_sample_fn(lib, st)({}, {"G0": 1.0}, {})
+    assert ("fit_reference" in seen) is with_reference
+    if with_reference:
+        assert seen["fit_reference"] == ref

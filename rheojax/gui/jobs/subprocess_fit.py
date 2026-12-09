@@ -204,6 +204,8 @@ def run_fit_isolated(
         # SGR/VLB/HVM/GMM); the metadata filter above drops it (a dict holding
         # arrays), so surface it top-level as NumPy.
         "fitted_model_state": _state_to_numpy(svc_metadata.get("fitted_model_state")),
+        # Core fit-time snapshot for the NUTS fit check (plain data).
+        "fit_reference": svc_metadata.get("fit_reference"),
     }
 
 
