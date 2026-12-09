@@ -130,7 +130,7 @@ Supported Protocols
      - Two Maxwell modes + :math:`G_P` plateau; :math:`\tau_{E,eff} = 1/(2k_{BER,0})`
    * - STARTUP
      - ODE (diffrax)
-     - TST creates stress overshoot; analytical for constant-rate
+     - ODE solution; TST feedback gives a :math:`\sigma_E` overshoot at large :math:`V_{act}`
    * - RELAXATION
      - ODE (diffrax)
      - Bi-exponential + :math:`G_P` plateau; TST gives non-exponential decay
@@ -149,6 +149,7 @@ Quick Start
 
 .. code-block:: python
 
+   import numpy as np
    from rheojax.models import HVMLocal
 
    model = HVMLocal(kinetics="stress", include_dissociative=True)
@@ -158,7 +159,7 @@ Quick Start
 
    # SAOS
    omega = np.logspace(-3, 3, 100)
-   G_prime, G_double_prime = model.predict_saos(omega, return_components=False)
+   G_prime, G_double_prime = model.predict_saos(omega)
 
    # Startup with TST feedback
    t = np.linspace(0.01, 50, 200)

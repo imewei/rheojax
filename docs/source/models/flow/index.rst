@@ -277,8 +277,8 @@ Quick Start
    model.fit(gamma_dot, viscosity_data, test_mode='flow_curve')
 
    # Get zero-shear viscosity and critical shear rate
-   eta_0 = model.parameters.get_value('eta_0')
-   lambda_param = model.parameters.get_value('lambda')
+   eta_0 = model.parameters.get_value('eta0')
+   lambda_param = model.parameters.get_value('lambda_')
    gamma_dot_c = 1 / lambda_param  # Critical shear rate
 
 **Bayesian parameter estimation:**
@@ -287,7 +287,7 @@ Quick Start
 
    # Bayesian inference with NLSQ warm-start
    result = model.fit_bayesian(
-       gamma_dot, data,
+       gamma_dot, viscosity_data,
        test_mode='flow_curve',
        num_warmup=1000,
        num_samples=2000,
@@ -295,9 +295,9 @@ Quick Start
        seed=42
    )
 
-   # Yield stress uncertainty
+   # Zero-shear viscosity uncertainty
    intervals = model.get_credible_intervals(result.posterior_samples)
-   print(f"σ_y: [{intervals['sigma_y'][0]:.1f}, {intervals['sigma_y'][1]:.1f}] Pa")
+   print(f"η₀: [{intervals['eta0'][0]:.1f}, {intervals['eta0'][1]:.1f}] Pa·s")
 
 
 Model Documentation

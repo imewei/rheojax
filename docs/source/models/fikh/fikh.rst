@@ -1073,11 +1073,13 @@ For uncertainty quantification, use NumPyro NUTS with NLSQ warm-start:
 .. code-block:: python
 
    # Stage 1: Point estimate
-   model.fit(data)
+   model.fit(t, stress, test_mode='startup', strain=strain)
 
    # Stage 2: Bayesian inference
    result = model.fit_bayesian(
-       data,
+       t, stress,
+       test_mode='startup',
+       strain=strain,
        num_warmup=1000,
        num_samples=2000,
        num_chains=4,
@@ -1085,8 +1087,8 @@ For uncertainty quantification, use NumPyro NUTS with NLSQ warm-start:
    )
 
    # Check convergence
-   print(f"R-hat: {result.r_hat}")   # Target: <1.01
-   print(f"ESS: {result.ess}")       # Target: >400
+   print(f"R-hat: {result.diagnostics['r_hat']}")   # Target: <1.01
+   print(f"ESS: {result.diagnostics['ess']}")       # Target: >400
 
 **Prior Selection for** :math:`\alpha` **:**
 
@@ -1242,7 +1244,7 @@ Startup Shear
 
    # Predict startup response (α affects overshoot shape)
    t = np.linspace(0, 50, 500)
-   sigma_startup = model.predict_startup(t, gamma_dot=1.0, lambda_init=1.0)
+   sigma_startup = model.predict_startup(t, gamma_dot=1.0)  # starts at λ = 1
 
    # Compare different α values
    for alpha in [0.3, 0.5, 0.7, 0.9]:
@@ -1255,11 +1257,9 @@ Stress Relaxation
 
 .. code-block:: python
 
-   # Predict relaxation with Mittag-Leffler decay
+   # Predict stress relaxation (structure starts at λ = 1)
    t = np.linspace(0, 200, 500)
-   sigma_relax = model.predict_relaxation(t, sigma_0=100.0, lambda_init=0.5)
-
-   # Long-time tail follows power law: σ ~ t^(-α)
+   sigma_relax = model.predict_relaxation(t, sigma_0=100.0)
 
 Creep with Delayed Yielding
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1268,9 +1268,10 @@ Creep with Delayed Yielding
 
    # Predict creep under constant stress
    t = np.linspace(0, 500, 500)
-   strain = model.predict_creep(t, sigma_applied=45.0, lambda_init=1.0)
+   strain = model.predict_creep(t, sigma_applied=75.0)
 
-   # Delayed yielding: lower α → longer delay before avalanche
+   # Structure starts at λ = 1: plastic flow needs
+   # sigma_applied > sigma_y0 + delta_sigma_y
 
 Comparing :math:`\alpha` Effects
 ~~~~~~~~~~~~~~~~~~~
@@ -1290,14 +1291,14 @@ Comparing :math:`\alpha` Effects
        model.parameters.set_value("tau_thix", 10.0)
        model.parameters.set_value("G", 1000.0)
 
-       # Recovery at rest
-       result = model.predict_relaxation(t, sigma_0=50.0, lambda_init=0.2)
+       # Startup: α shapes the structural breakdown
+       result = model.predict_startup(t, gamma_dot=1.0)
        plt.plot(t, result, label=f'α = {alpha}')
 
    plt.xlabel('Time [s]')
    plt.ylabel('Stress [Pa]')
    plt.legend()
-   plt.title('FIKH Relaxation: Effect of Fractional Order α')
+   plt.title('FIKH Startup: Effect of Fractional Order α')
 
 Thermal Coupling
 ~~~~~~~~~~~~~~~~
@@ -1327,11 +1328,14 @@ Bayesian Fitting
    model = FIKH(alpha_structure=0.5, include_thermal=True)
 
    # Point estimate first (critical for MCMC)
-   model.fit(t, stress_data, test_mode='startup')
+   strain = 1.0 * t  # imposed strain history (here a rate of 1/s)
+   model.fit(t, stress_data, test_mode='startup', strain=strain)
 
    # Bayesian inference
    result = model.fit_bayesian(
        t, stress_data,
+       test_mode='startup',
+       strain=strain,
        num_warmup=1000,
        num_samples=2000,
        num_chains=4,

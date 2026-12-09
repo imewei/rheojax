@@ -1057,7 +1057,8 @@ Creep Compliance
 
 **Intermediate time:** Population redistribution, :math:`f_B` adjusts to new stress.
 
-**Long-time behavior:** Viscous flow :math:`\gamma \sim t / \eta_s` if :math:`\eta_s > 0`.
+**Long-time behavior:** Viscous flow :math:`\gamma \sim \sigma_0 t / \eta_0`, where :math:`\eta_0` is
+the zero-shear viscosity (including :math:`\eta_s`).
 
 **Compliance:**
 
@@ -1330,7 +1331,7 @@ Creep Compliance
 
 - Instantaneous compliance jump :math:`J_0`
 - Retardation (slow relaxation) at intermediate times
-- Linear flow :math:`J(t) \sim t/\eta_s` if :math:`\eta_s > 0`
+- Linear flow :math:`J(t) \sim t/\eta_0` (zero-shear viscosity)
 
 **Data quality:**
 
@@ -1795,7 +1796,7 @@ Example 1: Basic SAOS Prediction
 
    # SAOS prediction
    omega = jnp.logspace(-2, 2, 100)
-   G_prime, G_double_prime = model.predict(omega, test_mode='oscillation')
+   G_prime, G_double_prime = model.predict_saos(omega)
 
    # Plot
    plt.loglog(omega, G_prime, 'o-', label="G'")
@@ -1813,13 +1814,14 @@ Example 2: Flow Curve with Non-Monotonic Viscosity
 
    # Predict flow curve
    gamma_dot = jnp.logspace(-3, 3, 50)
-   viscosity = model.predict(gamma_dot, test_mode='flow_curve')
+   stress = model.predict(gamma_dot, test_mode='flow_curve')
+   viscosity = stress / gamma_dot
 
    # Plot
    plt.loglog(gamma_dot, viscosity, 'o-')
    plt.xlabel('Shear rate (1/s)')
    plt.ylabel('Viscosity (Pa·s)')
-   plt.title('Non-Monotonic Viscosity')
+   plt.title('Shear-Thinning Viscosity')
    plt.grid(True, alpha=0.3)
    plt.show()
 
@@ -1854,11 +1856,11 @@ Example 4: Fitting to Experimental Data
    G_star_exp = ...  # Pa (complex)
 
    # Fit model
-   rheo_data = RheoData(x=omega_exp, y=G_star_exp, test_mode='oscillation')
+   rheo_data = RheoData(x=omega_exp, y=G_star_exp, initial_test_mode='oscillation')
    result = model.fit(rheo_data)
 
    # Print fitted parameters
-   params = model.get_parameter_values()
+   params = model.get_parameter_dict()
    print(f"G = {params['G']:.1f} Pa")
    print(f"tau_b = {params['tau_b']:.3f} s")
    print(f"tau_a = {params['tau_a']:.3f} s")
@@ -1900,8 +1902,8 @@ Example 6: Parameter Sensitivity
    gamma_dot = jnp.logspace(-2, 3, 50)
 
    for nu in nu_values:
-       model.set_parameter('nu', nu)
-       eta = model.predict(gamma_dot, test_mode='flow_curve')
+       model.parameters.set_value('nu', nu)
+       eta = model.predict(gamma_dot, test_mode='flow_curve') / gamma_dot
        plt.loglog(gamma_dot, eta, label=f'nu = {nu}')
 
    plt.xlabel('Shear rate (1/s)')
@@ -1969,11 +1971,11 @@ of the stress-bearing network.
 
 **Key Methods:**
 
-- ``fit(rheo_data)``: Fit model to SAOS, flow curve, or transient data using NLSQ
-- ``predict(x, test_mode, **kwargs)``: Predict stress, viscosity, or modulus
+- ``fit(x, y, test_mode=...)``: Fit model to SAOS, flow curve, or transient data using NLSQ
+- ``predict(x, test_mode, **kwargs)``: Predict stress, strain, or modulus
 - ``fit_bayesian(rheo_data, num_warmup, num_samples)``: Bayesian inference with NumPyro NUTS
-- ``get_parameter_values()``: Return dict of fitted parameters
-- ``set_parameter(name, value)``: Update parameter value
+- ``get_parameter_dict()``: Return dict of fitted parameters
+- ``set_parameter_dict(params)``: Update parameter values
 
 **Test Mode Support:**
 

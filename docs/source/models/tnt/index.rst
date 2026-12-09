@@ -203,7 +203,7 @@ When to Use Which Model
 3. **Is chain extensibility important?**
 
    - Yes (large strains) → TNTSingleMode(stress_type="fene")
-   - No (linear/moderate) → stress_type="hookean"
+   - No (linear/moderate) → stress_type="linear"
 
 4. **Is the material a living polymer system?**
 
@@ -481,6 +481,7 @@ Quick Start
 .. code-block:: python
 
    from rheojax.models import TNTSingleMode
+   import jax.numpy as jnp
 
    # Create model with default constant breakage
    model = TNTSingleMode()
@@ -525,7 +526,7 @@ Quick Start
    model.parameters.set_value('L_max', 10.0)  # 10x equilibrium length
 
    # Fit to large amplitude data (will show strain softening)
-   model.fit(gamma, sigma, test_mode='startup', gamma_dot=10.0)
+   model.fit(t, sigma_startup, test_mode='startup', gamma_dot=10.0)
 
 **Wormlike micelles (Cates model):**
 
@@ -558,8 +559,7 @@ Quick Start
    model.fit(omega, G_star, test_mode='oscillation')
 
    # Predict storage/loss moduli
-   G_prime, G_double_prime = model.predict(omega, test_mode='oscillation',
-                                           return_components=True)
+   G_prime, G_double_prime = model.predict_saos(omega)
 
 
 Bayesian Inference
@@ -576,6 +576,7 @@ from NLSQ point estimates. The recommended workflow uses 4 chains for robust dia
    # Step 1: NLSQ point estimate (fast, ~seconds)
    model = TNTSingleMode(breakage="bell", stress_type="fene")
    model.fit(omega, G_star, test_mode='oscillation')
+   # SAOS is Maxwell-like for every variant: it does not constrain nu or L_max
 
    # Step 2: Bayesian inference with warm-start (num_chains=4 default)
    result = model.fit_bayesian(
@@ -591,7 +592,8 @@ from NLSQ point estimates. The recommended workflow uses 4 chains for robust dia
    intervals = model.get_credible_intervals(result.posterior_samples,
                                             credibility=0.95)
 
-   for param_name, (lower, upper) in intervals.items():
+   for param_name in model.parameters.keys():  # skips noise terms
+       lower, upper = intervals[param_name]
        point_est = model.parameters.get_value(param_name)
        print(f"{param_name}: {point_est:.3e} [{lower:.3e}, {upper:.3e}]")
 
@@ -603,13 +605,15 @@ from NLSQ point estimates. The recommended workflow uses 4 chains for robust dia
 
 .. code-block:: python
 
+   from rheojax.models import TNTSingleMode
    from rheojax.pipeline.bayesian import BayesianPipeline
 
    # Full pipeline with automated diagnostics
    pipeline = BayesianPipeline()
    (pipeline
-       .load('gel_data.csv', x_col='omega', y_col='G_star')
-       .fit_nlsq('tnt_single_mode', breakage='bell')
+       .load('gel_data.csv', x_col='omega', y_cols=['G_prime', 'G_double_prime'],
+             test_mode='oscillation')
+       .fit_nlsq(TNTSingleMode(breakage='bell'))  # pass variants via an instance
        .fit_bayesian(num_warmup=1000, num_samples=2000, num_chains=4)
        .plot_trace()       # MCMC convergence
        .plot_pair(divergences=True)  # Parameter correlations
@@ -617,8 +621,9 @@ from NLSQ point estimates. The recommended workflow uses 4 chains for robust dia
        .save('results.hdf5'))
 
    # Check specific diagnostics
-   print(f"R-hat: {pipeline.get_diagnostic('r_hat')}")
-   print(f"ESS: {pipeline.get_diagnostic('ess')}")
+   diagnostics = pipeline.get_diagnostics()
+   print(f"R-hat: {diagnostics['r_hat']}")
+   print(f"ESS: {diagnostics['ess']}")
 
 
 Supported Protocols
@@ -656,7 +661,7 @@ All TNT models support the full suite of rheological test protocols:
 
 - **Flow curve**: Shear thinning η(γ̇) from reduced effective τ_b at high rates
 - **SAOS**: :math:`G'(\omega)` crossover at :math:`\omega \approx 1/\tau_b`, :math:`\tan(\delta) = G''/G'` diagnostic
-- **Startup**: Overshoot at γ ≈ 1-2 (network orientation saturation)
+- **Startup**: Monotonic growth for constant breakage; overshoot with Bell breakage
 - **Relaxation**: Single exponential :math:`G(t) \sim \exp(-t/\tau_b)` for constant breakage
 - **Creep**: Power-law at short times, viscous flow at long times
 - **LAOS**: Strain softening (I₃/I₁ ratio) from FENE-P or Bell kinetics
@@ -681,8 +686,8 @@ All TNT models support the full suite of rheological test protocols:
    gamma_dot = jnp.logspace(-3, 2, 50)
    sigma_flow = model.predict(gamma_dot, test_mode='flow_curve')
 
-   # 4. Relaxation modulus
-   G_t = model.predict(t, test_mode='relaxation', gamma_0=0.1)
+   # 4. Stress relaxation after cessation of steady shear at 1 s^-1
+   sigma_relax = model.predict(t, test_mode='relaxation', gamma_dot=1.0)
 
 
 Model Documentation

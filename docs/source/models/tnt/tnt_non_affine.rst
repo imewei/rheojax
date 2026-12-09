@@ -1223,9 +1223,9 @@ Usage
 
    # Create non-affine model with ξ=0.2
    model = TNTSingleMode(xi=0.2)
-   model.G = 1000  # Pa
-   model.tau_b = 1.0  # s
-   model.eta_s = 0.1  # Pa·s
+   model.parameters.set_value('G', 1000)  # Pa
+   model.parameters.set_value('tau_b', 1.0)  # s
+   model.parameters.set_value('eta_s', 0.1)  # Pa·s
 
    # Predict normal stresses
    gamma_dot = np.logspace(-2, 2, 50)
@@ -1250,12 +1250,12 @@ Usage
 
    # Compare ξ=0 (UCM) vs. ξ=0.2 (GS)
    model_ucm = TNTSingleMode(xi=0.0)
-   model_ucm.G = 1000
-   model_ucm.tau_b = 1.0
+   model_ucm.parameters.set_value('G', 1000)
+   model_ucm.parameters.set_value('tau_b', 1.0)
 
    model_gs = TNTSingleMode(xi=0.2)
-   model_gs.G = 1000
-   model_gs.tau_b = 1.0
+   model_gs.parameters.set_value('G', 1000)
+   model_gs.parameters.set_value('tau_b', 1.0)
 
    gamma_dot = np.logspace(-2, 2, 50)
    N1_ucm, N2_ucm = model_ucm.predict_normal_stresses(gamma_dot)
@@ -1294,14 +1294,14 @@ Usage
 
    # Compare ξ=0 vs. ξ=0.3
    model_low = TNTSingleMode(xi=0.0)
-   model_low.G = 1000
-   model_low.tau_b = 1.0
-   model_low.eta_s = 0.0
+   model_low.parameters.set_value('G', 1000)
+   model_low.parameters.set_value('tau_b', 1.0)
+   model_low.parameters.set_value('eta_s', 0.0)
 
    model_high = TNTSingleMode(xi=0.3)
-   model_high.G = 1000
-   model_high.tau_b = 1.0
-   model_high.eta_s = 0.0
+   model_high.parameters.set_value('G', 1000)
+   model_high.parameters.set_value('tau_b', 1.0)
+   model_high.parameters.set_value('eta_s', 0.0)
 
    sigma_low = model_low.simulate_startup(t, gamma_dot)
    sigma_high = model_high.simulate_startup(t, gamma_dot)
@@ -1322,9 +1322,9 @@ Usage
 
    # Bell force-dependent breakage + Gordon-Schowalter slip
    model_bell_gs = TNTSingleMode(breakage="bell", xi=0.2)
-   model_bell_gs.G = 1000
-   model_bell_gs.tau_b = 1.0
-   model_bell_gs.eta_s = 0.0
+   model_bell_gs.parameters.set_value('G', 1000)
+   model_bell_gs.parameters.set_value('tau_b', 1.0)
+   model_bell_gs.parameters.set_value('eta_s', 0.0)
    model_bell_gs.parameters['nu'].value = 2.0  # Force sensitivity
 
    # Flow curve now shows shear thinning
@@ -1350,8 +1350,8 @@ Usage
 
    # True model: ξ=0.25
    model_true = TNTSingleMode(xi=0.25)
-   model_true.G = 1000
-   model_true.tau_b = 1.0
+   model_true.parameters.set_value('G', 1000)
+   model_true.parameters.set_value('tau_b', 1.0)
    N1_true, N2_true = model_true.predict_normal_stresses(gamma_dot_exp)
 
    # Add noise
@@ -1370,8 +1370,8 @@ Usage
 
    # Validate with fitted model
    model_fit = TNTSingleMode(xi=xi_estimate)
-   model_fit.G = model_true.G
-   model_fit.tau_b = model_true.tau_b
+   model_fit.parameters.set_value('G', model_true.G)
+   model_fit.parameters.set_value('tau_b', model_true.tau_b)
    N1_fit, N2_fit = model_fit.predict_normal_stresses(gamma_dot_exp)
 
    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))

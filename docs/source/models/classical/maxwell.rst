@@ -667,8 +667,8 @@ Optimization Algorithm Selection
    - See `Bayesian Basics <https://github.com/imewei/rheojax/blob/main/examples/bayesian/01-bayesian-basics.ipynb>`__
 
 **Bounds**:
-   - :math:`G`: [1e2, 1e8] Pa (adjust based on material)
-   - :math:`\eta`: [1e-2, 1e10] Pa·s
+   - :math:`G_0`: [1e-3, 1e9] Pa (default; narrowing it to your material also narrows the log-uniform prior)
+   - :math:`\eta`: [1e-6, 1e12] Pa·s (default)
    - :math:`\tau = \eta/G` not fitted directly (derived parameter)
 
 Troubleshooting Common Fitting Problems
@@ -928,6 +928,7 @@ modulus measurement. A relaxation record that shows no decay bounds
 divergences, which ``target_accept_prob=0.99`` largely removes.
 Without a prior ``fit()``, keep ``num_warmup`` near its default of 1000: a few
 hundred steps may not carry the chains from the initial values to the data.
+``fit_bayesian`` emits a ``RuntimeWarning`` in that case; call ``fit()`` first.
 
 Examples
 --------

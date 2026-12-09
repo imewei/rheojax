@@ -1058,8 +1058,8 @@ Basic Flow Curve Fitting
     # NLSQ fitting (fast)
     model.fit(gamma_dot, stress_exp, test_mode='flow_curve', max_iter=500)
 
-    print(f"Fitted σ_c: {model.params.get_value('sigma_c_mean'):.2f} Pa")
-    print(f"Fitted disorder: {model.params.get_value('sigma_c_std'):.3f} Pa")
+    print(f"Fitted σ_c: {model.parameters.get_value('sigma_c_mean'):.2f} Pa")
+    print(f"Fitted disorder: {model.parameters.get_value('sigma_c_std'):.3f} Pa")
 
 Startup Shear with Stress Overshoot
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1079,7 +1079,7 @@ Startup Shear with Stress Overshoot
 
     # Plot stress vs time (shows overshoot)
     import matplotlib.pyplot as plt
-    plt.plot(t, stress_startup)
+    plt.plot(t, stress_startup.y)
     plt.xlabel("Time (s)")
     plt.ylabel("Stress (Pa)")
 
@@ -1121,26 +1121,18 @@ Visualizing Spatial Fields
     import numpy as np
     from rheojax.visualization.epm_plots import plot_lattice_fields
 
-    # Run simulation at higher resolution for visualization
-    model_viz = LatticeEPM(L=64, dt=0.01)
-    model_viz.params = model.params.copy()  # Use fitted parameters
+    # predict() returns only the lattice-averaged stress. plot_lattice_fields()
+    # plots (L, L) fields that you supply, e.g. from your own simulation loop.
+    L = 64
+    rng = np.random.default_rng(0)
+    thresholds = np.abs(rng.normal(1.0, 0.1, (L, L)))
+    stress_field = rng.normal(0.0, 0.5, (L, L))
 
-    # Time array for startup simulation
-    t = np.linspace(0, 50, 500)
-
-    # Simulate and extract stress field
-    stress_field = model_viz.predict(
-        t,
-        test_mode='startup',
-        gamma_dot=1.0,
-        return_fields=True  # Returns spatial arrays
-    )
-
-    # Plot stress heterogeneity
     plot_lattice_fields(
         stress_field,
-        title="Stress Distribution at t=10s",
-        cmap="viridis"
+        thresholds,
+        title="Stress Distribution",
+        cmap_stress="viridis"
     )
 
 API Reference
@@ -1969,45 +1961,37 @@ Several extensions to the basic EPM framework are commonly used:
    Essential for predicting band width and transient banding dynamics.
 
 
-Advanced Usage: Multi-Protocol Joint Fitting
+Advanced Usage: Multi-Protocol Validation
 ---------------------------------------------
 
-For robust parameter estimation, fit EPM to multiple protocols simultaneously:
+``fit()`` takes one protocol at a time (joint multi-protocol fitting is not
+implemented). Fit one protocol and validate the parameters on the others:
 
 .. code-block:: python
 
    from rheojax.models import LatticeEPM
-   from rheojax.pipeline import Pipeline
    import numpy as np
-
-   # Load multi-protocol data
-   flow_data = RheoData.from_csv("flow_curve.csv", test_mode='flow_curve')
-   startup_data = RheoData.from_csv("startup.csv", test_mode='startup')
-   creep_data = RheoData.from_csv("creep.csv", test_mode='creep')
 
    # Create model with small lattice for fitting
    model = LatticeEPM(L=12, dt=0.01)
 
-   # Joint fitting with protocol weights
-   model.fit_multi_protocol(
-       [flow_data, startup_data, creep_data],
-       weights=[1.0, 2.0, 1.0],  # Emphasize startup
-       max_iter=500
-   )
-
-   # Bayesian with multi-protocol likelihood
-   result = model.fit_bayesian_multi_protocol(
-       [flow_data, startup_data, creep_data],
-       weights=[1.0, 2.0, 1.0],
+   # Calibrate on the flow curve
+   gamma_dot = np.logspace(-2, 1, 10)
+   stress_flow = 1.0 + 0.5 * gamma_dot**0.5
+   model.fit(gamma_dot, stress_flow, test_mode='flow_curve', max_iter=500)
+   result = model.fit_bayesian(
+       gamma_dot, stress_flow,
+       test_mode='flow_curve',
        num_warmup=1000,
        num_samples=2000,
        num_chains=4,
        seed=42
    )
 
-   # Validate on held-out protocol (LAOS)
-   laos_data = RheoData.from_csv("laos.csv", test_mode='oscillation')
-   laos_pred = model.predict(laos_data)
+   # Validate on held-out protocols
+   t = np.linspace(0, 10, 100)
+   startup_pred = model.predict(t, test_mode='startup', gamma_dot=0.1)
+   creep_pred = model.predict(t, test_mode='creep', stress=0.8)
 
 
 Parameter Sensitivity from Bayesian Posteriors
@@ -2020,19 +2004,16 @@ Use Bayesian posteriors to understand parameter identifiability and correlations
    import arviz as az
 
    # After fit_bayesian()
-   idata = result.to_arviz()
+   idata = result.to_inference_data()
 
    # Pair plot reveals correlations
    az.plot_pair(idata, var_names=["sigma_c_mean", "sigma_c_std", "tau_pl"])
 
    # Sensitivity: which parameters are well-constrained?
-   summary = az.summary(idata, hdi_prob=0.95)
+   summary = az.summary(idata, ci_prob=0.95, round_to="none")
    for param in summary.index:
        cv = summary.loc[param, "sd"] / summary.loc[param, "mean"]
        print(f"{param}: CV = {cv:.2f} ({'well-constrained' if cv < 0.3 else 'uncertain'})")
-
-   # Prior-posterior comparison (diagnostic for informativeness)
-   az.plot_dist_comparison(idata, var_names=["sigma_c_mean"])
 
 
 Disorder Estimation from Stress Overshoot
@@ -2062,7 +2043,7 @@ The stress overshoot in startup shear contains information about disorder streng
                t = np.linspace(0, 50/gamma_dot, 500)
                stress = model.predict(t, test_mode='startup',
                                        gamma_dot=gamma_dot, seed=seed)
-               peaks.append(np.max(stress))
+               peaks.append(np.max(stress.y))
 
            cv = np.std(peaks) / np.mean(peaks)
            overshoot_cv.append(cv)
@@ -2080,9 +2061,11 @@ Complete pipeline from data loading to uncertainty quantification:
 
    from rheojax.pipeline.bayesian import BayesianPipeline
    from rheojax.models import LatticeEPM
+   import numpy as np
 
    # Initialize pipeline
    pipeline = BayesianPipeline()
+   model = LatticeEPM(L=12, dt=0.01)  # Small lattice for fitting
 
    # Load and fit
    (pipeline
@@ -2090,8 +2073,7 @@ Complete pipeline from data loading to uncertainty quantification:
              x_col="gamma_dot",
              y_col="stress",
              test_mode='flow_curve')
-       .model(LatticeEPM, L=12, dt=0.01)  # Small lattice for fitting
-       .fit_nlsq(max_iter=500)            # Fast point estimate
+       .fit_nlsq(model, max_iter=500)     # Fast point estimate
        .fit_bayesian(                     # Full Bayesian
            num_warmup=1000,
            num_samples=2000,
@@ -2103,7 +2085,7 @@ Complete pipeline from data loading to uncertainty quantification:
    # Diagnostics (ArviZ integration)
    (pipeline
        .plot_trace()                      # MCMC convergence
-       .plot_pair(divergences=True)       # Parameter correlations
+       .plot_pair(var_names=["mu", "tau_pl", "sigma_c_mean"], divergences=True)
        .plot_forest(hdi_prob=0.95)        # Credible intervals
        .plot_energy()                     # HMC diagnostics
    )
@@ -2112,16 +2094,16 @@ Complete pipeline from data loading to uncertainty quantification:
    diagnostics = pipeline.get_diagnostics()
    assert max(diagnostics["r_hat"].values()) < 1.05, "R-hat too high"
    assert min(diagnostics["ess"].values()) > 400, "ESS too low"
-   assert diagnostics["divergences"] < 0.01, "Too many divergences"
+   assert diagnostics["divergences"] / diagnostics["total_samples"] < 0.01, \
+       "Too many divergences"
 
    # Save results
-   (pipeline
-       .save_results("epm_fit.hdf5")      # Full posteriors
-       .save_summary("epm_summary.csv")   # Parameter estimates
-   )
+   pipeline.save("epm_fit.hdf5")                          # Data and fitted model
+   pipeline.get_posterior_summary().to_csv("epm_summary.csv")
 
    # Production prediction at higher resolution
    model_prod = LatticeEPM(L=64, dt=0.01)
-   model_prod.params = pipeline.model.params.copy()
+   for name in model.parameters.keys():
+       model_prod.parameters.set_value(name, model.parameters.get_value(name))
    gamma_dot_fine = np.logspace(-2, 1, 100)
    stress_pred = model_prod.predict(gamma_dot_fine, test_mode='flow_curve')

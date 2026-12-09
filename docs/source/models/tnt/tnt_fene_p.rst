@@ -1143,7 +1143,7 @@ The stress kernel is **JIT-compiled** for performance:
        # ... compute predictions
        return y_pred - y
 
-**Dispatch at Python level:** The stress type ("gaussian", "fene", "bell") is selected before JIT compilation, avoiding dynamic branches inside the JIT region.
+**Dispatch at Python level:** The stress type ("linear" or "fene") and breakage type are selected before JIT compilation, avoiding dynamic branches inside the JIT region.
 
 Memory Considerations
 ---------------------
@@ -1183,18 +1183,16 @@ Two-Stage Fitting Strategy
 .. code-block:: python
 
    # Stage 1: SAOS
-   model_saos = TNTSingleMode(stress_type="gaussian")  # Gaussian approximation
+   model_saos = TNTSingleMode(stress_type="linear")  # Gaussian approximation
    model_saos.fit(omega, G_star, test_mode='oscillation')
-   G_fit, tau_b_fit = model_saos.params['G'].value, model_saos.params['tau_b'].value
+   G_fit, tau_b_fit = model_saos.G, model_saos.tau_b
 
    # Stage 2: Startup
    model_fene = TNTSingleMode(stress_type="fene")
-   model_fene.params['G'].value = G_fit
-   model_fene.params['tau_b'].value = tau_b_fit
-   model_fene.params['G'].fixed = True
-   model_fene.params['tau_b'].fixed = True
+   model_fene.parameters.fix('G', G_fit)
+   model_fene.parameters.fix('tau_b', tau_b_fit)
    model_fene.fit(t, sigma_startup, test_mode='startup', gamma_dot=10.0)
-   L_max_fit = model_fene.params['L_max'].value
+   L_max_fit = model_fene.parameters.get_value('L_max')
 
 Bayesian Inference
 ------------------
@@ -1203,14 +1201,13 @@ Bayesian Inference
 
 .. code-block:: python
 
-   import numpyro.distributions as dist
+   import numpy as np
 
-   priors = {
-       'G': dist.LogNormal(jnp.log(1e3), 1.0),
-       'tau_b': dist.LogNormal(jnp.log(1.0), 1.0),
-       'L_max': dist.LogNormal(jnp.log(10.0), 0.5),  # Mode at 10
-       'eta_s': dist.HalfNormal(1e2)
-   }
+   model = TNTSingleMode(stress_type="fene")
+   model.parameters['G'].prior = {'type': 'lognormal', 'loc': np.log(1e3), 'scale': 1.0}
+   model.parameters['tau_b'].prior = {'type': 'lognormal', 'loc': np.log(1.0), 'scale': 1.0}
+   model.parameters['L_max'].prior = {'type': 'lognormal', 'loc': np.log(10.0), 'scale': 0.5}  # median 10
+   model.parameters['eta_s'].prior = {'type': 'halfnormal', 'scale': 1e2}
 
 **Why LogNormal for :math:`L_{\text{max}}`:**
 
@@ -1250,17 +1247,12 @@ NLSQ Convergence Issues
 .. code-block:: python
 
    # Initialize L_max larger than observed max trace
-   tr_S_max = compute_max_trace_from_data(t, sigma)
-   L_max_init = jnp.sqrt(tr_S_max) * 1.5  # 50% safety margin
+   tr_S_max = compute_max_trace_from_data(t, sigma)  # your estimate
+   L_max_init = float(jnp.sqrt(tr_S_max)) * 1.5  # 50% safety margin
 
-   model.params['L_max'].value = L_max_init
-
-   # Use bounded optimization
-   from rheojax.utils.optimization import nlsq_curve_fit
-   result = nlsq_curve_fit(
-       model_fn, x, y, params,
-       bounds={'L_max': (2.0, 100.0)}  # Hard bounds
-   )
+   model.parameters.set_bounds('L_max', (2.0, 100.0))  # Hard bounds
+   model.parameters.set_value('L_max', L_max_init)
+   model.fit(t, sigma, test_mode='startup', gamma_dot=10.0)
 
 Multi-Start Optimization
 -------------------------
@@ -1269,17 +1261,16 @@ For complex data (multiple overshoot peaks, noise), use **multi-start**:
 
 .. code-block:: python
 
-   from rheojax.utils.optimization import nlsq_optimize
-
    L_max_guesses = [3.0, 10.0, 30.0]
    results = []
    for L_max_init in L_max_guesses:
-       model.params['L_max'].value = L_max_init
-       result = nlsq_optimize(residuals, params)
-       results.append(result)
+       model.parameters.set_value('L_max', L_max_init)
+       results.append(model.fit(t, sigma, test_mode='startup', gamma_dot=10.0,
+                                return_result=True))
 
-   # Select best fit
-   best = min(results, key=lambda r: r.cost)
+   # Select best fit and restore its parameters
+   best = min(results, key=lambda r: r.rmse)
+   model.set_parameter_dict(best.params)
 
 ----
 
@@ -1293,7 +1284,9 @@ Basic Fitting to Startup Data
 
    from rheojax.models.tnt import TNTSingleMode
    from rheojax.core import RheoData
-   import jax.numpy as jnp
+   from rheojax.core.jax_config import safe_import_jax
+
+   jax, jnp = safe_import_jax()
 
    # Generate synthetic startup data
    t = jnp.linspace(0, 10, 200)
@@ -1301,9 +1294,9 @@ Basic Fitting to Startup Data
 
    # True parameters
    model_true = TNTSingleMode(stress_type="fene")
-   model_true.params['G'].value = 1000.0
-   model_true.params['tau_b'].value = 1.0
-   model_true.params['L_max'].value = 10.0
+   model_true.parameters.set_value('G', 1000.0)
+   model_true.parameters.set_value('tau_b', 1.0)
+   model_true.parameters.set_value('L_max', 10.0)
    stress_true = model_true.predict(t, test_mode='startup', gamma_dot=gamma_dot)
 
    # Add noise
@@ -1311,12 +1304,12 @@ Basic Fitting to Startup Data
 
    # Fit model
    model = TNTSingleMode(stress_type="fene")
-   rheo_data = RheoData(x=t, y=stress_noisy, test_mode='startup', gamma_dot=gamma_dot)
-   model.fit(rheo_data)
+   rheo_data = RheoData(x=t, y=stress_noisy, initial_test_mode='startup')
+   model.fit(rheo_data, gamma_dot=gamma_dot)
 
-   print(f"Fitted G: {model.params['G'].value:.1f} Pa")
-   print(f"Fitted tau_b: {model.params['tau_b'].value:.3f} s")
-   print(f"Fitted L_max: {model.params['L_max'].value:.2f}")
+   print(f"Fitted G: {model.parameters.get_value('G'):.1f} Pa")
+   print(f"Fitted tau_b: {model.parameters.get_value('tau_b'):.3f} s")
+   print(f"Fitted L_max: {model.parameters.get_value('L_max'):.2f}")
 
    # Predict and plot
    stress_pred = model.predict(t, test_mode='startup', gamma_dot=gamma_dot)
@@ -1334,27 +1327,21 @@ Bayesian Inference with Warm-Start
 .. code-block:: python
 
    from rheojax.models.tnt import TNTSingleMode
-   import numpyro.distributions as dist
+   import jax.numpy as jnp
+   import numpy as np
 
    # Step 1: NLSQ point estimate
    model = TNTSingleMode(stress_type="fene")
    model.fit(t, stress, test_mode='startup', gamma_dot=10.0)
 
    # Step 2: Bayesian with informative priors from NLSQ
-   G_nlsq = model.params['G'].value
-   tau_b_nlsq = model.params['tau_b'].value
-   L_max_nlsq = model.params['L_max'].value
-
-   priors = {
-       'G': dist.LogNormal(jnp.log(G_nlsq), 0.2),
-       'tau_b': dist.LogNormal(jnp.log(tau_b_nlsq), 0.2),
-       'L_max': dist.LogNormal(jnp.log(L_max_nlsq), 0.3),
-       'eta_s': dist.HalfNormal(10.0)
-   }
+   for name, scale in [('G', 0.2), ('tau_b', 0.2), ('L_max', 0.3)]:
+       loc = float(np.log(model.parameters.get_value(name)))
+       model.parameters[name].prior = {'type': 'lognormal', 'loc': loc, 'scale': scale}
+   model.parameters['eta_s'].prior = {'type': 'halfnormal', 'scale': 10.0}
 
    result = model.fit_bayesian(
        t, stress, test_mode='startup', gamma_dot=10.0,
-       priors=priors,
        num_warmup=1000, num_samples=2000, num_chains=4
    )
 
@@ -1366,9 +1353,8 @@ Bayesian Inference with Warm-Start
 
    # Diagnostic plots
    import arviz as az
-   idata = az.from_dict(result.posterior_samples)
-   az.plot_trace(idata)
-   plt.tight_layout()
+   import matplotlib.pyplot as plt
+   az.plot_trace(result.to_inference_data())
    plt.show()
 
 Simulating Startup Response
@@ -1380,9 +1366,9 @@ Simulating Startup Response
    import jax.numpy as jnp
 
    model = TNTSingleMode(stress_type="fene")
-   model.params['G'].value = 1000.0
-   model.params['tau_b'].value = 1.0
-   model.params['L_max'].value = 10.0
+   model.parameters.set_value('G', 1000.0)
+   model.parameters.set_value('tau_b', 1.0)
+   model.parameters.set_value('L_max', 10.0)
 
    # Startup at multiple Wi
    gamma_dots = [0.1, 1.0, 10.0, 100.0]
@@ -1391,7 +1377,7 @@ Simulating Startup Response
    import matplotlib.pyplot as plt
    for gamma_dot in gamma_dots:
        stress = model.predict(t, test_mode='startup', gamma_dot=gamma_dot)
-       Wi = model.params['tau_b'].value * gamma_dot
+       Wi = model.tau_b * gamma_dot
        plt.plot(t, stress, label=f'Wi = {Wi:.1f}')
 
    plt.xlabel('Time (s)')
@@ -1409,11 +1395,12 @@ LAOS Simulation and Harmonic Analysis
    import jax.numpy as jnp
    import numpy as np
    from scipy.fft import fft
+   import matplotlib.pyplot as plt
 
    model = TNTSingleMode(stress_type="fene")
-   model.params['G'].value = 1000.0
-   model.params['tau_b'].value = 1.0
-   model.params['L_max'].value = 10.0
+   model.parameters.set_value('G', 1000.0)
+   model.parameters.set_value('tau_b', 1.0)
+   model.parameters.set_value('L_max', 10.0)
 
    # LAOS parameters
    gamma_0 = 2.0  # Large amplitude
@@ -1470,16 +1457,16 @@ Comparing Gaussian vs FENE-P
    t = jnp.linspace(0, 5, 300)
 
    # Gaussian model
-   model_gaussian = TNTSingleMode(stress_type="gaussian")
-   model_gaussian.params['G'].value = G
-   model_gaussian.params['tau_b'].value = tau_b
+   model_gaussian = TNTSingleMode(stress_type="linear")
+   model_gaussian.parameters.set_value('G', G)
+   model_gaussian.parameters.set_value('tau_b', tau_b)
    stress_gaussian = model_gaussian.predict(t, test_mode='startup', gamma_dot=gamma_dot)
 
    # FENE-P model
    model_fene = TNTSingleMode(stress_type="fene")
-   model_fene.params['G'].value = G
-   model_fene.params['tau_b'].value = tau_b
-   model_fene.params['L_max'].value = 10.0
+   model_fene.parameters.set_value('G', G)
+   model_fene.parameters.set_value('tau_b', tau_b)
+   model_fene.parameters.set_value('L_max', 10.0)
    stress_fene = model_fene.predict(t, test_mode='startup', gamma_dot=gamma_dot)
 
    # Plot comparison
@@ -1507,7 +1494,7 @@ Combine finite extensibility with **force-dependent bond kinetics**:
    from rheojax.models.tnt import TNTSingleMode
 
    model = TNTSingleMode(breakage="bell", stress_type="fene")
-   # Parameters: G, tau_b0, L_max, F_b, eta_s
+   # Parameters: G, tau_b, eta_s, nu, L_max
 
 **Physical scenario:** Rubber networks where bonds break faster under high tension (e.g., physical crosslinks with thermal activation).
 
@@ -1518,8 +1505,8 @@ FENE + Non-Affine (Finite Extension with Slip)
 
 .. code-block:: python
 
-   model = TNTSingleMode(non_affine=True, stress_type="fene")
-   # Parameters: G, tau_b, L_max, xi, eta_s
+   model = TNTSingleMode(stress_type="fene", xi=0.2)
+   # Parameters: G, tau_b, eta_s, L_max (the slip xi is a fixed constructor argument)
 
 **Physical scenario:** Elastomers with imperfect crosslinks, allowing partial slip while still exhibiting strain stiffening.
 
@@ -1530,8 +1517,8 @@ FENE + Stretch-Dependent Creation
 
 .. code-block:: python
 
-   model = TNTSingleMode(creation="stretch", stress_type="fene")
-   # Parameters: G, tau_b, L_max, tau_c, alpha_c, eta_s
+   model = TNTSingleMode(breakage="stretch_creation", stress_type="fene")
+   # Parameters: G, tau_b, eta_s, kappa, L_max
 
 **Physical scenario:** Self-healing networks where new bonds form more readily under extension.
 
@@ -1540,16 +1527,12 @@ FENE + Stretch-Dependent Creation
 Multi-Variant Composition
 --------------------------
 
-Combine all three variants:
+Combine force-dependent breakage, FENE-P and slip. Bell breakage and stretch
+creation are both values of ``breakage``, so they cannot be combined:
 
 .. code-block:: python
 
-   model = TNTSingleMode(
-       breakage="bell",
-       stress_type="fene",
-       non_affine=True,
-       creation="stretch"
-   )
+   model = TNTSingleMode(breakage="bell", stress_type="fene", xi=0.2)
 
 **Use case:** Complex materials (e.g., dynamic covalent networks, vitrimers) requiring multiple physics.
 
@@ -1562,7 +1545,7 @@ The FENE-P stress function diverges as :math:`\text{tr}(\mathbf{S}) \to L_{\max}
 
 .. math::
 
-   f(\mathbf{S}) = \frac{L_{\max}^2}{L_{\max}^2 - \text{tr}(\mathbf{S})} \to \infty
+   f(\mathbf{S}) = \frac{L_{\max}^2 - 3}{L_{\max}^2 - \text{tr}(\mathbf{S})} \to \infty
 
 This represents **catastrophic chain extension** near the maximum extensibility limit.
 Physically, this corresponds to chains being pulled taut between crosslinks, with the
@@ -1611,20 +1594,20 @@ API Reference
 
 **Key Methods:**
 
-- ``fit(rheo_data)``: NLSQ optimization to data
+- ``fit(x, y, test_mode=..., **protocol_kwargs)``: NLSQ optimization to data
 - ``predict(x, test_mode, **kwargs)``: Forward prediction
-- ``simulate_startup(gamma_dot, t_end, n_points)``: Startup flow simulation
-- ``simulate_laos(gamma_0, omega, n_cycles, points_per_cycle)``: LAOS simulation
-- ``fit_bayesian(rheo_data, priors, num_warmup, num_samples, num_chains)``: Bayesian inference
+- ``simulate_startup(t, gamma_dot)``: Startup flow simulation
+- ``simulate_laos(t, gamma_0, omega, n_cycles=None)``: LAOS simulation
+- ``fit_bayesian(X, y, num_warmup, num_samples, num_chains)``: Bayesian inference (set priors on ``model.parameters[name].prior``)
 
 **Parameters:**
 
 .. code-block:: python
 
-   model.params['G']       # Modulus (Pa)
-   model.params['tau_b']   # Bond lifetime (s)
-   model.params['L_max']   # Extensibility (dimensionless)
-   model.params['eta_s']   # Solvent viscosity (Pa·s)
+   model.parameters['G']       # Modulus (Pa)
+   model.parameters['tau_b']   # Bond lifetime (s)
+   model.parameters['L_max']   # Extensibility (dimensionless)
+   model.parameters['eta_s']   # Solvent viscosity (Pa·s)
 
 ----
 

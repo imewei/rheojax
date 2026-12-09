@@ -64,7 +64,7 @@ Model Variants
    * - :class:`~rheojax.models.vlb.VLBVariant`
      - Bell breakage + FENE-P + temperature flags (2-6 params). Shear thinning, bounded extension.
    * - :class:`~rheojax.models.vlb.VLBNonlocal`
-     - Spatially-resolved PDE with tensor diffusion (4-6 params). Shear banding detection.
+     - Spatially-resolved PDE with tensor diffusion (4-6 params). Includes a banding diagnostic.
 
 
 Model Hierarchy
@@ -95,7 +95,7 @@ Model Hierarchy
    │
    └── VLBNonlocal (Spatial PDE)
        ├── 1D gap-resolved PDE with tensor diffusion D_μ∇²μ
-       ├── Shear banding detection and band width analysis
+       ├── Banding diagnostic (VLB flow curves are monotonic: no banding)
        ├── Cooperativity length: ξ = √(D_μ/k_d₀)
        └── Protocols: steady shear, startup, creep
 
@@ -104,7 +104,7 @@ When to Use Which Model
 -----------------------
 
 .. list-table::
-   :widths: 35 30 35
+   :widths: 28 18 18 18 18
    :header-rows: 1
 
    * - Behavior
@@ -131,7 +131,7 @@ When to Use Which Model
      - No
      - No
      - No
-     - Use this
+     - No (monotonic flow curve)
    * - Temperature effects
      - No
      - No

@@ -108,15 +108,21 @@ component order :math:`(xx, yy, xy)` it uses
 
    \tilde G_{xxxx} = -2\mu\,(1 + c\,\hat q_x^2),\quad
    \tilde G_{yyyy} = -2\mu\,(1 + c\,\hat q_y^2),\quad
-   \tilde G_{xxyy} = -2\mu\,c\,\hat q_x\hat q_y,
+   \tilde G_{xxyy} = -2\mu\,\hat q_x^2\hat q_y^2,
 
 .. math::
 
    \tilde G_{xyxy} = -2\mu\,\frac{q_x^2 q_y^2}{|\mathbf{q}|^4},\quad
-   \tilde G_{xxxy} = -2\mu\,c\,\hat q_x^2\hat q_y,\quad
-   \tilde G_{yyxy} = -2\mu\,c\,\hat q_y^2\hat q_x,
+   \tilde G_{xxxy} = 2\mu\,\hat q_x\hat q_y^3,\quad
+   \tilde G_{yyxy} = 2\mu\,\hat q_x^3\hat q_y,
 
-per wave vector, symmetric, with :math:`\tilde G(\mathbf{q}=0)=0`. The code stores these on the
+per wave vector, symmetric, with :math:`\tilde G(\mathbf{q}=0)=0`. On even lattices the two
+mirror-odd entries :math:`\tilde G_{xxxy}` and :math:`\tilde G_{yyxy}` are set to zero on the
+Nyquist lines. All entries except :math:`\tilde G_{xxxx}` and :math:`\tilde G_{yyyy}` are those of
+:math:`-2\mu\,\mathbf{w}\mathbf{w}^{\mathsf T}`, with
+:math:`\mathbf{w} = (\hat q_y^2,\ \hat q_x^2,\ -\hat q_x\hat q_y)`; the exact operator, with
+engineering shear strain as the third input, is
+:math:`-\frac{2\mu}{1-\nu}\,\mathbf{w}\mathbf{w}^{\mathsf T}`. The code stores these on the
 ``rfft2`` half-spectrum (array shape ``(3, 3, L, L//2+1)``). Measured properties (see the tests in
 ``tests/utils/test_epm_kernels_tensorial.py``): the shear-shear entry (xy\ :math:`\to`\ xy only) equals the scalar
 EPM quadrupolar propagator. A pure :math:`xy` plastic forcing also produces :math:`xx` and :math:`yy`
@@ -146,10 +152,10 @@ Yield Criteria
 .. math::
 
     \boxed{
-    \sigma_{eff} = \sqrt{H (\sigma_{xx} - \sigma_{yy})^2 + 2N \sigma_{xy}^2}
+    \sigma_{eff} = \sqrt{H \left[(\sigma_{xx} - \sigma_{yy})^2 + (\sigma_{yy} - \sigma_{zz})^2 + (\sigma_{zz} - \sigma_{xx})^2\right] + 2N \sigma_{xy}^2}
     }
 
-where H and N are anisotropy parameters (H=1, N=3 recovers von Mises in plane stress).
+where H and N are anisotropy parameters (H=1/2, N=3/2, the defaults, recover von Mises).
 
 .. note::
 
@@ -264,8 +270,6 @@ The loss function for combined fitting is:
 .. math::
 
     \mathcal{L} = \sum_i (\sigma_{xy,i}^{pred} - \sigma_{xy,i}^{data})^2 + w_{N1} \sum_i (N_{1,i}^{pred} - N_{1,i}^{data})^2
-
-Set ``w_N1 > 1`` to prioritize normal stress accuracy.
 
 .. note::
 
@@ -408,7 +412,7 @@ Parameter Interpretation
 
 :math:`\sigma_c` **(Yield Stress Threshold)**:
    Local critical stress for plastic yielding in von Mises or Hill criterion.
-   *For graduate students*: For von Mises, :math:`\sigma_{\text{eff}} = \sqrt{\frac{1}{2}\boldsymbol{\tau}:\boldsymbol{\tau}}` must exceed :math:`\sigma_c` for plastic flow. Connects to microscopic cage breaking or bond rupture energetics.
+   *For graduate students*: For von Mises, :math:`\sigma_{\text{eff}} = \sqrt{\frac{3}{2}\boldsymbol{s}:\boldsymbol{s}}` (:math:`\boldsymbol{s}`: deviatoric stress) must exceed :math:`\sigma_c` for plastic flow. Connects to microscopic cage breaking or bond rupture energetics.
    *For practitioners*: Design parameter for processing stresses. :math:`\sigma_c` sets minimum stress for continuous flow.
 
 :math:`N_1, N_2` **(Normal Stress Differences)**:
@@ -418,7 +422,7 @@ Parameter Interpretation
 
 **Hill H, N (Anisotropy Parameters)**:
    Hill criterion parameters quantifying directional yield resistance (H for normal, N for shear).
-   *For graduate students*: Effective stress: :math:`\sigma_{\text{eff,Hill}} = \sqrt{H(\sigma_{xx}-\sigma_{yy})^2 + 2N\sigma_{xy}^2}`. :math:`H=1, N=3` recovers von Mises. Microstructurally, :math:`H` and :math:`N` relate to fiber orientation tensor or crystallographic texture.
+   *For graduate students*: Effective stress: :math:`\sigma_{\text{eff,Hill}} = \sqrt{H[(\sigma_{xx}-\sigma_{yy})^2+(\sigma_{yy}-\sigma_{zz})^2+(\sigma_{zz}-\sigma_{xx})^2] + 2N\sigma_{xy}^2}`. :math:`H=1/2, N=3/2` recovers von Mises. Microstructurally, :math:`H` and :math:`N` relate to fiber orientation tensor or crystallographic texture.
    *For practitioners*: Fit H and N from biaxial or combined loading tests. Use to predict forming limits and failure modes in anisotropic materials.
 
 Material Classification
@@ -444,11 +448,11 @@ Material Classification
      - Strongly elastic
      - Polymer melts, fiber suspensions
      - Strong Weissenberg effect, edge fracture
-   * - H=1, N=3 (isotropic)
+   * - H=0.5, N=1.5 (isotropic)
      - von Mises yielding
      - Isotropic gels, foams
      - Symmetric flow patterns
-   * - :math:`H \neq 1` or :math:`N \neq 3` (anisotropic)
+   * - :math:`H \neq 0.5` or :math:`N \neq 1.5` (anisotropic)
      - Directional yielding
      - Fiber composites, liquid crystals
      - Asymmetric instabilities, orientation-dependent strength
@@ -459,7 +463,7 @@ Fitting Guidance
 Initialization Strategy
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-**Step 1: Fit shear stress only (w_N1 = 0)**
+**Step 1: Fit shear stress**
 
 Start with shear stress data to get baseline parameters:
 
@@ -467,9 +471,10 @@ Start with shear stress data to get baseline parameters:
 
 This is equivalent to scalar EPM fitting.
 
-**Step 2: Add normal stress constraint (w_N1 = 1)**
+**Step 2: Check normal stresses**
 
-Refine parameters to match both :math:`\sigma_{xy}` and :math:`N_1`:
+``fit()`` uses :math:`\sigma_{xy}` only, so compare the predicted :math:`N_1` with
+the measurement and adjust by hand:
 
 - Adjust ``nu`` (Poisson ratio) to control :math:`N_1` magnitude
 - Adjust ``tau_pl_normal`` if :math:`N_1` relaxation differs from shear
@@ -502,10 +507,10 @@ Parameter Bounds and Physical Constraints
      - Often similar, but can differ for anisotropic materials
    * - ``w_N1``
      - 0.1-10
-     - Higher weight = prioritize :math:`N_1` fit over :math:`\sigma_{xy}`
+     - Reserved; ``fit()`` does not use it
    * - ``hill_H``
      - 0.5-2.0
-     - H = 1, N = 3 recovers von Mises (isotropic)
+     - H = 0.5, N = 1.5 recovers von Mises (isotropic)
    * - ``hill_N``
      - 1.5-5.0
      - N controls shear-normal coupling
@@ -524,9 +529,7 @@ Common Fitting Issues
    * - :math:`N_1` predictions too large
      - Increase ``nu`` toward 0.48 or reduce disorder
    * - Shear fit good, :math:`N_1` fit poor
-     - Increase ``w_N1`` to 2-5; consider anisotropy (Hill)
-   * - Convergence fails with w_N1 > 0
-     - Fit shear first (w_N1=0), then refine with w_N1=1
+     - Adjust ``nu`` and ``tau_pl_normal``; consider anisotropy (Hill)
    * - GPU memory overflow
      - Reduce ``L`` to 32 or 48; batch process long time series
 
@@ -688,7 +691,7 @@ Basic Flow Curve with :math:`N_1` Prediction
 
     # Define shear rates
     shear_rates = np.logspace(-2, 1, 10)
-    data = RheoData(x=shear_rates, y=None, initial_test_mode='flow_curve')
+    data = RheoData(x=shear_rates, y=np.zeros_like(shear_rates), initial_test_mode='flow_curve')
 
     # Predict flow curve (returns σ_xy with N₁ in metadata)
     result = model.predict(data, smooth=True)
@@ -776,13 +779,11 @@ Fitting to Combined [:math:`\sigma_xy, N_1`] Data
     sigma_xy_exp = np.array([1.2, 2.8, 5.1])
     N1_exp = np.array([0.3, 1.5, 4.2])  # N₁ typically ~ σ_xy in magnitude
 
-    # Combine data (requires custom fitting workflow)
-    # Option 1: Use metadata to pass N₁ targets (future feature)
-    # Option 2: Manually construct multi-objective loss
+    # Fitting N₁ jointly is not implemented: fit() takes σ_xy only
 
     # Current best practice: Fit shear first, then validate N₁
     rheo_data = RheoData(x=gamma_dot, y=sigma_xy_exp, initial_test_mode='flow_curve')
-    model = TensorialEPM(L=32, w_N1=2.0)  # Higher weight for N₁
+    model = TensorialEPM(L=32)
     model.fit(rheo_data, max_iter=200)
 
     # Check N₁ predictions
@@ -801,8 +802,8 @@ Comparison of Yield Criteria
 
     # Hill (anisotropic)
     model_hill = TensorialEPM(L=32, yield_criterion="hill")
-    model_hill.params.set_value("hill_H", 1.5)  # Stronger normal coupling
-    model_hill.params.set_value("hill_N", 2.0)  # Weaker shear resistance
+    model_hill.parameters.set_value("hill_H", 1.5)  # Stronger normal coupling
+    model_hill.parameters.set_value("hill_N", 2.0)  # Weaker shear resistance
     model_hill.fit(rheo_data)
 
     # Compare predictions
@@ -822,7 +823,7 @@ Visualization
 
     # Run a startup simulation to get stress field history
     t = np.linspace(0, 10, 100)
-    startup_data = RheoData(x=t, y=None, initial_test_mode='startup')
+    startup_data = RheoData(x=t, y=np.zeros_like(t), initial_test_mode='startup')
     startup_data.metadata = {"gamma_dot": 1.0}
 
     result = model.predict(startup_data, smooth=False)
@@ -885,14 +886,14 @@ Troubleshooting
 Fitting Fails to Converge
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- **Cause**: Combined [:math:`\sigma_xy, N_1`] loss has competing gradients
-- **Fix**: Fit shear first with ``w_N1=0``, then refine with ``w_N1 > 0``
+- **Cause**: Several parameters (``nu``, ``tau_pl_normal``, ``w_N1``, Hill) are weakly or not identifiable from :math:`\sigma_{xy}` alone
+- **Fix**: Hold them fixed with ``model.parameters.fix(name)``
 
 Von Mises vs Hill Give Similar Results
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 - **Cause**: Hill parameters (H, N) default to isotropic values
-- **Fix**: Set ``hill_H`` :math:`\neq` 1 or ``hill_N`` :math:`\neq` 3 to activate anisotropy
+- **Fix**: Set ``hill_H`` :math:`\neq` 0.5 or ``hill_N`` :math:`\neq` 1.5 to activate anisotropy
 
 GPU Memory Overflow
 ~~~~~~~~~~~~~~~~~~~
@@ -970,14 +971,12 @@ NLSQ → NUTS Workflow
    # Load experimental data with normal stresses
    gamma_dot = np.logspace(-2, 1, 20)
    sigma_xy_exp = np.array([...])  # Shear stress
-   N1_exp = np.array([...])        # First normal stress difference
 
    # Create model with tensor capability
    model = TensorialEPM(
        L=32,           # Moderate lattice for fitting
        dt=0.01,
        yield_criterion="von_mises",
-       w_N1=2.0        # Weight for N₁ in combined loss
    )
 
    # Step 1: NLSQ fitting for point estimates
@@ -998,65 +997,31 @@ NLSQ → NUTS Workflow
    print(result.summary)
    print(f"R-hat (max): {max(result.diagnostics['r_hat'].values()):.4f}")
    print(f"ESS (min): {min(result.diagnostics['ess'].values()):.0f}")
-   print(f"Divergences: {result.diagnostics['divergences']:.1%}")
+   print(f"Divergences: {result.diagnostics['divergences']}")
 
 Prior Specification for Tensor Parameters
 -----------------------------------------
 
-TensorialEPM uses weakly informative priors tailored to the tensor structure:
-
-.. list-table:: Default Priors for TensorialEPM Parameters
-   :widths: 20 35 45
-   :header-rows: 1
-
-   * - Parameter
-     - Prior Distribution
-     - Rationale
-   * - :math:`\mu` (shear modulus)
-     - LogNormal(log(10), 1.5)
-     - Positive, spans 0.1-1000 Pa
-   * - :math:`\nu` (Poisson ratio)
-     - Beta(8, 2) scaled to [0.3, 0.5]
-     - Constrained near incompressible
-   * - :math:`\sigma_{c,\text{mean}}`
-     - HalfNormal(10)
-     - Positive, order of yield stress
-   * - :math:`\sigma_{c,\text{std}}`
-     - HalfNormal(2)
-     - Positive, smaller than mean
-   * - :math:`\tau_{\text{pl,shear}}`
-     - LogNormal(log(1), 1)
-     - Positive, log-uniform over decades
-   * - :math:`\tau_{\text{pl,normal}}`
-     - LogNormal(log(1), 1)
-     - Often similar to shear, but free
-   * - w_N1
-     - Fixed (not sampled)
-     - User-specified weight
-   * - hill_H
-     - HalfNormal(1)
-     - Centered on isotropic (H=1)
-   * - hill_N
-     - HalfNormal(3)
-     - Centered on von Mises (N=3)
+By default every free parameter gets a uniform prior over its bounds (see the
+parameter table above). This includes parameters that the data may not constrain
+(``w_N1``, which the kernel does not use, and ``hill_H``/``hill_N``, which only
+act with ``yield_criterion="hill"``); fix those before sampling.
 
 **Customizing priors:**
 
 .. code-block:: python
 
-   from numpyro import distributions as dist
-
-   custom_priors = {
-       "nu": dist.Uniform(0.40, 0.48),  # Tighter constraint on ν
-       "tau_pl_normal": dist.LogNormal(
-           loc=jnp.log(model.params.get_value("tau_pl_shear")),
-           scale=0.5  # Prior centered on shear value
-       ),
+   model.parameters.fix("w_N1")
+   model.parameters["nu"].prior = {"type": "uniform", "low": 0.40, "high": 0.50}
+   model.parameters["tau_pl_normal"].prior = {
+       "type": "lognormal",
+       "loc": float(np.log(model.parameters.get_value("tau_pl_shear"))),
+       "scale": 0.5,  # Prior centered on shear value
    }
 
    result = model.fit_bayesian(
        rheo_data,
-       priors=custom_priors,
+       test_mode="flow_curve",
        num_warmup=1000,
        num_samples=2000,
        num_chains=4
@@ -1102,14 +1067,12 @@ Use 4 chains (default) and check diagnostics carefully:
    import arviz as az
 
    # Convert to ArviZ format
-   idata = result.to_arviz()
+   idata = result.to_inference_data()
 
    # Pair plot to visualize correlations
    az.plot_pair(
        idata,
        var_names=["nu", "sigma_c_std", "tau_pl_shear", "tau_pl_normal"],
-       divergences=True,
-       figsize=(10, 10)
    )
 
    # Energy plot (BFMI diagnostic)
@@ -1121,59 +1084,11 @@ Use 4 chains (default) and check diagnostics carefully:
 Combined [:math:`\sigma_xy, N_1`] Fitting Strategy
 ------------------------------------
 
-Fitting to both shear and normal stress data requires careful balancing:
-
-**Strategy 1: Sequential fitting**
-
-1. Fit :math:`\sigma_{xy}` only (w_N1 = 0) to get :math:`\mu, \sigma_c, \tau_{\text{pl}}`
-2. Fix shear parameters, fit :math:`\nu, \tau_{\text{pl,normal}}` from :math:`N_1`
-3. Joint refinement with w_N1 = 1
-
-.. code-block:: python
-
-   # Step 1: Shear-only fit
-   model_shear = TensorialEPM(L=32, w_N1=0)
-   model_shear.fit(rheo_data, max_iter=200)
-
-   # Step 2: Fix shear params, fit normal
-   model_normal = TensorialEPM(L=32, w_N1=10)
-   model_normal.params = model_shear.params.copy()
-   model_normal.params.fix("mu")
-   model_normal.params.fix("sigma_c_mean")
-   model_normal.fit(rheo_data_with_N1, max_iter=100)
-
-   # Step 3: Joint Bayesian
-   model_joint = TensorialEPM(L=32, w_N1=2)
-   model_joint.params = model_normal.params.copy()
-   model_joint.params.unfix_all()
-
-   result = model_joint.fit_bayesian(
-       rheo_data_with_N1,
-       num_warmup=1000,
-       num_samples=2000,
-       num_chains=4
-   )
-
-**Strategy 2: Weighted joint fitting**
-
-.. code-block:: python
-
-   # Adjust w_N1 based on data quality
-   # Higher weight if N₁ data is high-quality
-   # Lower weight if N₁ is noisy
-
-   model = TensorialEPM(L=32, w_N1=2.0)
-
-   # Bayesian with both observables
-   result = model.fit_bayesian_multi_observable(
-       gamma_dot=gamma_dot,
-       sigma_xy=sigma_xy_exp,
-       N1=N1_exp,
-       weights={"sigma_xy": 1.0, "N1": 2.0},
-       num_warmup=1000,
-       num_samples=2000,
-       num_chains=4
-   )
+Joint fitting of :math:`\sigma_{xy}` and :math:`N_1` is not implemented:
+``TensorialEPM.fit()`` and ``fit_bayesian()`` accept a 1D :math:`\sigma_{xy}`
+target only, and ``w_N1`` has no effect. Fit the shear stress, then compare the
+predicted :math:`N_1` (``model.predict(rheo_data).metadata["N1"]``) with the
+measurement.
 
 
 Advanced Normal Stress Physics
@@ -1283,19 +1198,21 @@ For materials with principal axes of anisotropy, Hill (1948) proposed:
    \sigma_{eff}^2 = F(\sigma_{yy} - \sigma_{zz})^2 + G(\sigma_{zz} - \sigma_{xx})^2
                    + H(\sigma_{xx} - \sigma_{yy})^2 + 2L\sigma_{yz}^2 + 2M\sigma_{zx}^2 + 2N\sigma_{xy}^2
 
-In plane stress (:math:`\sigma_{zz} = \sigma_{xz} = \sigma_{yz} = 0`):
+The implementation uses plane strain
+(:math:`\sigma_{zz} = \nu(\sigma_{xx} + \sigma_{yy})`, :math:`\sigma_{xz} = \sigma_{yz} = 0`)
+and sets :math:`F = G = H`:
 
 .. math::
 
-   \sigma_{eff} = \sqrt{H (\sigma_{xx} - \sigma_{yy})^2 + 2N \sigma_{xy}^2}
+   \sigma_{eff} = \sqrt{H \left[(\sigma_{xx} - \sigma_{yy})^2 + (\sigma_{yy} - \sigma_{zz})^2 + (\sigma_{zz} - \sigma_{xx})^2\right] + 2N \sigma_{xy}^2}
 
 **Parameter interpretation:**
 
-- **H**: Resistance to normal stress difference (:math:`\sigma_{xx} - \sigma_{yy}`)
-- **N**: Resistance to shear stress :math:`\sigma_{xy}`
-- **H = 1, N = 3**: Recovers von Mises (isotropic)
-- :math:`H > 1`: Stronger in normal direction (resists :math:`N_1` generation)
-- :math:`N > 3`: Stronger in shear (higher yield stress for same :math:`\sigma_{xy}`)
+- **H**: Weight of the normal stress differences
+- **N**: Weight of the shear stress :math:`\sigma_{xy}`
+- **H = 1/2, N = 3/2**: Recovers von Mises (isotropic)
+- :math:`H > 1/2`: Yields at lower normal stress differences
+- :math:`N > 3/2`: Yields at lower shear stress (pure shear yields at :math:`\sigma_c/\sqrt{2N}`)
 
 Connection to Fiber Orientation Tensor
 --------------------------------------
@@ -1304,17 +1221,17 @@ For fiber suspensions, Hill parameters relate to the orientation tensor **a**:
 
 .. math::
 
-   H \sim 1 + c_H \langle p_x^2 - p_y^2 \rangle
+   H \sim \tfrac{1}{2} + c_H \langle p_x^2 - p_y^2 \rangle
 
-   N \sim 3 + c_N \langle p_x^2 p_y^2 \rangle
+   N \sim \tfrac{3}{2} + c_N \langle p_x^2 p_y^2 \rangle
 
 where **p** is the fiber orientation unit vector and c_H, c_N are material constants.
 
 **Fully aligned fibers (p_x = 1):**
-H > 1 (strong normal resistance), yield is dominated by shear
+H < 1/2, i.e. c_H < 0 (strong normal resistance), yield is dominated by shear
 
 **Random orientation:**
-H ≈ 1, N ≈ 3 (recovers von Mises)
+H ≈ 0.5, N ≈ 1.5 (recovers von Mises)
 
 Visualization: Yield Surfaces
 -----------------------------
@@ -1324,22 +1241,22 @@ Visualization: Yield Surfaces
    import numpy as np
    import matplotlib.pyplot as plt
 
-   def plot_yield_surface(H=1.0, N=3.0, sigma_c=1.0):
+   def plot_yield_surface(H=0.5, N=1.5, sigma_c=1.0):
        """Plot Hill yield surface in (σ_xx - σ_yy, σ_xy) space."""
        theta = np.linspace(0, 2*np.pi, 100)
 
-       # Parametric form of yield surface
-       # H(σ_xx - σ_yy)² + 2N σ_xy² = σ_c²
-       sigma_normal = sigma_c * np.cos(theta) / np.sqrt(H)
+       # Slice σ_xx = -σ_yy (so σ_zz = 0):
+       # 1.5 H (σ_xx - σ_yy)² + 2N σ_xy² = σ_c²
+       sigma_normal = sigma_c * np.cos(theta) / np.sqrt(1.5 * H)
        sigma_shear = sigma_c * np.sin(theta) / np.sqrt(2*N)
 
        plt.figure(figsize=(6, 6))
        plt.plot(sigma_normal, sigma_shear, 'b-', linewidth=2,
                 label=f'Hill (H={H}, N={N})')
 
-       # Reference: von Mises (H=1, N=3)
-       sigma_normal_vm = sigma_c * np.cos(theta)
-       sigma_shear_vm = sigma_c * np.sin(theta) / np.sqrt(6)
+       # Reference: von Mises (H=0.5, N=1.5)
+       sigma_normal_vm = sigma_c * np.cos(theta) / np.sqrt(0.75)
+       sigma_shear_vm = sigma_c * np.sin(theta) / np.sqrt(3)
        plt.plot(sigma_normal_vm, sigma_shear_vm, 'k--', alpha=0.5,
                 label='von Mises')
 
@@ -1457,25 +1374,23 @@ Complete workflow for publication-quality TensorialEPM analysis:
 .. code-block:: python
 
    from rheojax.models import TensorialEPM
+   from rheojax.core.data import RheoData
    from rheojax.pipeline.bayesian import BayesianPipeline
    import arviz as az
    import numpy as np
 
-   # Load combined stress data
-   data = RheoData.from_csv(
-       "tensorial_data.csv",
-       x_col="gamma_dot",
-       y_col="sigma_xy",
-       metadata_cols=["N1", "N2"]
+   # Shear stress flow curve (columns: gamma_dot, sigma_xy)
+   gamma_dot, sigma_xy = np.loadtxt(
+       "tensorial_data.csv", delimiter=",", skiprows=1, usecols=(0, 1), unpack=True
    )
+   data = RheoData(x=gamma_dot, y=sigma_xy, initial_test_mode="flow_curve")
 
    # Initialize pipeline
-   pipeline = BayesianPipeline()
+   model = TensorialEPM(L=32, dt=0.01, yield_criterion="von_mises")
+   pipeline = BayesianPipeline(data)
 
    (pipeline
-       .load(data)
-       .model(TensorialEPM, L=32, dt=0.01, yield_criterion="von_mises", w_N1=2.0)
-       .fit_nlsq(max_iter=300)
+       .fit_nlsq(model, max_iter=300)
        .fit_bayesian(
            num_warmup=1000,
            num_samples=2000,
@@ -1485,31 +1400,25 @@ Complete workflow for publication-quality TensorialEPM analysis:
    )
 
    # Tensor-specific diagnostics
-   idata = pipeline.result.to_arviz()
+   result = model.get_bayesian_result()
+   idata = result.to_inference_data()
 
    # 1. Check ν posterior (should not pile against bounds)
-   az.plot_posterior(idata, var_names=["nu"])
-   assert idata.posterior["nu"].mean() < 0.495, "ν hitting bound"
+   az.plot_dist(idata, var_names=["nu"])
+   assert float(idata.posterior["nu"].mean()) < 0.495, "ν hitting bound"
 
    # 2. Compare τ_pl_shear vs τ_pl_normal
    ratio = (idata.posterior["tau_pl_normal"] /
-            idata.posterior["tau_pl_shear"])
+            idata.posterior["tau_pl_shear"]).values
    print(f"τ_pl_normal/τ_pl_shear = {ratio.mean():.2f} "
          f"[{np.percentile(ratio, 2.5):.2f}, {np.percentile(ratio, 97.5):.2f}]")
 
-   # 3. N₁ prediction uncertainty
+   # 3. N₁ at the posterior median
+   for name, samples in result.posterior_samples.items():
+       if name in model.parameters.keys():
+           model.parameters.set_value(name, float(np.median(samples)))
    gamma_dot_pred = np.logspace(-2, 1, 50)
-   N1_samples = pipeline.predict_posterior_samples(
-       gamma_dot_pred,
-       n_samples=100,
-       observable="N1"
-   )
-   N1_mean = N1_samples.mean(axis=0)
-   N1_hdi = az.hdi(N1_samples, hdi_prob=0.95)
+   N1_pred = model.predict(gamma_dot_pred, test_mode="flow_curve").metadata["N1"]
 
-   # 4. Save with full metadata
-   pipeline.save_results(
-       "tensorial_fit.hdf5",
-       include_diagnostics=True,
-       include_predictions=True
-   )
+   # 4. Save the pipeline state
+   pipeline.save("tensorial_fit.hdf5")

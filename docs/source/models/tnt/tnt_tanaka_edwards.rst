@@ -684,26 +684,28 @@ and strain :math:`\gamma(t)` must be solved from the coupled ODEs:
 
 **Analytical solution:**
 
-The creep compliance :math:`J(t) = \gamma(t) / \sigma_0` is:
+The creep compliance :math:`J(t) = \gamma(t) / \sigma_0` is, with
+:math:`\eta_p = G\tau_b`, :math:`\eta_0 = \eta_p + \eta_s` and the retardation time
+:math:`\lambda_r = \tau_b \eta_s / \eta_0`:
 
 .. math::
 
-   J(t) = \frac{1}{G} [1 - e^{-t/\tau_b}] + \frac{t}{\eta_0}
+   J(t) = \frac{t}{\eta_0} + \frac{\eta_p^2}{\eta_0^2 G} \left[1 - e^{-t/\lambda_r}\right]
 
 This consists of:
 
-1. **Elastic contribution**: :math:`J_e = 1/G` (instantaneous elastic deformation, approached
-   at :math:`t \approx 5\tau_b`)
+1. **Elastic contribution**: :math:`J_e = \eta_p^2 / (\eta_0^2 G)` (retarded over
+   :math:`\lambda_r`; an instantaneous jump :math:`1/G` when :math:`\eta_s = 0`)
 
 2. **Viscous contribution**: :math:`J_v(t) = t/\eta_0` (linear in time, steady-state flow)
 
 **Limiting behavior:**
 
-- **Short time** (:math:`t \ll \tau_b`):
-  :math:`J(t) \approx t/G \tau_b = t/\eta_p` (network relaxation)
+- **Short time** (:math:`t \ll \lambda_r`, :math:`\eta_s > 0`):
+  :math:`J(t) \approx t/\eta_s` (solvent controlled)
 
-- **Long time** (:math:`t \gg \tau_b`):
-  :math:`J(t) \approx 1/G + t/\eta_0` (steady flow with elastic offset)
+- **Long time** (:math:`t \gg \lambda_r`):
+  :math:`J(t) \approx J_e + t/\eta_0` (steady flow with elastic offset)
 
 **Creep recovery:**
 
@@ -711,7 +713,7 @@ If stress is removed at :math:`t = t_1`, the recoverable strain is:
 
 .. math::
 
-   \gamma_{rec} = \frac{\sigma_0}{G} [1 - e^{-t_1/\tau_b}]
+   \gamma_{rec} = \sigma_0 J_e \left[1 - e^{-t_1/\lambda_r}\right]
 
 The non-recoverable (viscous) strain is:
 
@@ -812,7 +814,7 @@ velocity gradient :math:`\boldsymbol{\kappa}`, and the relaxation term is also l
 (:math:`I_3/I_1 > 0`), the base Tanaka-Edwards model is immediately ruled out. One must
 invoke nonlinear extensions:
 
-- **Bell breakage** → odd harmonics from :math:`\exp[\nu(\text{tr}\mathbf{S} - 3)]`
+- **Bell breakage** → odd harmonics from :math:`\exp[\nu(\sqrt{\text{tr}\mathbf{S}/3} - 1)]`
 - **FENE stress** → harmonics from :math:`L^2/(L^2 - \text{tr}\mathbf{S})` nonlinearity
 - **Non-affine slip** → harmonics from Gordon-Schowalter coupling
 
@@ -1314,14 +1316,10 @@ For small-amplitude oscillatory shear data:
    omega = np.logspace(-2, 2, 50)  # 50 points, 10^-2 to 10^2 rad/s
    G_star = G_prime + 1j * G_double_prime  # Complex modulus
 
-   # Option 1: Fit to complex modulus (recommended)
+   # Fit to complex modulus
    model = TNTSingleMode(breakage="constant")
    model.fit(omega, G_star, test_mode='oscillation')
 
-   # Option 2: Fit to G' and G'' separately (if complex data not available)
-   # Stack G' and G'' as [G'_1, ..., G'_N, G''_1, ..., G''_N]
-   y_data = np.concatenate([G_prime, G_double_prime])
-   model.fit(omega, y_data, test_mode='oscillation')
 
 **Tips for SAOS fitting:**
 
@@ -1332,17 +1330,17 @@ For small-amplitude oscillatory shear data:
 
 **Stress relaxation fitting:**
 
-For step strain relaxation:
+For relaxation after cessation of steady shear:
 
 .. code-block:: python
 
    # Prepare data: time, shear stress
    t = np.linspace(0, 10, 200)  # 10 s, 200 points
-   sigma = ...  # Measured stress after step strain gamma_0
+   sigma = ...  # Measured stress after cessation of steady shear
 
-   # Fit (note: gamma_0 must be provided as a keyword argument)
+   # Fit (gamma_dot is the pre-shear rate)
    model = TNTSingleMode(breakage="constant")
-   model.fit(t, sigma, test_mode='relaxation', gamma_0=0.2)
+   model.fit(t, sigma, test_mode='relaxation', gamma_dot=1.0)
 
    # Extract parameters
    print(f"tau_b = {model.tau_b:.3f} s")
@@ -1418,7 +1416,8 @@ For large-amplitude oscillatory shear:
 .. code-block:: python
 
    # Prepare data: time, shear stress (multiple cycles)
-   t = np.linspace(0, 10*T, 1000)  # 10 cycles, T = 2*pi/omega
+   T = 2 * np.pi / 1.0
+   t = np.linspace(0, 10*T, 1000)  # 10 cycles of period T = 2*pi/omega
    sigma = ...  # Measured stress
 
    # Fit (gamma_0 and omega must be provided)
@@ -1458,17 +1457,11 @@ smart initialization improves convergence:
 
 .. code-block:: python
 
-   from rheojax.utils.initialization import initialize_from_saos
-
-   # Extract initial guess from SAOS data
-   initial_params = initialize_from_saos(omega, G_star, model_type='maxwell')
-
-   # Set initial values
+   # Set G, tau_b and eta_s from the SAOS data (fit() also does this itself)
    model = TNTSingleMode(breakage="constant")
-   model.G = initial_params['G']
-   model.tau_b = initial_params['tau_b']
+   model.initialize_from_saos(omega, G_star.real, G_star.imag)
 
-   # Fit with improved initial guess
+   # Fit from this initial guess
    model.fit(omega, G_star, test_mode='oscillation')
 
 **Common fitting issues:**
@@ -1548,11 +1541,11 @@ Usage
 
 .. code-block:: python
 
-   # Predict stress relaxation after step strain
+   # Predict stress relaxation after cessation of steady shear
    t = np.linspace(0, 10, 200)  # 0 to 10 s
-   gamma_0 = 0.2  # Step strain (20%)
+   gamma_dot = 1.0  # Pre-shear rate (s^-1)
 
-   sigma = model.predict(t, test_mode='relaxation', gamma_0=gamma_0)
+   sigma = model.predict(t, test_mode='relaxation', gamma_dot=gamma_dot)
 
    # Plot
    plt.figure(figsize=(8, 6))
@@ -1626,11 +1619,11 @@ Usage
 
 .. code-block:: python
 
-   # Predict first normal stress difference (requires custom calculation)
+   # First normal stress difference
    # For Tanaka-Edwards: N_1 = 2 * G * (tau_b * gamma_dot)^2
 
    gamma_dot = np.logspace(-2, 2, 50)
-   N_1 = 2 * model.G * (model.tau_b * gamma_dot)**2
+   N_1, _ = model.predict_normal_stresses(gamma_dot)
 
    # Normal stress coefficient
    Psi_1 = N_1 / gamma_dot**2
@@ -1664,7 +1657,13 @@ Usage
    gamma = model.predict(t, test_mode='creep', sigma_applied=sigma_0)
 
    # Analytical creep compliance
-   J_t = (1/model.G) * (1 - np.exp(-t/model.tau_b)) + t / eta_0
+   eta_p = model.G * model.tau_b
+   eta_0 = eta_p + model.eta_s
+   if model.eta_s > 0:
+       lam_r = model.tau_b * model.eta_s / eta_0
+       J_t = t / eta_0 + (eta_p / eta_0)**2 / model.G * (1 - np.exp(-t / lam_r))
+   else:
+       J_t = 1 / model.G + t / eta_0
    gamma_analytical = sigma_0 * J_t
 
    # Plot
@@ -1729,9 +1728,9 @@ Usage
    omega_true = np.logspace(-2, 2, 30)
    G_true, tau_b_true, eta_s_true = 1000, 1.0, 0.1
    model_true = TNTSingleMode(breakage="constant")
-   model_true.G = G_true
-   model_true.tau_b = tau_b_true
-   model_true.eta_s = eta_s_true
+   model_true.parameters.set_value('G', G_true)
+   model_true.parameters.set_value('tau_b', tau_b_true)
+   model_true.parameters.set_value('eta_s', eta_s_true)
    G_star_true = model_true.predict(omega_true, test_mode='oscillation')
 
    # Add noise
@@ -1766,9 +1765,8 @@ Usage
    plt.figure(figsize=(10, 6))
    for i in range(n_samples):
        model_sample = TNTSingleMode(breakage="constant")
-       model_sample.G = posterior_samples['G'][i]
-       model_sample.tau_b = posterior_samples['tau_b'][i]
-       model_sample.eta_s = posterior_samples['eta_s'][i]
+       for name in ['G', 'tau_b', 'eta_s']:
+           model_sample.parameters.set_value(name, float(posterior_samples[name][i]))
        G_star_sample = model_sample.predict(omega_true, test_mode='oscillation')
        plt.loglog(omega_true, np.abs(G_star_sample), 'gray', alpha=0.1)
 
@@ -1785,12 +1783,13 @@ Usage
 
 .. code-block:: python
 
+   from rheojax.core import RheoData
    from rheojax.pipeline.bayesian import BayesianPipeline
 
    # Streamlined workflow with diagnostics and plotting
-   pipeline = BayesianPipeline()
-   (pipeline.load_data(omega_true, G_star_data, test_mode='oscillation')
-            .fit_nlsq('tnt_tanaka_edwards')  # Automatic model selection
+   data = RheoData(x=omega_true, y=G_star_data, initial_test_mode='oscillation')
+   pipeline = BayesianPipeline(data=data)
+   (pipeline.fit_nlsq('tnt_single_mode')  # constant breakage = Tanaka-Edwards
             .fit_bayesian(num_warmup=1000, num_samples=2000, num_chains=4)
             .plot_trace()      # MCMC trace plots
             .plot_pair()       # Parameter correlations
@@ -1847,7 +1846,7 @@ API Reference
 **Test modes:**
 
 - ``'oscillation'``: Small-amplitude oscillatory shear (SAOS)
-- ``'relaxation'``: Stress relaxation after step strain
+- ``'relaxation'``: Stress relaxation after cessation of steady shear (pass ``gamma_dot``)
 - ``'startup'``: Startup of steady shear
 - ``'flow_curve'``: Steady-state flow curve
 - ``'creep'``: Creep under constant stress

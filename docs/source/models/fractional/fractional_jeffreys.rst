@@ -450,12 +450,10 @@ Given fitted parameters :math:`\eta_1` = 1000 Pa·s, :math:`\eta_2` = 500 Pa·s,
    # Predict over wide frequency range
    omega = jnp.logspace(-3, 2, 100)
    G_star = model.predict(omega, test_mode='oscillation')
-   G_prime = jnp.real(G_star)
-   G_double_prime = jnp.imag(G_star)
+   G_prime, G_double_prime = G_star[:, 0], G_star[:, 1]  # columns: G', G''
 
    # Verify terminal behavior (G" ~ omega, G' ~ omega^2)
-   eta_complex = G_star / (1j * omega)
-   eta_prime = jnp.real(eta_complex)
+   eta_prime = G_double_prime / omega  # η' = Re(G*/iω) = G''/ω
    print(f"η'(ω→0) = {eta_prime[0]:.1f} Pa·s (expect η₁ = 1000)")
 
    # Find crossover frequency
@@ -531,11 +529,11 @@ Basic Fitting
    G_star = G_prime + 1j * G_double_prime
 
    # Create RheoData object
-   data = RheoData(x=omega, y=G_star, test_mode='oscillation')
+   data = RheoData(x=omega, y=G_star, initial_test_mode='oscillation')
 
    # Initialize and fit model
    model = FractionalJeffreysModel()
-   result = model.fit(data)
+   result = model.fit(data, return_result=True)
 
    # Access fitted parameters
    eta1 = model.parameters.get_value('eta1')
@@ -594,11 +592,11 @@ Bayesian Inference
 
    # Visualize posterior distributions
    import arviz as az
-   inference_data = az.from_numpyro(result)
+   inference_data = result.to_inference_data()
    az.plot_pair(
        inference_data,
        var_names=['eta1', 'eta2', 'alpha', 'tau1'],
-       divergences=True
+       visuals={'divergence': True}
    )
 
 Steady Shear Prediction
@@ -658,13 +656,13 @@ Pipeline Integration
 
    # Complete workflow
    pipeline = (Pipeline()
-       .load('oscillatory_data.csv', x_col='omega', y_col='G_star')
+       .load('oscillatory_data.csv', x_col='omega', y_cols=['G_prime', 'G_double_prime'])
        .fit('fractional_jeffreys')
        .plot(style='publication')
        .save('jeffreys_results.hdf5'))
 
    # Access model
-   model = pipeline.model
+   model = pipeline.get_last_model()
    eta1 = model.parameters.get_value('eta1')
    print(f"Zero-shear viscosity: {eta1:.2e} Pa·s")
 
@@ -674,12 +672,15 @@ Advanced: Multi-Sample Comparison
 .. code-block:: python
 
    # Compare multiple samples or formulations
+   from rheojax.io import auto_load
+
    samples = ['sample_A', 'sample_B', 'sample_C']
    results = {}
 
    for sample_name in samples:
        # Load data
-       data = RheoData.from_file(f'{sample_name}.csv')
+       data = auto_load(f'{sample_name}.csv', x_col='omega',
+                        y_cols=['G_prime', 'G_double_prime'])
 
        # Fit model
        model = FractionalJeffreysModel()

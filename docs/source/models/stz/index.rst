@@ -214,7 +214,7 @@ Quick Start
 
    # Parameter correlations
    import arviz as az
-   az.plot_pair(result.inference_data, var_names=['sigma_y', 'chi_inf'])
+   az.plot_pair(result.to_inference_data(), var_names=['sigma_y', 'chi_inf'])
 
 
 Model Documentation

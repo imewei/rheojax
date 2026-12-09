@@ -1,8 +1,8 @@
 .. _vlb_variant:
 
-======================================
+=======================================
 VLBVariant — Bell, FENE-P & Temperature
-======================================
+=======================================
 
 Quick Reference
 ===============
@@ -80,6 +80,10 @@ Parameters
      - Always
      - 1/s
      - Unstressed dissociation rate
+   * - :math:`\eta_s`
+     - Always
+     - Pa·s
+     - Solvent viscosity
    * - :math:`\nu`
      - ``breakage="bell"``
      - —
@@ -130,6 +134,7 @@ Usage
 
 .. code-block:: python
 
+   import numpy as np
    from rheojax.models import VLBVariant
 
    model = VLBVariant(breakage="bell")
@@ -139,7 +144,7 @@ Usage
 
    # Shear-thinning flow curve
    gamma_dot = np.logspace(-2, 2, 50)
-   sigma = model.predict_flow_curve(gamma_dot)
+   sigma, eta = model.predict_flow_curve(gamma_dot)
 
    # Stress overshoot in startup
    t = np.linspace(0.01, 20, 200)
@@ -168,6 +173,14 @@ At equilibrium (:math:`\boldsymbol{\mu} = \mathbf{I}`), :math:`f = 1` and
 the stress reduces to the linear Hookean form.  As chains stretch toward
 their maximum extensibility, :math:`f \to \infty`, creating a strongly
 nonlinear stress response.
+
+``VLBVariant`` also applies :math:`f` to the relaxation term, which keeps
+:math:`\text{tr}(\boldsymbol{\mu}) - 3` below :math:`L_{\max}^2`:
+
+.. math::
+
+   \dot{\boldsymbol{\mu}} = \mathbf{L}\boldsymbol{\mu} + \boldsymbol{\mu}\mathbf{L}^T
+   + k_d (\mathbf{I} - f \boldsymbol{\mu})
 
 **Physical effects:**
 
@@ -222,8 +235,9 @@ Usage
    model.parameters.set_value("T_ref", 300.0)
 
    # Predict at different temperatures
-   sigma_300 = model.predict_flow_curve(gamma_dot, T=300.0)
-   sigma_350 = model.predict_flow_curve(gamma_dot, T=350.0)
+   # (predict_flow_curve() evaluates at T_ref only; pass T to predict())
+   sigma_300 = model.predict(gamma_dot, test_mode="flow_curve", T=300.0)
+   sigma_350 = model.predict(gamma_dot, test_mode="flow_curve", T=350.0)
 
 
 Combined Usage

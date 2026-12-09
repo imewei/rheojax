@@ -239,7 +239,7 @@ Key Parameters
    * - :math:`N_1` weight
      - :math:`w_{N_1}`
      - 0.1-10
-     - Prioritize :math:`N_1` in combined fitting
+     - Reserved; ``fit()`` does not use it
    * - Hill H
      - H
      - 0.5-2.0
@@ -247,7 +247,7 @@ Key Parameters
    * - Hill N
      - N
      - 1.5-5.0
-     - Shear amplification (:math:`H=1, N=3` recovers von Mises)
+     - Shear amplification (:math:`H=0.5, N=1.5` recovers von Mises)
 
 
 Quick Start
@@ -285,11 +285,10 @@ Quick Start
    from rheojax.models import TensorialEPM
    import numpy as np
 
-   # Initialize with normal stress weight
-   model = TensorialEPM(L=32, dt=0.01, w_N1=2.0)
+   model = TensorialEPM(L=32, dt=0.01)
 
    # Fit to shear data
-   model.fit(gamma_dot, stress_exp, test_mode='flow_curve')
+   model.fit(gamma_dot, stress, test_mode='flow_curve')
 
    # Get N₁ predictions
    result = model.predict(gamma_dot, test_mode='flow_curve')

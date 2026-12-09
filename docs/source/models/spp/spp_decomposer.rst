@@ -1035,10 +1035,10 @@ Basic SPP Analysis
 
    import numpy as np
    from rheojax.transforms import SPPDecomposer
-   from rheojax.io.readers import auto_read
+   from rheojax.io import auto_load
 
    # Load LAOS waveform data
-   data = auto_read("laos_waveforms.csv")
+   data = auto_load("laos_waveforms.csv", x_col="time", y_col="stress")
 
    # Create SPP decomposer with Rogers-parity defaults
    decomposer = SPPDecomposer(
@@ -1059,7 +1059,7 @@ Basic SPP Analysis
    sigma_dy = spp_results['sigma_dy']
    I3_I1 = spp_results['I3_I1_ratio']
 
-   print(f"Cage modulus: {G_cage:.1f} Pa")
+   print(f"Mean cage modulus: {np.mean(G_cage):.1f} Pa")  # G_cage is a time series
    print(f"Static yield stress: {sigma_sy:.1f} Pa")
    print(f"Dynamic yield stress: {sigma_dy:.1f} Pa")
    print(f"Yield stress ratio: {sigma_sy/sigma_dy:.2f}")
@@ -1078,14 +1078,15 @@ Cycle Selection
    )
 
    result = decomposer.transform(data)
-   print(f"Cycles analyzed: {decomposer.results_['cycles_analyzed']}")
+   print(f"Cycles analyzed: {decomposer.get_results()['cycles_analyzed']}")
 
 Amplitude Sweep Analysis
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-   from rheojax.pipeline import SPPAmplitudeSweepPipeline
+   from rheojax.io import auto_load
+   from rheojax.pipeline.workflows import SPPAmplitudeSweepPipeline
    import numpy as np
 
    # Define amplitude sweep
@@ -1093,14 +1094,14 @@ Amplitude Sweep Analysis
 
    # Run batch SPP analysis
    pipeline = SPPAmplitudeSweepPipeline(omega=1.0)
-   results = pipeline.run_sweep(
-       data_files=amplitude_files,
-       gamma_0_values=gamma_0_values,
-   )
+   datasets = [auto_load(f, x_col="time", y_col="stress") for f in amplitude_files]
+   pipeline.run(datasets, gamma_0_values=list(gamma_0_values))
 
    # Extract amplitude-dependent quantities
-   G_cage_vs_gamma = results['G_cage']
-   sigma_sy_vs_gamma = results['sigma_sy']
+   G_cage_vs_gamma = [
+       np.mean(pipeline.get_amplitude_results(g0)['G_cage']) for g0 in gamma_0_values
+   ]
+   sigma_sy_vs_gamma = pipeline.get_yield_stresses()['sigma_sy']
 
 Bayesian Yield Stress Fitting
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1114,19 +1115,20 @@ Bayesian Yield Stress Fitting
    rheo_data = RheoData(
        x=gamma_0_values,
        y=sigma_sy_values,
-       test_mode='spp_yield',
+       initial_test_mode='oscillation',  # x is the strain amplitude
    )
 
    # Fit power-law model with Bayesian inference
    model = SPPYieldStress()
-   model.fit(rheo_data)
+   model.fit(rheo_data, yield_type='static')
 
    result = model.fit_bayesian(rheo_data, num_warmup=1000, num_samples=2000)
 
-   # Get credible intervals
+   # Get credible intervals: sigma_sy = sigma_sy_scale * gamma_0**sigma_sy_exp
    intervals = model.get_credible_intervals(result.posterior_samples)
-   print(f"K = {intervals['K']['mean']:.2f} Pa")
-   print(f"n = {intervals['n']['mean']:.3f}")
+   for name in ('sigma_sy_scale', 'sigma_sy_exp'):
+       low, high = intervals[name]
+       print(f"{name}: [{low:.3g}, {high:.3g}]")
 
 Visualization
 ~~~~~~~~~~~~~

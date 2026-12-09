@@ -801,10 +801,7 @@ Integration with SPPDecomposer
    for gamma_0 in [0.01, 0.1, 1.0]:
        strain = gamma_0 * np.sin(omega * t)
        stress = 100.0 * strain + 20.0 * gamma_0**0.3 * np.sign(np.cos(omega * t))
-       amplitude_sweep_data[gamma_0] = RheoData(t=t, stress=stress, strain=strain)
-
-   # Process LAOS waveforms at multiple amplitudes
-   decomposer = SPPDecomposer(n_harmonics=39, step_size=8)
+       amplitude_sweep_data[gamma_0] = RheoData(x=t, y=stress, metadata={'strain': strain})
 
    # Collect yield stresses from each amplitude
    amplitudes = []
@@ -812,10 +809,13 @@ Integration with SPPDecomposer
    dynamic_yields = []
 
    for gamma_0, data in amplitude_sweep_data.items():
-       result = decomposer.transform(data)
+       decomposer = SPPDecomposer(omega=omega, gamma_0=gamma_0,
+                                  n_harmonics=39, step_size=8)
+       decomposer.transform(data)
+       sigma_sy, sigma_dy = decomposer.get_yield_stresses()
        amplitudes.append(gamma_0)
-       static_yields.append(np.abs(result['stress_at_strain_max']))
-       dynamic_yields.append(np.abs(result['stress_at_rate_reversal']))
+       static_yields.append(abs(sigma_sy))
+       dynamic_yields.append(abs(sigma_dy))
 
    # Fit yield stress model
    model = SPPYieldStress()
@@ -844,6 +844,9 @@ Poor Power-Law Fit
 
    # Visualize power-law fit
    import matplotlib.pyplot as plt
+
+   gamma_0 = np.array(amplitudes)
+   sigma_sy = np.array(static_yields)
 
    model.fit(gamma_0, sigma_sy, test_mode='oscillation', yield_type='static')
 
@@ -885,7 +888,8 @@ Bayesian Convergence
 
       # NLSQ first, then Bayesian
       model.fit(gamma_0, sigma_sy, test_mode='oscillation')
-      result = model.fit_bayesian(gamma_0, sigma_sy, ...)
+      result = model.fit_bayesian(gamma_0, sigma_sy, test_mode='oscillation',
+                              num_warmup=1000, num_samples=2000)
 
 2. **Increase samples**: ``num_warmup=2000, num_samples=4000``
 
@@ -896,7 +900,7 @@ Bayesian Convergence
    .. code-block:: python
 
       import arviz as az
-      az.plot_trace(result.arviz_data)
+      az.plot_trace(result.to_inference_data())
 
 Prior Sensitivity
 ~~~~~~~~~~~~~~~~~
@@ -911,11 +915,19 @@ If priors are too informative:
 
 .. code-block:: python
 
-   # Check prior impact with prior predictive sampling
-   from rheojax.visualization import plot_bayesian_diagnostics
+   import arviz as az
 
-   # Compare posterior to prior
-   plot_bayesian_diagnostics(result, diagnostics=['pair', 'forest'])
+   names = ['sigma_sy_scale', 'sigma_sy_exp']
+
+   # A posterior much narrower than the prior means the data dominate
+   prior = model.sample_prior(num_samples=1000)
+   for name in names:
+       print(f"{name}: prior std {prior[name].std():.3g}, "
+             f"posterior std {result.posterior_samples[name].std():.3g}")
+
+   idata = result.to_inference_data()
+   az.plot_pair(idata, var_names=names)
+   az.plot_forest(idata, var_names=names)
 
 Related Models
 --------------

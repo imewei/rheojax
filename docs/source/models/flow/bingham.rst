@@ -252,8 +252,7 @@ Initialization
 Optimization
 ~~~~~~~~~~~~
 
-- **Use Huber loss** to down-weight noisy pre-yield data
-- **Weighted least squares**: Higher weights on post-yield region where :math:`\dot{\gamma}` is reliable
+- **Exclude noisy pre-yield points** before fitting (``fit`` has no robust-loss or weighting option)
 - **Constrain** :math:`\tau_y \geq 0` and :math:`\eta_p > 0`
 - **Verify**: Residuals should be random in post-yield region
 
@@ -262,7 +261,6 @@ Handling Pre-Yield Data
 
 - **Option 1**: Exclude data below :math:`\dot{\gamma} < 0.01` s\ :sup:`-1` (noisy, not truly rigid)
 - **Option 2**: Fit only post-yield region (:math:`\tau > 1.1 \tau_y`)
-- **Option 3**: Use robust loss (Huber, Tukey) to reduce influence of outliers
 
 Troubleshooting
 ~~~~~~~~~~~~~~~
@@ -276,7 +274,7 @@ Troubleshooting
      - Solution
    * - Negative :math:`\tau_y` estimates
      - Noisy sub-yield data dominating fit
-     - Use robust loss (Huber), exclude low :math:`\dot{\gamma}` points, or constrain :math:`\tau_y \geq 0`
+     - Exclude low :math:`\dot{\gamma}` points, or constrain :math:`\tau_y \geq 0`
    * - Poor fit quality despite linear appearance
      - Thixotropic hysteresis (up-ramp ≠ down-ramp)
      - Use consistent pre-shear protocol or fit up/down separately
@@ -298,13 +296,14 @@ Usage
 
    # Generate synthetic data (toothpaste)
    gamma_dot = jnp.logspace(-2, 2, 80)  # 0.01 - 100 s⁻¹
-   tau_exp = 120.0 + 2.5 * gamma_dot + jnp.random.normal(0, 3, size=gamma_dot.shape)
+   noise = 3.0 * jax.random.normal(jax.random.PRNGKey(0), gamma_dot.shape)
+   tau_exp = 120.0 + 2.5 * gamma_dot + noise
 
    # Initialize and fit
    model = Bingham()
    model.parameters.set_value('sigma_y', 120.0)
    model.parameters.set_value('eta_p', 2.5)
-   model.fit(gamma_dot, tau_exp, loss="huber", ftol=1e-6)
+   model.fit(gamma_dot, tau_exp, ftol=1e-6)
 
    # Inspect fitted parameters
    print(f"Yield stress: {model.parameters.get_value('sigma_y'):.2f} Pa")
@@ -499,8 +498,7 @@ Initialization
 Optimization
 ~~~~~~~~~~~~
 
-- **Use Huber loss** to down-weight noisy pre-yield data
-- **Weighted least squares**: Higher weights on post-yield region where :math:`\dot{\gamma}` is reliable
+- **Exclude noisy pre-yield points** before fitting (``fit`` has no robust-loss or weighting option)
 - **Constrain** :math:`\tau_y \geq 0` and :math:`\eta_p > 0`
 - **Verify**: Residuals should be random in post-yield region
 
@@ -509,7 +507,6 @@ Handling Pre-Yield Data
 
 - **Option 1**: Exclude data below :math:`\dot{\gamma} < 0.01` s\ :sup:`-1` (noisy, not truly rigid)
 - **Option 2**: Fit only post-yield region (:math:`\tau > 1.1 \tau_y`)
-- **Option 3**: Use robust loss (Huber, Tukey) to reduce influence of outliers
 
 Troubleshooting
 ~~~~~~~~~~~~~~~
@@ -523,7 +520,7 @@ Troubleshooting
      - Solution
    * - Negative :math:`\tau_y` estimates
      - Noisy sub-yield data dominating fit
-     - Use robust loss (Huber), exclude low :math:`\dot{\gamma}` points, or constrain :math:`\tau_y \geq 0`
+     - Exclude low :math:`\dot{\gamma}` points, or constrain :math:`\tau_y \geq 0`
    * - Poor fit quality despite linear appearance
      - Thixotropic hysteresis (up-ramp ≠ down-ramp)
      - Use consistent pre-shear protocol or fit up/down separately
@@ -540,7 +537,7 @@ Tips & Best Practices
 1. **Pre-shear consistently**: Erase mechanical history before each measurement
 2. **Use vane geometry**: Minimizes wall slip for yield stress materials
 3. **Bidirectional sweeps**: Check for thixotropic hysteresis
-4. **Robust fitting**: Huber or Tukey loss to handle pre-yield noise
+4. **Pre-yield noise**: Exclude the noisy low-rate points before fitting
 5. **Validate yield stress**: Compare flow curve, stress ramp, and vane methods
 6. **Temperature control**: :math:`\tau_y` and :math:`\eta_p` are temperature-sensitive (±0.1°C)
 7. **Avoid evaporation**: Use solvent trap for aqueous systems

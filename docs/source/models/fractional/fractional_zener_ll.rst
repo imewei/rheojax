@@ -104,7 +104,12 @@ The endpoint :math:`\gamma=1` contributes a dashpot impulse to
 :math:`\min(\alpha,\gamma)` at low frequency and
 :math:`\max(\alpha-\beta,\gamma)` at high frequency in the passive
 interior. There is no equilibrium spring for positive interior orders.
-Creep is computed using a finite-window Prony interconversion.
+Creep is the numerical inversion (fixed Talbot contour) of the exact
+transform :math:`1/(s\,Q(s))`, where :math:`Q(s)` is :math:`G^*(\omega)`
+with :math:`i\omega` replaced by :math:`s`, and :math:`J(0)=0`. It is
+exact on the zero-free domain :math:`\beta+\gamma-\alpha\le1`, which
+contains the passive domain. Outside it :math:`Q(s)` can have complex zeros
+that the contour misses, and the ``RheoJaxPhysicsWarning`` says so.
 
 Parameters
 ----------
@@ -359,12 +364,12 @@ Use FZLL only if ALL of the following are true:
 
    results = {}
    for name, model in models.items():
-       model.fit(data)
+       fit = model.fit(data, return_result=True)
        results[name] = {
-           'R2': model.r_squared,
-           'AIC': compute_aic(model),
-           'BIC': compute_bic(model),
-           'n_params': model.n_parameters,
+           'R2': fit.r_squared,
+           'AIC': fit.aic,
+           'BIC': fit.bic,
+           'n_params': len(model.parameters),
        }
 
    # Compare information criteria
@@ -429,8 +434,7 @@ Given fitted parameters :math:`c_1 = 500` Pa·s\ :math:`^{\alpha}`, :math:`c_2 =
    # Predict over wide frequency range
    omega = jnp.logspace(-4, 3, 200)
    G_star = model.predict(omega, test_mode='oscillation')
-   G_prime = jnp.real(G_star)
-   G_double_prime = jnp.imag(G_star)
+   G_prime, G_double_prime = G_star[:, 0], G_star[:, 1]  # columns: G', G''
 
    # Identify power-law regimes
    log_omega = jnp.log10(omega)
@@ -438,8 +442,8 @@ Given fitted parameters :math:`c_1 = 500` Pa·s\ :math:`^{\alpha}`, :math:`c_2 =
    log_Gpp = jnp.log10(G_double_prime)
 
    # Compute local slopes (discrete derivative)
-   slope_Gp = jnp.gradient(log_Gp, log_omega)
-   slope_Gpp = jnp.gradient(log_Gpp, log_omega)
+   slope_Gp = np.gradient(log_Gp, log_omega)
+   slope_Gpp = np.gradient(log_Gpp, log_omega)
 
    # Find regions with distinct slopes
    print("G' power-law slopes by frequency regime:")
@@ -462,9 +466,9 @@ Given fitted parameters :math:`c_1 = 500` Pa·s\ :math:`^{\alpha}`, :math:`c_2 =
 
    # Step 1: Fit 3-parameter FMG
    model_fmg = FractionalMaxwellGel()
-   result_fmg = model_fmg.fit(data)
+   result_fmg = model_fmg.fit(data, return_result=True)
    R2_fmg = result_fmg.r_squared
-   AIC_fmg = compute_aic(result_fmg)
+   AIC_fmg = result_fmg.aic
 
    print(f"FMG (3 params): R² = {R2_fmg:.4f}, AIC = {AIC_fmg:.1f}")
 
@@ -475,15 +479,13 @@ Given fitted parameters :math:`c_1 = 500` Pa·s\ :math:`^{\alpha}`, :math:`c_2 =
        # Initialize from FMG results
        c1_init = model_fmg.parameters.get_value('c_alpha')
        alpha_init = model_fmg.parameters.get_value('alpha')
-       eta_init = model_fmg.parameters.get_value('eta')
 
        model_fzll.parameters.set_value('c1', c1_init)
        model_fzll.parameters.set_value('alpha', alpha_init)
-       model_fzll.parameters.set_value('eta', eta_init)
 
-       result_fzll = model_fzll.fit(data)
+       result_fzll = model_fzll.fit(data, return_result=True)
        R2_fzll = result_fzll.r_squared
-       AIC_fzll = compute_aic(result_fzll)
+       AIC_fzll = result_fzll.aic
 
        print(f"FZLL (6 params): R² = {R2_fzll:.4f}, AIC = {AIC_fzll:.1f}")
 
@@ -533,7 +535,7 @@ Basic Fitting (Advanced Users Only)
    omega = np.logspace(-4, 3, 150)  # Very wide range
    G_star = ...  # Complex modulus
 
-   data = RheoData(x=omega, y=G_star, test_mode='oscillation')
+   data = RheoData(x=omega, y=G_star, initial_test_mode='oscillation')
 
    # Initialize model
    model = FractionalZenerLiquidLiquid()
@@ -542,18 +544,17 @@ Basic Fitting (Advanced Users Only)
    # Recommended: Start from simpler model
    from rheojax.models import FractionalMaxwellGel
    model_simple = FractionalMaxwellGel()
-   model_simple.fit(data)
+   result_simple = model_simple.fit(data, return_result=True)
 
    # Use simple model results as initial guess
    model.parameters.set_value('c1', model_simple.parameters.get_value('c_alpha'))
    model.parameters.set_value('alpha', model_simple.parameters.get_value('alpha'))
-   model.parameters.set_value('eta', model_simple.parameters.get_value('eta'))
    model.parameters.set_value('c2', model_simple.parameters.get_value('c_alpha') * 0.2)
    model.parameters.set_value('beta', 0.5)
    model.parameters.set_value('gamma', 0.7)
 
    # Fit FZLL
-   result = model.fit(data)
+   result = model.fit(data, return_result=True)
 
    # Access all 6 parameters
    c1 = model.parameters.get_value('c1')
@@ -571,7 +572,7 @@ Basic Fitting (Advanced Users Only)
    print(f"  R² = {result.r_squared:.4f}")
 
    # CRITICAL: Validate against simpler models
-   R2_simple = model_simple.r_squared
+   R2_simple = result_simple.r_squared
    print(f"\nComparison:")
    print(f"  FMG (3 params): R² = {R2_simple:.4f}")
    print(f"  FZLL (6 params): R² = {result.r_squared:.4f}")
@@ -601,8 +602,8 @@ Bayesian Inference (Expert Use Only)
 
    # Check convergence CAREFULLY
    import arviz as az
-   inference_data = az.from_numpyro(result)
-   summary = az.summary(inference_data, hdi_prob=0.95)
+   inference_data = result.to_inference_data()
+   summary = az.summary(inference_data, ci_prob=0.95, round_to="none")
    print(summary)
 
    # Flag convergence issues
@@ -623,8 +624,7 @@ Bayesian Inference (Expert Use Only)
    az.plot_pair(
        inference_data,
        var_names=['c1', 'c2', 'alpha', 'beta', 'gamma', 'tau'],
-       kind='kde',
-       figsize=(15, 15)
+       visuals={'divergence': True}
    )
 
 Model Comparison Workflow
@@ -650,21 +650,13 @@ Model Comparison Workflow
    results = {}
    for name, model in models.items():
        try:
-           model.fit(data)
-           n_params = len(model.parameters)
-           n_data = len(data.x)
-
-           # Compute information criteria
-           residuals = data.y - model.predict(data.x, test_mode=data.test_mode)
-           SSE = np.sum(np.abs(residuals)**2)
-           AIC = n_data * np.log(SSE/n_data) + 2*n_params
-           BIC = n_data * np.log(SSE/n_data) + n_params*np.log(n_data)
+           fit = model.fit(data, return_result=True)
 
            results[name] = {
-               'R²': model.r_squared if hasattr(model, 'r_squared') else 0,
-               'AIC': AIC,
-               'BIC': BIC,
-               'Params': n_params,
+               'R²': fit.r_squared,
+               'AIC': fit.aic,
+               'BIC': fit.bic,
+               'Params': len(model.parameters),
            }
        except Exception as e:
            print(f"{name} failed: {e}")
@@ -678,11 +670,11 @@ Model Comparison Workflow
 
    # Decision rule
    best_model = df['AIC'].idxmin()
-   delta_aic = df.loc['FZLL (6p)', 'ΔAIC'] if 'FZLL (6p)' in df.index else np.inf
+   others = df.drop('FZLL (6p)', errors='ignore')['AIC']
 
    print(f"\nRecommendation:")
-   if best_model == 'FZLL (6p)' and delta_aic < -10:
-       print("  FZLL justified (ΔAIC < -10)")
+   if best_model == 'FZLL (6p)' and others.min() - df['AIC'].min() > 10:
+       print("  FZLL justified (ΔAIC > 10)")
    else:
        print(f"  Use {best_model} instead")
        print(f"  FZLL adds complexity without sufficient improvement")
@@ -697,8 +689,7 @@ Advanced Visualization
 
    omega = np.logspace(-4, 3, 200)
    G_star = model.predict(omega, test_mode='oscillation')
-   G_prime = np.real(G_star)
-   G_double_prime = np.imag(G_star)
+   G_prime, G_double_prime = G_star[:, 0], G_star[:, 1]  # columns: G', G''
 
    fig, axes = plt.subplots(2, 2, figsize=(12, 10))
 

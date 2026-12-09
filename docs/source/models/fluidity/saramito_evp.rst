@@ -884,8 +884,9 @@ Step-by-Step Example
 
    # 4. Get credible intervals
    intervals = model.get_credible_intervals(result.posterior_samples)
-   for param, stats in intervals.items():
-       print(f"{param}: {stats['mean']:.2f} [{stats['lower']:.2f}, {stats['upper']:.2f}]")
+   for param, (low, high) in intervals.items():
+       mean = result.posterior_samples[param].mean()
+       print(f"{param}: {mean:.3g} [{low:.3g}, {high:.3g}]")
 
 Troubleshooting
 ---------------
@@ -928,7 +929,7 @@ enabling progressive refinement.
      - SAOS (small amplitude oscillation)
      - :math:`G` from :math:`G'` plateau
      - Linear regime only. :math:`G = G'(\omega \to \infty)` or plateau. The SAOS ``f_age`` does not
-       transfer to the transient law (see :ref:`saramito-saos-scope`)
+       transfer to the transient law (see :ref:`the SAOS scope note <saramito-saos-scope>`)
    * - 2
      - Flow curve (steady shear)
      - :math:`\tau_{y0}`, :math:`K_{\rm HB}`, :math:`n_{\rm HB}`
@@ -945,7 +946,7 @@ enabling progressive refinement.
 **Step 1: SAOS Analysis**
 
 Extract the elastic modulus :math:`G`. The loss tangent below gives the fluidity of the phenomenological
-SAOS Maxwell law only; do not carry it into transient fits (see :ref:`saramito-saos-scope`):
+SAOS Maxwell law only; do not carry it into transient fits (see :ref:`the SAOS scope note <saramito-saos-scope>`):
 
 .. code-block:: python
 
@@ -973,7 +974,8 @@ Fix HB steady-state parameters:
    model = FluiditySaramitoLocal(coupling="minimal")
 
    # Fix G from SAOS, fit HB parameters only
-   model.parameters.set_value("G", G, fixed=True)
+   model.parameters.set_value("G", G)
+   model.parameters.fix("G")
    model.fit(gamma_dot, sigma, test_mode='flow_curve')
 
    tau_y0 = model.parameters.get_value("tau_y0")
@@ -1344,12 +1346,12 @@ Bayesian Inference
    # R-hat should be < 1.01, ESS > 400
 
    # Plot with ArviZ
-   from rheojax.pipeline.bayesian import BayesianPipeline
+   import arviz as az
 
-   pipeline = BayesianPipeline()
-   pipeline._idata = result.idata
-   pipeline.plot_trace()
-   pipeline.plot_pair(divergences=True)
+   idata = result.to_inference_data()
+   az.plot_trace(idata, var_names=["tau_y0", "K_HB", "n_HB"])
+   az.plot_pair(idata, var_names=["tau_y0", "K_HB", "n_HB"],
+                visuals={"divergence": True})
 
 Comparison with Existing Models
 ===============================

@@ -434,8 +434,7 @@ Given fitted parameters Ge = 1.0 MPa, Gk = 2.5 MPa, :math:`\alpha = 0.5, \tau` =
    # Convert fitted creep parameters to modulus prediction
    omega = jnp.logspace(-4, 2, 100)
    G_star = model.predict(omega, test_mode='oscillation')
-   G_prime = jnp.real(G_star)
-   G_double_prime = jnp.imag(G_star)
+   G_prime, G_double_prime = G_star[:, 0], G_star[:, 1]  # columns: G', G''
 
    # Verify low-frequency plateau
    G_eq = 1 / Jinf  # Equilibrium modulus
@@ -482,11 +481,11 @@ Basic Creep Fitting
    compliance = ...  # Measured creep compliance J(t)
 
    # Create RheoData object
-   data = RheoData(x=time, y=compliance, test_mode='creep')
+   data = RheoData(x=time, y=compliance, initial_test_mode='creep')
 
    # Initialize and fit model
    model = FractionalKelvinVoigtZener()
-   result = model.fit(data)
+   result = model.fit(data, return_result=True)
 
    # Access fitted parameters
    Ge = model.parameters.get_value('Ge')
@@ -537,11 +536,11 @@ Bayesian Inference for Creep
 
    # Visualize posterior distributions
    import arviz as az
-   inference_data = az.from_numpyro(result)
+   inference_data = result.to_inference_data()
    az.plot_pair(
        inference_data,
        var_names=['Ge', 'Gk', 'alpha', 'tau'],
-       divergences=True
+       visuals={'divergence': True}
    )
 
 Oscillatory Fitting
@@ -553,12 +552,13 @@ Oscillatory Fitting
    omega = np.logspace(-2, 2, 50)
    G_star = ...  # Complex modulus from SAOS
 
-   data_osc = RheoData(x=omega, y=G_star, test_mode='oscillation')
+   data_osc = RheoData(x=omega, y=G_star, initial_test_mode='oscillation')
    model.fit(data_osc)
 
    # Predict in compliance space
    J_star = 1 / G_star  # Complex compliance
-   J_pred = model.predict(omega, test_mode='compliance')
+   G_fit = model.predict(omega, test_mode='oscillation')  # columns: G', G''
+   J_pred = 1 / (G_fit[:, 0] + 1j * G_fit[:, 1])
 
    # Compare
    import matplotlib.pyplot as plt
@@ -583,7 +583,7 @@ Advanced: Temperature-Dependent Creep
        data_T = RheoData(
            x=creep_data[T]['time'],
            y=creep_data[T]['compliance'],
-           test_mode='creep'
+           initial_test_mode='creep'
        )
        model.fit(data_T)
        params_vs_T[T] = {

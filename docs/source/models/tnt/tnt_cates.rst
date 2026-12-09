@@ -628,13 +628,15 @@ Startup Flow
 
    \sigma_{xy}(t) = G_0 S_{xy}(t) + \eta_s \dot{\gamma}_0
 
-**Analytical solution (for :math:`\eta_s = 0`):**
+**Analytical solution:**
 
 .. math::
 
-   \sigma_{xy}(t) = \frac{G_0 \text{Wi}_d}{1 + \text{Wi}_d^2} \left[ 1 - e^{-t/\tau_d} (1 + \text{Wi}_d^2) + \text{Wi}_d^2 e^{-t/\tau_d} \cos\left(\frac{\text{Wi}_d t}{\tau_d}\right) \right]
+   \sigma_{xy}(t) = G_0 \text{Wi}_d \left(1 - e^{-t/\tau_d}\right) + \eta_s \dot{\gamma}_0,
+   \qquad \text{Wi}_d = \tau_d \dot{\gamma}_0
 
-For :math:`\text{Wi}_d > 1`, the stress exhibits **damped oscillations** before reaching steady state. There is **no stress overshoot** in the UCM model (unlike shear-thinning models).
+The stress rises monotonically: the upper-convected Maxwell form has **no stress overshoot** and
+no oscillations in startup shear.
 
 Stress Relaxation
 -----------------

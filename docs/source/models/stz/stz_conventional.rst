@@ -923,14 +923,15 @@ Usage
    gamma_dot = np.logspace(-3, 1, 20)
    stress_data = ... # Experimental data
 
-   model.fit(gamma_dot, stress_data, test_mode='steady_shear')
+   model.fit(gamma_dot, stress_data, test_mode='flow_curve')
 
    print(model.parameters.get_value("sigma_y"))
 
    # --- 2. Transient Startup Simulation ---
    # Fit startup data, then predict
    t = np.linspace(0, 10, 1000)
-   model.fit(t, stress_data, test_mode='startup', gamma_dot=1.0)
+   stress_startup = ...  # Experimental stress(t), same length as t
+   model.fit(t, stress_startup, test_mode='startup', gamma_dot=1.0)
    stress_overshoot = model.predict(t)
 
    # --- 3. LAOS Simulation ---

@@ -359,7 +359,7 @@ recognize them and which extension to consider:
    * - Shear banding
      - Homogeneous
      - Banded profiles
-     - :class:`~rheojax.models.vlb.VLBNonlocal`
+     - A model with a non-monotonic flow curve (:class:`~rheojax.models.vlb.VLBNonlocal` does not band)
    * - Vitrimer BER kinetics
      - N/A (no evolving natural state)
      - Associative exchange, topology rearrangement

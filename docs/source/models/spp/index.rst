@@ -144,47 +144,52 @@ Quick Start
 
 .. code-block:: python
 
+   from rheojax.core.data import RheoData
    from rheojax.transforms import SPPDecomposer
    import numpy as np
 
-   # Create decomposer
-   spp = SPPDecomposer()
-
    # Load LAOS data (time, strain, stress)
+   omega, gamma_0 = 1.0, 0.5  # rad/s, strain amplitude
    t = np.linspace(0, 2*np.pi/omega, 1000)
    gamma = gamma_0 * np.sin(omega * t)
    stress = experimental_stress_data  # Your measured stress
 
    # Decompose into physical contributions
-   result = spp.decompose(t, gamma, stress)
+   spp = SPPDecomposer(omega=omega, gamma_0=gamma_0)
+   spp.transform(RheoData(x=t, y=stress, metadata={'strain': gamma}))
+   results = spp.get_results()
 
    # Access instantaneous moduli
-   Gp_t = result.Gp_instantaneous  # G'(t)
-   Gpp_t = result.Gpp_instantaneous  # G''(t)
+   Gp_t = results['core']['Gp_t']    # G'(t)
+   Gpp_t = results['core']['Gpp_t']  # G''(t)
 
    # Cycle-averaged values
-   Gp_avg = result.Gp_average
-   Gpp_avg = result.Gpp_average
+   Gp_avg = results['Gp_t_mean']
+   Gpp_avg = results['Gpp_t_mean']
 
 **Yield Stress Extraction:**
 
 .. code-block:: python
 
-   from rheojax.models import SPPYieldStress
+   from rheojax.pipeline.workflows import SPPAmplitudeSweepPipeline
 
-   # Create yield stress analyzer
-   yield_analyzer = SPPYieldStress()
+   # One RheoData (time, stress, strain) per strain amplitude
+   gamma_0_values = [0.1, 0.3, 1.0, 3.0]
+   datasets = []
+   for g0 in gamma_0_values:
+       gamma = g0 * np.sin(omega * t)
+       stress = 100*np.tanh(3*gamma) + 20*np.cos(omega*t)  # your measured stress
+       datasets.append(RheoData(x=t, y=stress, metadata={'strain': gamma}))
 
-   # Process multiple strain amplitudes
-   gamma_0_values = np.logspace(-1, 1, 20)  # 0.1 to 10 strain units
-   results = []
-   for gamma_0 in gamma_0_values:
-       result = yield_analyzer.analyze(t, gamma, stress, gamma_0=gamma_0)
-       results.append(result)
+   pipeline = SPPAmplitudeSweepPipeline(omega=omega).run(datasets, gamma_0_values)
 
-   # Extract yield stress
-   sigma_y = yield_analyzer.extract_yield_stress(results)
-   print(f"Yield stress: {sigma_y:.1f} Pa")
+   # Static and dynamic yield stress at each amplitude
+   yields = pipeline.get_yield_stresses()  # keys: gamma_0, sigma_sy, sigma_dy
+   print(f"Static yield stress: {yields['sigma_sy']} Pa")
+
+   # Fit the amplitude scaling (SPPYieldStress model)
+   pipeline.fit_model()
+   model = pipeline.get_model()
 
 **Cole-Cole Visualization:**
 

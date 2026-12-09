@@ -1070,7 +1070,7 @@ and :math:`\hat{L}` is the maximum likelihood.
        """Compute AIC and BIC for fitted model."""
        y_pred = model.predict(X)
        n = len(y_data)
-       k = model.parameters.n_free  # Number of free parameters
+       k = sum(not model.parameters[name].fixed for name in model.parameters.keys())
 
        # Residual sum of squares
        rss = np.sum((y_data - y_pred)**2)
@@ -1491,14 +1491,16 @@ The ML-IKH model is available via:
 
 .. code-block:: python
 
+   from rheojax.models import MLIKH
    from rheojax.pipeline import BayesianPipeline
 
    # Multi-mode thixotropic analysis
    (BayesianPipeline()
-    .load('recovery_data.csv', x_col='time', y_col='yield_stress')
-    .fit_nlsq('ml_ikh', n_modes=3, yield_mode='weighted_sum')
+    .load('flow_curve.csv', x_col='shear_rate', y_col='stress')
+    .fit_nlsq(MLIKH(n_modes=3, yield_mode='weighted_sum'),
+              test_mode='flow_curve')
     .fit_bayesian(num_samples=2000)
-    .plot_pair()  # Check mode correlations
+    .plot_pair(var_names=['tau_thix_1', 'tau_thix_2', 'tau_thix_3'])  # Mode correlations
     .save('ml_ikh_3mode_results.hdf5'))
 
 Usage Examples

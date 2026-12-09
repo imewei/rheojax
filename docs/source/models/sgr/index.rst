@@ -120,12 +120,12 @@ noise temperature :math:`x`:
    x (noise temperature)
    │
    │  x > 2     Newtonian Fluid
-   │            G' ~ ω^2, G'' ~ ω
+   │            G'' ~ ω, G' ~ ω^min(x-1, 2) (log corrections at x = 2, 3)
    │            Classical liquid behavior
    │
    │  1 < x < 2 Power-Law Fluid
    │            G' ~ G'' ~ ω^(x-1)
-   │            Flat loss tangent: tan δ = tan(πx/2)
+   │            Flat loss tangent: tan δ = tan((x-1)π/2)
    │            Broad relaxation spectrum
    │
    │  x = 1     Glass Transition (Critical Point)

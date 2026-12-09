@@ -360,38 +360,45 @@ Single-Network Limits
    \boxed{J(t) = \frac{1}{G_P + G_D}
    + \frac{G_D}{G_P(G_P + G_D)}\left(1 - e^{-t/t_c^D}\right)}
 
-where :math:`t_c^D = \tau_D G_P/(G_P + G_D)` is the creep retardation time.
+where :math:`t_c^D = \tau_D (G_P + G_D)/G_P` is the creep retardation time.
 Strain saturates at :math:`\gamma_\infty = \sigma_0/G_P`.
 
 Full Three-Network Model
 -------------------------
 
-For constant :math:`k_{BER}` and :math:`k_d^D`:
+For constant :math:`k_{BER}` and :math:`k_d^D` (linear regime), creep is the
+exact inverse of
+:math:`G(t) = G_P + G_E e^{-at} + G_D e^{-bt}`, with :math:`a = 2/\tau_E` and
+:math:`b = 1/\tau_D`:
 
 .. math::
 
-   \boxed{J(t) = \frac{1}{G_{tot}}
-   + \frac{G_E}{G_P(G_P + G_E + G_D)}\left(1 - e^{-t/t_c^E}\right)
-   + \frac{G_D}{(G_P + G_D)(G_P + G_E + G_D)}\left(1 - e^{-t/t_c^D}\right)
-   + \delta J_{vitrimer}(t)}
+   \boxed{J(t) = \frac{1}{G_P}
+   - A_1 e^{-t/\lambda_1} - A_2 e^{-t/\lambda_2}}, \quad
+   J(0) = \frac{1}{G_{tot}}
 
-The two retardation times are:
+The retardation rates :math:`s_k = -1/\lambda_k` are the roots of
 
 .. math::
 
-   t_c^E = \frac{\tau_E}{2} \cdot \frac{G_P + G_D}{G_P + G_E + G_D}, \quad
-   t_c^D = \tau_D \cdot \frac{G_P + G_E}{G_P + G_E + G_D}
+   G_{tot} s^2 + \left[G_P (a + b) + G_E b + G_D a\right] s + G_P a b = 0
 
-The factor :math:`\tau_E/2` in :math:`t_c^E` reflects the doubled effective
-rate from natural-state evolution.
+and the amplitudes are
 
-**Vitrimer plastic creep** (:math:`\delta J_{vitrimer}`):
+.. math::
 
-Because the natural state evolves, the equilibrium strain is not truly fixed
-at :math:`\sigma_0/G_P` but slowly drifts as the E-network reference
-configuration shifts.  On timescales :math:`\gg \tau_E`, the material appears
-to flow with effective viscosity :math:`\eta_{vitrimer} \sim G_E \tau_E/2`,
-but this flow is eventually arrested by the permanent network.
+   A_k = \lambda_k \left[\frac{G_E a}{(s_k + a)^2}
+   + \frac{G_D b}{(s_k + b)^2}\right]^{-1}
+
+The factor 2 in :math:`a` reflects the doubled effective rate from
+natural-state evolution.  The longest retardation time exceeds the longest
+relaxation time.
+
+**Vitrimer plastic creep:**
+
+The evolving natural state of the E network lets the strain keep growing as its
+stress is released.  This is contained in the two exponentials, and the
+permanent network arrests the strain at :math:`\sigma_0/G_P`.
 
 **Long-time compliance:**
 

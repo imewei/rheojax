@@ -772,19 +772,26 @@ This weak logarithmic aging contrasts with the strong power-law aging seen in st
 Steady Shear Flow
 ~~~~~~~~~~~~~~~~~
 
-Under steady shear at rate :math:`\dot{\gamma}`, the stress approaches:
+Under steady shear at rate :math:`\dot{\gamma}`, the stress computed by RheoJAX is
+(``predict`` returns the viscosity :math:`\eta = \sigma/\dot{\gamma}`):
 
 .. math::
 
-   \sigma(\dot{\gamma}) = \sigma_y + \eta_\infty \dot{\gamma}^{x-1}
+   \sigma(\dot{\gamma}) =
+   \begin{cases}
+   \sigma_y \left[1 + (\dot{\gamma}\tau_0)^{1-x}\right] & x < 1 \\
+   G_0\, g(x)\, (\dot{\gamma}\tau_0)^{x-1} & 1 \le x < 2 \\
+   G_0\, g(x)\, \dot{\gamma}\tau_0 & x \ge 2
+   \end{cases}
 
 where:
-   - :math:`\sigma_y` is the yield stress (nonzero for :math:`x < 1`)
-   - :math:`\eta_\infty` is a high-rate viscosity parameter
+   - :math:`g(x) = (1+2x)/(1+x)^2` is a dimensionless modulus factor
+   - :math:`\sigma_y = G_0\, g(x)` is the yield stress (nonzero for :math:`x < 1`)
 
-This is the **Herschel-Bulkley** form with flow index :math:`n = x - 1`.
+For :math:`x < 1` this is the **Herschel-Bulkley** form with flow index :math:`n = 1 - x`.
 
-For :math:`x > 1`, the yield stress vanishes (:math:`\sigma_y = 0`) and the material is purely shear-thinning.
+For :math:`1 < x < 2` the yield stress vanishes and the material is shear-thinning; for
+:math:`x \ge 2` the prediction is Newtonian.
 
 **Interrupted Aging by Flow**: Under steady flow, yielding of elements occurs even in the deepest traps due to strain-induced lowering of barriers. The time to yield becomes power-law rather than exponential in :math:`E`, so the aging process is "interrupted" by flow [2]_ [19]_. The flow curve remains well-defined even in the glass phase.
 
@@ -819,7 +826,8 @@ flow curves:
 
 .. math::
 
-   \sigma_y^d = \lim_{\dot{\gamma} \to 0} \left[\sigma(\dot{\gamma}) - \eta_\infty \dot{\gamma}^{x-1}\right]
+   \sigma_y^d = \lim_{\dot{\gamma} \to 0} \left[\sigma(\dot{\gamma}) - \sigma_y (\dot{\gamma}\tau_0)^{1-x}\right]
+   \qquad (x < 1)
 
 In the SGR model, :math:`\sigma_y^s = \sigma_y^d` for idealized conditions. However, in practice:
 
@@ -844,7 +852,7 @@ In the SGR model, :math:`\sigma_y^s = \sigma_y^d` for idealized conditions. Howe
      - Logarithmic creep for :math:`\sigma < \sigma_y`
    * - Flow curve extrapolation
      - Fit Herschel-Bulkley, extrapolate to :math:`\dot{\gamma} \to 0`
-     - :math:`\sigma_y + \eta_\infty \dot{\gamma}^{x-1}`
+     - :math:`\sigma_y \left[1 + (\dot{\gamma}\tau_0)^{1-x}\right]` (:math:`x < 1`)
    * - Oscillatory stress sweep
      - Identify crossover :math:`G' = G''`
      - Approximate; overestimates :math:`\sigma_y`
@@ -863,8 +871,10 @@ where :math:`\eta^* = G^*/i\omega` is the complex viscosity.
 
 - **:math:`x > 2`** (Newtonian): Cox-Merz holds approximately
 - **:math:`1 < x < 2`** (power-law fluid): Cox-Merz fails due to infinite zero-shear viscosity
-- **:math:`x < 1`** (glass): Strong violation— :math:`|\eta^*|` diverges as :math:`\omega \to 0`, but
-  :math:`\eta(\dot{\gamma})` remains finite due to yield stress
+- **:math:`x < 1`** (glass): :math:`|\eta^*|` and :math:`\eta(\dot{\gamma})` both diverge, as
+  :math:`1/\omega` and :math:`1/\dot{\gamma}`. In RheoJAX :math:`|G^*| \to G_0` and
+  :math:`\sigma \to \sigma_y`, so :math:`\eta(\dot{\gamma} = \omega)/|\eta^*(\omega)| \to
+  (1+2x)/(1+x)^2 < 1`: Cox-Merz is violated by a constant factor
 
 The failure of Cox-Merz is a signature of yield stress behavior and is commonly observed
 in soft glassy materials.
@@ -1338,19 +1348,18 @@ coexistence of bands with different local shear rates:
 
 .. code-block:: python
 
-   from rheojax.transforms import SRFS
+   from rheojax.models import SGRConventional
 
-   srfs = SRFS()
+   model = SGRConventional()
 
    # Detect shear banding from flow curve
-   is_banding, shear_rates = srfs.detect_shear_banding(
-       model,
+   is_banding, banding_info = model.detect_shear_banding(
        gamma_dot_range=(1e-3, 1e2)
    )
 
    if is_banding:
-       # Compute band coexistence parameters
-       low_rate, high_rate, lever_rule = srfs.compute_shear_band_coexistence(model)
+       # Band coexistence (lever rule) at an applied average rate; may be None
+       coexistence = model.predict_banded_flow(gamma_dot_applied=1.0)
 
 Thixotropy Extension
 ~~~~~~~~~~~~~~~~~~~~
@@ -1405,8 +1414,11 @@ Scaling Predictions
      - Regime
      - SGR Scaling Prediction
    * - **Flow Curve**
-     - Fluid (:math:`x > 1`)
+     - Fluid (:math:`1 < x < 2`)
      - :math:`\sigma \sim \dot{\gamma}^{x-1}`
+   * -
+     - Fluid (:math:`x \ge 2`)
+     - Newtonian: :math:`\sigma \sim \dot{\gamma}`
    * -
      - Glass (:math:`x < 1`)
      - :math:`\sigma = \sigma_y + A\dot{\gamma}^{1-x}`

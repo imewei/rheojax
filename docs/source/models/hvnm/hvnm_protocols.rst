@@ -273,20 +273,30 @@ Creep Derivation
 
 **Full creep compliance (Prony series form):**
 
-.. math::
-
-   J(t) = \frac{1}{(1-D)\tilde{G}_P X}
-   + \sum_{\alpha \in \{E,D,I\}} \frac{G_\alpha^{eff}}
-   {(1-D)\tilde{G}_P X \cdot ((1-D)\tilde{G}_P X + G_\alpha^{eff})}
-   \left(1 - e^{-t/t_c^\alpha}\right)
-
-where the **three retardation times** are:
+In the linear regime (constant rates and damage) creep is the exact inverse of
+the :ref:`relaxation modulus <hvnm-relaxation>`.  Write it as
+:math:`G(t) = G_\infty + \sum_i G_i e^{-a_i t}`, with one term per transient
+network present (E, D, I) and
+:math:`G_\infty = (1-D)\tilde{G}_P X`.  Then
 
 .. math::
 
-   t_c^E &= \hat{\tau}_m \cdot \frac{(1-D)\tilde{G}_P X + G_D^{eff} + (1-D_{int}) G_{I,eff} X_I}{G_{tot}^{NC}} \\
-   t_c^D &= \tau_D \cdot \frac{(1-D)\tilde{G}_P X + G_E^{eff} + (1-D_{int}) G_{I,eff} X_I}{G_{tot}^{NC}} \\
-   t_c^I &= \hat{\tau}_I \cdot \frac{(1-D)\tilde{G}_P X + G_E^{eff} + G_D^{eff}}{G_{tot}^{NC}}
+   J(t) = \frac{1}{G_\infty} - \sum_k A_k e^{-t/\lambda_k}, \quad
+   J(0) = \frac{1}{G_{tot}^{NC}}
+
+The retardation rates :math:`s_k = -1/\lambda_k` (one per transient network) are
+the roots of
+
+.. math::
+
+   H(s) = G_\infty + \sum_i \frac{G_i s}{s + a_i} = 0
+
+and the amplitudes are
+
+.. math::
+
+   A_k = \frac{\lambda_k}{H'(s_k)}, \quad
+   H'(s) = \sum_i \frac{G_i a_i}{(s + a_i)^2}
 
 **NP effect on creep:** The nanocomposite creeps less than the unfilled
 vitrimer because:

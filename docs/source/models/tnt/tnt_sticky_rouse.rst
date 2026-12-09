@@ -1172,7 +1172,7 @@ Use JAX `vmap` to parallelize over modes:
 
 .. code-block:: python
 
-   def ode_single_mode(y_k, kappa, tau_eff_k):
+   def ode_single_mode(y_k, kappa_xy, tau_eff_k):
        S_xx, S_yy, S_zz, S_xy = y_k
        dS_xx = 2*kappa_xy*S_xy - (S_xx - 1)/tau_eff_k
        dS_yy = - (S_yy - 1)/tau_eff_k
@@ -1237,11 +1237,9 @@ Startup Shear Simulation
 
    def simulate_startup(gamma_dot, t_end, G, tau_eff, eta_s):
        y0 = jnp.tile(jnp.array([1.0, 1.0, 1.0, 0.0]), N)  # Equilibrium
-       kappa = jnp.array([[0, gamma_dot], [0, 0]])
-
-       def rhs(t, y):
+       def rhs(y, t):
            y_reshaped = y.reshape(N, 4)
-           dy = ode_all_modes(y_reshaped, kappa, tau_eff)
+           dy = ode_all_modes(y_reshaped, gamma_dot, tau_eff)
            return dy.ravel()
 
        t_eval = jnp.linspace(0, t_end, 1000)
@@ -1311,24 +1309,14 @@ Fit all :math:`G_k, \tau_{R,k}` independently plus :math:`\tau_s, \eta_s`.
 - **Pros:** Maximum flexibility; captures non-ideal spectra
 - **Cons:** High parameter count; risk of overfitting; non-unique solutions
 
-**Constrained (4 parameters):**
-
-Impose Rouse scaling:
+**Ideal Rouse scaling:**
 
 .. math::
 
    G_k = \frac{G_N^{(0)}}{N}, \quad \tau_{R,k} = \frac{\tau_{R,1}}{k^2}
 
-Fit only :math:`G_N^{(0)}, \tau_{R,1}, \tau_s, \eta_s`.
-
-- **Pros:** Parsimonious; physically motivated; stable fits
-- **Cons:** May not capture polydispersity or non-ideal behavior
-
-**Recommended Strategy:**
-
-1. Start with constrained fit (N=3-5)
-2. If fit poor (:math:`R^2 < 0.95`), relax to unconstrained
-3. Validate by checking if fitted :math:`\tau_{R,k}` obeys :math:`1/k^2` scaling
+The model does not enforce this scaling. After fitting, check whether the fitted
+:math:`\tau_{R,k}` obey it.
 
 Initialization Strategy
 -----------------------
@@ -1453,29 +1441,15 @@ Basic SAOS Fitting
    model = TNTStickyRouse(n_modes=5)
 
    # Fit to SAOS data
-   rheo_data = RheoData(x=omega, y=G_star, test_mode='oscillation')
-   result = model.fit(rheo_data)
+   rheo_data = RheoData(x=omega, y=G_star, initial_test_mode='oscillation')
+   result = model.fit(rheo_data, return_result=True)
 
    print(f"R-squared: {result.r_squared:.4f}")
-   print(f"Fitted parameters: {result.parameters}")
+   print(f"Fitted parameters: {result.params}")
 
    # Extract sticker lifetime
-   tau_s = result.parameters['tau_s']
+   tau_s = result.params['tau_s']
    print(f"Sticker lifetime: {tau_s:.2e} s")
-
-Constrained Rouse Scaling
---------------------------
-
-.. code-block:: python
-
-   # Enforce ideal Rouse mode structure
-   model = TNTStickyRouse(n_modes=5, constrain_rouse_scaling=True)
-
-   # Now only 4 free parameters: G_N0, tau_R1, tau_s, eta_s
-   result = model.fit(rheo_data)
-
-   # Check if constraint was beneficial
-   print(f"Constrained R^2: {result.r_squared:.4f}")
 
 Predicting Startup Shear
 -------------------------
@@ -1528,7 +1502,8 @@ LAOS Simulation
    omega_laos = 1.0  # rad/s
    n_cycles = 10
 
-   t_laos = jnp.linspace(0, 2*jnp.pi*n_cycles/omega_laos, 1000)
+   n_per_cycle = 200
+   t_laos = jnp.arange(n_cycles * n_per_cycle) * (2*jnp.pi/omega_laos / n_per_cycle)
 
    sigma_laos = model.predict(
        t_laos,
@@ -1537,12 +1512,14 @@ LAOS Simulation
        omega=omega_laos
    )
 
-   # Extract harmonics via FFT
-   from rheojax.utils import extract_harmonics
-   harmonics = extract_harmonics(t_laos, sigma_laos, omega_laos, n_harmonics=5)
+   # Extract harmonics via FFT of the last full cycle
+   c = jnp.fft.rfft(sigma_laos[-n_per_cycle:]) * 2 / n_per_cycle
+   G_n_prime = -c.imag / gamma_0  # coefficient of sin(n*omega*t)
+   G_n_double_prime = c.real / gamma_0  # coefficient of cos(n*omega*t)
 
-   print(f"G'_1: {harmonics['G1_prime']:.2f} Pa")
-   print(f"G'_3: {harmonics['G3_prime']:.2f} Pa")
+   # The sticky Rouse shear stress is linear in strain, so G'_3 is ~0
+   print(f"G'_1: {G_n_prime[1]:.2f} Pa")
+   print(f"G'_3: {G_n_prime[3]:.2f} Pa")
 
 Bayesian Inference
 ------------------
@@ -1569,7 +1546,7 @@ Bayesian Inference
 
    # Plot posterior distributions
    import arviz as az
-   az.plot_pair(result_bayesian.posterior_samples, divergences=True)
+   az.plot_pair(result_bayesian.to_inference_data(), var_names=['G_0', 'tau_R_0', 'tau_s'])
 
 Multi-Temperature TTS
 ---------------------
@@ -1580,10 +1557,10 @@ Multi-Temperature TTS
    from rheojax.transforms import Mastercurve
 
    temps = [20, 30, 40, 50, 60]  # °C
-   datasets = [load_saos_data(T) for T in temps]
+   datasets = [load_saos_data(T) for T in temps]  # metadata['temperature'] in K
 
    # Apply TTS
-   mc = Mastercurve(reference_temp=40, auto_shift=True)
+   mc = Mastercurve(reference_temp=313.15, auto_shift=True)  # 40 °C in K
    master_data, shift_factors = mc.transform(datasets)
 
    # Fit sticky Rouse to master curve
@@ -1592,8 +1569,9 @@ Multi-Temperature TTS
 
    # Extract activation energy from shift factors
    import numpy as np
-   T_kelvin = np.array(temps) + 273.15
-   log_aT = np.log(shift_factors)
+   # shift_factors is a dict {temperature [K]: a_T}
+   T_kelvin = np.array(sorted(shift_factors))
+   log_aT = np.log([shift_factors[T] for T in T_kelvin])
 
    # Arrhenius fit: log(a_T) = E_a/R * (1/T - 1/T_ref)
    from scipy.stats import linregress

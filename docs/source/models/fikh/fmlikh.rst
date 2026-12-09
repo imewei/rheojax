@@ -801,7 +801,7 @@ Same approach as ML-IKH:
        """Compute AIC and BIC for fitted model."""
        y_pred = model.predict(X)
        n = len(y_data)
-       k = model.parameters.n_free
+       k = sum(not model.parameters[name].fixed for name in model.parameters.keys())
 
        rss = np.sum((y_data - y_pred)**2)
        sigma2 = rss / n
@@ -953,14 +953,14 @@ Prediction
 
    # Flow curve
    gamma_dot = np.logspace(-2, 2, 50)
-   sigma_flow = model.predict_flow_curve(gamma_dot)
+   sigma_flow = model.predict(gamma_dot, test_mode='flow_curve')
 
    # Startup
    t = np.linspace(0, 50, 500)
-   sigma_startup = model.predict_startup(t, gamma_dot=1.0)
+   sigma_startup = model.predict(t, test_mode='startup', strain=1.0 * t)
 
-   # Recovery
-   sigma_relax = model.predict_relaxation(t, sigma_0=100.0)
+   # Relaxation
+   sigma_relax = model.predict(t, test_mode='relaxation', sigma_0=100.0)
 
 Fitting
 ~~~~~~~
@@ -968,11 +968,14 @@ Fitting
 .. code-block:: python
 
    # Fit to startup data
-   model.fit(t, stress_data, test_mode='startup')
+   strain = 1.0 * t  # imposed strain history (here a rate of 1/s)
+   model.fit(t, stress_data, test_mode='startup', strain=strain)
 
    # Bayesian inference
    result = model.fit_bayesian(
        t, stress_data,
+       test_mode='startup',
+       strain=strain,
        num_warmup=1000,
        num_samples=2000,
        num_chains=4
@@ -1004,7 +1007,7 @@ Comparing Mode Effects
            model.parameters.set_value(f"G_{i}", 1e3 / n_modes)
            model.parameters.set_value(f"eta_{i}", 1e3 / n_modes * tau)
 
-       sigma = model.predict_relaxation(t, sigma_0=100.0)
+       sigma = model.predict(t, test_mode='relaxation', sigma_0=100.0)
        plt.plot(t, sigma, label=f'N = {n_modes}')
 
    plt.xlabel('Time [s]')

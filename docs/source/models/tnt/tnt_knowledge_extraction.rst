@@ -501,8 +501,8 @@ Based on flow curve shape (from :ref:`Bell <model-tnt-bell>`, :ref:`FENE-P <mode
    Shear Thinning (η decreases with γ̇)
    ├─> Bell Parameter ν > 1
    │   ├─> Likely: Force-sensitive bonds (H-bonds, metal-ligand)
-   │   ├─> Power-law region: η ~ γ̇^(-α), α = ν/(ν+1)
-   │   └─> Onset: γ̇ ~ 1/τ_b
+   │   ├─> High-rate network viscosity: η ~ γ̇^(-4/3) for any ν > 0
+   │   └─> Onset: γ̇ ~ 1/τ_b, earlier for larger ν
 
    Shear Thickening (η increases with γ̇)
    ├─> Loop-Bridge f_B,eq increases
@@ -824,27 +824,23 @@ Bell Model Scaling
 
 *See also:* :ref:`model-tnt-bell` for the full Bell variant handbook.
 
-Shear Thinning Power Law
--------------------------
+Shear Thinning
+--------------------------
 
-At intermediate shear rates :math:`1/\tau_b \ll \dot{\gamma} \ll \exp(\nu)/\tau_b`:
-
-.. math::
-
-   \eta(\dot{\gamma}) \sim \eta_0 \left(\frac{\dot{\gamma}}{\dot{\gamma}_0}\right)^{-\alpha}
-
-where
+The Bell flow curve is not a power law with a :math:`\nu`-dependent exponent. With
+:math:`\eta_s = 0`:
 
 .. math::
 
-   \alpha = \frac{\nu}{\nu + 1}, \quad \dot{\gamma}_0 = \frac{1}{\tau_b}
+   \frac{\eta}{\eta_0} = 1 - \frac{4\nu}{3(2+\nu)} \mathrm{Wi}^2 + \ldots \quad (\mathrm{Wi} \ll 1),
+   \qquad \eta \sim \dot{\gamma}^{-4/3} \quad (\mathrm{Wi} \gg 1, \text{ up to logarithms})
 
-**Validation**: Fit flow curve to power law, extract :math:`\alpha`, solve for :math:`\nu = \alpha/(1 - \alpha)`.
+**Validation**: Fit the Bell model to the flow curve to obtain :math:`\nu`.
 
 **Limiting Cases**:
 
-- :math:`\nu \to 0`: :math:`\alpha \to 0` (Newtonian)
-- :math:`\nu \to \infty`: :math:`\alpha \to 1` (strong shear thinning)
+- :math:`\nu \to 0`: Newtonian
+- Larger :math:`\nu`: thinning and the stress maximum move to lower shear rates
 
 FENE Model Scaling
 ==================
@@ -1038,7 +1034,7 @@ your material's dominant physics.
      - Cole-Cole semicircle
      - Multi-peak :math:`G''`
    * - **Flow Curve**
-     - Power-law thinning
+     - Thinning, non-monotonic
      - Thinning + saturation
      - :math:`N_2 \neq 0`, same :math:`\sigma(\dot{\gamma})`
      - Shear thickening
@@ -1047,7 +1043,7 @@ your material's dominant physics.
      - Non-monotonic :math:`\to` banding
      - Staged thinning (staircase)
    * - **Startup**
-     - Overshoot at :math:`\gamma \approx 1/\sqrt{\nu}`
+     - Overshoot; peak strain falls with :math:`\nu`
      - Strain stiffening (super-linear)
      - Reduced :math:`N_1`, :math:`N_2 \neq 0`
      - Super-linear stress rise
@@ -1059,7 +1055,7 @@ your material's dominant physics.
      - Strain-dependent :math:`\tau_{\text{eff}}`
      - :math:`f`-dependent initial decay
      - Same as base TE
-     - Slower decay (hardening)
+     - Same as base TE (shear stress)
      - Bridge recovery (stress :math:`\uparrow`)
      - Multi-exponential
      - Stretched exponential
@@ -1068,7 +1064,7 @@ your material's dominant physics.
      - Eventual rupture at :math:`\sigma > \sigma_c`
      - Strain saturates at :math:`L_{\text{max}}`
      - Faster creep (slip)
-     - Creep ringing / arrest
+     - Monotonic slowing (no arrest)
      - :math:`f_B` collapse :math:`\to` rupture
      - Multi-stage compliance
      - Viscosity bifurcation
@@ -1179,7 +1175,7 @@ Both :ref:`TNT-Bell <model-tnt-bell>` and Giesekus produce shear thinning, but v
 
 **Power-Law Exponent**:
 
-- TNT-Bell: :math:`\eta \sim \dot{\gamma}^{-\nu/(\nu+1)}`
+- TNT-Bell: :math:`\eta \sim \dot{\gamma}^{-4/3}` at high rates (up to logarithms), for any :math:`\nu > 0`
 - Giesekus: :math:`\eta \sim \dot{\gamma}^{-1/2}` (fixed exponent at high :math:`\alpha`)
 
 TNT vs Thixotropic Models (DMT, Fluidity)

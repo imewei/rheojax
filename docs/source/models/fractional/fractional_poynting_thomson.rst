@@ -463,8 +463,7 @@ Given fitted parameters :math:`G_e = 2.0` MPa, :math:`G_k = 5.0` MPa, :math:`\al
    # Predict storage and loss moduli
    omega = jnp.logspace(-3, 2, 100)
    G_star = model.predict(omega, test_mode='oscillation')
-   G_prime = jnp.real(G_star)
-   G_double_prime = jnp.imag(G_star)
+   G_prime, G_double_prime = G_star[:, 0], G_star[:, 1]  # columns: G', G''
 
    # Find tan(δ) peak for optimal damping frequency
    tan_delta = G_double_prime / G_prime
@@ -517,11 +516,11 @@ Basic Stress Relaxation Fitting
    G_t = stress / strain
 
    # Create RheoData object
-   data = RheoData(x=time, y=G_t, test_mode='relaxation')
+   data = RheoData(x=time, y=G_t, initial_test_mode='relaxation')
 
    # Initialize and fit model
    model = FractionalPoyntingThomson()
-   result = model.fit(data)
+   result = model.fit(data, return_result=True)
 
    # Access fitted parameters
    Ge = model.parameters.get_value('Ge')
@@ -575,16 +574,15 @@ Bayesian Inference for Relaxation
 
    # Visualize posterior correlations
    import arviz as az
-   inference_data = az.from_numpyro(result)
+   inference_data = result.to_inference_data()
    az.plot_pair(
        inference_data,
        var_names=['Ge', 'Gk', 'alpha', 'tau'],
-       kind='kde',
-       divergences=True
+       visuals={'divergence': True}
    )
 
    # Check convergence
-   print(az.summary(inference_data, hdi_prob=0.95))
+   print(az.summary(inference_data, ci_prob=0.95, round_to="none"))
 
 Frequency Domain Analysis
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -594,8 +592,7 @@ Frequency Domain Analysis
    # Convert relaxation parameters to frequency response
    omega = np.logspace(-3, 2, 100)
    G_star = model.predict(omega, test_mode='oscillation')
-   G_prime = np.real(G_star)
-   G_double_prime = np.imag(G_star)
+   G_prime, G_double_prime = G_star[:, 0], G_star[:, 1]  # columns: G', G''
 
    # Calculate loss tangent
    tan_delta = G_double_prime / G_prime
@@ -630,7 +627,7 @@ Pipeline Integration
        .save('fpt_results.hdf5'))
 
    # Access fitted model
-   model = pipeline.model
+   model = pipeline.get_last_model()
    Ge = model.parameters.get_value('Ge')
    Gk = model.parameters.get_value('Gk')
    Geq = Ge * Gk / (Ge + Gk)

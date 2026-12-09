@@ -175,7 +175,8 @@ Physical behavior:
 
 - **Low rates**: Stress approaches yield stress :math:`\sigma_y`
 - **Intermediate rates**: Power-law shear thinning :math:`\sigma \sim \dot{\gamma}^n`
-- **High rates**: Linear viscous regime :math:`\sigma \sim \eta_\infty \dot{\gamma}`
+- **High rates**: Stress saturates at a rate-independent value (there is no solvent-viscosity
+  term); for ``ITTMCTSchematic`` it is :math:`G_\infty \int_0^\infty h(\gamma)^2 \, d\gamma`
 
 .. _protocol-startup:
 
@@ -414,9 +415,12 @@ MCT Predictions
    * - **Fluid** (:math:`\varepsilon < 0`)
      - :math:`G' \sim \omega^2` at low :math:`\omega`, crossover to plateau at high :math:`\omega`
    * - **Glass** (:math:`\varepsilon > 0`)
-     - :math:`G'(\omega \to 0) \to G_\infty f` (non-zero plateau)
+     - Idealised: :math:`G'(\omega \to 0) \to G_\infty f^2` (non-zero plateau). The current
+       ``ITTMCTSchematic`` prediction shows a terminal :math:`G' \propto \omega^2` at low :math:`\omega` instead
    * - **Critical** (:math:`\varepsilon = 0`)
-     - Power-law behavior :math:`G' \sim G'' \sim \omega^a`
+     - Idealised: arrested, :math:`G'(\omega \to 0) \to G_\infty f_c^2`, with
+       :math:`G' - G_\infty f_c^2 \sim G'' \sim \omega^a`. The current ``ITTMCTSchematic``
+       prediction is terminal at low :math:`\omega`, as for the glass
 
 .. _protocol-laos:
 

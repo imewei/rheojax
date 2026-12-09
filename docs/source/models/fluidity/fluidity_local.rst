@@ -23,7 +23,7 @@ Notation Guide
    * - Symbol
      - Meaning
    * - :math:`f(t)`
-     - Fluidity (inverse relaxation time), :math:`f = 1/\tau`
+     - Fluidity (inverse viscosity), :math:`f = 1/(G\tau)`
    * - :math:`G`
      - Elastic modulus
    * - :math:`\sigma`
@@ -106,7 +106,7 @@ Physical Interpretation
 
 The fluidity :math:`f` can be interpreted as:
 
-1. **Inverse viscosity**: :math:`\eta_{\rm eff} = G/f`
+1. **Inverse viscosity**: :math:`\eta_{\rm eff} = 1/f`
 2. **Relaxation rate**: Characteristic time :math:`\tau=1/(Gf)`
 3. **Structural parameter**: Higher :math:`f` means more "broken down" structure
 4. **Mobility**: Rate at which the material can flow under stress
@@ -229,7 +229,7 @@ Start-Up Shear
 **Initial conditions:** :math:`\sigma(0) = 0`, :math:`f(0) = f_{\rm eq}`
 
 **Behavior:**
-   - Initial elastic response: :math:`\sigma \approx G \dot{\gamma}_0 t` for :math:`t \ll 1/f_{\rm eq}`
+   - Initial elastic response: :math:`\sigma \approx G \dot{\gamma}_0 t` for :math:`t \ll 1/(G f_{\rm eq})`
    - **Stress overshoot** if :math:`\tau_{\rm age}` is large (aging competes with rejuvenation)
    - Approach to steady state: :math:`\sigma \to \sigma_{\rm ss}(\dot{\gamma}_0)`
 
@@ -378,18 +378,18 @@ Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 **f (Fluidity)**:
-   Time-dependent inverse relaxation time :math:`f = 1/\tau`, providing direct interpretation of effective viscosity :math:`\eta_{\text{eff}}(t) = G/f(t)`.
+   Time-dependent fluidity :math:`f = 1/(G\tau)`, providing direct interpretation of effective viscosity :math:`\eta_{\text{eff}}(t) = 1/f(t)`.
    *For graduate students*: :math:`f` tracks microstructural state: low :math:`f` (:math:`f \to f_{\text{eq}}`) = highly structured solid-like, high :math:`f` (:math:`f \to f_\infty`) = broken-down liquid-like. Evolution: :math:`df/dt = (f_{\text{eq}} - f)/\tau_{\text{age}} + a|\dot{\gamma}|^n(f_\infty - f)`. At steady state: :math:`f_{ss} = [f_{\text{eq}}/\tau_{\text{age}} + a|\dot{\gamma}|^n \cdot f_\infty]/[1/\tau_{\text{age}} + a|\dot{\gamma}|^n]`. Connects to SGR effective temperature :math:`x` via :math:`f \sim x`.
    *For practitioners*: Measure indirectly via :math:`\eta(t) = 1/f(t)` in startup tests. For yield-stress fluids, :math:`f_{\text{eq}} \approx 0` (solid at rest), :math:`f_\infty = 1/\eta_\infty` (liquid at high shear).
 
 **f_eq (Equilibrium Fluidity)**:
    Fluidity at complete rest, controlling yield stress behavior.
-   *For graduate students*: For true yield-stress fluids, :math:`f_{\text{eq}} \to 0`, giving :math:`\sigma_y = G \cdot \lim(\dot{\gamma}/f_{ss})` as :math:`\dot{\gamma} \to 0`. Nonzero :math:`f_{\text{eq}}` produces viscoelastic liquid (no yield stress). Sets solid-like viscosity :math:`\eta_{\text{rest}} = G/f_{\text{eq}}`.
+   *For graduate students*: For true yield-stress fluids, :math:`f_{\text{eq}} \to 0`, giving :math:`\sigma_y = \lim(\dot{\gamma}/f_{ss})` as :math:`\dot{\gamma} \to 0`. Nonzero :math:`f_{\text{eq}}` produces viscoelastic liquid (no yield stress). Sets solid-like viscosity :math:`\eta_{\text{rest}} = 1/f_{\text{eq}}`.
    *For practitioners*: :math:`f_{\text{eq}} \approx 10^{-6}` to :math:`10^{-3}` s\ :sup:`-1` for yield-stress fluids (mayonnaise, drilling muds). :math:`f_{\text{eq}} > 10^{-2}` s\ :sup:`-1` indicates viscoelastic liquid without true yield stress.
 
 **f_∞ (Infinite-Shear Fluidity)**:
    Fluidity limit at very high shear rates (fully broken-down structure).
-   *For graduate students*: Sets minimum viscosity :math:`\eta_{\infty} = G/f_\infty` at high shear. Difference :math:`f_\infty - f_{\text{eq}}` quantifies maximum structural change. Shear-thinning ratio :math:`\eta_{\text{rest}}/\eta_{\infty} = f_\infty/f_{\text{eq}}` (typically :math:`10^3`--:math:`10^6` for strong thixotropic materials).
+   *For graduate students*: Sets minimum viscosity :math:`\eta_{\infty} = 1/f_\infty` at high shear. Difference :math:`f_\infty - f_{\text{eq}}` quantifies maximum structural change. Shear-thinning ratio :math:`\eta_{\text{rest}}/\eta_{\infty} = f_\infty/f_{\text{eq}}` (typically :math:`10^3`--:math:`10^6` for strong thixotropic materials).
    *For practitioners*: Extract from high-shear plateau in flow curves. Typical: :math:`f_\infty = 10^{-1}` to :math:`10^2` s\ :sup:`-1`. Higher :math:`f_\infty` = lower high-shear viscosity.
 
 :math:`\tau_{age}` **(Aging Timescale)**:
@@ -506,15 +506,15 @@ Parameter Interpretation
 
 **f_eq (Equilibrium Fluidity):**
    - **Physical meaning**: Fluidity at complete rest
-   - **For yield-stress fluids**: :math:`f_{\rm eq} \approx 10^{-6}` to :math:`10^{-3}` s\ :sup:`-1`
+   - **For yield-stress fluids**: :math:`f_{\rm eq} \approx 10^{-6}` to :math:`10^{-3}` (Pa·s)\ :sup:`-1`
    - **For viscoelastic fluids without yield stress**: :math:`f_{\rm eq} > 0`
 
 **f_inf (Infinite-Shear Fluidity):**
    - **Physical meaning**: Fluidity at very high shear (fully broken-down structure)
-   - **Typical ranges**: :math:`10^{-1}` to :math:`10^2` s\ :sup:`-1`
-   - **High-shear viscosity**: :math:`\eta_\infty = G / f_\infty`
+   - **Typical ranges**: :math:`10^{-6}` to :math:`1` (Pa·s)\ :sup:`-1` (parameter bounds)
+   - **High-shear viscosity**: :math:`\eta_\infty = 1 / f_\infty`
 
-**tau_age (Aging Timescale):**
+**theta (Aging Timescale):**
    - **Physical meaning**: Time for structure to rebuild at rest
    - **Typical ranges**:
       - Fast aging: :math:`1 - 10` s
@@ -582,7 +582,7 @@ Parameter Initialization
 
 **Step 3**: Estimate :math:`G \approx 10 \sigma_y` (typical for yield-stress fluids)
 
-**Step 4**: :math:`f_\infty = G / \eta_\infty`
+**Step 4**: :math:`f_\infty = 1 / \eta_\infty`
 
 **Step 5**: :math:`f_{\rm eq} \approx 10^{-4} f_\infty` (small but nonzero for numerical stability)
 
@@ -658,15 +658,15 @@ Basic Example
 
    # Create and fit model
    model = FluidityLocal()
-   model.fit(gamma_dot, sigma_data, test_mode='steady_shear')
+   model.fit(gamma_dot, sigma_data, test_mode='flow_curve')
 
    # Extract parameters
    G = model.parameters.get_value('G')
    f_eq = model.parameters.get_value('f_eq')
-   tau_age = model.parameters.get_value('tau_age')
+   theta = model.parameters.get_value('theta')  # not set by a flow curve alone
 
    print(f"Elastic modulus G = {G:.1f} Pa")
-   print(f"Aging timescale = {tau_age:.1f} s")
+   print(f"Aging timescale = {theta:.1f} s")
 
 Bayesian Inference
 ~~~~~~~~~~~~~~~~~~
@@ -676,19 +676,19 @@ Bayesian Inference
    from rheojax.models import FluidityLocal
 
    model = FluidityLocal()
-   model.fit(gamma_dot, sigma_data, test_mode='steady_shear')
+   model.fit(gamma_dot, sigma_data, test_mode='flow_curve')
 
    # Bayesian with warm-start
    result = model.fit_bayesian(
        gamma_dot, sigma_data,
-       test_mode='steady_shear',
+       test_mode='flow_curve',
        num_warmup=1000,
        num_samples=2000
    )
 
    # Get credible intervals for yield stress
    intervals = model.get_credible_intervals(result.posterior_samples)
-   print(f"tau_age 95% CI: [{intervals['tau_age'][0]:.1f}, {intervals['tau_age'][1]:.1f}] s")
+   print(f"tau_y 95% CI: [{intervals['tau_y'][0]:.1f}, {intervals['tau_y'][1]:.1f}] Pa")
 
 Transient Start-Up
 ~~~~~~~~~~~~~~~~~~
@@ -701,12 +701,12 @@ Transient Start-Up
    model = FluidityLocal()
 
    # Fit to flow curve first
-   model.fit(gamma_dot, sigma_ss, test_mode='steady_shear')
+   model.fit(gamma_dot, sigma_ss, test_mode='flow_curve')
 
    # Predict startup transient
    t = np.linspace(0, 100, 1000)
    gamma_dot_0 = 1.0  # Applied shear rate
-   sigma_t = model.predict_startup(t, gamma_dot_0)
+   sigma_t = model.predict(t, test_mode='startup', gamma_dot=gamma_dot_0)
 
 Creep Analysis
 ~~~~~~~~~~~~~~
@@ -717,15 +717,16 @@ Creep Analysis
    import numpy as np
 
    model = FluidityLocal()
-   model.fit(gamma_dot, sigma_data, test_mode='steady_shear')
+   model.fit(gamma_dot, sigma_data, test_mode='flow_curve')
 
    # Predict creep response
    t = np.logspace(-2, 4, 100)
    sigma_0 = 50.0  # Applied stress (Pa)
-   gamma_t = model.predict_creep(t, sigma_0)
+   gamma_t = model.predict(t, test_mode='creep', sigma_applied=sigma_0)
 
    # Check for delayed yielding
-   yield_time = t[np.argmax(np.gradient(gamma_t) > threshold)]
+   rate_threshold = 1e-3  # 1/s
+   yield_time = t[np.argmax(np.gradient(gamma_t, t) > rate_threshold)]
 
 ----
 

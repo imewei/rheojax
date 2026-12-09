@@ -32,9 +32,9 @@ Bell breakage rate with exponential force dependence:
 
 .. math::
 
-   k_{\text{off}}(\mathbf{S}) = \frac{1}{\tau_b} \exp\left[\nu \left(\text{tr}(\mathbf{S}) - 3\right)\right]
+   k_{\text{off}}(\mathbf{S}) = \frac{1}{\tau_b} \exp\left[\nu \left(\sqrt{\text{tr}(\mathbf{S})/3} - 1\right)\right]
 
-where :math:`\text{tr}(\mathbf{S}) - 3` measures mean chain stretch above equilibrium.
+where :math:`\sqrt{\text{tr}(\mathbf{S})/3} - 1` measures mean chain stretch above equilibrium.
 
 **Test modes:**
 
@@ -133,7 +133,7 @@ The Tanaka-Edwards transient network theory (1992) provides the base framework w
 
 .. math::
 
-   k_{\text{off}}(\mathbf{S}) = \frac{1}{\tau_b} \exp\left[\nu \left(\text{tr}(\mathbf{S}) - 3\right)\right]
+   k_{\text{off}}(\mathbf{S}) = \frac{1}{\tau_b} \exp\left[\nu \left(\sqrt{\text{tr}(\mathbf{S})/3} - 1\right)\right]
 
 This modification introduces **shear thinning** and **stretch-dependent dynamics** absent in the base model.
 
@@ -167,7 +167,7 @@ where:
 
 In the continuum coarse-graining:
 
-- **Force proxy**: :math:`F \propto (\text{tr}(\mathbf{S}) - 3)` measures mean chain stretch
+- **Force proxy**: :math:`F \propto \sqrt{\text{tr}(\mathbf{S})/3} - 1` measures mean chain stretch
 - **Bell exponent**: :math:`\nu = d_b / a` where :math:`a` is the Kuhn length
 - **Typical values**: :math:`\nu \sim 0.5-5` for physical bonds, :math:`\nu \sim 5-20` for weak non-covalent interactions
 
@@ -183,16 +183,16 @@ Distinguished from Constant-Breakage
      - Bell (Force-Dependent)
    * - Breakage rate
      - :math:`k_{\text{off}} = 1/\tau_b`
-     - :math:`k_{\text{off}} = (1/\tau_b) \exp[\nu(\text{tr}\mathbf{S} - 3)]`
+     - :math:`k_{\text{off}} = (1/\tau_b) \exp[\nu(\sqrt{\text{tr}\mathbf{S}/3} - 1)]`
    * - Steady shear viscosity
      - :math:`\eta \sim \text{const}` (Newtonian)
-     - :math:`\eta \sim \dot{\gamma}^{-n}` (shear thinning)
+     - :math:`\eta` decreases with :math:`\dot{\gamma}` (shear thinning)
    * - Startup overshoot
-     - Strain independent: :math:`\gamma_{\text{peak}} \sim 1`
-     - Decreases with :math:`\nu`: :math:`\gamma_{\text{peak}} \sim 1/\sqrt{\nu}`
+     - None (monotonic stress growth)
+     - :math:`\gamma_{\text{peak}}` decreases with :math:`\nu`, increases with :math:`\mathrm{Wi}`
    * - Relaxation
      - Single exponential
-     - Stretched exponential (faster initial decay)
+     - Faster initial decay, exponential at long times
    * - SAOS (linear)
      - Maxwell
      - Maxwell (identical in linear regime)
@@ -232,14 +232,14 @@ Coarse-Graining to Continuum
 
 For a network of :math:`N` chains with mean conformation tensor :math:`\mathbf{S}`:
 
-1. **Entropic force**: :math:`F_{\text{chain}} \sim k_B T (\langle R^2 \rangle / R_0^2 - 1) \sim \text{tr}(\mathbf{S}) - 3`
+1. **Entropic force**: :math:`F_{\text{chain}} \propto \sqrt{\langle R^2 \rangle / R_0^2} - 1 = \sqrt{\text{tr}(\mathbf{S})/3} - 1`
 2. **Mean-field assumption**: All chains experience average stretch
-3. **Effective force**: Replace :math:`F` with :math:`(\text{tr}(\mathbf{S}) - 3)`
+3. **Effective force**: Replace :math:`F` with :math:`(\sqrt{\text{tr}(\mathbf{S})/3} - 1)`
 4. **Bell rate**:
 
    .. math::
 
-      k_{\text{off}}(\mathbf{S}) = \frac{1}{\tau_b} \exp\left[\nu \left(\text{tr}(\mathbf{S}) - 3\right)\right]
+      k_{\text{off}}(\mathbf{S}) = \frac{1}{\tau_b} \exp\left[\nu \left(\sqrt{\text{tr}(\mathbf{S})/3} - 1\right)\right]
 
    where :math:`\nu = d_b / a` is dimensionless (barrier distance over Kuhn length).
 
@@ -257,7 +257,7 @@ The Bell TNT model can be visualized as:
          ∥
     Solvent viscosity (η_s)
 
-where the **dashpot viscosity** :math:`\eta_{\text{eff}} \sim G \tau_b \exp[-\nu(\text{tr}\mathbf{S} - 3)]` **decreases** with chain stretch (shear thinning).
+where the **dashpot viscosity** :math:`\eta_{\text{eff}} \sim G \tau_b \exp[-\nu(\sqrt{\text{tr}\mathbf{S}/3} - 1)]` **decreases** with chain stretch (shear thinning).
 
 Material Examples
 -----------------
@@ -286,17 +286,18 @@ The conformation tensor :math:`\mathbf{S}` evolves under:
 
 .. math::
 
-   \frac{D\mathbf{S}}{Dt} = \boldsymbol{\kappa} \cdot \mathbf{S} + \mathbf{S} \cdot \boldsymbol{\kappa}^T - k_{\text{off}}(\mathbf{S}) \left(\mathbf{S} - \mathbf{I}\right)
+   \frac{D\mathbf{S}}{Dt} = \boldsymbol{\kappa} \cdot \mathbf{S} + \mathbf{S} \cdot \boldsymbol{\kappa}^T + \frac{1}{\tau_b} \mathbf{I} - k_{\text{off}}(\mathbf{S}) \, \mathbf{S}
 
 where:
 
 - :math:`\frac{D}{Dt}` is the material derivative
 - :math:`\boldsymbol{\kappa} = \nabla \mathbf{v}` is the velocity gradient
-- :math:`k_{\text{off}}(\mathbf{S}) = \frac{1}{\tau_b} \exp\left[\nu \left(\text{tr}(\mathbf{S}) - 3\right)\right]`
+- :math:`k_{\text{off}}(\mathbf{S}) = \frac{1}{\tau_b} \exp\left[\nu \left(\sqrt{\text{tr}(\mathbf{S})/3} - 1\right)\right]`
 
 **Physical interpretation:**
 
 - First two terms: Affine chain stretch by flow
+- Third term: Bond creation at the constant rate :math:`1/\tau_b`
 - Last term: Relaxation by bond breakage (rate depends exponentially on stretch)
 
 Total Stress
@@ -319,12 +320,12 @@ For simple shear :math:`\boldsymbol{\kappa} = \dot{\gamma} \mathbf{e}_x \otimes 
 .. math::
 
    \begin{aligned}
-   0 &= 2 \dot{\gamma} S_{xy} - k_{\text{off}}(\mathbf{S}) (S_{xx} - 1) \\
-   0 &= \dot{\gamma} S_{yy} - k_{\text{off}}(\mathbf{S}) (S_{xy}) \\
-   0 &= -2 \dot{\gamma} S_{xy} - k_{\text{off}}(\mathbf{S}) (S_{yy} - 1)
+   0 &= 2 \dot{\gamma} S_{xy} + \tau_b^{-1} - k_{\text{off}}(\mathbf{S}) S_{xx} \\
+   0 &= \dot{\gamma} S_{yy} - k_{\text{off}}(\mathbf{S}) S_{xy} \\
+   0 &= \tau_b^{-1} - k_{\text{off}}(\mathbf{S}) S_{yy}, \qquad S_{zz} = S_{yy}
    \end{aligned}
 
-where :math:`k_{\text{off}}(\mathbf{S}) = \frac{1}{\tau_b} \exp[\nu(S_{xx} + S_{yy} + S_{zz} - 3)]`.
+where :math:`k_{\text{off}}(\mathbf{S}) = \frac{1}{\tau_b} \exp[\nu(\sqrt{(S_{xx} + S_{yy} + S_{zz})/3} - 1)]`.
 
 **Critical difference from constant breakage:** This is a **nonlinear implicit system** with no closed-form solution. Numerical root-finding is required.
 
@@ -342,13 +343,7 @@ where :math:`S_{xy}` is obtained by solving the coupled nonlinear system above.
 **Typical behavior:**
 
 - **Low rates** (:math:`\mathrm{Wi} \ll 1`): :math:`\sigma \sim G \tau_b \dot{\gamma}` (Newtonian)
-- **High rates** (:math:`\mathrm{Wi} \gg 1`): :math:`\sigma \sim G \tau_b^{1/(1+\nu)} \dot{\gamma}^{\nu/(1+\nu)}` (shear thinning)
-
-The viscosity follows approximate power-law:
-
-.. math::
-
-   \eta(\dot{\gamma}) \sim \eta_0 \left(1 + (\tau_b \dot{\gamma})^{1+\nu}\right)^{-\nu/(1+\nu)}
+- **High rates** (:math:`\mathrm{Wi} \gg 1`): shear thinning; the network stress :math:`G S_{xy}` passes through a maximum and then decreases
 
 Small Amplitude Oscillatory Shear (SAOS)
 -----------------------------------------
@@ -357,7 +352,7 @@ Linearizing around :math:`\mathbf{S} = \mathbf{I} + \delta \mathbf{S}` with :mat
 
 .. math::
 
-   k_{\text{off}}(\mathbf{I} + \delta \mathbf{S}) \approx \frac{1}{\tau_b} \left[1 + \nu \text{tr}(\delta \mathbf{S}) + O(\delta \mathbf{S}^2)\right]
+   k_{\text{off}}(\mathbf{I} + \delta \mathbf{S}) \approx \frac{1}{\tau_b} \left[1 + \frac{\nu}{6} \text{tr}(\delta \mathbf{S}) + O(\delta \mathbf{S}^2)\right]
 
 The linear response gives **standard Maxwell behavior**:
 
@@ -374,26 +369,22 @@ Starting from :math:`\mathbf{S}(0) = \mathbf{I}`, impose :math:`\dot{\gamma}` at
 
 .. math::
 
-   \frac{d\mathbf{S}}{dt} = \boldsymbol{\kappa} \cdot \mathbf{S} + \mathbf{S} \cdot \boldsymbol{\kappa}^T - \frac{1}{\tau_b} \exp[\nu(\text{tr}\mathbf{S} - 3)] (\mathbf{S} - \mathbf{I})
+   \frac{d\mathbf{S}}{dt} = \boldsymbol{\kappa} \cdot \mathbf{S} + \mathbf{S} \cdot \boldsymbol{\kappa}^T + \frac{1}{\tau_b} \mathbf{I} - \frac{1}{\tau_b} \exp[\nu(\sqrt{\text{tr}\mathbf{S}/3} - 1)] \mathbf{S}
 
 **Key predictions:**
 
-- **Stress overshoot** at strain :math:`\gamma_{\text{peak}} \sim 1 / \sqrt{\nu}` (decreases with force sensitivity)
-- **Peak stress** scales as :math:`\sigma_{\text{peak}} \sim G \mathrm{Wi}^{1/(1+\nu)}`
+- **Stress overshoot** at a strain that decreases with :math:`\nu` and increases with :math:`\mathrm{Wi}`
+- **Peak stress** grows sub-linearly with :math:`\mathrm{Wi}`
 - **Approach to steady state** faster than constant breakage (stretch accelerates relaxation)
 
 Overshoot Strain Scaling
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The peak strain in startup scales inversely with force sensitivity:
-
-.. math::
-
-   \gamma_{\text{peak}} \approx \frac{1}{\sqrt{\nu}}
-
-This scaling arises because higher :math:`\nu` means bonds break earlier in the startup
-transient (less strain needed to trigger accelerated breakage). At the overshoot, the
-breakage rate first exceeds the affine stretching rate.
+There is no single scaling law for the peak strain: :math:`\gamma_{\text{peak}}` depends on
+both :math:`\nu` and :math:`\mathrm{Wi}`. Higher :math:`\nu` means bonds break earlier in the
+startup transient, while higher :math:`\mathrm{Wi}` moves the peak to larger strain. For
+:math:`\nu = 1`, :math:`\gamma_{\text{peak}} \approx 2.6, 4.4, 7.3` at
+:math:`\mathrm{Wi} = 1, 10, 100`. At :math:`\mathrm{Wi} = 1` the overshoot is only a few percent.
 
 Effective Relaxation Time
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -402,14 +393,14 @@ Under finite strain, the relaxation time becomes strain-dependent:
 
 .. math::
 
-   \tau_{\text{eff}}(\gamma_0) = \tau_b \exp\!\left(-\nu\sqrt{1 + \gamma_0^2}\right)
+   \tau_{\text{eff}}(\gamma_0) = \tau_b \exp\!\left(-\nu\left[\sqrt{1 + \gamma_0^2/3} - 1\right]\right)
 
 Large strains relax much faster than small strains (Type I damping behavior). The
-**damping function** for step-strain relaxation is:
+short-time **damping factor** for step-strain relaxation is:
 
 .. math::
 
-   h(\gamma_0) = \exp\!\left(-\frac{t}{\tau_b}\left[\exp\!\left(\nu\sqrt{1 + \gamma_0^2}\right) - 1\right]\right)
+   h(\gamma_0) = \exp\!\left(-\frac{t}{\tau_b}\left[\exp\!\left(\nu\left[\sqrt{1 + \gamma_0^2/3} - 1\right]\right) - 1\right]\right)
 
 This strain-dependent relaxation is a key signature of Bell kinetics: plotting the
 relaxation modulus :math:`G(t, \gamma_0)` at multiple step strains reveals
@@ -422,7 +413,7 @@ After step strain :math:`\gamma_0`, with :math:`\boldsymbol{\kappa} = 0` for :ma
 
 .. math::
 
-   \frac{d\mathbf{S}}{dt} = -\frac{1}{\tau_b} \exp[\nu(\text{tr}\mathbf{S} - 3)] (\mathbf{S} - \mathbf{I})
+   \frac{d\mathbf{S}}{dt} = \frac{1}{\tau_b} \mathbf{I} - \frac{1}{\tau_b} \exp[\nu(\sqrt{\text{tr}\mathbf{S}/3} - 1)] \mathbf{S}
 
 **For small strains** (:math:`\gamma_0 \ll 1`): Single exponential :math:`\sigma(t) \sim G \gamma_0 e^{-t/\tau_b}` (Bell term negligible)
 
@@ -457,7 +448,7 @@ Extract stress :math:`\sigma(t) = G S_{xy}(t)` and perform Fourier decomposition
 
    \sigma(t) = \sum_{n=1,3,5,\ldots} \left[G_n'(\omega, \gamma_0) \sin(n\omega t) + G_n''(\omega, \gamma_0) \cos(n\omega t)\right]
 
-**Bell effect:** Nonlinearity from :math:`\exp[\nu(\text{tr}\mathbf{S} - 3)]` generates odd harmonics (:math:`n = 3, 5, 7, \ldots`).
+**Bell effect:** Nonlinearity from :math:`\exp[\nu(\sqrt{\text{tr}\mathbf{S}/3} - 1)]` generates odd harmonics (:math:`n = 3, 5, 7, \ldots`).
 
 LAOS Mechanism: Oscillating Breakage Rate
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -553,11 +544,13 @@ Force Sensitivity :math:`\nu`
 
 **Effect on rheology:**
 
+:math:`\nu` sets the shear rate at which thinning starts (:math:`\eta_s = 0`):
+
 .. math::
 
-   \eta(\dot{\gamma}) \sim \eta_0 (\tau_b \dot{\gamma})^{-\nu/(1+\nu)}
+   \frac{\eta}{\eta_0} = 1 - \frac{4\nu}{3(2+\nu)} (\tau_b \dot{\gamma})^2 + \ldots
 
-Shear thinning exponent: :math:`n = \nu/(1+\nu)`.
+It does not set the high-rate slope, which tends to :math:`-4/3` for every :math:`\nu > 0`.
 
 Network Modulus :math:`G`
 --------------------------
@@ -618,7 +611,7 @@ Parameter Correlations
      - Correlation
      - Mitigation Strategy
    * - :math:`\tau_b` vs :math:`\nu`
-     - Strong (both control thinning rate)
+     - Strong (both control the thinning onset)
      - Fit SAOS first for :math:`\tau_b`, then flow curve for :math:`\nu`
    * - :math:`G` vs :math:`\tau_b`
      - Moderate (both set :math:`\eta_0`)
@@ -641,7 +634,7 @@ Core Assumptions
 2. **Gaussian statistics:** Chains are entropic springs with :math:`F \sim (R - R_0)`
 3. **Instantaneous reformation:** Broken chains immediately rejoin into equilibrium state :math:`\mathbf{S} = \mathbf{I}`
 4. **Mean-field:** All chains experience the same average conformation
-5. **Force-stretch proportionality:** :math:`F \propto \text{tr}(\mathbf{S}) - 3`
+5. **Force-stretch proportionality:** :math:`F \propto \sqrt{\text{tr}(\mathbf{S})/3} - 1`
 
 Validity Ranges
 ---------------
@@ -702,7 +695,7 @@ Linear Regime (:math:`\mathrm{Wi} \ll 1`)
 For :math:`\omega \tau_b \ll 1` or :math:`\dot{\gamma} \tau_b \ll 1`:
 
 - Conformation near equilibrium: :math:`\mathbf{S} \approx \mathbf{I}`
-- Bell correction negligible: :math:`\exp[\nu(\text{tr}\mathbf{S} - 3)] \approx 1`
+- Bell correction negligible: :math:`\exp[\nu(\sqrt{\text{tr}\mathbf{S}/3} - 1)] \approx 1`
 - **Identical to Maxwell model:**
 
   .. math::
@@ -720,9 +713,9 @@ Onset of shear thinning:
 
 .. math::
 
-   \eta(\dot{\gamma}) \approx \eta_0 \left[1 - \frac{\nu}{2} (\tau_b \dot{\gamma})^2 + \ldots\right]
+   \eta(\dot{\gamma}) \approx \eta_0 \left[1 - \frac{4\nu}{3(2+\nu)} (\tau_b \dot{\gamma})^2 + \ldots\right]
 
-**Startup overshoot:** Peak stress at :math:`\gamma \sim 1` (slightly reduced from constant breakage).
+**Startup overshoot:** Weak (a few percent at :math:`\mathrm{Wi} = 1`); constant breakage has none.
 
 **First normal stress difference:**
 
@@ -733,25 +726,27 @@ Onset of shear thinning:
 Strongly Nonlinear Regime (:math:`\mathrm{Wi} \gg 1`)
 ------------------------------------------------------
 
-**Shear thinning power-law:**
+**Shear thinning** (network contribution, :math:`\beta = \exp[\nu(\sqrt{\text{tr}\mathbf{S}/3} - 1)]`):
 
 .. math::
 
-   \eta \sim G \tau_b (\tau_b \dot{\gamma})^{-\nu/(1+\nu)}
+   \eta = \frac{G \tau_b}{\beta^2}, \qquad \beta^3 \approx \frac{2 \, \mathrm{Wi}^2}{3 \lambda^2},
+   \qquad \lambda = \sqrt{\text{tr}\mathbf{S}/3}
 
-For :math:`\nu = 1`: :math:`\eta \sim \dot{\gamma}^{-0.5}` (square-root thinning).
+Up to logarithmic corrections :math:`\eta \sim \dot{\gamma}^{-4/3}`, so the network stress
+decreases roughly as :math:`\dot{\gamma}^{-1/3}`.
 
-**Conformation stretch:**
+**Conformation stretch** grows only logarithmically:
 
 .. math::
 
-   \text{tr}(\mathbf{S}) \sim (\tau_b \dot{\gamma})^{1/(1+\nu)}
+   \lambda = 1 + \frac{\ln \beta}{\nu}
 
 **Effective relaxation time:**
 
 .. math::
 
-   \tau_{\text{eff}} = \frac{\tau_b}{\exp[\nu(\text{tr}\mathbf{S} - 3)]} \ll \tau_b
+   \tau_{\text{eff}} = \frac{\tau_b}{\exp[\nu(\sqrt{\text{tr}\mathbf{S}/3} - 1)]} \ll \tau_b
 
 Chains break much faster under high stretch.
 
@@ -771,11 +766,8 @@ From SAOS (Linear Viscoelasticity)
 From Flow Curve (Steady Shear)
 -------------------------------
 
-1. **Force sensitivity:** :math:`\nu` from shear thinning slope :math:`n = \nu/(1+\nu)`
-
-   .. math::
-
-      \log \eta \sim -n \log \dot{\gamma}
+1. **Force sensitivity:** :math:`\nu` by fitting the Bell model to the flow curve (with
+   :math:`\tau_b` known from SAOS, :math:`\nu` sets where thinning starts)
 
 2. **Verification:** Check if :math:`\eta_0 = G \tau_b` matches SAOS
 3. **Solvent viscosity:** :math:`\eta_s` from high-rate plateau (if observed)
@@ -783,9 +775,10 @@ From Flow Curve (Steady Shear)
 From Startup Tests
 ------------------
 
-1. **Overshoot strain:** :math:`\gamma_{\text{peak}} \sim 1/\sqrt{\nu}` gives independent :math:`\nu` estimate
-2. **Rate dependence:** Peak stress scaling confirms :math:`\sigma_{\text{peak}} \sim \dot{\gamma}^{1/(1+\nu)}`
-3. **Cross-validation:** Compare :math:`\nu` from thinning vs overshoot
+1. **Overshoot strain:** :math:`\gamma_{\text{peak}}` at a known rate constrains :math:`\nu` (fit the
+   startup curve; there is no closed-form relation)
+2. **Rate dependence:** :math:`\gamma_{\text{peak}}` and peak stress both increase with rate
+3. **Cross-validation:** Compare :math:`\nu` from flow-curve and startup fits
 
 ---------------------
 Experimental Design
@@ -804,17 +797,14 @@ Protocol Selection
 Best Practices for Measuring :math:`\nu`
 -----------------------------------------
 
-**Method 1: Flow curve slope**
+**Method 1: Flow curve fit**
 
-.. math::
+Fit :math:`\nu` with :math:`\tau_b` and :math:`G` taken from SAOS. The local slope of the flow
+curve does not map to :math:`\nu`.
 
-   \nu = \frac{n}{1 - n} \quad \text{where} \quad n = -\frac{d \log \eta}{d \log \dot{\gamma}}
+**Method 2: Startup fit**
 
-**Method 2: Startup overshoot strain**
-
-.. math::
-
-   \nu \sim \frac{1}{\gamma_{\text{peak}}^2}
+Fit the startup transient (overshoot position and height) at several rates.
 
 **Method 3: Joint fitting**
 
@@ -831,9 +821,9 @@ JAX Architecture
 
 .. code-block:: python
 
-   def breakage_bell(S: Array, tau_b: float, nu: float) -> float:
-       trace_S = jnp.trace(S)
-       return (1.0 / tau_b) * jnp.exp(nu * (trace_S - 3.0))
+   def breakage_bell(S_xx, S_yy, S_zz, tau_b, nu):
+       stretch = jnp.sqrt(jnp.maximum((S_xx + S_yy + S_zz) / 3.0, 1e-30))
+       return (1.0 / tau_b) * jnp.exp(jnp.minimum(nu * (stretch - 1.0), 500.0))
 
 ---------------
 Fitting Guidance
@@ -882,8 +872,8 @@ Example 3: Startup Simulation
 
 .. code-block:: python
 
-   t, S = model.simulate_startup(gamma_dot=10.0, t_end=10.0)
-   stress = model.G * S[:, 0, 1]
+   t = np.linspace(0, 10.0, 200)
+   stress = model.simulate_startup(t, gamma_dot=10.0)
 
 ----------------------------------
 Composition with Other Variants
@@ -900,7 +890,7 @@ Bell + FENE
 Failure Mode: Runaway Breakage
 -------------------------------
 
-For sufficiently large :math:`\nu`, the Bell model predicts a **non-monotonic flow curve**
+For small solvent viscosity, the Bell model predicts a **non-monotonic flow curve**
 where stress decreases with increasing shear rate. This occurs because the exponential
 acceleration of bond breakage outpaces the linear increase of chain stretch.
 
@@ -910,8 +900,10 @@ acceleration of bond breakage outpaces the linear increase of chain stretch.
 
    \frac{d\sigma}{d\dot{\gamma}} < 0
 
-This occurs above a critical :math:`\nu` value (typically :math:`\nu \gtrsim 1-2` depending
-on :math:`Wi`). In this regime:
+With :math:`\eta_s = 0` this happens for every :math:`\nu > 0`, beyond a stress maximum whose
+position moves to lower rates as :math:`\nu` increases (:math:`\mathrm{Wi} \approx 18` for
+:math:`\nu = 1`, :math:`\approx 4` for :math:`\nu = 5`). A large enough :math:`\eta_s` restores a
+monotonic curve. Beyond the maximum:
 
 - The material cannot sustain homogeneous flow at intermediate rates
 - **Shear banding** develops: coexistence of high and low shear-rate bands
@@ -922,7 +914,8 @@ on :math:`Wi`). In this regime:
    Non-monotonic flow curves indicate the model predicts **mechanical instability**.
    Physically, this corresponds to runaway bond breakage where stretched chains break
    so fast that the network cannot sustain stress. If observed in fits, consider whether
-   the material truly exhibits shear banding, or whether :math:`\nu` is overestimated.
+   the material truly exhibits shear banding, and whether the maximum lies inside the measured
+   rate range.
 
 --------
 See Also

@@ -437,14 +437,14 @@ Using RheoData
 
    from rheojax.core.data import RheoData
 
-   # Load data with automatic test mode detection
-   data = RheoData(x=gamma_dot, y=eta, test_mode='flow_curve')
+   # Declare the test mode on the data container
+   data = RheoData(x=gamma_dot, y=eta, initial_test_mode='flow_curve')
 
    model = PowerLaw()
    model.fit(data)
 
    # Access fit quality
-   print(f"R² = {model.r_squared:.4f}")
+   print(f"R² = {model.score(gamma_dot, eta):.4f}")
 
 Bayesian Parameter Estimation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -467,8 +467,9 @@ Bayesian Parameter Estimation
 
    # Get credible intervals
    intervals = model.get_credible_intervals(result.posterior_samples)
-   print(f"K: {intervals['K']['mean']:.1f} [{intervals['K']['hdi_2.5%']:.1f}, {intervals['K']['hdi_97.5%']:.1f}]")
-   print(f"n: {intervals['n']['mean']:.3f} [{intervals['n']['hdi_2.5%']:.3f}, {intervals['n']['hdi_97.5%']:.3f}]")
+   for name, (low, high) in intervals.items():
+       mean = result.posterior_samples[name].mean()
+       print(f"{name}: {mean:.3g} [{low:.3g}, {high:.3g}]")
 
 Pipeline Workflow
 ~~~~~~~~~~~~~~~~~
@@ -481,7 +482,7 @@ Pipeline Workflow
    (Pipeline()
        .load('flow_curve.csv', x_col='shear_rate', y_col='viscosity')
        .fit('power_law', test_mode='flow_curve')
-       .plot(log_scale=True, title='Power-Law Fit')
+       .plot()
        .save('results.hdf5'))
 
 Temperature Dependence

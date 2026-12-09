@@ -10,7 +10,7 @@ Four extensions are implemented in RheoJAX; one (Langevin chains) remains
 as a theory reference for future development.
 
 For usage, see :doc:`vlb_variant` (Bell, FENE-P, Temperature) and
-:doc:`vlb_nonlocal` (spatial PDE with banding).
+:doc:`vlb_nonlocal` (spatial PDE).
 
 
 .. admonition:: Implementation Status
@@ -350,8 +350,9 @@ Physical Motivation
 
 In spatially heterogeneous flows (e.g., Couette, pipe, channel), the
 distribution tensor can vary across the gap.  Shear banding — the coexistence
-of high-shear and low-shear bands — is a common phenomenon in transient
-networks with force-dependent :math:`k_d`.
+of high-shear and low-shear bands — is observed in some transient networks.  It
+needs a non-monotonic flow curve, which the implemented VLB rates do not produce
+(see :doc:`vlb_nonlocal`).
 
 Nonlocal Evolution Equation
 ----------------------------
@@ -369,7 +370,7 @@ The distribution tensor acquires a spatial diffusion term:
 where :math:`D_\mu` is a diffusivity with dimensions m\ :sup:`2`/s.
 
 **Cooperativity length:** :math:`\xi = \sqrt{D_\mu / k_d}` sets the
-characteristic width of shear band interfaces.
+characteristic length of spatial variations.
 
 **Coupled 1D system (gap direction** :math:`y` **):**
 
@@ -478,7 +479,7 @@ Summary of Extensions
      - Implemented (:class:`~rheojax.models.vlb.VLBVariant`)
    * - Nonlocal
      - :math:`D_\mu`, :math:`n_{pts}`, :math:`L_{gap}`
-     - Shear banding
+     - Gap-resolved profiles
      - Implemented (:class:`~rheojax.models.vlb.VLBNonlocal`)
    * - Temperature
      - :math:`E_a` or :math:`C_1, C_2, T_r`

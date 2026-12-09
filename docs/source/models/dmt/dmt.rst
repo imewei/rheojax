@@ -625,8 +625,8 @@ Nonlocal Parameters (``DMTNonlocal`` only)
    * - ``D_lambda``
      - Structure diffusion coefficient
      - m^2/s
-     - 1e-9
-     - [1e-12, 1e-6]
+     - 1e-6
+     - [1e-10, 1e-2]
 
 Dimensionless Groups
 ====================
@@ -1531,6 +1531,9 @@ This **cooperativity length** sets the minimum shear band width. Typical values:
 - :math:`D_\lambda \sim 10^{-9}` to :math:`10^{-12}` m^2/s
 - :math:`t_{eq} \sim 1` to :math:`1000` s
 - :math:`\xi \sim 1~\mu\text{m}` to :math:`1` mm
+
+``DMTNonlocal`` bounds ``D_lambda`` to [1e-10, 1e-2] m^2/s (default 1e-6). For a smaller value,
+widen the bounds first: ``model.parameters.get("D_lambda").bounds = (1e-12, 1e-2)``.
 
 **Physical interpretation**: Structure rearrangements are not purely local but involve
 cooperative motion of neighboring material elements over distance :math:`\xi`.

@@ -563,7 +563,9 @@ Creep (Step Stress)
 
 **Protocol:** Apply constant total shear stress :math:`\sigma_{xy}(t) = \sigma_0\,H(t)`.
 
-**Stress-control closure:** The applied stress constraint gives:
+**Stress-control closure:** For a solvent with
+:math:`\eta_s > 10^{-7}\eta_p` the applied stress constraint gives (smaller
+:math:`\eta_s` is treated as in the note below):
 
 .. math::
 
@@ -594,6 +596,12 @@ where :math:`\dot{\gamma}` in the stress equations is evaluated from the closure
 each time step.
 
 **Initial conditions:** :math:`\tau_{xx} = \tau_{yy} = \tau_{xy} = \tau_{zz} = \gamma = 0`
+for :math:`\eta_s > 10^{-7}\eta_p`. Otherwise (including :math:`\eta_s = 0`) the
+state starts from the elastic jump
+:math:`\gamma(0^+) = (\sigma_0/G)(\eta_p/\eta_0)^2`,
+:math:`\tau_{xy} = G\,\gamma(0^+)`, :math:`\tau_{xx} = G\,\gamma(0^+)^2`,
+:math:`\tau_{yy} = \tau_{zz} = 0`, with :math:`G = \eta_p/\lambda` and
+:math:`\eta_0 = \eta_p + \eta_s`.
 
 **Creep compliance:**
 
@@ -611,22 +619,36 @@ each time step.
      - :math:`J(t)`
      - Physics
    * - :math:`t \to 0^+`
-     - :math:`J_0 = 1/G = \lambda/\eta_p`
-     - Instantaneous elastic compliance
+     - :math:`J(0^+) = 1/G = \lambda/\eta_p` for :math:`\eta_s = 0`;
+       :math:`J(0^+) = 0` for :math:`\eta_s > 10^{-7}\eta_p`
+     - The solvent resists an instantaneous strain
    * - :math:`t \to \infty`
      - :math:`J(t) \sim t/\eta_0`
      - Steady-state viscous flow
 
+In the linear regime (:math:`\sigma_0/G \ll 1`) the compliance is that of the
+Jeffreys fluid,
+
+.. math::
+
+   J(t) = \frac{t}{\eta_0} + \frac{1}{G}\left(\frac{\eta_p}{\eta_0}\right)^2
+   \left(1 - e^{-t\,\eta_0/(\lambda\eta_s)}\right),
+
+which reduces to :math:`J(t) = 1/G + t/\eta_0` for :math:`\eta_s = 0`.
+
 **Recovery after unloading** (stress removed at :math:`t = t_1`):
 
-- Elastic strain recovered: :math:`\Delta\gamma_{\text{rec}} \approx \sigma_0/G`
+- Elastic strain recovered (linear regime, after steady flow is reached):
+  :math:`\Delta\gamma_{\text{rec}} \approx (\sigma_0/G)(\eta_p/\eta_0)^2`
 - Permanent (viscous) strain: :math:`\gamma_{\text{perm}} = \gamma(t_1) - \Delta\gamma_{\text{rec}}`
 
 .. note::
 
-   When :math:`\eta_s = 0` (no solvent), the stress-control closure becomes
-   singular. This case requires a DAE (differential-algebraic equation) solver
-   or reformulation.
+   For :math:`\eta_s = 0`, or :math:`\eta_s \le 10^{-7}\eta_p`, the closure
+   above is singular or unresolvable. RheoJAX then solves the index-reduced
+   constraint :math:`d\tau_{xy}/dt = 0` (drift-corrected over the time
+   :math:`\lambda`) from the elastic jump. No solvent viscosity is added, and
+   steady states are exact.
 
 Small-Amplitude Oscillatory Shear (SAOS)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1173,9 +1195,11 @@ From Creep
 
 **Primary outputs:**
 
-- **Instantaneous compliance**: :math:`J_0 = 1/G = \lambda/\eta_p`
+- **Instantaneous compliance**: :math:`J(0^+) = 1/G = \lambda/\eta_p` for
+  :math:`\eta_s = 0`; zero for :math:`\eta_s > 10^{-7}\eta_p`
 - **Steady-state viscosity**: Long-time slope :math:`dJ/dt \to 1/\eta_0`
-- **Elastic recovery** (after unloading): Recoverable strain :math:`\approx \sigma_0/G`
+- **Elastic recovery** (after unloading, linear regime): Recoverable strain
+  :math:`\approx (\sigma_0/G)(\eta_p/\eta_0)^2`
 - **Retardation spectrum**: Transition from elastic to viscous response
 
 From LAOS
@@ -1539,7 +1563,7 @@ Normal Stress Prediction
    N1, N2 = model.predict_normal_stresses(gamma_dot)
 
    # Verify diagnostic ratio
-   ratio = N2 / N1  # Should equal -alpha/2 = -0.15 (for alpha=0.3)
+   ratio = N2 / N1  # → -alpha/2 = -0.15 (for alpha=0.3) as gamma_dot → 0
 
 Startup with Overshoot
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -1586,7 +1610,7 @@ Bayesian Fitting
    from rheojax.core.data import RheoData
 
    # Create data object
-   data = RheoData(x=omega, y=G_star, test_mode='oscillation')
+   data = RheoData(x=omega, y=G_star, initial_test_mode='oscillation')
 
    # NLSQ warm-start
    model.fit(data)

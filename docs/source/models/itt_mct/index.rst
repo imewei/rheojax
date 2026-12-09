@@ -110,7 +110,7 @@ Key Parameters
 - :math:`\varepsilon` **(epsilon)**: Separation parameter controlling distance from glass transition
 
   - :math:`\varepsilon < 0`: Ergodic fluid
-  - :math:`\varepsilon = 0`: Critical point
+  - :math:`\varepsilon = 0`: Critical point (arrested; counted as glass)
   - :math:`\varepsilon > 0`: Glass state
 
 - :math:`\gamma_c`: Critical strain for cage breaking (~0.05-0.2)

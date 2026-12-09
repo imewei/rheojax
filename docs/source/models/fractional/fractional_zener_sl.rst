@@ -8,7 +8,7 @@ Quick Reference
 
 - **Use when:** Solid-like behavior with equilibrium plateau and fractional relaxation tails
 - **Parameters:** 4 (Ge, :math:`c_{\alpha, \alpha, \tau}`)
-- **Key equation:** :math:`G(t) = G_e + c_\alpha t^{-\alpha} E_{1-\alpha,1}(-(t/\tau)^{1-\alpha})`
+- **Key equation:** :math:`G(t) = G_e + c_\alpha t^{-\alpha} E_{1-\alpha,1-\alpha}(-(t/\tau)^{1-\alpha})`
 - **Test modes:** Oscillation, relaxation, creep
 - **Material examples:** Viscoelastic solids with finite equilibrium modulus and power-law relaxation
 
@@ -36,7 +36,7 @@ Notation Guide
    * - :math:`\tau`
      - s
      - Relaxation time (characteristic timescale)
-   * - :math:`E_{1-\alpha,1}(z)`
+   * - :math:`E_{1-\alpha,1-\alpha}(z)`
      - dimensionless
      - Two-parameter Mittag-Leffler function
 
@@ -85,9 +85,9 @@ with a springpot–dashpot series branch. Write :math:`q=1-\alpha` and
 
 At low frequency :math:`G^*\to G_e`; at high frequency the branch modulus
 grows as :math:`(i\omega)^\alpha` for interior orders. The exact creep
-compliance is bounded by :math:`1/G_e`. RheoJAX computes creep by a
-finite-window Prony approximation. Check the initial and asymptotic
-values before extrapolating. With fixed :math:`c_\alpha,\tau`, the
+compliance is bounded by :math:`1/G_e`. RheoJAX computes creep by
+numerical inversion (fixed Talbot contour) of the exact transform;
+:math:`J(0)=0` and :math:`J(t)\to1/G_e`. With fixed :math:`c_\alpha,\tau`, the
 formal limits :math:`\alpha\to0` and :math:`\alpha\to1` give
 classical Zener and Kelvin–Voigt, respectively.
 
@@ -258,7 +258,8 @@ Fitting Guidance
 
    # From stress relaxation G(t)
    Ge_init = G(t → ∞)  # Equilibrium modulus
-   c_alpha_init = (G(t=0) - Ge_init) * tau_init**alpha_init
+   # t_1: earliest measured time > 0, with t_1 << tau (G diverges at t = 0)
+   c_alpha_init = (G(t_1) - Ge_init) * Gamma(1 - alpha_init) * t_1**alpha_init
    tau_init = inflection point time
 
 **Optimization Tips:**
@@ -378,8 +379,7 @@ Given fitted parameters Ge = 1.0 MPa, :math:`c_{\alpha}` = 0.5 MPa·s^0.5, :math
    G_star = model.predict(omega, test_mode='oscillation')
 
    # Separate storage and loss moduli
-   G_prime = jnp.real(G_star)
-   G_double_prime = jnp.imag(G_star)
+   G_prime, G_double_prime = G_star[:, 0], G_star[:, 1]  # columns: G', G''
 
    # Find crossover frequency (G' = G")
    crossover_idx = jnp.argmin(jnp.abs(G_prime - G_double_prime))
@@ -396,7 +396,7 @@ Given fitted parameters Ge = 1.0 MPa, :math:`c_{\alpha}` = 0.5 MPa·s^0.5, :math
    for alpha_val in alphas:
        model.parameters.set_value('alpha', alpha_val)
        G_star = model.predict(omega, test_mode='oscillation')
-       G_prime = jnp.real(G_star)
+       G_prime = G_star[:, 0]
 
        # Calculate decades of dispersion (width where G' varies significantly)
        G_range = jnp.where((G_prime > 1.1*Ge) & (G_prime < 0.9*G_max))
@@ -441,11 +441,11 @@ Basic Fitting
    G_star = G_prime + 1j * G_double_prime
 
    # Create RheoData object
-   data = RheoData(x=omega, y=G_star, test_mode='oscillation')
+   data = RheoData(x=omega, y=G_star, initial_test_mode='oscillation')
 
    # Initialize and fit model
    model = FractionalZenerSolidLiquid()
-   result = model.fit(data)
+   result = model.fit(data, return_result=True)
 
    # Access fitted parameters
    print(f"Ge = {model.parameters.get_value('Ge'):.2e} Pa")
@@ -485,11 +485,12 @@ Bayesian Inference
 
    # Check convergence diagnostics
    import arviz as az
-   inference_data = az.from_numpyro(result)
-   print(az.summary(inference_data, hdi_prob=0.95))
+   inference_data = result.to_inference_data()
+   print(az.summary(inference_data, ci_prob=0.95, round_to="none"))
 
    # Visualize posterior distributions
-   az.plot_pair(inference_data, divergences=True)
+   az.plot_pair(inference_data, var_names=['Ge', 'c_alpha', 'alpha', 'tau'],
+                visuals={'divergence': True})
 
 Advanced Usage with Pipeline
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -500,13 +501,13 @@ Advanced Usage with Pipeline
 
    # Complete workflow: load, fit, plot, save
    pipeline = (Pipeline()
-       .load('experimental_data.csv', x_col='omega', y_col='G_star')
+       .load('experimental_data.csv', x_col='omega', y_cols=['G_prime', 'G_double_prime'])
        .fit('fractional_zener_sl')
        .plot(style='publication')
        .save('results.hdf5'))
 
    # Access fitted model
-   model = pipeline.model
+   model = pipeline.get_last_model()
    print(f"Equilibrium modulus: {model.parameters.get_value('Ge'):.2e} Pa")
 
 Time-Temperature Superposition

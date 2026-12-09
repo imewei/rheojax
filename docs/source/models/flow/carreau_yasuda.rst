@@ -486,11 +486,11 @@ Two-stage fitting often works best:
 
    # Stage 1: Carreau fit (fixed a=2)
    model.parameters.set_value('a', 2.0)
-   model.parameters.get('a').vary = False
+   model.parameters.fix('a')
    model.fit(gamma_dot, eta, test_mode='flow_curve')
 
    # Stage 2: Release a and refine
-   model.parameters.get('a').vary = True
+   model.parameters.unfix('a')
    model.fit(gamma_dot, eta, test_mode='flow_curve')
 
 Troubleshooting
@@ -559,17 +559,17 @@ Two-Stage Fitting
 
    # Stage 1: Carreau fit (fix a=2)
    model.parameters.set_value('a', 2.0)
-   model.parameters.get('a').vary = False
+   model.parameters.fix('a')
    model.fit(gamma_dot, eta, test_mode='flow_curve')
 
    # Check if Carreau is sufficient
-   r2_carreau = model.r_squared
+   r2_carreau = model.score(gamma_dot, eta)
    print(f"Carreau R² = {r2_carreau:.5f}")
 
    # Stage 2: Full Carreau-Yasuda (release a)
-   model.parameters.get('a').vary = True
+   model.parameters.unfix('a')
    model.fit(gamma_dot, eta, test_mode='flow_curve')
-   r2_cy = model.r_squared
+   r2_cy = model.score(gamma_dot, eta)
 
    # Compare improvement
    delta_r2 = r2_cy - r2_carreau
@@ -600,8 +600,9 @@ Bayesian Inference
 
    intervals = model.get_credible_intervals(result.posterior_samples)
    for param in ['eta0', 'eta_inf', 'lambda_', 'n', 'a']:
-       ci = intervals[param]
-       print(f"{param}: {ci['mean']:.3f} [{ci['hdi_2.5%']:.3f}, {ci['hdi_97.5%']:.3f}]")
+       low, high = intervals[param]
+       mean = result.posterior_samples[param].mean()
+       print(f"{param}: {mean:.3f} [{low:.3f}, {high:.3f}]")
 
 Computational Implementation
 ----------------------------

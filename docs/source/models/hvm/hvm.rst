@@ -286,7 +286,7 @@ closed-form solutions, see :doc:`hvm_protocols`.
      - Bi-exponential + :math:`G_P` plateau; TST gives KWW-like decay
    * - :ref:`Creep <hvm-creep>`
      - ODE
-     - Two retardation times + vitrimer plastic creep :math:`\delta J(t)`
+     - Two retardation times (exact inverse of :math:`G(t)` in the linear regime)
    * - :ref:`LAOS <hvm-laos>`
      - ODE
      - TST generates odd harmonics; :math:`N_1` at :math:`2\omega`

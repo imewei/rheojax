@@ -519,7 +519,7 @@ The table below provides a comprehensive overview of all models across key chara
      - No
      - ★★★★☆
      - N/A
-     - Spatially-resolved shear banding with tensor diffusion
+     - Spatially-resolved PDE with tensor diffusion
 
    * - :doc:`HVM Local </models/hvm/hvm>`
      - HVM
@@ -1160,9 +1160,9 @@ VLB Transient Network Models (4 models)
 * **Start here:** VLBLocal — 2 params (:math:`G_0, k_d`), analytical everywhere
 * **Broad spectrum:** VLBMultiNetwork — N modes + optional permanent network + solvent
 * **Nonlinear:** VLBVariant — Bell shear thinning, FENE bounded extension, temperature
-* **Shear banding:** VLBNonlocal — spatially-resolved PDE with banding detection
+* **Gap-resolved:** VLBNonlocal — spatially-resolved PDE (monotonic VLB flow curves: no steady banding)
 
-**Typical applications:** PVA-borax hydrogels, boronate ester gels, vitrimers, telechelic polymers, supramolecular networks, shear-banding wormlike micelles.
+**Typical applications:** PVA-borax hydrogels, boronate ester gels, vitrimers, telechelic polymers, supramolecular networks, wormlike micelles (without shear banding).
 
 **Comparison with TNT:**
 
@@ -1460,8 +1460,8 @@ Bayesian Inference Support
 ---------------------------
 
 **Bayesian workflows** use NumPyro NUTS for supported models and protocols.
-The isotropic ITT-MCT model supports deterministic fitting. Its Bayesian
-``model_function`` raises ``NotImplementedError``.
+The ITT-MCT models (schematic and isotropic) support deterministic fitting only.
+Their Bayesian ``model_function`` raises ``NotImplementedError``.
 
 * `.fit()` - Fast NLSQ point estimation
 * `.fit_bayesian()` - Full posterior sampling with MCMC

@@ -20,11 +20,11 @@ Quick Reference
    * - **Parameters:**
      - 4 parameters: :math:`G` (Pa), :math:`\tau_b` (s), :math:`\kappa` (creation enhancement factor, dimensionless 0-5), :math:`\eta_s` (Pa·s)
    * - **Key equation:**
-     - Creation rate: :math:`k_{on}(S) = \frac{1}{\tau_b} \left(1 + \kappa \left(\text{tr}(S) - 3\right)\right)`
+     - Creation rate: :math:`k_{on}(S) = \frac{1}{\tau_b} \left(1 + \kappa \left(\sqrt{\text{tr}(S)/3} - 1\right)\right)`
    * - **Test modes:**
      - All 6: FLOW_CURVE, OSCILLATION, STARTUP, RELAXATION, CREEP, LAOS
    * - **Material examples:**
-     - Strain-crystallizing rubbers, mechanophore-activated networks, strain-induced gelation systems, adaptive polymers
+     - Strain-crystallizing rubbers, mechanophore-activated networks, adaptive polymers
    * - **Key characteristics:**
      - Strain hardening through enhanced crosslink formation, positive feedback under extension
 
@@ -89,7 +89,7 @@ Several physical systems exhibit strain-enhanced crosslinking:
 
 2. **Mechanophore-activated networks**: Chemical groups that become reactive when subjected to mechanical force. Chain extension activates binding sites that were previously inaccessible.
 
-3. **Stretch-induced gelation**: Some polymer solutions gel more rapidly under extension as chain stretching promotes intermolecular contacts and association.
+3. **Stretch-induced gelation**: Some polymer solutions gel more rapidly under extension as chain stretching promotes intermolecular contacts and association. (The model captures the faster association, not a sol-gel transition.)
 
 4. **Adaptive hydrogels**: Biomimetic networks where mechanical loading triggers crosslink formation, similar to biological tissue remodeling.
 
@@ -106,7 +106,7 @@ Both lead to strain hardening, but through different mechanisms. The stretch-cre
 Positive Feedback and Stability
 --------------------------------
 
-The coupling :math:`k_{on} \propto (1 + \kappa(\text{tr}(S) - 3))` creates positive feedback:
+The coupling :math:`k_{on} \propto (1 + \kappa(\sqrt{\text{tr}(S)/3} - 1))` creates positive feedback:
 
 1. External force stretches chains → :math:`\text{tr}(S)` increases
 2. Enhanced creation rate → more crosslinks form
@@ -135,7 +135,7 @@ The core physical idea is that bond formation probability increases with chain e
 
 **Force-activated chemistry**: Mechanical force lowers activation barriers for certain chemical reactions (mechanophore activation).
 
-The mean-field coupling :math:`k_{on} \propto \text{tr}(S)` assumes that bond creation rate scales with the average mean-square chain stretch. More sophisticated treatments could use the full distribution of chain stretches, but the mean-field approximation captures the essential physics.
+The mean-field coupling :math:`k_{on} \propto 1 + \kappa(\sqrt{\text{tr}(S)/3} - 1)` assumes that bond creation rate varies with the average root-mean-square chain stretch. More sophisticated treatments could use the full distribution of chain stretches, but the mean-field approximation captures the essential physics.
 
 Strain Crystallization Physics
 -------------------------------
@@ -169,12 +169,12 @@ The model assumes all chains see the same average stretch :math:`\text{tr}(S)/3`
 - Network heterogeneity (defects, entanglements) causes local variations
 - Flow history affects different chain populations differently
 
-Despite these simplifications, the mean-field coupling :math:`\kappa(\text{tr}(S) - 3)` provides a tractable framework that captures qualitative behavior and can guide experimental design.
+Despite these simplifications, the mean-field coupling :math:`\kappa(\sqrt{\text{tr}(S)/3} - 1)` provides a tractable framework that captures qualitative behavior and can guide experimental design.
 
 Stability and Bounds
 ---------------------
 
-The linear coupling :math:`k_{on} = (1/\tau_b)(1 + \kappa(\text{tr}(S) - 3))` has no built-in saturation. For very large :math:`\kappa` or :math:`\text{tr}(S)`, the creation rate can become arbitrarily large, potentially leading to numerical instability or unphysical predictions.
+The linear coupling :math:`k_{on} = (1/\tau_b)(1 + \kappa(\sqrt{\text{tr}(S)/3} - 1))` has no built-in saturation. For very large :math:`\kappa` or :math:`\text{tr}(S)`, the creation rate can become arbitrarily large, potentially leading to numerical instability or unphysical predictions.
 
 Practical considerations:
 
@@ -193,39 +193,15 @@ The key modification is the stretch-dependent creation rate:
 
 .. math::
 
-   k_{on}(S) = \frac{1}{\tau_b} \left(1 + \kappa \left(\text{tr}(S) - 3\right)\right)
+   k_{on}(S) = \frac{1}{\tau_b} \left(1 + \kappa \left(\sqrt{\text{tr}(S)/3} - 1\right)\right)
 
 The conformation tensor :math:`S` evolves according to:
 
 .. math::
 
-   \frac{dS}{dt} = \kappa_{flow} \cdot S + S \cdot \kappa_{flow}^T - k_{off}(S - S_{eq})
+   \frac{dS}{dt} = \kappa_{flow} \cdot S + S \cdot \kappa_{flow}^T + k_{on}(S) I - k_{off} S
 
-where :math:`k_{off} = 1/\tau_b` and the equilibrium tensor :math:`S_{eq}` is determined by the balance of creation and destruction.
-
-At equilibrium (rest), :math:`dS/dt = 0` implies:
-
-.. math::
-
-   k_{on}(S_{eq}) S_{eq} = k_{off} I
-
-For the base model (:math:`\kappa = 0`), :math:`k_{on} = k_{off}`, so :math:`S_{eq} = I`.
-
-For stretch-creation (:math:`\kappa > 0`), the equilibrium is modified:
-
-.. math::
-
-   \left(1 + \kappa(\text{tr}(S_{eq}) - 3)\right) S_{eq} = I
-
-This is a nonlinear equation for :math:`S_{eq}`. For small :math:`\kappa`, :math:`S_{eq} \approx I` (perturbation). For large :math:`\kappa`, :math:`S_{eq}` can deviate significantly.
-
-However, in the current implementation, the creation term is written as:
-
-.. math::
-
-   \frac{dS}{dt} = \kappa_{flow} \cdot S + S \cdot \kappa_{flow}^T - \frac{1}{\tau_b}(S - I) - \frac{\kappa}{\tau_b}(\text{tr}(S) - 3) I
-
-This form separates the base creation-destruction term :math:`-(1/\tau_b)(S - I)` from the stretch-enhancement correction :math:`-(\kappa/\tau_b)(\text{tr}(S) - 3) I`.
+where :math:`k_{off} = 1/\tau_b`. At rest :math:`\text{tr}(I) = 3`, so :math:`k_{on} = k_{off}` and :math:`S = I` is an equilibrium for every :math:`\kappa`.
 
 Constitutive Equation (Stress)
 -------------------------------
@@ -252,21 +228,17 @@ For steady simple shear :math:`\dot{\gamma}`, the velocity gradient is:
 
    \kappa_{flow} = \begin{pmatrix} 0 & \dot{\gamma} & 0 \\ 0 & 0 & 0 \\ 0 & 0 & 0 \end{pmatrix}
 
-At steady state, :math:`dS/dt = 0`. The conformation tensor components :math:`S_{xx}`, :math:`S_{xy}`, :math:`S_{yy}` satisfy:
+At steady state, :math:`dS/dt = 0`. With :math:`\text{Wi} = \dot{\gamma}\tau_b` and :math:`\lambda = \sqrt{\text{tr}(S)/3}`:
 
 .. math::
 
-   \dot{\gamma} S_{xy} &= \frac{1}{\tau_b}(S_{xx} - 1) + \frac{\kappa}{\tau_b}(\text{tr}(S) - 3)
+   S_{yy} = S_{zz} = 1 + \kappa(\lambda - 1), \quad S_{xy} = \text{Wi}\, S_{yy}, \quad S_{xx} = S_{yy} (1 + 2\,\text{Wi}^2)
+
+so that :math:`\lambda^2 = a\,(1 + \kappa(\lambda - 1))` with :math:`a = 1 + 2\,\text{Wi}^2/3`, and
 
 .. math::
 
-   \dot{\gamma}(S_{yy} - S_{xx}) &= \frac{1}{\tau_b} S_{xy}
-
-.. math::
-
-   0 &= \frac{1}{\tau_b}(S_{yy} - 1) + \frac{\kappa}{\tau_b}(\text{tr}(S) - 3)
-
-where :math:`\text{tr}(S) = S_{xx} + S_{yy} + S_{zz}` and :math:`S_{zz} = 1 + (\kappa/\tau_b)(\text{tr}(S) - 3)`.
+   \lambda = \frac{a\kappa + \sqrt{a^2\kappa^2 + 4a(1 - \kappa)}}{2}
 
 The shear stress is:
 
@@ -274,14 +246,14 @@ The shear stress is:
 
    \sigma_{xy} = G S_{xy} + \eta_s \dot{\gamma}
 
-This is a nonlinear system coupling :math:`S_{xx}, S_{xy}, S_{yy}` through :math:`\text{tr}(S)`. For :math:`\kappa = 0`, the system decouples and reduces to the base model's analytical solution.
+For :math:`\kappa = 0` this reduces to the base model's analytical solution.
 
-For :math:`\kappa > 0`, numerical root-finding is required. The solution exhibits strain hardening: :math:`\sigma_{xy}` increases more steeply with :math:`\dot{\gamma}` compared to :math:`\kappa = 0`.
+For :math:`\kappa > 0`, the solution exhibits strain hardening: :math:`\sigma_{xy}` increases more steeply with :math:`\dot{\gamma}` compared to :math:`\kappa = 0`.
 
 Small Amplitude Oscillatory Shear (SAOS)
 -----------------------------------------
 
-For linearized perturbations around equilibrium :math:`S = I + \epsilon e^{i\omega t}`, the stretch-creation correction :math:`\kappa(\text{tr}(S) - 3)` is second-order in :math:`\epsilon` and does not affect the linear viscoelastic response.
+For linearized perturbations around equilibrium :math:`S = I + \epsilon e^{i\omega t}`, the stretch-creation correction :math:`\kappa(\sqrt{\text{tr}(S)/3} - 1)` is second-order in :math:`\epsilon` and does not affect the linear viscoelastic response.
 
 Thus, the complex modulus for SAOS is identical to the base model:
 
@@ -306,15 +278,9 @@ Starting from rest (:math:`S(0) = I`), apply :math:`\dot{\gamma}` and integrate:
 
 .. math::
 
-   \frac{dS}{dt} = \kappa_{flow} \cdot S + S \cdot \kappa_{flow}^T - \frac{1}{\tau_b}(S - I) - \frac{\kappa}{\tau_b}(\text{tr}(S) - 3) I
+   \frac{dS}{dt} = \kappa_{flow} \cdot S + S \cdot \kappa_{flow}^T + k_{on}(S) I - \frac{1}{\tau_b} S
 
-The stress :math:`\sigma_{xy}(t) = G S_{xy}(t) + \eta_s \dot{\gamma}` initially grows as chains stretch, potentially overshoots if :math:`\kappa` enhances the transient buildup, and then decays to the steady-state value.
-
-The magnitude and timing of the overshoot depend on :math:`\kappa`:
-
-- :math:`\kappa = 0`: Standard Tanaka-Edwards overshoot (moderate)
-- :math:`\kappa > 0`: Enhanced overshoot due to faster creation during transient stretching
-- :math:`\kappa \gg 1`: Pronounced overshoot, potentially delayed relaxation
+The stress :math:`\sigma_{xy}(t) = G S_{xy}(t) + \eta_s \dot{\gamma}` rises monotonically to the steady-state value: there is no overshoot for any :math:`\kappa \geq 0`. Larger :math:`\kappa` raises the steady-state value.
 
 Stress Relaxation After Cessation
 ----------------------------------
@@ -323,11 +289,9 @@ After stopping flow from steady state, the conformation tensor relaxes:
 
 .. math::
 
-   \frac{dS}{dt} = -\frac{1}{\tau_b}(S - I) - \frac{\kappa}{\tau_b}(\text{tr}(S) - 3) I
+   \frac{dS}{dt} = k_{on}(S) I - \frac{1}{\tau_b} S
 
-The relaxation is no longer single-exponential due to the coupling between :math:`S` components through :math:`\text{tr}(S)`.
-
-For small :math:`\kappa`, the relaxation is approximately exponential with timescale :math:`\tau_b`. For larger :math:`\kappa`, the decay is slower initially (creation resists relaxation) then faster as :math:`\text{tr}(S) \to 3`.
+The creation term is isotropic, so the shear component obeys :math:`dS_{xy}/dt = -S_{xy}/\tau_b` and the shear stress relaxes as a single exponential, :math:`\exp(-t/\tau_b)`, for every :math:`\kappa`. Only the normal components feel the coupling through :math:`\text{tr}(S)`.
 
 Creep and Recovery
 ------------------
@@ -414,7 +378,7 @@ This is the key parameter that distinguishes the stretch-creation variant.
 
 - Strain-crystallizing rubber: :math:`\kappa \sim 0.5 - 1.5`
 - Mechanophore networks: :math:`\kappa \sim 0.2 - 1.0` (depends on activation force)
-- Stretch-induced gelation: :math:`\kappa \sim 1 - 3`
+- Stretch-promoted association: :math:`\kappa \sim 1 - 3`
 
 **Fitting strategy**: Start with :math:`\kappa = 0` (base model), fit SAOS to get :math:`G, \tau_b`. Then fit nonlinear startup or flow curve with :math:`\kappa > 0` as the only free parameter.
 
@@ -435,7 +399,7 @@ Assumptions
 
 2. **Mean-field stretch coupling**: All chains see average :math:`\text{tr}(S)/3`. Ignores distribution of chain extensions.
 
-3. **Linear coupling**: :math:`k_{on} \propto (1 + \kappa(\text{tr}(S) - 3))` is the simplest functional form. Real systems may saturate at large stretch.
+3. **Linear coupling**: :math:`k_{on} \propto (1 + \kappa(\sqrt{\text{tr}(S)/3} - 1))` is the simplest functional form. Real systems may saturate at large stretch.
 
 4. **Affine deformation**: Chains deform with the continuum (no slip, no reptation). Valid for well-crosslinked networks.
 
@@ -490,7 +454,7 @@ For :math:`\gamma_0 \sim 0.1 - 1` or :math:`\text{Wi} = \dot{\gamma}\tau_b \sim 
 - Stress begins to exceed linear prediction
 - Strain hardening becomes measurable
 - :math:`\kappa` controls magnitude of enhancement
-- Startup overshoot is amplified
+- Startup stress rises to a higher steady value (no overshoot)
 
 **Signature**: Flow curve :math:`\sigma(\dot{\gamma})` curves upward relative to base model.
 
@@ -512,14 +476,10 @@ Startup Transients
 Upon imposing :math:`\dot{\gamma}`:
 
 1. **Initial loading** (:math:`t \ll \tau_b`): Elastic response, :math:`S` grows affinely
-2. **Overshoot** (:math:`t \sim \tau_b`): Competition between stretching and breakage, enhanced by :math:`\kappa > 0`
-3. **Decay to steady state** (:math:`t \gg \tau_b`): Network reaches new equilibrium structure
+2. **Network build-up** (:math:`t \sim \tau_b`): Competition between stretching and breakage, enhanced by :math:`\kappa > 0`
+3. **Steady state** (:math:`t \gg \tau_b`): Stress approaches its steady value from below (no overshoot)
 
-Effect of :math:`\kappa`:
-
-- :math:`\kappa = 0`: Moderate overshoot
-- :math:`\kappa \sim 1`: Enhanced overshoot (more chains created during loading)
-- :math:`\kappa > 2`: Pronounced overshoot, delayed relaxation
+Larger :math:`\kappa` raises the steady-state stress.
 
 Steady-State Flow
 -----------------
@@ -527,7 +487,7 @@ Steady-State Flow
 At :math:`t \to \infty`, the network reaches a balance between stretch-enhanced creation and constant breakage.
 
 - Low :math:`\text{Wi}`: Newtonian-like (:math:`\sigma \propto \dot{\gamma}`)
-- High :math:`\text{Wi}`: Strain hardening (:math:`\sigma \propto \dot{\gamma}^{1+\alpha}` with :math:`\alpha > 0` depending on :math:`\kappa`)
+- High :math:`\text{Wi}`: Shear thickening (:math:`\sigma \propto \dot{\gamma}^{3}` for any :math:`\kappa > 0`)
 
 The flow curve :math:`\sigma_{xy}(\dot{\gamma})` is steeper than the base model, indicating enhanced resistance to flow due to more crosslinks forming under deformation.
 
@@ -546,8 +506,8 @@ From SAOS Data
 From Startup Shear
 ------------------
 
-- **Overshoot magnitude** sensitive to :math:`\kappa`
-- **Time to peak** modified by creation enhancement
+- **Stress level at long times** sensitive to :math:`\kappa`
+- **Approach to steady state** modified by creation enhancement (monotonic)
 - Compare to base model (:math:`\kappa = 0`) to isolate effect
 
 **Strategy**: Fit base model to SAOS, then fit startup with :math:`\kappa` as single free parameter.
@@ -583,7 +543,7 @@ Recommended Test Sequence
 
 1. **SAOS** (0.001 - 100 rad/s): Determine :math:`G, \tau_b, \eta_s` with base model (:math:`\kappa = 0`)
 
-2. **Startup shear** (3-5 rates spanning :math:`\text{Wi} = 0.1 - 10`): Measure overshoot, compare to base model
+2. **Startup shear** (3-5 rates spanning :math:`\text{Wi} = 0.1 - 10`): Measure the stress growth, compare to base model
 
 3. **Steady flow curve** (logarithmic spacing, :math:`\dot{\gamma} = 0.001 - 100` s⁻¹): Quantify strain hardening
 
@@ -657,33 +617,27 @@ The ODE right-hand side :math:`dS/dt` is JIT-compiled for efficiency:
 .. code-block:: python
 
    @jax.jit
-   def ode_rhs(S, kappa_flow, kappa):
-       trace_S = jnp.trace(S)
-       dSdt = (jnp.dot(kappa_flow, S) + jnp.dot(S, kappa_flow.T)
-               - (1/tau_b) * (S - jnp.eye(3))
-               - (kappa/tau_b) * (trace_S - 3) * jnp.eye(3))
-       return dSdt
+   def ode_rhs(S, kappa_flow, kappa, tau_b):
+       stretch = jnp.sqrt(jnp.trace(S) / 3.0)
+       k_on = jnp.maximum(1.0 + kappa * (stretch - 1.0), 0.0) / tau_b
+       return (jnp.dot(kappa_flow, S) + jnp.dot(S, kappa_flow.T)
+               + k_on * jnp.eye(3) - S / tau_b)
 
 JAX automatically differentiates this for use in NLSQ fitting (Jacobian-based optimization).
 
 Steady-State Root Finding
 --------------------------
 
-For flow curve prediction, solve :math:`dS/dt = 0`:
+For the flow curve, :math:`dS/dt = 0` has the closed-form solution given above:
 
 .. code-block:: python
 
-   from jax.scipy.optimize import root
-
-   def residual(S_flat, gamma_dot, kappa):
-       S = S_flat.reshape(3, 3)
-       dSdt = ode_rhs(S, kappa_flow(gamma_dot), kappa)
-       return dSdt.flatten()
-
-   S_ss = root(residual, S_init.flatten(), gamma_dot, kappa).reshape(3, 3)
-   sigma = G * S_ss[0, 1] + eta_s * gamma_dot
-
-For :math:`\kappa > 0`, need good initial guess (e.g., base model solution or previous :math:`\dot{\gamma}` value).
+   def solve_steady_state(gamma_dot, kappa, G, tau_b, eta_s):
+       Wi = tau_b * gamma_dot
+       a = 1.0 + 2.0 * Wi**2 / 3.0
+       stretch = 0.5 * (a * kappa + jnp.sqrt((a * kappa)**2 + 4.0 * a * (1.0 - kappa)))
+       S_yy = 1.0 + kappa * (stretch - 1.0)
+       return G * Wi * S_yy + eta_s * gamma_dot
 
 Vectorization for Efficiency
 -----------------------------
@@ -692,7 +646,7 @@ When predicting over arrays of :math:`\dot{\gamma}` or :math:`\omega`, use `jax.
 
 .. code-block:: python
 
-   predict_single = lambda gamma_dot: solve_steady_state(gamma_dot, kappa)
+   predict_single = lambda gamma_dot: solve_steady_state(gamma_dot, kappa, G, tau_b, eta_s)
    predict_vectorized = jax.vmap(predict_single)
    sigma_array = predict_vectorized(gamma_dot_array)
 
@@ -726,13 +680,13 @@ Fit base model (:math:`\kappa = 0`) to determine:
 
 **Step 2: Nonlinear startup (validate base)**
 
-Predict startup with :math:`\kappa = 0`, check agreement with data. If overshoot is under-predicted, proceed to Step 3.
+Predict startup with :math:`\kappa = 0`, check agreement with data. If the stress is under-predicted, proceed to Step 3.
 
 **Step 3: Fit :math:`\kappa` from startup or flow curve**
 
 With :math:`G, \tau_b, \eta_s` fixed, optimize :math:`\kappa` to match:
 
-- Startup overshoot magnitude
+- Startup stress growth
 - Flow curve curvature at high :math:`\text{Wi}`
 
 **Step 4: Joint refinement (optional)**
@@ -785,15 +739,13 @@ RheoJAX uses NLSQ (JAX-accelerated Levenberg-Marquardt):
    result = model.fit(
        data,
        test_mode='startup',
+       gamma_dot=1.0,
        max_iter=5000,
-       ftol=1e-8,
-       xtol=1e-8,
    )
 
 For stretch-creation variant:
 
 - Increase `max_iter` to 5000-10000 if :math:`\kappa > 1`
-- Set `ftol=1e-8` for tight convergence
 - Monitor residuals: should decrease monotonically
 
 If fit fails to converge:
@@ -837,16 +789,16 @@ Basic Usage
    t = np.linspace(0, 10, 200)  # seconds
    sigma_exp = load_experimental_stress(t)  # Pa
 
-   data = RheoData(x=t, y=sigma_exp, test_mode='startup')
+   data = RheoData(x=t, y=sigma_exp, initial_test_mode='startup')
 
    # Fit model
    result = model.fit(data, gamma_dot=1.0)  # shear rate in s^-1
 
    # Inspect fitted parameters
-   print(f"G = {model.G.value:.2e} Pa")
-   print(f"tau_b = {model.tau_b.value:.3f} s")
-   print(f"kappa = {model.kappa.value:.3f}")
-   print(f"eta_s = {model.eta_s.value:.2e} Pa·s")
+   print(f"G = {model.G:.2e} Pa")
+   print(f"tau_b = {model.tau_b:.3f} s")
+   print(f"kappa = {model.parameters.get_value('kappa'):.3f}")
+   print(f"eta_s = {model.eta_s:.2e} Pa·s")
 
    # Predict and plot
    sigma_pred = model.predict(t, test_mode='startup', gamma_dot=1.0)
@@ -868,10 +820,10 @@ SAOS Prediction
    omega = np.logspace(-2, 2, 50)  # rad/s
 
    # Set parameters manually or from previous fit
-   model.G.value = 1000.0        # Pa
-   model.tau_b.value = 1.0       # s
-   model.kappa.value = 0.5       # dimensionless
-   model.eta_s.value = 0.0       # Pa·s
+   model.parameters.set_value('G', 1000.0)      # Pa
+   model.parameters.set_value('tau_b', 1.0)     # s
+   model.parameters.set_value('kappa', 0.5)     # dimensionless
+   model.parameters.set_value('eta_s', 0.0)     # Pa·s
 
    # Predict complex modulus (kappa has no effect in linear regime)
    G_complex = model.predict(omega, test_mode='oscillation')
@@ -896,22 +848,22 @@ Flow Curve Prediction
 
    # Predict steady-state stress
    sigma = model.predict(gamma_dot, test_mode='flow_curve')
+   kappa = model.parameters.get_value('kappa')
 
    plt.loglog(gamma_dot, sigma)
    plt.xlabel('Shear rate (1/s)')
    plt.ylabel('Stress (Pa)')
-   plt.title(f'Flow curve (kappa = {model.kappa.value:.2f})')
+   plt.title(f'Flow curve (kappa = {kappa:.2f})')
    plt.show()
 
    # Compare with base model (kappa = 0)
-   model_base = TNTSingleMode(breakage="base")
-   model_base.G.value = model.G.value
-   model_base.tau_b.value = model.tau_b.value
-   model_base.eta_s.value = model.eta_s.value
+   model_base = TNTSingleMode(breakage="constant")
+   for name in ['G', 'tau_b', 'eta_s']:
+       model_base.parameters.set_value(name, model.parameters.get_value(name))
 
    sigma_base = model_base.predict(gamma_dot, test_mode='flow_curve')
 
-   plt.loglog(gamma_dot, sigma, label=f'Stretch-creation (κ={model.kappa.value:.2f})')
+   plt.loglog(gamma_dot, sigma, label=f'Stretch-creation (κ={kappa:.2f})')
    plt.loglog(gamma_dot, sigma_base, '--', label='Base (κ=0)')
    plt.xlabel('Shear rate (1/s)')
    plt.ylabel('Stress (Pa)')
@@ -924,19 +876,19 @@ Comparing Variants
 .. code-block:: python
 
    # Create three models: base, Bell, stretch-creation
-   model_base = TNTSingleMode(breakage="base")
+   model_base = TNTSingleMode(breakage="constant")
    model_bell = TNTSingleMode(breakage="bell")
    model_stretch = TNTSingleMode(breakage="stretch_creation")
 
    # Set common parameters
    for m in [model_base, model_bell, model_stretch]:
-       m.G.value = 1000.0
-       m.tau_b.value = 1.0
-       m.eta_s.value = 0.0
+       m.parameters.set_value('G', 1000.0)
+       m.parameters.set_value('tau_b', 1.0)
+       m.parameters.set_value('eta_s', 0.0)
 
    # Variant-specific parameters
-   model_bell.F_0.value = 50.0       # kT
-   model_stretch.kappa.value = 1.0   # dimensionless
+   model_bell.parameters.set_value('nu', 1.0)        # force sensitivity
+   model_stretch.parameters.set_value('kappa', 1.0)  # dimensionless
 
    # Predict startup
    t = np.linspace(0, 5, 200)
@@ -963,18 +915,18 @@ Composition with FENE
    # Combine stretch-creation with FENE (bounded extensibility)
    from rheojax.models import TNTSingleMode
 
-   model = TNTSingleMode(breakage="stretch_creation", elasticity="fene")
+   model = TNTSingleMode(breakage="stretch_creation", stress_type="fene")
 
    # Set FENE parameter (finite extensibility)
-   model.L.value = 10.0  # Maximum stretch ratio
+   model.parameters.set_value('L_max', 10.0)  # Maximum stretch ratio
 
    # Set stretch-creation parameter
-   model.kappa.value = 1.5
+   model.parameters.set_value('kappa', 1.5)
 
    # Other parameters
-   model.G.value = 5000.0
-   model.tau_b.value = 0.5
-   model.eta_s.value = 0.0
+   model.parameters.set_value('G', 5000.0)
+   model.parameters.set_value('tau_b', 0.5)
+   model.parameters.set_value('eta_s', 0.0)
 
    # Predict large-strain startup
    t = np.linspace(0, 3, 300)
@@ -998,19 +950,19 @@ Bayesian Inference
 
    from rheojax.pipeline import BayesianPipeline
 
-   # Load data
-   data = RheoData(x=t, y=sigma_exp, test_mode='startup')
+   # Load data (startup arrays from Basic Usage)
+   t = np.linspace(0, 10, 200)
+   data = RheoData(x=t, y=sigma_exp, initial_test_mode='startup')
 
    # Create pipeline
-   pipeline = BayesianPipeline()
+   pipeline = BayesianPipeline(data=data)
+   model = TNTSingleMode(breakage="stretch_creation")
 
    # Fit with NLSQ first (warm-start)
-   pipeline.set_model(model)
-   pipeline.set_data(data)
-   nlsq_result = pipeline.fit_nlsq(gamma_dot=1.0)
+   pipeline.fit_nlsq(model, gamma_dot=1.0)
 
    # Run Bayesian inference (NUTS sampler)
-   bayes_result = pipeline.fit_bayesian(
+   pipeline.fit_bayesian(
        num_warmup=1000,
        num_samples=2000,
        num_chains=4,
@@ -1022,6 +974,7 @@ Bayesian Inference
    pipeline.plot_trace()     # MCMC chains
 
    # Extract credible intervals
+   bayes_result = model.get_bayesian_result()
    intervals = model.get_credible_intervals(
        bayes_result.posterior_samples,
        credibility=0.95
@@ -1056,9 +1009,9 @@ As shown above, this is the recommended combination for large strains:
 
 .. code-block:: python
 
-   model = TNTSingleMode(breakage="stretch_creation", elasticity="fene")
+   model = TNTSingleMode(breakage="stretch_creation", stress_type="fene")
 
-- FENE bounds :math:`\text{tr}(S) < 3L^2`, preventing divergence
+- FENE bounds :math:`\text{tr}(S) < L_{\max}^2`, preventing divergence
 - Stretch-creation enhances stress within that bound
 - Captures both kinetic stiffening (creation) and elastic stiffening (FENE)
 
@@ -1113,7 +1066,7 @@ Several distinct physical mechanisms can lead to stretch-dependent bond creation
 
 4. **Alignment-enhanced bonding.** Pre-aligned chains have reduced conformational entropy cost for association, lowering the activation barrier for bond formation. Two parallel, extended chains can zip together more easily than two randomly coiled chains, because the entropic penalty for forming a contact is smaller when the chains are already aligned.
 
-The parameter :math:`\kappa` captures the *net* effect of these mechanisms: :math:`\kappa > 0` means that stretch enhances creation, while :math:`\kappa = 0` recovers the base Tanaka-Edwards model with constant creation rate. The linear form :math:`k_{on} = (1/\tau_b)(1 + \kappa(\text{tr}(\mathbf{S}) - 3))` is the simplest phenomenological coupling; more detailed models could include saturation, activation thresholds, or distinct :math:`\kappa` values for different mechanisms.
+The parameter :math:`\kappa` captures the *net* effect of these mechanisms: :math:`\kappa > 0` means that stretch enhances creation, while :math:`\kappa = 0` recovers the base Tanaka-Edwards model with constant creation rate. The linear form :math:`k_{on} = (1/\tau_b)(1 + \kappa(\sqrt{\text{tr}(\mathbf{S})/3} - 1))` is the simplest phenomenological coupling; more detailed models could include saturation, activation thresholds, or distinct :math:`\kappa` values for different mechanisms.
 
 Shear Thickening Transient
 ===========================
@@ -1140,70 +1093,50 @@ The steady-state stress satisfies:
 
 where :math:`\sigma_{\text{TE}}` is the base Tanaka-Edwards steady-state stress (with :math:`\kappa = 0`). The ratio :math:`\sigma_{\text{steady}} / \sigma_{\text{TE}}` increases with both :math:`\kappa` and the Weissenberg number :math:`\text{Wi} = \dot{\gamma} \tau_b`.
 
-The transient shear thickening ratio :math:`\sigma_{\text{peak}} / \sigma_{\text{TE,peak}}` can significantly exceed 1 for large :math:`\kappa`, because the peak stress occurs at a time when :math:`\text{tr}(\mathbf{S})` is near its maximum transient value.
+This startup behavior contrasts sharply with the Bell model, where startup shows a stress *overshoot*: the stress rises above the steady-state value and then relaxes back down. In the stretch-creation model, the stress rises monotonically to a steady state that is *higher* than the base model prediction, without overshooting.
 
-This startup behavior contrasts sharply with the Bell model, where startup shows a stress *overshoot*: the stress rises above the steady-state value and then relaxes back down. In the stretch-creation model, the stress rises monotonically to a steady state that is *higher* than the base model prediction, without necessarily overshooting.
-
-Creep Ringing and Hardening
+Creep Hardening
 ============================
 
-Under applied constant stress (creep), the stretch-creation model can exhibit a **damped oscillatory approach** to steady state, known as creep ringing. This phenomenon arises from the coupling between deformation, chain stretch, and network creation.
+Under applied constant stress (creep), stretching raises the creation rate :math:`k_{on}`, the network stiffens and the strain rate :math:`\dot{\gamma}(t)` decreases monotonically to its steady value. There is no creep ringing: the model has no inertia and the approach is not oscillatory.
 
-The mechanism proceeds as follows:
-
-1. **Stress application**: Applying a constant stress :math:`\sigma_0` causes chains to stretch in order to carry the load. The trace :math:`\text{tr}(\mathbf{S})` increases.
-
-2. **Enhanced creation**: The increased trace raises the creation rate :math:`k_{on}`, forming additional bonds. The network stiffens, and the strain rate :math:`\dot{\gamma}(t)` *decreases*.
-
-3. **Reduced stretch**: The lower strain rate reduces chain stretch, causing :math:`\text{tr}(\mathbf{S})` to decrease. The creation rate drops, and the network softens slightly.
-
-4. **Oscillatory approach**: This back-and-forth between stiffening and softening creates damped oscillations in :math:`\dot{\gamma}(t)`, analogous to creep ringing in inertial rheometry but arising here from a purely constitutive mechanism.
-
-At long times, the strain rate :math:`\dot{\gamma}(t)` may approach a *lower* steady value than the Tanaka-Edwards prediction, reflecting the hardened network state. For strong coupling (large :math:`\kappa`), the material may effectively arrest: :math:`\dot{\gamma} \to 0` as the network continuously builds under sustained deformation, analogous to a sol-gel transition driven by the applied stress.
+The steady strain rate is *lower* than the Tanaka-Edwards prediction, reflecting the hardened network. The material does not arrest: the steady shear stress increases monotonically with :math:`\dot{\gamma}`, so every applied stress has a finite, non-zero steady shear rate.
 
 This long-time behavior is the opposite of **creep rupture** seen in force-dependent breakage models (Bell), where the applied stress accelerates bond breakage and eventually leads to catastrophic flow. In the stretch-creation model, the applied stress *strengthens* the network rather than weakening it.
 
-Possible Gelation Under Flow
+No Gelation in Shear Flow
 =============================
 
-For sufficiently large :math:`\kappa`, the positive feedback between stretch and creation can drive a **sol-gel transition under flow**. This is one of the most distinctive predictions of the stretch-creation model.
-
-The mechanism is as follows:
-
-- **At rest**: The network has an equilibrium chain density :math:`n_0 = k_{on}(I) / k_{off} = 1`, and the conformation tensor is :math:`\mathbf{S} = \mathbf{I}`.
-- **Under flow**: Chain stretch increases :math:`\text{tr}(\mathbf{S})`, which enhances the creation rate. If the enhanced creation rate exceeds the destruction rate by a sufficient margin, the network density grows without bound.
-- **Critical condition**: Flow-induced gelation occurs when the stretch-enhanced creation overwhelms the constant breakage. The critical condition can be expressed as:
+The creation rate grows only linearly with the stretch :math:`\lambda = \sqrt{\text{tr}(\mathbf{S})/3}`,
+so the model has a finite steady state at every finite shear rate and every :math:`\kappa \geq 0`:
 
 .. math::
 
-   \kappa \left(\text{tr}(\mathbf{S}_{\text{ss}}) - 3\right) > \kappa_{\text{gel}}
+   \lambda = \frac{a\kappa + \sqrt{a^2\kappa^2 + 4a(1-\kappa)}}{2}, \qquad
+   a = 1 + \frac{2}{3}\mathrm{Wi}^2
 
-where :math:`\kappa_{\text{gel}}` is a critical threshold that depends on the flow type and the Weissenberg number.
+At high :math:`\mathrm{Wi}` and :math:`\kappa > 0` the network viscosity grows as
+:math:`\tfrac{2}{3} G \tau_b \kappa^2 \mathrm{Wi}^2` (strong shear thickening), but there is no
+critical rate or :math:`\kappa` for a sol-gel transition.
 
-**Flow-induced gelation** is observed experimentally in several systems:
+**Flow-induced gelation**, which this model does not capture in shear, is observed experimentally in several systems:
 
 - **Wormlike micelle solutions at high shear rates**: Shear-induced structures (SIS) form above a critical shear rate, dramatically increasing viscosity and sometimes leading to flow instabilities.
 - **Polymer solutions near the theta-point**: Flow-induced crystallization in polyethylene melts and solutions, where extensional flow promotes chain alignment and nucleation.
 - **Associative polymer solutions under extensional flow**: Hydrophobically modified polymers can gel under extension as chain stretch exposes associating groups and promotes intermolecular bridging.
 
-The gelation threshold depends on both :math:`\kappa` and the flow type. Extensional flows are more effective at driving gelation than shear flows because they produce larger chain stretch for the same deformation rate. In simple shear, the rotational component partially mitigates the stretching effect, raising the critical :math:`\kappa` required for gelation.
-
-Failure Mode: Gelation
-=======================
+Failure Mode: Strong Thickening
+================================
 
 .. admonition:: Failure Mode
 
-   **Mechanism:** Positive feedback between chain stretch and bond creation leads to runaway network formation. The material solidifies under deformation as the creation rate overwhelms the constant breakage rate.
+   **Mechanism:** Positive feedback between chain stretch and bond creation raises the network density as the shear rate increases.
 
-   **Signature:** Stress that grows without bound during startup; strain rate :math:`\dot{\gamma} \to 0` in creep (complete arrest); diverging viscosity with increasing shear rate in the flow curve.
+   **Signature:** Viscosity that rises roughly as :math:`\dot{\gamma}^2` at high rates. Startup stress and creep rate still reach finite steady values.
 
-   **Physical origin:** When :math:`\kappa \cdot (\text{tr}(\mathbf{S}) - 3)` exceeds a critical threshold, the creation rate overwhelms destruction, and the network density grows without limit. The system crosses a flow-induced sol-gel transition.
-
-   **Implication:** The model predicts a flow-induced sol-gel transition. Above the critical deformation rate, the material cannot reach a steady-state flow; instead, the stress and network density grow indefinitely.
+   **Implication:** For data that show true flow-induced gelation (no steady state above a critical rate), this model is not adequate.
 
    **Numerical warning:** Large :math:`\kappa` values (typically :math:`\kappa > 3`) can cause ODE stiffness due to the rapidly increasing creation rate. This may require adaptive time stepping, implicit integrators (BDF methods), or reduced step sizes (:math:`\Delta t < 0.01 \tau_b`).
-
-   **Design insight:** This mechanism is desirable in self-healing materials and injectable hydrogels. During injection, the material flows; at rest (plus under residual stress), enhanced gelation restores and even exceeds the original network strength. The stretch-creation coupling provides a built-in self-reinforcement mechanism.
 
 See Also
 ========
@@ -1248,20 +1181,20 @@ Model Class
        Parameters
        ----------
        breakage : str
-           Breakage mechanism ("base", "bell", "stretch_creation")
-       elasticity : str
-           Elasticity type ("gaussian", "fene")
+           Breakage mechanism ("constant", "bell", "power_law", "stretch_creation")
+       stress_type : str
+           Stress formula ("linear", "fene")
+       xi : float
+           Gordon-Schowalter slip parameter
 
        Attributes
        ----------
-       G : Parameter
-           Plateau modulus (Pa)
-       tau_b : Parameter
-           Breakage timescale (s)
-       kappa : Parameter
-           Stretch-creation enhancement factor (dimensionless, 0-5)
-       eta_s : Parameter
-           Solvent viscosity (Pa·s)
+       parameters : ParameterSet
+           G (plateau modulus, Pa), tau_b (breakage timescale, s),
+           eta_s (solvent viscosity, Pa·s) and, for stretch_creation,
+           kappa (enhancement factor, 0-5)
+       G, tau_b, eta_s : float
+           Read-only parameter values
        """
 
 Key Methods
@@ -1269,21 +1202,20 @@ Key Methods
 
 .. code-block:: python
 
-   def fit(data: RheoData, **kwargs) -> FitResult:
+   def fit(X, y=None, *, test_mode=None, return_result=False, **kwargs):
        """
        Fit model to experimental data.
 
        Parameters
        ----------
-       data : RheoData
-           Experimental data with test_mode set
+       X : array_like or RheoData
+           Independent variable, or data with initial_test_mode set
        **kwargs
            Protocol-specific parameters (gamma_dot, omega, etc.)
 
        Returns
        -------
-       FitResult
-           Fitted parameters, residuals, R^2, convergence info
+       self, or FitResult if return_result=True
        """
 
    def predict(x: ArrayLike, test_mode: str, **kwargs) -> Array:
@@ -1305,15 +1237,15 @@ Key Methods
            Predicted response (stress, modulus, etc.)
        """
 
-   def fit_bayesian(data: RheoData, num_warmup=1000, num_samples=2000,
+   def fit_bayesian(X, y=None, num_warmup=1000, num_samples=2000,
                     num_chains=4, **kwargs) -> BayesianResult:
        """
        Bayesian parameter inference using NUTS.
 
        Parameters
        ----------
-       data : RheoData
-           Experimental data
+       X : array_like or RheoData
+           Independent variable, or data
        num_warmup : int
            NUTS warmup iterations
        num_samples : int
@@ -1355,13 +1287,13 @@ Parameter Access
 .. code-block:: python
 
    # Get parameter value
-   G_value = model.G.value  # Pa
+   G_value = model.parameters.get_value('G')  # Pa
 
    # Set parameter value
-   model.kappa.value = 1.0
+   model.parameters.set_value('kappa', 1.0)
 
    # Get parameter bounds
-   lower, upper = model.kappa.bounds
+   lower, upper = model.parameters['kappa'].bounds
 
    # Get all parameters as dict
    params = model.get_parameter_dict()

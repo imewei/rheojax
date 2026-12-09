@@ -66,9 +66,9 @@ where:
 
 **Variant-specific terms:**
 
-- **Bell breakage**: :math:`\tau_b` becomes :math:`\tau_b(\mathbf{S}) = \tau_0 \exp(-\nu \sqrt{\text{tr}(\mathbf{S})})`
+- **Bell breakage**: bonds break with lifetime :math:`\tau_b(\mathbf{S}) = \tau_0 \exp[-\nu (\sqrt{\text{tr}(\mathbf{S})/3} - 1)]` but form at the constant rate :math:`1/\tau_0`, so the relaxation term is :math:`\mathbf{I}/\tau_0 - \mathbf{S}/\tau_b(\mathbf{S})`
 - **Non-affine slip**: Replace :math:`\boldsymbol{\kappa}` with Gordon-Schowalter derivative (slip parameter :math:`\xi`)
-- **FENE**: Only affects stress function, not evolution
+- **FENE-P**: The Peterlin factor :math:`f` scales both the stress and the breakage term (:math:`f\mathbf{S}/\tau_b`)
 
 Stress Tensor
 ~~~~~~~~~~~~~
@@ -238,7 +238,7 @@ an alternative to ODE integration that is particularly suited for complex histor
            # Compute strain measures relative to current time
            gamma_rel = gamma_history[i] - gamma_history[:n_steps]
            # Stress superposition
-           stress = G * jnp.sum(weights[:i+1] * gamma_rel[:i+1])
+           stress = G * jnp.sum(weights * gamma_rel)  # unborn cohorts have weight 0
            return weights, stress
 
        weights_init = jnp.zeros(n_steps)
@@ -290,7 +290,7 @@ Bell Breakage (TNTBell)
 With force-dependent breakage:
 
 .. math::
-   \tau_b(\mathbf{S}) = \tau_0 \exp\left(-\nu \sqrt{\text{tr}(\mathbf{S})}\right)
+   \tau_b(\mathbf{S}) = \tau_0 \exp\left[-\nu \left(\sqrt{\text{tr}(\mathbf{S})/3} - 1\right)\right]
 
 where :math:`\nu \geq 0` is the force sensitivity parameter.
 
@@ -298,23 +298,26 @@ At steady state, :math:`\tau_b` depends on :math:`\mathbf{S}`, which depends on 
 The steady-state equations become **implicit**:
 
 .. math::
-   S_{xy} &= \tau_b(S) \dot{\gamma} \\
-   S_{xx} &= 1 + 2[\tau_b(S) \dot{\gamma}]^2 \\
-   \tau_b(S) &= \tau_0 \exp\left(-\nu \sqrt{S_{xx} + S_{yy} + S_{zz}}\right)
+   S_{yy} &= S_{zz} = \tau_b(S) / \tau_0 \\
+   S_{xy} &= \tau_b(S) \dot{\gamma} S_{yy} \\
+   S_{xx} &= S_{yy} + 2 \tau_b(S) \dot{\gamma} S_{xy} \\
+   \tau_b(S) &= \tau_0 \exp\left[-\nu \left(\sqrt{(S_{xx} + S_{yy} + S_{zz})/3} - 1\right)\right]
 
 These are solved via **numerical root-finding** (e.g., fixed-point iteration or Newton's method).
 
 **Shear thinning behavior**:
 
-- Low :math:`\dot{\gamma}`: :math:`\tau_b \approx \tau_0 \exp(-\nu\sqrt{3})` → Newtonian plateau
+- Low :math:`\dot{\gamma}`: :math:`\tau_b \approx \tau_0` → Newtonian plateau
 - High :math:`\dot{\gamma}`: Chains stretch → :math:`\tau_b` decreases → viscosity drops
 
 **Viscosity curve**:
 
 .. math::
-   \eta(\dot{\gamma}) = G\tau_b(S) + \eta_s
+   \eta(\dot{\gamma}) = \frac{G\tau_0}{\beta^2} + \eta_s, \qquad
+   \beta = \exp\left[\nu\left(\sqrt{\text{tr}(\mathbf{S})/3} - 1\right)\right]
 
-Power-law exponent :math:`n` in :math:`\eta \sim \dot{\gamma}^{n-1}` depends on :math:`\nu`.
+:math:`\nu` sets where thinning starts; at high rates the network viscosity falls roughly as
+:math:`\dot{\gamma}^{-4/3}` for any :math:`\nu > 0`.
 
 FENE Correction (TNTFene)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -506,7 +509,7 @@ For TNTBell, :math:`\tau_b` depends on the **current** conformation :math:`\math
 which evolves during relaxation:
 
 .. math::
-   \tau_b(t) = \tau_0 \exp\left(-\nu \sqrt{\text{tr}(\mathbf{S}(t))}\right)
+   \tau_b(t) = \tau_0 \exp\left[-\nu \left(\sqrt{\text{tr}(\mathbf{S}(t))/3} - 1\right)\right]
 
 The relaxation is **non-exponential** and requires solving the ODE:
 
@@ -542,7 +545,9 @@ The **4-component ODE** is solved forward in time:
 
 .. math::
    \frac{d\mathbf{S}}{dt} = \boldsymbol{\kappa} \cdot \mathbf{S} + \mathbf{S} \cdot \boldsymbol{\kappa}^T
-   - \frac{\mathbf{S} - \mathbf{I}}{\tau_b(\mathbf{S})}
+   + \frac{\mathbf{I}}{\tau_0} - \frac{f(\mathbf{S}) \, \mathbf{S}}{\tau_b(\mathbf{S})}
+
+with :math:`f = 1` without FENE-P and :math:`\tau_b = \tau_0` for constant breakage.
 
 The shear stress :math:`\sigma(t)` is computed at each timestep.
 
@@ -573,7 +578,7 @@ For TNTBell, the stress typically shows an **overshoot** before settling to stea
 
 1. **Initial elastic response**: :math:`\tau_b \approx \tau_0` (unperturbed), stress builds rapidly
 2. **Peak stress**: Chains stretch → :math:`\tau_b` decreases → stress growth slows
-3. **Overshoot**: Maximum stress at strain :math:`\gamma_{peak} = \dot{\gamma} t_{peak}` (typically :math:`\gamma_{peak} \sim 1-3`)
+3. **Overshoot**: Maximum stress at strain :math:`\gamma_{peak} = \dot{\gamma} t_{peak}` (a few strain units at moderate :math:`Wi`, increasing with :math:`Wi`)
 4. **Relaxation to steady state**: Stress decreases as breakage accelerates
 
 **Overshoot characteristics**:
@@ -635,12 +640,15 @@ strain :math:`\gamma(t)` is measured.
 Solving for the shear rate:
 
 .. math::
-   \frac{d\gamma}{dt} = \frac{\sigma_0 - G \cdot S_{xy}}{\eta_s}
+   \frac{d\gamma}{dt} = \frac{\sigma_0 - G \cdot f(\mathbf{S}) \cdot S_{xy}}{\eta_s}
 
 **Requirements**:
 
-- :math:`\eta_s > 0` (non-zero solvent viscosity) for well-posed ODE
-- Initial condition: :math:`\mathbf{S}(0) = \mathbf{I}`, :math:`\gamma(0) = 0`
+- :math:`\eta_s \geq 0`
+- For :math:`\eta_s > 10^{-7} G \tau_b` the balance above is integrated from
+  :math:`\mathbf{S}(0) = \mathbf{I}`, :math:`\gamma(0) = 0`
+- Otherwise, including :math:`\eta_s = 0`, the index-reduced constraint
+  :math:`d(G f S_{xy})/dt = 0` is integrated from the affine elastic jump
 
 Creep Compliance
 ~~~~~~~~~~~~~~~~
@@ -650,14 +658,19 @@ The **creep compliance** is:
 .. math::
    J(t) = \frac{\gamma(t)}{\sigma_0}
 
-For a Maxwell model (constant :math:`\tau_b`):
+For constant :math:`\tau_b` and linear stress (Jeffreys fluid), with :math:`\eta_p = G\tau_b` and
+:math:`\eta_0 = \eta_p + \eta_s`:
 
 .. math::
-   J(t) = \frac{1}{G} \left(1 - e^{-t/\tau_b}\right) + \frac{t}{\eta_0}
+   J(t) = \frac{t}{\eta_0} + \frac{1}{G} \left(\frac{\eta_p}{\eta_0}\right)^2
+   \left(1 - e^{-t \eta_0 / (\tau_b \eta_s)}\right)
+
+and :math:`J(t) = 1/G + t/\eta_0` for :math:`\eta_s = 0`.
 
 **Two regimes**:
 
-1. **Transient creep**: :math:`J(t) \sim t/G` (elastic recovery)
+1. **Elastic retardation**: :math:`J` rises to about :math:`(\eta_p/\eta_0)^2/G` over a time
+   :math:`\tau_b \eta_s/\eta_0` (an instantaneous jump :math:`1/G` when :math:`\eta_s = 0`)
 2. **Steady-state creep**: :math:`J(t) \sim t/\eta_0` (viscous flow)
 
 The **steady-state creep rate** is:
@@ -672,14 +685,17 @@ For Bell or FENE variants, the creep compliance is **non-linear** and requires s
 the **5-component ODE system**:
 
 .. math::
-   \frac{d\mathbf{S}}{dt} &= \dot{\gamma}(t) \boldsymbol{\kappa} \cdot \mathbf{S}
-   + \mathbf{S} \cdot \boldsymbol{\kappa}^T - \frac{\mathbf{S} - \mathbf{I}}{\tau_b(\mathbf{S})} \\
-   \frac{d\gamma}{dt} &= \frac{\sigma_0 - G f(S_{xy})}{\eta_s}
+   \frac{d\mathbf{S}}{dt} &= \boldsymbol{\kappa}(t) \cdot \mathbf{S}
+   + \mathbf{S} \cdot \boldsymbol{\kappa}^T(t) + \frac{\mathbf{I}}{\tau_0}
+   - \frac{f(\mathbf{S}) \, \mathbf{S}}{\tau_b(\mathbf{S})} \\
+   \frac{d\gamma}{dt} &= \frac{\sigma_0 - G f(\mathbf{S}) S_{xy}}{\eta_s}
 
 **Numerical challenges**:
 
 - **Stiffness**: If :math:`\eta_s \ll G\tau_b`, the ODE is stiff → use implicit solver
   (Kvaerno3 or Kvaerno5 in Diffrax)
+- **Vanishing solvent**: At or below :math:`\eta_s = 10^{-7} G \tau_b` the zero-solvent form is
+  used, so the boundary layer is not integrated
 - **Steady-state detection**: Stop integration when :math:`|\dot{\gamma}(t) - \dot{\gamma}_{ss}| < \epsilon`
 
 Yielding and Viscosity Bifurcation
@@ -688,13 +704,11 @@ Yielding and Viscosity Bifurcation
 For TNTBell, if :math:`\sigma_0` is below a **critical stress** :math:`\sigma_c`, the
 creep rate may be very slow (yielding behavior).
 
-**Effective yield stress** (approximate):
+**Critical stress**: :math:`\sigma_c` is the maximum of the steady Bell flow curve
+(``model.predict_flow_curve``).
 
-.. math::
-   \sigma_c \approx G \cdot \exp(-\nu \sqrt{3})
-
-For :math:`\sigma_0 < \sigma_c`, the material creeps very slowly (glassy regime).
-For :math:`\sigma_0 > \sigma_c`, it flows readily.
+For :math:`\sigma_0 < \sigma_c`, creep reaches a steady flow.
+For :math:`\sigma_0 > \sigma_c` (with :math:`\eta_s = 0`), there is no steady state.
 
 Large-Amplitude Oscillatory Shear (LAOS)
 -----------------------------------------
@@ -818,13 +832,13 @@ ODE solver library.
 
 .. code-block:: python
 
-   from diffrax import diffeqsolve, Tsit5, ODETerm, SaveAt
+   from diffrax import diffeqsolve, Tsit5, ODETerm, SaveAt, PIDController
 
    def ode_fn(t, state, args):
        S, gamma = state  # unpack state
-       S_dot = compute_dS_dt(S, gamma_dot, args)
        gamma_dot = compute_dgamma_dt(S, sigma_0, args)
-       return jnp.concatenate([S_dot, gamma_dot])
+       S_dot = compute_dS_dt(S, gamma_dot, args)
+       return S_dot, gamma_dot
 
    solution = diffeqsolve(
        ODETerm(ode_fn),
@@ -833,7 +847,7 @@ ODE solver library.
        y0=initial_state,
        saveat=SaveAt(ts=t_eval),
        args=params,
-       rtol=1e-6, atol=1e-8
+       stepsize_controller=PIDController(rtol=1e-6, atol=1e-8)
    )
 
 **Solver choices**:
@@ -979,7 +993,7 @@ linear limit (:math:`\gamma_0 \ll 1`).
      - Strain-dep :math:`\tau`
      - :math:`f`-dep decay
      - Faster decay
-     - Slow (hardening)
+     - Exponential
      - Bridge recovery
      - Stretched exp
      - Multi-exp
@@ -988,7 +1002,7 @@ linear limit (:math:`\gamma_0 \ll 1`).
      - Yielding
      - Saturation
      - Faster flow
-     - Ringing
+     - Slowing flow
      - :math:`f_B` collapse
      - Banding
      - Staged flow

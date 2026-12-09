@@ -699,32 +699,27 @@ Basic Fitting (N=2)
    model = TNTMultiSpecies(n_species=2)
 
    # Fit to SAOS data
-   rheo_data = RheoData(x=omega, y=G_star, test_mode='oscillation')
+   rheo_data = RheoData(x=omega, y=G_star, initial_test_mode='oscillation')
    result = model.fit(rheo_data)
 
    # Inspect fitted parameters
-   params = model.get_parameters()
-   print(f"G_1 = {params['G_1'].value:.1f} Pa")
-   print(f"tau_b_1 = {params['tau_b_1'].value:.3f} s")
+   params = model.get_parameter_dict()
+   print(f"G_1 = {params['G_1']:.1f} Pa")
+   print(f"tau_b_1 = {params['tau_b_1']:.3f} s")
 
 Model Selection (N=2 vs N=3)
 -----------------------------------------------------------
 
 .. code-block:: python
 
+   # FitResult.bic is n*ln(RSS/n) + k*ln(n); complex G* counts as n = 2*len(omega)
    # Fit with N=2
    model_2 = TNTMultiSpecies(n_species=2)
-   result_2 = model_2.fit(rheo_data)
-   rss_2 = result_2.residual_sum_of_squares
-   k_2 = 5
-   bic_2 = len(omega) * np.log(rss_2 / len(omega)) + k_2 * np.log(len(omega))
+   bic_2 = model_2.fit(rheo_data, return_result=True).bic
 
    # Fit with N=3
    model_3 = TNTMultiSpecies(n_species=3)
-   result_3 = model_3.fit(rheo_data)
-   rss_3 = result_3.residual_sum_of_squares
-   k_3 = 7
-   bic_3 = len(omega) * np.log(rss_3 / len(omega)) + k_3 * np.log(len(omega))
+   bic_3 = model_3.fit(rheo_data, return_result=True).bic
 
    # Compare
    if bic_3 - bic_2 < -10:

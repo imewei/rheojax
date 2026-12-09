@@ -1,7 +1,7 @@
 .. _vlb_nonlocal:
 
 ======================================
-VLBNonlocal — Shear Banding PDE
+VLBNonlocal — Gap-Resolved PDE
 ======================================
 
 Quick Reference
@@ -14,13 +14,13 @@ Quick Reference
    * - **Model Class**
      - ``VLBNonlocal``
    * - **Physics**
-     - Nonlocal VLB with tensor diffusion for shear banding
+     - Nonlocal VLB with tensor diffusion
    * - **Key Parameters**
      - :math:`G_0, k_d^0, \eta_s, D_\mu` (+ :math:`\nu` for Bell, :math:`L_{\max}` for FENE)
    * - **Protocols**
      - FLOW_CURVE (steady shear PDE), STARTUP, CREEP
    * - **Key Features**
-     - Spatially-resolved 1D PDE, shear banding, cooperativity length
+     - Spatially-resolved 1D PDE, banding diagnostic, cooperativity length
    * - **Reference**
      - Dhont (1999). *PRE* 60, 4534; Vernerey *et al.* (2017). *JMPS* 107, 1-20
 
@@ -53,11 +53,22 @@ The PDE is:
 
 where :math:`D_\mu` (m\ :sup:`2`/s) is the distribution tensor diffusivity.
 
-**Shear banding** arises when the Bell breakage rate creates a non-monotonic
-(S-shaped) constitutive curve :math:`\sigma(\dot\gamma)`.  In the unstable
-region, the flow spontaneously separates into coexisting high- and
-low-shear-rate bands.  The diffusion term regularizes the interface,
-setting its width to the cooperativity length:
+**These rates do not produce shear banding.**  Banding needs a non-monotonic
+homogeneous flow curve.  The VLB curve is monotonic for constant and Bell
+breakage, with linear or FENE-P stress, so steady profiles are uniform.  With
+:math:`w = \dot\gamma/(k_d f)` the homogeneous steady state is
+
+.. math::
+
+   \sigma = G_0 w + \eta_s \dot\gamma, \quad
+   f = 1 + \frac{2w^2}{L_{\max}^2 + 3}, \quad
+   \mathrm{tr}\,\boldsymbol{\mu} = \frac{3 + 2w^2}{f}, \quad
+   \dot\gamma = w f k_d(\mathrm{tr}\,\boldsymbol{\mu})
+
+(:math:`f = 1` for linear stress).  For :math:`\nu \ge 0` every factor of
+:math:`\dot\gamma` is non-decreasing in :math:`w`, so :math:`\sigma` increases
+with :math:`\dot\gamma`.  The diffusion term smooths spatial variations over the
+cooperativity length:
 
 .. math::
 
@@ -70,7 +81,7 @@ Constructor
 .. code-block:: python
 
    model = VLBNonlocal(
-       breakage="constant",     # or "bell" for banding
+       breakage="constant",     # or "bell"
        stress_type="linear",    # or "fene"
        n_points=51,             # spatial grid resolution
        gap_width=1e-3,          # gap width in meters
@@ -181,7 +192,8 @@ Banding Detection
        print(f"Band location: {banding['band_location']*1e3:.2f} mm")
 
 The detection checks the spatial variation of the final shear rate profile.
-``threshold`` is the relative standard deviation cutoff.
+``threshold`` is the relative standard deviation cutoff.  For steady VLB flow,
+expect ``is_banding`` to be ``False`` (see the overview).
 
 
 Velocity Profile
@@ -199,7 +211,7 @@ The velocity profile is computed by integrating the shear rate:
 Cooperativity Length
 ====================
 
-The cooperativity length :math:`\xi` sets the shear band interface width:
+The cooperativity length :math:`\xi` sets the length scale of spatial variations:
 
 .. code-block:: python
 
@@ -210,8 +222,8 @@ The cooperativity length :math:`\xi` sets the shear band interface width:
 Grid Resolution
 ===============
 
-The number of spatial grid points (``n_points``) should resolve the band
-interface.  A rule of thumb is :math:`\Delta y < \xi / 3`:
+The number of spatial grid points (``n_points``) should resolve
+:math:`\xi`.  A rule of thumb is :math:`\Delta y < \xi / 3`:
 
 .. code-block:: python
 

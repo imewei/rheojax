@@ -497,7 +497,7 @@ With Custom Initialization
    model.parameters.set_value('n', 0.4)
 
    # Constrain n for shear-thinning only
-   model.parameters.set_bounds('n', lower=0.1, upper=1.0)
+   model.parameters.set_bounds('n', (0.1, 1.0))
 
    model.fit(gamma_dot, sigma, test_mode='flow_curve')
 
@@ -522,8 +522,9 @@ Bayesian Inference
 
    # Get credible intervals
    intervals = model.get_credible_intervals(result.posterior_samples)
-   print(f"σ_y: {intervals['sigma_y']['mean']:.1f} "
-         f"[{intervals['sigma_y']['hdi_2.5%']:.1f}, {intervals['sigma_y']['hdi_97.5%']:.1f}] Pa")
+   low, high = intervals['sigma_y']
+   print(f"σ_y: {result.posterior_samples['sigma_y'].mean():.1f} "
+         f"[{low:.1f}, {high:.1f}] Pa")
 
 Comparing with Bingham
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -540,8 +541,8 @@ Comparing with Bingham
    bingham.fit(gamma_dot, sigma, test_mode='flow_curve')
 
    # Compare fit quality
-   print(f"HB R² = {hb.r_squared:.5f}")
-   print(f"Bingham R² = {bingham.r_squared:.5f}")
+   print(f"HB R² = {hb.score(gamma_dot, sigma):.5f}")
+   print(f"Bingham R² = {bingham.score(gamma_dot, sigma):.5f}")
    print(f"HB n = {hb.parameters.get_value('n'):.3f}")
 
    # If n ≈ 1 and R² similar, use Bingham for parsimony
@@ -558,7 +559,7 @@ Pipeline Workflow
    (Pipeline()
        .load('flow_curve.csv', x_col='shear_rate', y_col='stress')
        .fit('herschel_bulkley', test_mode='flow_curve')
-       .plot(log_scale=True, title='Herschel-Bulkley Fit')
+       .plot()
        .save('results.hdf5'))
 
 Computational Implementation

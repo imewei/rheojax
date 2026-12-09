@@ -424,10 +424,10 @@ With the plastic flow rate determined by:
 
    \dot{\gamma}^p = \frac{\langle |\sigma - \alpha| - \sigma_y(\lambda) \rangle}{\mu_p} \cdot \text{sign}(\sigma - \alpha)
 
-Two Formulations
-~~~~~~~~~~~~~~~~
+Three Formulations
+~~~~~~~~~~~~~~~~~~
 
-The MIKH model uses two numerical formulations depending on the experimental protocol:
+The MIKH model uses three formulations depending on the experimental protocol and data:
 
 **1. Maxwell ODE Formulation** (for creep/relaxation)
 
@@ -466,6 +466,19 @@ The return mapping algorithm provides:
 calculation, using the plastic strain rate from the current step. This ensures
 consistency with the physical picture where structure responds to the applied
 deformation.
+
+**3. Frequency-Domain Law** (for oscillation with complex or ``(N, 2)`` :math:`G^*` data)
+
+The linear Perzyna-Maxwell moduli,
+
+.. math::
+
+   G^*(\omega) = G\,\frac{i\omega\eta/G}{1 + i\omega\eta/G} + i\omega\eta_\infty
+
+Select it explicitly with ``oscillation_mode="frequency_domain"`` (or ``"time_domain"``
+for a strain history); otherwise it follows the data representation. A frequency fit
+estimates only ``G``, ``eta`` and ``eta_inf``, and ``predict()`` after it returns complex
+:math:`G^*`.
 
 Steady-State Analysis
 ~~~~~~~~~~~~~~~~~~~~~
@@ -1014,18 +1027,9 @@ From stress relaxation :math:`\sigma(t)|_{\gamma=\text{const}}`, fit:
 Multi-Start Global Optimization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For datasets spanning wide parameter ranges or with multiple local minima,
-use multi-start optimization:
-
-.. code-block:: python
-
-   # Multi-start with parallel execution
-   model.fit(
-       X, y,
-       use_multi_start=True,
-       n_starts=5,           # Number of random initializations
-       parallel=True         # ThreadPoolExecutor for 3-5x speedup
-   )
+For datasets spanning wide parameter ranges or with multiple local minima:
+``MIKH.fit`` has no built-in multi-start. Refit from several starting values
+(``model.parameters.set_value``) and keep the fit with the smallest residual.
 
 **When to use multi-start:**
 
@@ -1068,8 +1072,8 @@ For uncertainty quantification, use NumPyro NUTS with NLSQ warm-start:
    )
 
    # Check convergence diagnostics
-   print(f"R-hat: {result.r_hat}")   # Target: <1.01
-   print(f"ESS: {result.ess}")       # Target: >400
+   print(f"R-hat: {result.diagnostics['r_hat']}")   # Target: <1.01
+   print(f"ESS: {result.diagnostics['ess']}")       # Target: >400
 
 **Prior Selection Guidance:**
 
@@ -1129,17 +1133,9 @@ Physically constrain parameter ranges based on material knowledge:
 
 **3. Combined Protocol Fitting:**
 
-Fitting multiple test modes simultaneously reduces parameter correlation
-by providing orthogonal constraints:
-
-.. code-block:: python
-
-   # Combined protocol fitting (pseudo-code pattern)
-   # Concatenate datasets with appropriate weighting
-   X_combined = combine_protocols(flow_data, startup_data)
-   weights = [1.0, 2.0]  # Emphasize transient data
-
-   model.fit(X_combined, y_combined, weights=weights)
+Using several test modes reduces parameter correlation by providing orthogonal
+constraints. ``fit`` takes one protocol per call (there is no joint fit), so fit
+them in sequence and fix the parameters each one determines.
 
 Sensitivity Analysis
 ~~~~~~~~~~~~~~~~~~~~
@@ -1205,12 +1201,12 @@ The MIKH model is available via:
 
 .. code-block:: python
 
-   from rheojax.pipeline import Pipeline
+   from rheojax.pipeline import BayesianPipeline
 
    # Fluent API for complete workflow
-   (Pipeline()
-    .load('startup_data.csv', x_col='time', y_col='stress')
-    .fit_nlsq('mikh', test_mode='startup')
+   (BayesianPipeline()
+    .load('flow_curve.csv', x_col='shear_rate', y_col='stress')
+    .fit_nlsq('mikh', test_mode='flow_curve')
     .fit_bayesian(num_samples=2000)
     .plot_trace()
     .save('mikh_results.hdf5'))

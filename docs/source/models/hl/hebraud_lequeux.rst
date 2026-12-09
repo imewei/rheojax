@@ -261,7 +261,7 @@ Under constant stress :math:`\Sigma_{app}`, the shear rate :math:`\dot{\gamma}(t
 
    \Sigma_{app} = \int \sigma P(\sigma, t) \, d\sigma
 
-This is an "inverse problem" solved numerically via a servo-controller.
+This is an "inverse problem", solved by imposing the stress constraint exactly at each time step.
 
 - **Below yield** (:math:`\Sigma_{app} < \Sigma_y`): :math:`\dot{\gamma} \to 0`. The distribution widens but remains confined.
 - **Above yield** (:math:`\Sigma_{app} > \Sigma_y`): :math:`\dot{\gamma} \to \text{const}`. The system flows.
@@ -337,7 +337,7 @@ Parameter Interpretation
 :math:`\sigma_c` **(Local Yield Threshold)**
    *   **Definition**: The stress at which a mesoscopic block becomes unstable.
    *   **For Graduate Students**: Corresponds to the elementary energy barrier per unit volume.
-   *   **For Practitioners**: Closely related to the macroscopic yield stress :math:`\Sigma_y`. For :math:`\alpha \approx 0.3`, :math:`\Sigma_y \approx 0.5 \sigma_c`.
+   *   **For Practitioners**: Closely related to the macroscopic yield stress :math:`\Sigma_y`. For :math:`\alpha \approx 0.3`, :math:`\Sigma_y \approx 0.22 \sigma_c`.
 
 :math:`\tau` **(Plastic Relaxation Time)**
    *   **Definition**: The time it takes for a yielded block to dissipate its stress.
@@ -452,11 +452,11 @@ Basic Usage
    # Fit to flow curve data
    gamma_dot = np.logspace(-2, 1, 20)
    sigma_data = np.array([...])  # Experimental stress data
-   model.fit(gamma_dot, sigma_data, test_mode='steady_shear')
+   model.fit(gamma_dot, sigma_data, test_mode='flow_curve')
 
    # Predict at new shear rates
    gamma_dot_pred = np.logspace(-3, 2, 50)
-   sigma_pred = model.predict(gamma_dot_pred, test_mode='steady_shear')
+   sigma_pred = model.predict(gamma_dot_pred, test_mode='flow_curve')
 
 Glassy State Example
 ~~~~~~~~~~~~~~~~~~~~~
@@ -476,7 +476,7 @@ Glassy State Example
    gdot = np.logspace(-2, 1, 20)
    # Load experimental data: stress_data = load_data(...)
    stress_data = 10.0 + 5.0 * gdot**0.5  # Example: Herschel-Bulkley
-   model.fit(gdot, stress_data, test_mode='steady_shear')
+   model.fit(gdot, stress_data, test_mode='flow_curve')
 
    # Predict Creep
    time = np.linspace(0, 100, 1000)
@@ -503,7 +503,7 @@ predictions. Quantifying uncertainty in :math:`\alpha` is therefore critical.
    # Bayesian inference with NUTS
    result = model.fit_bayesian(
        gdot, stress_data,
-       test_mode='steady_shear',
+       test_mode='flow_curve',
        num_warmup=1000,
        num_samples=2000,
        num_chains=4
@@ -589,14 +589,14 @@ Advanced Usage: Multiple Protocols
    # 1. Fit Flow Curve
    gdot = np.logspace(-2, 1, 20)
    stress_data = 10.0 + 5.0 * gdot**0.5  # Example data
-   model.fit(gdot, stress_data, test_mode='steady_shear')
+   model.fit(gdot, stress_data, test_mode='flow_curve')
 
    # 2. Predict multiple protocols
    fig, axes = plt.subplots(2, 2, figsize=(12, 10))
 
    # Flow curve
    gdot_pred = np.logspace(-3, 2, 50)
-   sigma_pred = model.predict(gdot_pred, test_mode='steady_shear')
+   sigma_pred = model.predict(gdot_pred, test_mode='flow_curve')
    axes[0, 0].loglog(gdot_pred, sigma_pred)
    axes[0, 0].set_xlabel('Shear rate (1/s)')
    axes[0, 0].set_ylabel('Stress (Pa)')
@@ -833,7 +833,7 @@ For reliable parameter estimation, fit multiple protocols simultaneously:
        # Flow curve
        if 'flow_curve' in data_dict:
            gdot, stress = data_dict['flow_curve']
-           stress_pred = model.predict(gdot, test_mode='steady_shear')
+           stress_pred = model.predict(gdot, test_mode='flow_curve')
            residuals.append((stress - stress_pred) / stress.std())
 
        # Startup
@@ -956,9 +956,8 @@ Each rheological protocol is implemented as a specialized kernel:
    - Returns (time, stress) arrays
 
 **Creep Kernel** (``creep_kernel``):
-   - Uses servo-controller to maintain constant stress
-   - Adjusts shear rate dynamically: :math:`\dot{\gamma}_{n+1} = \dot{\gamma}_n + k_p \cdot (\Sigma_{target} - \Sigma_n) \cdot \Delta t`
-   - Returns (time, strain) arrays
+   - Holds the stress at :math:`\Sigma_{app}` exactly at every step (no feedback gain; the ``kp`` argument is ignored)
+   - Returns (time, strain) arrays of length ``n_steps + 1``, starting at :math:`t = 0` with the elastic jump :math:`\gamma(0) = \Sigma_{app}/G_0` (:math:`G_0` is the ``modulus`` argument; ``modulus=None`` uses ``sigma_c``)
 
 **LAOS Kernel** (``laos_kernel``):
    - Applies oscillatory shear rate: :math:`\dot{\gamma}(t) = \gamma_0 \omega \cos(\omega t)`

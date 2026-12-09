@@ -476,8 +476,8 @@ Usage
    G_star = model.predict(data_freq)
 
    # Extract storage and loss moduli
-   Gp = G_star.y.real   # G'(omega)
-   Gpp = G_star.y.imag  # G''(omega)
+   Gp = G_star[:, 0]   # G'(omega)
+   Gpp = G_star[:, 1]  # G''(omega)
    tan_delta = Gpp / Gp
 
    # Fit to experimental data (smart initialization automatic)

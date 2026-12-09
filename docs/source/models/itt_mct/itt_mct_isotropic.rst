@@ -538,7 +538,10 @@ If you have a well-characterized colloidal suspension:
    eta_s = 1e-3            # Solvent viscosity (water, Pa·s)
    D0 = k_BT / (3 * np.pi * eta_s * sigma_d)  # Stokes-Einstein
 
-   model = ITTMCTIsotropic(phi=phi, sigma_d=sigma_d, D0=D0, k_BT=k_BT)
+   model = ITTMCTIsotropic(phi=phi)
+   model.parameters.set_value('sigma_d', sigma_d)
+   model.parameters.set_value('D0', D0)
+   model.parameters.set_value('kBT', k_BT)
 
 **Method 2: Fit to rheological data**
 

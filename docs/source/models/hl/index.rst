@@ -149,10 +149,11 @@ Quick Start
 
    # Fit to flow curve
    gamma_dot = np.logspace(-2, 1, 30)
-   model.fit(gamma_dot, stress_data, test_mode='steady_shear')
+   model.fit(gamma_dot, stress_data, test_mode='flow_curve')
 
    # Extract yield stress
-   sigma_y = model.get_yield_stress()
+   # Yield stress = flow curve in the limit of vanishing shear rate
+   sigma_y = float(model.predict(np.array([1e-9]), test_mode='flow_curve')[0])
    print(f"Yield stress: {sigma_y:.1f} Pa")
 
 **Bayesian inference:**
@@ -162,7 +163,7 @@ Quick Start
    # Bayesian with NLSQ warm-start
    result = model.fit_bayesian(
        gamma_dot, stress_data,
-       test_mode='steady_shear',
+       test_mode='flow_curve',
        num_warmup=1000,
        num_samples=2000,
        num_chains=4,

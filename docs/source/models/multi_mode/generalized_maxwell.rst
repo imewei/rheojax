@@ -981,7 +981,6 @@ The GMM inherits full Bayesian capabilities from ``BayesianMixin``:
        t, G_data,
        num_warmup=1000,
        num_samples=2000,
-       prior_mode='warn'  # Tiered prior safety (see below)
    )
 
    # 3. Credible intervals and diagnostics
@@ -992,123 +991,26 @@ The GMM inherits full Bayesian capabilities from ``BayesianMixin``:
    print(f"R-hat: {result.diagnostics['r_hat']['G_1']:.4f}")  # Should be < 1.01
    print(f"ESS: {result.diagnostics['ess']['G_1']:.0f}")      # Should be > 400
 
-Tiered Bayesian Prior Safety Mechanism
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Priors
+~~~~~~
 
-**Problem**: Bad NLSQ convergence → unreliable priors → misleading Bayesian posteriors.
+The priors used by ``fit_bayesian()`` are:
 
-**Solution**: Intelligent prior construction based on NLSQ convergence quality.
+- ``tau_i`` in relaxation, creep, startup and oscillation: log-uniform over the
+  window the data can resolve, :math:`[t_{\min}/10, 10\,t_{\max}]` (the same
+  window on :math:`1/\omega` for oscillation), intersected with the parameter
+  bounds.
+- All other parameters: uniform over their bounds.
 
-**Three-tier classification**:
-
-Tier 1: Hard Failure
-^^^^^^^^^^^^^^^^^^^^
-
-**Conditions**:
-   - ``nlsq_result.success = False`` (optimizer failed to converge)
-   - ``max_iter`` reached without convergence
-   - Gradient norm > 1e-3 (optimization stuck)
-
-**Behavior** (depends on ``prior_mode``):
+The priors are not built from the NLSQ covariance. Check the NLSQ fit before
+sampling, and inspect R-hat, ESS and divergences afterwards. To override a prior,
+set a specification dict on the parameter (``tau_i`` with a user prior keep
+their registered bounds):
 
 .. code-block:: python
 
-   # mode='strict' (default for research)
-   result = gmm.fit_bayesian(t, G_data, prior_mode='strict')
-   # → Raises ValueError with detailed diagnostics
-
-   # mode='warn' (default)
-   result = gmm.fit_bayesian(t, G_data, prior_mode='warn')
-   # → Raises error, mentions allow_fallback_priors option
-
-   # allow_fallback_priors=True (emergency fallback)
-   result = gmm.fit_bayesian(t, G_data, allow_fallback_priors=True)
-   # → Uses generic weakly informative priors + BIG warning
-
-**Recommended action**: Fix NLSQ fit first (check model suitability, adjust bounds, increase ``max_iter``).
-
-Tier 2: Suspicious Convergence
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-**Conditions**:
-   - ``cond(Hessian) > 1e10`` (ill-conditioned, unreliable covariance)
-   - Many parameters near bounds (>50%)
-   - High parameter uncertainties (>100% of value)
-
-**Behavior**:
-
-.. code-block:: python
-
-   # mode='warn' (logs warning, uses safer priors)
-   result = gmm.fit_bayesian(t, G_data, prior_mode='warn')
-   # → Decouples priors from Hessian, uses wider priors (20% of bounds)
-
-   # mode='auto_widen' (inflate std)
-   result = gmm.fit_bayesian(t, G_data, prior_mode='auto_widen')
-   # → Centers at NLSQ, inflates std to 50% of estimate
-
-**Why suspicious?**: High Hessian condition common for GMM (many parameters), but combined with high uncertainties suggests overfitting.
-
-Tier 3: Good Convergence
-^^^^^^^^^^^^^^^^^^^^^^^^^
-
-**Conditions**:
-   - ``nlsq_result.success = True``
-   - ``cond(Hessian) < 1e10``
-   - Reasonable parameter uncertainties (<50% of value)
-
-**Behavior**: Use NLSQ estimates and covariance for warm-start priors:
-
-.. math::
-
-   \text{Prior: } E_i \sim \mathcal{N}(\mu_{\text{NLSQ}}, \sigma_{\text{Hessian}}^2)
-
-   \sigma_{\text{capped}} = \max(\sigma_{\text{Hessian}}, 0.01 \mu_{\text{NLSQ}})
-
-**Capping**: Minimum std = 1% of parameter value to avoid delta-like distributions.
-
-**Result**: Fast NUTS convergence (2-5× faster than cold start), low divergences.
-
-Diagnostics Extraction
-~~~~~~~~~~~~~~~~~~~~~~
-
-**Automatic diagnostics** from NLSQ result:
-
-.. code-block:: python
-
-   # Internal method (used by fit_bayesian)
-   diagnostics = gmm._extract_nlsq_diagnostics(gmm._nlsq_result)
-
-   print(diagnostics)
-   # {
-   #   'convergence_flag': True,
-   #   'gradient_norm': 1.2e-7,
-   #   'hessian_condition': 3.4e8,
-   #   'param_uncertainties': {'G_inf': 120.0, 'G_1': 8500.0, ...},
-   #   'params_near_bounds': {'tau_3': 'upper'}
-   # }
-
-   # Classification
-   classification = gmm._classify_nlsq_convergence(diagnostics)
-   # → 'good', 'suspicious', or 'hard_failure'
-
-**User control**:
-
-.. code-block:: python
-
-   # Expert mode: auto-widen priors if suspicious
-   result = gmm.fit_bayesian(
-       t, G_data,
-       prior_mode='auto_widen'  # Options: 'strict', 'warn', 'auto_widen'
-   )
-
-   # Manual priors (bypasses safety system)
-   custom_priors = {
-       'G_inf': {'mean': 1e3, 'std': 5e2},
-       'G_1': {'mean': 1e5, 'std': 2e4},
-       # ... (all parameters)
-   }
-   result = gmm.fit_bayesian(t, G_data, priors=custom_priors)
+   gmm.parameters['G_1'].prior = {'type': 'lognormal', 'loc': 11.5, 'scale': 0.5}
+   result = gmm.fit_bayesian(t, G_data, test_mode='relaxation')
 
 ----
 
@@ -1300,7 +1202,7 @@ Sample Applications: Rheometer (Fluid Dynamics)
 
       # Validate tri-mode equality: predict relaxation from oscillation fit
       t_relax = np.logspace(-3, 5, 100)
-      G_relax = gmm.predict(t_relax)  # Uses oscillation-fitted params
+      G_relax = gmm.predict(t_relax, test_mode='relaxation')  # oscillation-fitted params
 
 4. **Cox-Merz rule validation**:
 
@@ -1432,8 +1334,8 @@ Troubleshooting Convergence Issues
      - N_opt = 1 or N_opt = N_max
      - Adjust optimization_factor, check data span
    * - Bayesian NUTS divergences
-     - ``result.diagnostics['divergences'] > 0.01``
-     - Use ``prior_mode='auto_widen'``, increase warmup
+     - ``result.diagnostics['divergences'] > 0``
+     - Raise ``target_accept_prob``, increase warmup, reduce ``n_modes``
 
 **Example: Increase max_iter**:
 
@@ -1454,11 +1356,11 @@ Validation with :math:`R^2` and Residual Analysis
    from rheojax.utils.prony import compute_r_squared
 
    # Predict with fitted model
-   G_star_pred = gmm.predict(omega)  # Shape (M, 2) for oscillation
+   G_star_pred = gmm.predict(omega)  # complex G* = G' + iG", shape (M,)
 
    # Flatten to match data
    G_data_flat = np.concatenate([G_prime, G_double_prime])
-   G_pred_flat = G_star_pred.T.flatten()  # [G', G"]
+   G_pred_flat = np.concatenate([G_star_pred.real, G_star_pred.imag])
 
    r2 = compute_r_squared(G_data_flat, G_pred_flat)
    print(f"R² = {r2:.4f}")  # Should be > 0.95
@@ -1475,8 +1377,8 @@ Validation with :math:`R^2` and Residual Analysis
    import matplotlib.pyplot as plt
 
    # Residuals in log-space (common for rheology)
-   residuals_G_prime = np.log10(G_prime) - np.log10(G_star_pred[:, 0])
-   residuals_G_double_prime = np.log10(G_double_prime) - np.log10(G_star_pred[:, 1])
+   residuals_G_prime = np.log10(G_prime) - np.log10(G_star_pred.real)
+   residuals_G_double_prime = np.log10(G_double_prime) - np.log10(G_star_pred.imag)
 
    fig, ax = plt.subplots(2, 1, figsize=(8, 6))
 
@@ -1670,7 +1572,7 @@ Oscillation Mode with Time-Temperature Superposition
 
        data = RheoData(
            x=omega,
-           y=np.column_stack([G_prime, G_double_prime]),  # (M, 2)
+           y=G_prime + 1j * G_double_prime,  # complex G*
            domain='frequency',
            metadata={'temperature': T + 273.15}  # Kelvin
        )
@@ -1684,7 +1586,7 @@ Oscillation Mode with Time-Temperature Superposition
    gmm = GeneralizedMaxwell(n_modes=15)
    gmm.fit(
        mastercurve.x,      # Shifted omega
-       mastercurve.y,      # [G', G"] concatenated
+       mastercurve.y,      # complex G* = G' + iG"
        test_mode='oscillation',
        optimization_factor=1.5,
        max_iter=3000
@@ -1693,7 +1595,9 @@ Oscillation Mode with Time-Temperature Superposition
    # Check fit quality
    G_star_pred = gmm.predict(mastercurve.x)
    from rheojax.utils.prony import compute_r_squared
-   r2 = compute_r_squared(mastercurve.y, G_star_pred.T.flatten())
+   y_flat = np.concatenate([mastercurve.y.real, mastercurve.y.imag])
+   pred_flat = np.concatenate([G_star_pred.real, G_star_pred.imag])
+   r2 = compute_r_squared(y_flat, pred_flat)
    print(f"R² = {r2:.4f}")
 
    # Diagnostics
@@ -1720,7 +1624,7 @@ Creep Mode Prediction
 
    # Predict creep compliance (tri-mode equality)
    t_creep = np.logspace(-2, 4, 150)
-   J_creep = gmm.predict(t_creep)  # Uses internal _predict_creep
+   J_creep = gmm.predict(t_creep, test_mode='creep')
 
    # Plot
    import matplotlib.pyplot as plt
@@ -1744,12 +1648,11 @@ Bayesian Inference with Prior Safety
    gmm = GeneralizedMaxwell(n_modes=5)
    gmm.fit(t, G_data, test_mode='relaxation', optimization_factor=1.5)
 
-   # 2. Bayesian inference with automatic prior safety
+   # 2. Bayesian inference
    result = gmm.fit_bayesian(
        t, G_data,
        num_warmup=1000,
        num_samples=2000,
-       prior_mode='warn'  # Tiered safety: 'strict', 'warn', 'auto_widen'
    )
 
    # 3. Check convergence diagnostics
@@ -1773,7 +1676,8 @@ Bayesian Inference with Prior Safety
    for i in range(min(100, n_samples)):  # 100 posterior draws
        # Set parameters from posterior
        for param_name, values in result.posterior_samples.items():
-           gmm.parameters.set_value(param_name, float(values[i]))
+           if param_name in gmm.parameters:  # skip the noise 'sigma'
+               gmm.parameters.set_value(param_name, float(values[i]))
 
        # Predict
        G_pred = gmm.predict(t)
@@ -1823,7 +1727,7 @@ Rheometer Workflow (Fluid Dynamics)
 
        data = RheoData(
            x=omega,
-           y=np.column_stack([G_prime, G_double_prime]),
+           y=G_prime + 1j * G_double_prime,
            domain='frequency',
            metadata={'temperature': T + 273.15}
        )
@@ -1840,8 +1744,8 @@ Rheometer Workflow (Fluid Dynamics)
    # 4. Cox-Merz rule validation
    omega = mastercurve.x
    G_star_pred = gmm.predict(omega)
-   G_prime = G_star_pred[:, 0]
-   G_double_prime = G_star_pred[:, 1]
+   G_prime = G_star_pred.real
+   G_double_prime = G_star_pred.imag
 
    # Complex viscosity
    eta_star = np.sqrt(G_prime**2 + G_double_prime**2) / omega
@@ -1870,7 +1774,7 @@ See Also
 - :doc:`../fractional/fractional_maxwell_liquid` — Continuous spectrum via fractional calculus
 - :doc:`../../transforms/mastercurve` — Time-temperature superposition (automatic shift factors)
 - `Generalized Maxwell Fitting <https://github.com/imewei/rheojax/blob/main/examples/advanced/08-generalized_maxwell_fitting.ipynb>`__ — Complete GMM workflow notebook
-- `GMM Bayesian Workflow <https://github.com/imewei/rheojax/blob/main/examples/bayesian/07-gmm_bayesian_workflow.ipynb>`__ — Bayesian inference with prior safety
+- `GMM Bayesian Workflow <https://github.com/imewei/rheojax/blob/main/examples/bayesian/07-gmm_bayesian_workflow.ipynb>`__ — Bayesian inference
 - :doc:`../../user_guide/02_model_usage/model_selection` — Decision flowcharts for model selection
 
 References

@@ -215,8 +215,10 @@ The **separation parameter** :math:`\varepsilon` measures distance from the tran
    \varepsilon = \frac{v_2 - v_{2,c}}{v_{2,c}}
 
 - :math:`\varepsilon < 0`: Ergodic fluid (:math:`\Phi \to 0` at long times)
-- :math:`\varepsilon = 0`: Critical point (power-law decay)
-- :math:`\varepsilon > 0`: Glass state (:math:`\Phi \to f > 0`)
+- :math:`\varepsilon = 0`: Critical point, arrested at the critical plateau
+  (:math:`\Phi(t) - f_c \sim t^{-a}`, :math:`f_c = \sqrt{1-v_1}/(1+\sqrt{1-v_1})`, which is
+  1/2 at :math:`v_1 = 0`); the code reports it as glass
+- :math:`\varepsilon > 0`: Glass state (:math:`\Phi \to f > f_c`)
 
 Two-Step Relaxation
 ~~~~~~~~~~~~~~~~~~~
@@ -243,7 +245,8 @@ The MCT exponents :math:`a` and :math:`b` are related to the "exponent parameter
 
    \frac{\Gamma(1-a)^2}{\Gamma(1-2a)} = \frac{\Gamma(1+b)^2}{\Gamma(1+2b)} = \lambda
 
-For :math:`F_{12}` with :math:`v_1 = 0`: :math:`\lambda = 1`.
+For :math:`F_{12}`: :math:`\lambda = 1 - f_c = 1/(1+\sqrt{1-v_1})`, so :math:`\lambda = 1/2`
+at :math:`v_1 = 0`.
 
 Integration Through Transients (ITT)
 ------------------------------------
@@ -506,7 +509,7 @@ At steady state with constant :math:`\dot{\gamma}`, the stress is:
 
 .. math::
 
-   \sigma_{ss} = \dot{\gamma} \int_0^\infty G(s) \cdot h(\dot{\gamma} s) ds
+   \sigma_{ss} = \dot{\gamma} \int_0^\infty G(s) \cdot h(\dot{\gamma} s)^2 ds
 
 where :math:`G(s) = G_\infty \Phi_{\text{eq}}(s)^2` is the equilibrium relaxation modulus
 (Fuchs & Cates 2002).  The squared correlator arises because the stress
@@ -516,7 +519,11 @@ autocorrelator couples two density fluctuations.
 
 .. math::
 
-   \sigma_y = \lim_{\dot{\gamma} \to 0} \sigma_{ss} = G_\infty \gamma_c f^2
+   \sigma_y = \lim_{\dot{\gamma} \to 0} \sigma_{ss} = c_h G_\infty \gamma_c f^2,
+   \qquad c_h = \frac{1}{\gamma_c}\int_0^\infty h(\gamma)^2 \, d\gamma
+
+with :math:`c_h = \sqrt{\pi}/(2\sqrt{2}) \approx 0.627` (Gaussian :math:`h`, default) or
+:math:`\pi/4` (Lorentzian :math:`h`). ``predict`` returns this value at exactly zero rate.
 
 **Shear thinning**: As :math:`\dot{\gamma}` increases, the cage is broken faster, and the effective
 viscosity decreases:
@@ -544,7 +551,11 @@ This gives the storage and loss moduli:
 
    G''(\omega) = \omega \int_0^\infty G_{\text{eq}}(t) \cos(\omega t) dt
 
-**Glass plateau**: For :math:`\varepsilon > 0`, :math:`G'(\omega \to 0) \to G_\infty f` (non-zero plateau).
+**Glass plateau**: In the idealised glass (:math:`\varepsilon > 0`),
+:math:`G'(\omega \to 0) \to G_\infty f^2`. The current oscillation prediction uses a
+correlator that still decays slowly, so at low frequency it shows a terminal
+:math:`G' \propto \omega^2` instead of this plateau; do not read :math:`\varepsilon` from a
+missing plateau.
 
 Startup Flow
 ~~~~~~~~~~~~
@@ -804,9 +815,9 @@ In the glass state (:math:`\varepsilon > 0`), the model predicts a dynamic yield
 
 .. math::
 
-   \sigma_y = G_\infty \gamma_c f
+   \sigma_y = c_h G_\infty \gamma_c f^2
 
-where :math:`f` is the non-ergodicity parameter (glass plateau height). This
+(:math:`c_h` as defined under Flow Curve above) where :math:`f` is the non-ergodicity parameter (glass plateau height). This
 connects the yield stress to three microscopic quantities:
 
 1. :math:`G_\infty`: High-frequency modulus (single-particle stiffness)
@@ -814,7 +825,7 @@ connects the yield stress to three microscopic quantities:
 3. :math:`f`: Degree of caging (structural arrest parameter)
 
 **Diagnostic use**: If fitted :math:`\sigma_y` is much larger than expected from
-:math:`G_\infty \gamma_c f`, additional yield mechanisms (e.g., attractive forces,
+:math:`c_h G_\infty \gamma_c f^2`, additional yield mechanisms (e.g., attractive forces,
 structural bonds) may be present beyond MCT caging.
 
 Relaxation Timescale Hierarchy
@@ -868,15 +879,16 @@ Glass State (:math:`\varepsilon > 0`)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 - Non-ergodicity: :math:`\Phi(\infty) = f > 0`
-- Yield stress: :math:`\sigma_y \approx G_\infty \gamma_c f`
-- Plateau modulus: :math:`G'(\omega \to 0) \approx G_\infty f`
+- Yield stress: :math:`\sigma_y = c_h G_\infty \gamma_c f^2`
+- Plateau modulus (idealised): :math:`G'(\omega \to 0) \to G_\infty f^2` (not reached by the
+  current oscillation prediction, see SAOS above)
 - Stress overshoot in startup
 - Residual stress in relaxation
 
 Critical Point (:math:`\varepsilon = 0`)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- Power-law decay: :math:`\Phi(t) \sim t^{-a}`
+- Critical decay onto the plateau: :math:`\Phi(t) - f_c \sim t^{-a}`
 - Diverging relaxation time
 - Maximum susceptibility
 - Singular behavior in rheology
@@ -1071,24 +1083,9 @@ Fitting Experimental Data
 Bayesian Inference
 ~~~~~~~~~~~~~~~~~~
 
-.. code-block:: python
-
-   # Fit with uncertainty quantification
-   result = model.fit_bayesian(
-       gamma_dot_exp, sigma_exp,
-       test_mode='flow_curve',
-       num_warmup=1000,
-       num_samples=2000,
-       num_chains=4
-   )
-
-   # Get credible intervals
-   intervals = model.get_credible_intervals(
-       result.posterior_samples,
-       credibility=0.95
-   )
-   print(f"v₂ = {intervals['v2']['mean']:.2f} "
-         f"[{intervals['v2']['lower']:.2f}, {intervals['v2']['upper']:.2f}]")
+``fit_bayesian`` is not supported for ITT-MCT models (``model_function`` raises
+``NotImplementedError``). Use NLSQ fitting with bootstrap resampling for
+uncertainty quantification.
 
 Performance Tips
 ----------------
