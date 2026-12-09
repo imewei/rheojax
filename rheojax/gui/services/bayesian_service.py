@@ -8,8 +8,7 @@ Service for Bayesian inference with NumPyro and ArviZ diagnostics.
 from __future__ import annotations
 
 import dataclasses
-import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -36,6 +35,37 @@ def _fit_check_dict(core_result: Any) -> dict[str, Any] | None:
     return dataclasses.asdict(check) if dataclasses.is_dataclass(check) else None
 
 
+def _valid_reference_payload(payload: Any) -> str | None:
+    """Why ``payload`` is not a fit-time snapshot, or None when it is one.
+
+    The shape ModelService exports: a mapping with a ``str`` key, ``values``
+    mapping ``str`` to finite real numbers, and ``converged`` exactly a ``bool``
+    or ``None`` (no coercion: ``"false"``, ``0`` or an array must not become a
+    trusted convergence flag).
+    """
+    if not isinstance(payload, Mapping):
+        return "not a mapping"
+    if not isinstance(payload.get("key"), str):
+        return "key is not a string"
+    values = payload.get("values")
+    if not isinstance(values, Mapping):
+        return "values is not a mapping"
+    for name, value in values.items():
+        if (
+            not isinstance(name, str)
+            or isinstance(value, bool | np.bool_)
+            or not isinstance(value, int | float | np.integer | np.floating)
+            or not np.isfinite(value)
+        ):
+            return f"value for {name!r} is not a finite number"
+    if "converged" not in payload:
+        return "converged is missing"
+    converged = payload["converged"]
+    if converged is not None and not isinstance(converged, bool):
+        return "converged is not a bool or None"
+    return None
+
+
 def _reference_from_payload(payload: Any) -> Any:
     """``FitReference`` from the NLSQ step's fit-time snapshot, or None.
 
@@ -45,23 +75,30 @@ def _reference_from_payload(payload: Any) -> Any:
     so values from another dataset, other bounds or another protocol stay
     start values only and the core fits a copy for the reference. The source is
     ``caller_values`` because the app writes these values onto the model as the
-    sampler's start. A missing or malformed payload gives None (core fits a copy).
+    sampler's start. A missing or malformed payload gives None (core fits a
+    copy); this never raises.
     """
-    if not payload:
+    if payload is None:
         return None
     try:
+        problem = _valid_reference_payload(payload)
+        if problem is not None:
+            logger.warning(
+                "Ignoring malformed fit reference; the fit check will fit a copy",
+                reason=problem,
+            )
+            return None
         from rheojax.core.fit_check import FitReference
 
-        converged = payload["converged"]
         return FitReference(
-            values={str(n): float(v) for n, v in payload["values"].items()},
-            key=str(payload["key"]),
+            values={n: float(v) for n, v in payload["values"].items()},
+            key=payload["key"],
             source="caller_values",
-            converged=None if converged is None else bool(converged),
+            converged=payload["converged"],
         )
     except Exception:
         logger.warning(
-            "Ignoring malformed fit reference; the fit check will fit a copy",
+            "Ignoring unreadable fit reference; the fit check will fit a copy",
             exc_info=True,
         )
         return None
@@ -352,14 +389,9 @@ class BayesianService:
             if getattr(model, "_warm_start_applied", False):
                 model._fit_reference = _reference_from_payload(fit_reference)
 
-            with warnings.catch_warnings():
-                # A suspect verdict warns after the draws exist; if the process
-                # promotes warnings to errors it must not discard the result.
-                # Scoped to the fit-check message; every other warning keeps
-                # whatever handling the process has.
-                warnings.filterwarnings(
-                    "always", message="fit check:", category=RuntimeWarning
-                )
+            from rheojax.core.fit_check import FitCheckWarning
+
+            try:
                 result = model.fit_bayesian(
                     x,
                     y,
@@ -369,6 +401,14 @@ class BayesianService:
                     num_chains=num_chains,
                     **kwargs,
                 )
+            except FitCheckWarning:
+                # The caller's warning filters promoted the suspect verdict to
+                # an exception. Core stores the finished result (with
+                # ``fit_check`` set) before issuing it, so the job still
+                # returns it; no warning state is touched here.
+                result = getattr(model, "_bayesian_result", None)
+                if result is None or getattr(result, "fit_check", None) is None:
+                    raise
 
             if progress_callback:
                 progress_callback(

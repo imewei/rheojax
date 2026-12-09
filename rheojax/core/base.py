@@ -902,7 +902,7 @@ class BaseModel(BayesianMixin, ABC):
                 deterministic results. Set to different values for independent runs.
             fit_check: ``"off"`` (default) skips the check. ``"warn"`` scores
                 every posterior draw against a least-squares reference and
-                emits a ``RuntimeWarning`` when more than 2% of the draws fit
+                emits a ``FitCheckWarning`` (a ``RuntimeWarning``) when more than 2% of the draws fit
                 the data much worse than it; ``"raise"`` raises
                 ``FitCheckError`` instead (the finished result is first stored
                 on the model and carried by the error). The verdict is
@@ -1034,6 +1034,7 @@ class BaseModel(BayesianMixin, ABC):
         from rheojax.core.bayesian import PROTOCOL_KEYS
         from rheojax.core.fit_check import (
             FitCheckError,
+            FitCheckWarning,
             finish_check,
             prepare,
             suspect_message,
@@ -1141,11 +1142,11 @@ class BaseModel(BayesianMixin, ABC):
                     raise FitCheckError(
                         message, result.fit_check, result.to_transport()
                     )
-                warnings.warn(message, RuntimeWarning, stacklevel=2)
+                warnings.warn(message, FitCheckWarning, stacklevel=2)
 
             return result
 
-        except FitCheckError:
+        except (FitCheckError, FitCheckWarning):
             raise
         except Exception as e:
             logger.error(
