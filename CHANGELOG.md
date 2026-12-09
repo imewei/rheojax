@@ -111,7 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- MIKH and MLIKH startup and relaxation no longer return all-NaN at long times. These stiff transients now use an implicit solver at tighter tolerances; creep is unchanged.
+- MIKH startup and MIKH/MLIKH long relaxation no longer return all-NaN. These stiff transients now use an implicit solver at tighter tolerances; creep is unchanged, and MLIKH startup was not affected.
 - `TensorialEPM.fit_bayesian()` after `fit()` no longer raises `UnexpectedTracerError`.
 - `from rheojax import models` and `rheojax.models` no longer raise `RecursionError` when nothing has imported the submodule yet.
 - `initialize_from_saos` (TNT, VLB, Giesekus) no longer takes the lowest frequency for the G'/G'' crossover. It reads one Maxwell mode from the sample beside the crossover, or from the sample closest to one when the data do not cross.
