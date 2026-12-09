@@ -433,8 +433,14 @@ class MIKH(IKHBase):
         term = diffrax.ODETerm(
             lambda ti, yi, args_i: ode_fn(cast(float, ti), yi, args_i)
         )
-        solver = diffrax.Tsit5()
-        stepsize_controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
+        # Perzyna flow relaxes on mu_p/G (~1 us), so explicit Tsit5 exhausts
+        # max_steps in startup and long relaxation (all-NaN output). The creep
+        # RHS solves the branch stress algebraically and is not stiff.
+        solver = diffrax.Tsit5() if mode == "creep" else diffrax.Kvaerno5()
+        # the implicit solve takes far longer steps, so it needs a tighter
+        # tolerance to match the accuracy of the explicit one
+        rtol, atol = (1e-5, 1e-7) if mode == "creep" else (1e-7, 1e-9)
+        stepsize_controller = diffrax.PIDController(rtol=rtol, atol=atol)
 
         # protocol starts at t = 0, not at the first sample
         t0 = jnp.where(t[0] > 0, 0.0, t[0])

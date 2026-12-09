@@ -458,12 +458,17 @@ class MLIKH(IKHBase):
         solve = cache.get(key)
         if solve is None:
             term = diffrax.ODETerm(ode_fn)
-            # per_mode creep couples sigma_i through the shared strain rate
-            # (G_i/mu_p ~ 1e6 stiffness): explicit Tsit5 exhausts max_steps and
-            # the throw=False path NaN-masks the whole array above yield.
-            stiff = key == ("per_mode", "creep")
+            # Perzyna flow relaxes on mu_p/G (~1 us) in the Maxwell RHS (startup
+            # and relaxation) and in per_mode creep, which couples sigma_i
+            # through the shared strain rate. Explicit Tsit5 exhausts max_steps
+            # there and the throw=False path NaN-masks the whole array.
+            stiff = key != ("weighted_sum", "creep")
             solver = diffrax.Kvaerno5() if stiff else diffrax.Tsit5()
-            controller = diffrax.PIDController(rtol=1e-5, atol=1e-7)
+            # the implicit startup/relaxation solve takes far longer steps, so it
+            # needs a tighter tolerance to match the accuracy of the explicit one.
+            # Creep keeps its tolerance: per_mode creep fails to finish at 1e-7.
+            rtol, atol = (1e-5, 1e-7) if key[1] == "creep" else (1e-7, 1e-9)
+            controller = diffrax.PIDController(rtol=rtol, atol=atol)
 
             @jax.jit
             def _solve(t, y0, args):
