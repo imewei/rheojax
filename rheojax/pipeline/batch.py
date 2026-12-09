@@ -459,7 +459,7 @@ class BatchPipeline:
                     )
                     continue
                 fit_kwargs_replay, _fit_X, _fit_y = self._replay_fit(
-                    pipeline, step_action, step_obj, type(step_obj)(), path
+                    pipeline, step_action, step_obj, type(step_obj)(), path, metrics
                 )
             elif step_action == "transform":
                 # Re-apply the transform to the pipeline's current data.
@@ -550,6 +550,7 @@ class BatchPipeline:
                         step_obj,
                         _new_model,
                         path,
+                        metrics,
                         data_mode_first=True,
                     )
                 try:
@@ -708,9 +709,14 @@ class BatchPipeline:
         step_obj: Any,
         new_model: Any,
         path: Path,
+        metrics: dict[str, Any],
         data_mode_first: bool = False,
     ) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
         """Fit ``new_model`` (fresh, of ``step_obj``'s class) on ``pipeline.data``.
+
+        The caller constructs ``new_model`` once; it is used as given. The
+        replaced model drops the previous posterior, so ``metrics``
+        loses ``bayesian_completed`` too.
 
         Used for a template fit step and for the implicit fit a Bayesian-only
         step needs. Sets ``pipeline._last_model`` and records the step; returns
@@ -718,7 +724,6 @@ class BatchPipeline:
         arrays.
         """
         model_cls = type(step_obj)
-        new_model = model_cls()
         X = angular_frequency_x(pipeline.data)
         y = np.asarray(pipeline.data.y)
         _lfk = getattr(step_obj, "_last_fit_kwargs", None)
@@ -756,6 +761,7 @@ class BatchPipeline:
         new_model.fit(X, y, **fit_kwargs_replay)
         pipeline._last_model = new_model
         pipeline._last_bayesian_result = None
+        metrics.pop("bayesian_completed", None)
         pipeline.steps.append((step_action, new_model))
         logger.debug(
             "Replayed fit step",
