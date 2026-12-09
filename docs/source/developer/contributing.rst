@@ -325,8 +325,8 @@ RheoJAX uses a **tiered testing strategy** with pytest markers:
     # Run with coverage
     uv run pytest --cov=rheojax --cov-report=html
 
-    # Run notebooks (set FAST_MODE=1 for CI-friendly execution)
-    FAST_MODE=1 uv run python scripts/run_notebooks.py --subdir examples/hvm
+    # Run all notebooks in FAST_MODE: [timeout_seconds] [skip_pattern ...]
+    uv run python scripts/run_all_notebooks.py 600
 
 Test Markers
 ~~~~~~~~~~~~
@@ -441,8 +441,16 @@ Adding a Model
 
        # rheojax/models/new_model.py
        from rheojax.core import BaseModel, ParameterSet
-       import jax.numpy as jnp
+       from rheojax.core.jax_config import safe_import_jax
+       from rheojax.core.registry import ModelRegistry
+       from rheojax.utils.optimization import (
+           create_least_squares_objective,
+           nlsq_optimize,
+       )
 
+       jax, jnp = safe_import_jax()
+
+       @ModelRegistry.register("new_model", protocols=["relaxation"])
        class NewModel(BaseModel):
            """Description of new model.
 
@@ -463,22 +471,25 @@ Adding a Model
                self.parameters.add("E", value=E, bounds=(1, 1e6), units="Pa")
                self.parameters.add("tau", value=tau, bounds=(0.01, 1000), units="s")
 
+           def model_function(self, X, params, test_mode=None):
+               """Pure function of the parameters (also used by NUTS)."""
+               E, tau = params
+               return E * jnp.exp(-X / tau)
+
            def _fit(self, X, y, **kwargs):
                """Implement fitting."""
-               from rheojax.utils.optimization import nlsq_optimize
-
-               def objective(params):
-                   predictions = self._predict(X)
-                   return jnp.sum((predictions - y)**2)
-
-               nlsq_optimize(objective, self.parameters, use_jax=True)
+               objective = create_least_squares_objective(
+                   self.model_function, jnp.asarray(X), jnp.asarray(y), normalize=True
+               )
+               result = nlsq_optimize(objective, self.parameters, use_jax=True)
+               if not result.success:
+                   raise RuntimeError(f"Optimization failed: {result.message}")
                return self
 
            def _predict(self, X):
                """Implement prediction."""
-               E = self.parameters.get_value("E")
-               tau = self.parameters.get_value("tau")
-               return E * jnp.exp(-X / tau)
+               params = [self.parameters.get_value(n) for n in ("E", "tau")]
+               return self.model_function(jnp.asarray(X), params)
 
 2. **Add Tests**
 
@@ -523,10 +534,11 @@ Adding a Model
 
    .. code-block:: python
 
-       # rheojax/models/__init__.py
-       from .new_model import NewModel
-
-       __all__ = [..., "NewModel"]
+       # rheojax/models/__init__.py  (models are imported lazily)
+       _LAZY_IMPORTS = {
+           # ...
+           "NewModel": ("rheojax.models.new_model", "NewModel"),
+       }
 
 Adding a Transform
 ~~~~~~~~~~~~~~~~~~
@@ -599,6 +611,7 @@ Adding a Reader
         # Parse file
         with open(filepath, 'r') as f:
             # ... parsing logic
+            ...
 
         return RheoData(
             x=x_data,

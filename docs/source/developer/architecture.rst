@@ -49,11 +49,17 @@ Models follow scikit-learn conventions:
 
 .. code-block:: python
 
+    import numpy as np
+    from rheojax.models import GeneralizedMaxwell
+
+    time = np.logspace(-2, 2, 50)
+    G_t = 1e5 * np.exp(-time)
+
     # Familiar API
-    model = FractionalMaxwell(n_elements=5)
-    model.fit(time, stress)
+    model = GeneralizedMaxwell(n_modes=5)
+    model.fit(time, G_t, test_mode="relaxation")
     predictions = model.predict(time)
-    r2 = model.score(time, stress)
+    r2 = model.score(time, G_t)
 
 Core Architecture
 -----------------
@@ -338,6 +344,8 @@ Models and transforms are registered for discovery:
 
 .. code-block:: python
 
+    from rheojax.core import BaseModel, BaseTransform
+    from rheojax.core.inventory import Protocol
     from rheojax.core.registry import ModelRegistry, TransformRegistry
 
     # Register model with protocols
@@ -346,20 +354,25 @@ Models and transforms are registered for discovery:
         protocols=[Protocol.RELAXATION, Protocol.CREEP, Protocol.OSCILLATION],
     )
     class CustomModel(BaseModel):
-        pass
+        def _fit(self, X, y, **kwargs):
+            return self
+
+        def _predict(self, X):
+            return X
 
     # Register transform
     @TransformRegistry.register(name="CustomTransform")
     class CustomTransform(BaseTransform):
-        pass
+        def _transform(self, data):
+            return data
 
     # Discover registered components
     models = ModelRegistry.list_models()
     transforms = TransformRegistry.list_transforms()
 
     # Instantiate by name
-    model = ModelRegistry.get_model("CustomModel")
-    transform = TransformRegistry.get_transform("CustomTransform")
+    model = ModelRegistry.create("CustomModel")
+    transform = TransformRegistry.create("CustomTransform")
 
 Data Flow
 ---------
@@ -456,10 +469,13 @@ JAX provides automatic gradients:
 
     import jax
 
+    def residuals(params):
+        """Residual vector, the input of the least-squares solver."""
+        return model_function(t, params) - y_observed
+
     def objective(params):
-        """Objective function to minimize."""
-        predictions = model_function(t, params)
-        return jnp.sum((predictions - y_observed)**2)
+        """Sum of squared residuals."""
+        return jnp.sum(residuals(params)**2)
 
     # Compute gradient automatically
     grad_fn = jax.grad(objective)
@@ -467,7 +483,7 @@ JAX provides automatic gradients:
 
     # Use in optimization
     from rheojax.utils.optimization import nlsq_optimize
-    result = nlsq_optimize(objective, parameters, use_jax=True)
+    result = nlsq_optimize(residuals, parameters, use_jax=True)
 
 Performance Optimization
 ------------------------
@@ -695,13 +711,6 @@ Future Extensions
 
 Most of the originally-planned phases below are implemented; this section now
 tracks what remains open rather than a roadmap from project inception.
-
-Near-Term
-~~~~~~~~~
-
-- Unify the ``foundation/state.py`` ``AppState`` used by the workspace shell
-  with the older ``state/store.py`` ``AppState`` still used by ``services/``,
-  removing the dual state-model maintenance burden
 
 Longer-Term
 ~~~~~~~~~~~

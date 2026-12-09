@@ -24,19 +24,24 @@ Basic Batch Workflow
 
 .. code-block:: python
 
-   from rheojax.pipeline.batch import BatchPipeline
-   import pathlib
+   from rheojax.pipeline import Pipeline, BatchPipeline
 
-   # Load all files in directory
-   batch = BatchPipeline()
-   batch.load_directory('experiments/', pattern='*.txt')
+   # Build the template on one representative file
+   template = (Pipeline()
+       .load('experiments/sample1.csv', x_col='time', y_col='G_t')
+       .fit('fractional_zener_ss', test_mode='relaxation'))
 
-   # Fit all with same model
-   batch.fit_all('fractional_zener_ss')
+   # Replay the fit on every file in the directory
+   batch = BatchPipeline(template)
+   batch.process_directory('experiments/', pattern='*.csv',
+                           x_col='time', y_col='G_t')
 
-   # Save results
-   batch.save_summary('summary.xlsx')  # Parameter table
-   batch.save_all_hdf5('results/')      # Individual HDF5 files
+   # Save the summary table (one row per file)
+   batch.export_summary('summary.xlsx')
+
+   # Files that failed
+   for path, error in batch.get_errors():
+       print(f"{path}: {error}")
 
 CLI Batch Processing
 ---------------------
@@ -49,25 +54,22 @@ glob pattern, without writing any Python:
    rheojax batch 'experiments/*.csv' --model maxwell --x-col time --y-col G_t \
        --output-dir results/ --json
 
-.. admonition:: --parallel is not yet implemented
-   :class: warning
+.. admonition:: --parallel parallelises loading only
+   :class: note
 
-   The ``--parallel`` and ``--workers`` flags are accepted but currently
-   **no-op** — ``rheojax batch`` always processes files sequentially and
-   logs "``--parallel`` is reserved for future use; running sequentially."
-   :mod:`rheojax.parallel` (a process-pool module) exists and is used
-   internally by :class:`rheojax.pipeline.workflows`, but it is not yet
-   wired into this CLI command. For parallel batch fitting today, use the
-   Python :class:`~rheojax.pipeline.batch.BatchPipeline` API above, or
-   drive multiple ``rheojax fit`` invocations yourself (e.g. with GNU
-   ``parallel`` or a process pool).
+   ``--parallel`` loads the files concurrently (``--workers`` threads, default
+   4). Each file is still fitted sequentially, because JAX JIT is not
+   thread-safe. For parallel batch fitting, drive multiple ``rheojax fit``
+   invocations yourself (e.g. with GNU ``parallel`` or a process pool).
 
 Manual Batch Processing
 -----------------------
 
 .. code-block:: python
 
-   from rheojax.io.readers import auto_read
+   import pathlib
+
+   from rheojax.io import auto_load
    from rheojax.models import Maxwell
 
    data_dir = pathlib.Path('experiments/')
@@ -75,7 +77,7 @@ Manual Batch Processing
 
    for file in data_dir.glob('*.txt'):
        try:
-           data = auto_read(file)
+           data = auto_load(file)
            model = Maxwell()
            model.fit(data.x, data.y, test_mode=data.test_mode)
 

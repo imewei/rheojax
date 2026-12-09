@@ -112,7 +112,7 @@ Data Access Properties
    * - ``.loss_modulus`` / ``.y_imag``
      - G'' (loss modulus)
    * - ``.modulus``
-     - |G*| = sqrt(G'² + G''²)
+     - ``|G*|`` = sqrt(G'² + G''²)
    * - ``.tan_delta``
      - tan(δ) = G''/G'
    * - ``.storage_modulus_label``
@@ -444,8 +444,8 @@ steady state — a signature of thixotropy or polymer entanglement.
      - Value
      - Notes
    * - **x**
-     - stacked ``[t, γ]``, shape ``(2, N)``
-     - Time (s) and cumulative strain (γ = γ̇·t)
+     - time ``t`` (s), 1D array of shape ``(N,)``
+     - ``FIKH`` and ``FMLIKH`` instead need stacked ``[t, γ]``, shape ``(2, N)``, with γ = γ̇·t (or ``t`` plus a ``strain=`` array)
    * - **y**
      - transient stress ``σ(t)`` (Pa)
      - Real, 1D array of shape ``(N,)``
@@ -473,17 +473,13 @@ steady state — a signature of thixotropy or polymer entanglement.
 
    gamma_dot = 10.0  # 1/s
    t = np.linspace(0, 5.0, 80)
-   gamma = gamma_dot * t
-
-   # Stack time and strain as (2, N) array
-   X = np.stack([t, gamma])  # shape (2, 80)
 
    # Fit model with required gamma_dot kwarg
    model = TNTSingleMode()
-   model.fit(X, sigma, test_mode='startup', gamma_dot=gamma_dot)
+   model.fit(t, sigma, test_mode='startup', gamma_dot=gamma_dot)
 
    # Predict
-   sigma_pred = model.predict(X, test_mode='startup', gamma_dot=gamma_dot)
+   sigma_pred = model.predict(t, test_mode='startup', gamma_dot=gamma_dot)
 
 **Compatible models**: TNT (5 variants), DMT, IKH, FIKH, EPM, Fluidity, Fluidity-Saramito,
 Giesekus, HVM, HVNM, STZ, VLB, ITT-MCT, HL — 26+ models
@@ -655,7 +651,8 @@ Collapses flow curves at different reference shear rates (for SGR materials).
    )
 
 **Additional methods**: ``compute_shift_factor(gamma_dot, x, tau0)``,
-``detect_shear_banding(gamma_dot, sigma)``
+and the function
+``rheojax.transforms.detect_shear_banding(gamma_dot, sigma)``
 
 OWChirp (LAOS Wavelet Analysis)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -948,9 +945,9 @@ Test Mode Data Formats
      - —
      - x_units='1/s'
    * - **startup**
-     - [t, γ] stacked (2,N)
+     - time (1D)
      - σ(t) (1D)
-     - s, —
+     - s
      - Pa
      - ``gamma_dot`` (**required**)
      - must specify
@@ -1086,7 +1083,13 @@ RheoJAX can auto-detect test modes based on data characteristics:
    data = RheoData(x=omega, y=G_star, domain='frequency')
    print(data.test_mode)  # 'oscillation' (frequency domain)
 
-Explicit test mode specification is recommended for clarity:
+``data.test_mode`` reports the best guess; ``data.test_mode_confident`` says
+whether it is conclusive. ``fit()`` applies only a conclusive mode: here only the
+frequency-domain example. For unit-less time data, set ``x_units='s'`` or state
+the mode; otherwise ``fit()`` uses the model's default protocol and logs a
+warning.
+
+Explicit test mode specification is therefore needed for unit-less time data:
 
 .. code-block:: python
 

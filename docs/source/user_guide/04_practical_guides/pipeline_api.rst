@@ -81,17 +81,17 @@ Quick Start
 
 Results are not returned by the chain; read them from the pipeline:
 
-========================== ====================================================
-Method                     Returns
-========================== ====================================================
-``get_result()``           the current ``RheoData`` (loaded or transformed data)
+=========================== ===================================================
+Method                      Returns
+=========================== ===================================================
+``get_result()``            the current ``RheoData`` (loaded or transformed data)
 ``get_fitted_parameters()`` ``dict`` of fitted parameter values
-``get_fit_result()``       the ``FitResult`` of the last fit
-``get_last_model()``       the last fitted model, or ``None`` before a fit
-``get_all_models()``       models of this pipeline's fit steps, in order (``[]`` before a fit)
-``predict(X=None)``        model prediction as ``RheoData`` (default: data grid)
-``get_history()``          executed steps as ``(step, detail)`` tuples
-========================== ====================================================
+``get_fit_result()``        the ``FitResult`` of the last fit
+``get_last_model()``        the last fitted model, or ``None`` before a fit
+``get_all_models()``        models of this pipeline's fit steps, in order (``[]`` before a fit)
+``predict(X=None)``         model prediction as ``RheoData`` (default: data grid)
+``get_history()``           executed steps as ``(step, detail)`` tuples
+=========================== ===================================================
 
 Calling an accessor too early raises ``ValueError`` (``No data loaded`` before
 ``load``, ``No model fitted`` before ``fit``).
@@ -144,8 +144,8 @@ go to the reader.
 
 ``RheoData`` objects and lists of files are not accepted by ``load``; use
 ``Pipeline(data=...)`` for in-memory data and ``BatchPipeline`` or
-``MastercurvePipeline`` for several files. Frequency data are angular
-frequency in rad/s; convert Hz first.
+``MastercurvePipeline`` for several files. Frequency data tagged ``Hz`` are
+converted to rad/s; an untagged frequency axis is read as rad/s.
 
 Transforms
 ----------
@@ -245,13 +245,18 @@ Saving and Exporting
 
    p = Pipeline().load("data.txt").fit("maxwell")
 
-   p.save("results.hdf5")                    # HDF5 (default)
-   p.save("results.xlsx", format="excel")    # Excel
+   p.save("results.hdf5")                    # HDF5 (from the suffix)
+   p.save("results.xlsx")                    # Excel
+   p.save("results.csv")                     # CSV
    p.export("analysis.xlsx")                 # data, parameters, figures, ...
    p.export("analysis.json")                 # also csv and hdf5
 
-``save`` supports ``hdf5`` and ``excel``; other formats (for example ``npz``)
-raise ``ValueError``.
+Without ``format``, ``save`` follows the suffix (``.h5``/``.hdf5``, ``.xlsx``,
+``.csv``); any other suffix is written as HDF5. ``format`` may be ``hdf5``,
+``excel`` or ``csv``. A ``format`` that contradicts a recognised suffix, or any
+other value, raises ``ValueError``. The Excel ``Predictions`` sheet holds model
+output on the fitted x axis and is written only when the current data are the
+data the model was fitted to.
 
 Specialized Workflows
 ---------------------
@@ -320,7 +325,8 @@ identify the constants or the curves do not superpose). The values used are repo
    files = ["data_40C.txt", "data_50C.txt", "data_60C.txt"]
    temperatures = [313.15, 323.15, 333.15]          # K
 
-   mc = MastercurvePipeline(reference_temp=323.15)
+   # These sweeps overlap too little to identify C1/C2, so pass the constants
+   mc = MastercurvePipeline(reference_temp=323.15, C1=17.44, C2=51.6)
    mc.run(files, temperatures, x_units="rad/s", y_units="Pa")   # reader kwargs
 
    master = mc.get_result()                         # merged RheoData

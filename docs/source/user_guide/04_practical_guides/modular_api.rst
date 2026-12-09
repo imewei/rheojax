@@ -716,8 +716,10 @@ Confidence Intervals
 
 Estimate parameter uncertainty from the Jacobian-based (Hessian) covariance or
 by bootstrap. The Hessian interval is a local, Gaussian approximation that
-reuses the fit's covariance when available and otherwise builds an unweighted
-one; it is not a validated coverage statement:
+reuses the fit's covariance when available and otherwise builds one from the
+fit's normalisation weights. The default ``noise_model="relative"`` is meant for
+relative noise; for additive noise pass ``noise_model="additive"``, which refits
+with absolute residuals. It is not a validated coverage statement:
 
 .. code-block:: python
 

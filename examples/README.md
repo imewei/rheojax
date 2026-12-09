@@ -896,7 +896,7 @@ If you see this error, ensure you're using this pattern, not direct imports.
 1. Increase num_warmup: `fit_bayesian(num_warmup=2000)`
 2. Increase num_samples: `fit_bayesian(num_samples=5000)`
 3. Check data quality and model appropriateness
-4. Use warm-start from NLSQ fit (done automatically)
+4. Call `model.fit(...)` before `fit_bayesian`: NUTS then starts from the fitted values. Without it NUTS starts cold, emits a `RuntimeWarning`, and can report good R-hat for a posterior far from the data.
 
 ### Optimization is too slow
 

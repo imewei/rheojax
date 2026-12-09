@@ -48,8 +48,7 @@ token.cancel()  # Request cancellation
 # In worker thread
 token.check()  # Raises CancellationError if cancelled
 if token.is_cancelled():
-    # Cleanup and exit
-    return
+    ...  # clean up and leave the worker
 
 # Error handling
 try:
@@ -111,23 +110,26 @@ NLSQ model fitting worker:
 ```python
 from rheojax.gui.jobs import FitWorker, FitResult, CancellationToken
 from rheojax.core.data import RheoData
+import numpy as np
 
 # Prepare data
-rheo_data = RheoData(x=time, y=stress, test_mode="relaxation")
+time = np.logspace(-2, 1, 50)
+stress = 1e6 * np.exp(-time)  # relaxation modulus G(t), Pa
+rheo_data = RheoData(x=time, y=stress, initial_test_mode="relaxation")
 
 # Create worker
 token = CancellationToken()
 worker = FitWorker(
     model_name="maxwell",
     data=rheo_data,
-    initial_params={"G0": 1e6, "tau": 1.0},
+    initial_params={"G0": 1e6, "eta": 1e6},
     options={"max_iter": 5000, "ftol": 1e-8},
     cancel_token=token,
 )
 
 # Connect signals
 worker.signals.progress.connect(
-    lambda iteration, loss, msg: print(f"Iteration {iteration}: {loss:.6e}")
+    lambda percent, total, msg: print(f"{percent}/{total}: {msg}")
 )
 worker.signals.completed.connect(
     lambda result: print(f"Fit completed: R²={result.r_squared:.4f}")
@@ -148,7 +150,7 @@ job_id = pool.submit(worker)
 - `chi_squared: float` - Chi-squared statistic
 - `fit_time: float` - Fitting duration in seconds
 - `timestamp: datetime` - Completion timestamp
-- `n_iterations: int` - Number of iterations
+- `num_iterations: int` - Number of iterations
 - `success: bool` - Optimization convergence status
 
 ### 4. BayesianWorker
@@ -165,7 +167,7 @@ worker = BayesianWorker(
     num_warmup=1000,
     num_samples=2000,
     num_chains=4,
-    warm_start={"G0": 1e6, "tau": 1.0},  # From NLSQ fit
+    warm_start={"G0": 1e6, "eta": 1e6},  # From NLSQ fit
     priors={},  # Optional custom priors
     seed=42,
     cancel_token=token,
@@ -173,14 +175,14 @@ worker = BayesianWorker(
 
 # Connect signals
 worker.signals.progress.connect(
-    lambda chain, sample, total: print(f"Chain {chain}: {sample}/{total}")
+    lambda percent, total, msg: print(f"{percent}/{total}: {msg}")
 )
 worker.signals.stage_changed.connect(lambda stage: print(f"Stage: {stage}"))
 worker.signals.divergence_detected.connect(
     lambda count: print(f"Warning: {count} divergences detected")
 )
 worker.signals.completed.connect(
-    lambda result: print(f"Sampling completed in {result.sampling_time:.2f}s")
+    lambda result: print(f"Sampling completed in {result.mcmc_time:.2f}s")
 )
 
 # Submit to pool
@@ -192,12 +194,12 @@ job_id = pool.submit(worker)
 - `model_name: str` - Name of fitted model
 - `posterior_samples: dict[str, array]` - Posterior samples for each parameter
 - `summary: dict[str, dict]` - Summary statistics (mean, std, quantiles)
-- `diagnostics: dict` - R-hat, ESS, divergences
+- `r_hat: dict[str, float]`, `ess: dict[str, float]`, `divergences: int` - Diagnostics
 - `num_samples: int` - Samples per chain
 - `num_chains: int` - Number of chains
-- `sampling_time: float` - Total sampling duration
+- `mcmc_time: float` - Total sampling duration
 - `timestamp: datetime` - Completion timestamp
-- `credible_intervals: dict` - 95% HDI for each parameter
+- `credible_intervals: dict` - 95% equal-tailed interval `(lower, upper)` per parameter
 
 ## Complete Example: NLSQ → Bayesian Workflow
 
@@ -242,7 +244,7 @@ class RheoAnalysisWindow(QMainWindow):
         """Start NLSQ fitting in background."""
         # Load data
         rheo_data = RheoData(
-            x=self.time_data, y=self.stress_data, test_mode="relaxation"
+            x=self.time_data, y=self.stress_data, initial_test_mode="relaxation"
         )
 
         # Create worker
@@ -252,7 +254,7 @@ class RheoAnalysisWindow(QMainWindow):
 
         # Connect worker signals
         worker.signals.progress.connect(
-            lambda iter, loss, msg: self.update_progress(msg)
+            lambda percent, total, msg: self.update_progress(msg)
         )
         worker.signals.completed.connect(self.on_fit_completed)
 
@@ -279,7 +281,7 @@ class RheoAnalysisWindow(QMainWindow):
 
         # Load data
         rheo_data = RheoData(
-            x=self.time_data, y=self.stress_data, test_mode="relaxation"
+            x=self.time_data, y=self.stress_data, initial_test_mode="relaxation"
         )
 
         # Create worker with warm-start
@@ -311,13 +313,13 @@ class RheoAnalysisWindow(QMainWindow):
         """Handle Bayesian inference completion."""
         self.status_label.setText(
             f"Bayesian completed: {result.num_chains} chains, "
-            f"{result.sampling_time:.2f}s"
+            f"{result.mcmc_time:.2f}s"
         )
 
         # Display diagnostics
         for param_name, samples in result.posterior_samples.items():
-            r_hat = result.diagnostics["r_hat"][param_name]
-            ess = result.diagnostics["ess"][param_name]
+            r_hat = result.r_hat[param_name]
+            ess = result.ess[param_name]
             ci_lower, ci_upper = result.credible_intervals[param_name]
             print(
                 f"{param_name}: R-hat={r_hat:.4f}, ESS={ess:.0f}, "
@@ -365,10 +367,10 @@ class RheoAnalysisWindow(QMainWindow):
         """Update status with progress message."""
         self.status_label.setText(message)
 
-    def update_bayesian_progress(self, chain, sample, total):
+    def update_bayesian_progress(self, percent, total, message):
         """Update Bayesian sampling progress."""
         self.progress_bar.setMaximum(total)
-        self.progress_bar.setValue(sample)
+        self.progress_bar.setValue(percent)
 
     def closeEvent(self, event):
         """Shutdown worker pool on window close."""
@@ -391,10 +393,9 @@ jax, jnp = safe_import_jax()  # Enforces float64
 ```python
 def run(self):
     # Import inside run() to avoid JAX initialization issues
-    from rheojax.models import ModelRegistry
+    from rheojax.core.registry import ModelRegistry
 
-    model_class = ModelRegistry.get(self._model_name)
-    model = model_class()
+    model = ModelRegistry.create(self._model_name)
     # ... rest of implementation
 ```
 
@@ -475,18 +476,18 @@ pip install PySide6
 
 Check model name spelling:
 ```python
-from rheojax.models import ModelRegistry
+from rheojax.core.registry import ModelRegistry
 
-print(ModelRegistry.list())  # Show available models
+print(ModelRegistry.list_models())  # Show available models
 ```
 
 ### Worker hangs without progress
 
 Ensure progress callbacks are lightweight and check cancellation:
 ```python
-def progress_callback(iter, loss):
+def progress_callback(percent, message):
     self.cancel_token.check()  # Add cancellation checks
-    self.signals.progress.emit(iter, loss, f"Iteration {iter}")
+    self.signals.progress.emit(percent, 100, message)
 ```
 
 ### High divergences in Bayesian inference
@@ -494,6 +495,8 @@ def progress_callback(iter, loss):
 Use NLSQ warm-start and increase warmup:
 ```python
 BayesianWorker(
+    model_name="maxwell",
+    data=rheo_data,
     warm_start=fit_result.parameters,  # NLSQ result
     num_warmup=2000,  # Increase from 1000
     num_samples=2000,

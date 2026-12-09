@@ -11,7 +11,7 @@ Visualization Guide
    1. Create publication-quality rheological plots
    2. Apply three visualization templates (default, publication, presentation)
    3. Customize plot styles and export for journals
-   4. Use BayesianPlotter for MCMC diagnostics
+   4. Generate MCMC diagnostic plots
 
 .. admonition:: Prerequisites
    :class: important
@@ -26,9 +26,11 @@ Basic Plotting
 
 .. code-block:: python
 
+   from rheojax.io import auto_load
    from rheojax.visualization import plot_rheo_data
    import matplotlib.pyplot as plt
 
+   data = auto_load('experiment.txt')
    fig, ax = plot_rheo_data(data, style='publication')
    plt.savefig('figure.png', dpi=300)
 
@@ -43,15 +45,20 @@ Bayesian Diagnostics
 
 .. code-block:: python
 
-   from rheojax.visualization import BayesianPlotter
+   from rheojax.models import Maxwell
+   from rheojax.visualization import generate_diagnostic_suite
 
-   plotter = BayesianPlotter(bayesian_result)
-   plotter.plot_posterior()  # Posterior distributions
-   plotter.plot_trace()       # MCMC traces
-   plotter.plot_pair()        # Parameter correlations
+   model = Maxwell()
+   model.fit(data.x, data.y, test_mode='oscillation')
+   bayesian_result = model.fit_bayesian(
+       data.x, data.y, test_mode='oscillation',
+       num_warmup=1000, num_samples=2000, seed=0)
+
+   # Pair, forest, energy, autocorrelation, rank and ESS plots
+   generate_diagnostic_suite(bayesian_result, output_dir='diagnostics')
 
 Summary
 -------
 
 RheoJAX provides automatic plot type selection and three templates for different use cases.
-BayesianPlotter offers comprehensive MCMC diagnostic visualizations.
+``generate_diagnostic_suite`` produces the MCMC diagnostic plots.

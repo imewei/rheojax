@@ -498,7 +498,6 @@ pipeline = BayesianPipeline()
 - NLSQ → NUTS → ArviZ workflow walkthrough
 - Troubleshooting convergence issues
 - Best practices checklist
-- Runnable demo: `python examples/bayesian_workflow_demo.py`
 
 ### Model-Data Compatibility Checking
 
@@ -523,7 +522,7 @@ compat = check_model_compatibility(
 print(format_compatibility_message(compat))
 # Output:
 # ⚠ Model may not be appropriate for this data
-#   Confidence: 90% (heuristic score)
+#   Confidence: 90%
 #   Detected decay: exponential
 #   Material type: viscoelastic_liquid
 #
@@ -839,7 +838,7 @@ vlb.fit(omega, G_star, test_mode='oscillation')
 vlb_bell = VLBVariant(breakage="bell")
 vlb_bell.parameters.set_value("nu", 3.0)  # Force sensitivity of the breakage rate
 
-# VLB Nonlocal for shear banding prediction
+# VLB Nonlocal: spatially resolved profiles across the gap
 vlb_nl = VLBNonlocal(n_points=51)
 result = vlb_nl.simulate_steady_shear(gamma_dot_avg=10.0)
 ```
@@ -1072,7 +1071,7 @@ examples/
 │   ├── 07_vlb_bayesian_workflow.ipynb       # Bayesian inference
 │   ├── 08_vlb_bell_shear_thinning.ipynb     # Bell model extension
 │   ├── 09_vlb_fene_extensional.ipynb        # FENE extensibility
-│   ├── 10_vlb_nonlocal_banding.ipynb        # Shear banding PDE
+│   ├── 10_vlb_nonlocal_banding.ipynb        # Nonlocal PDE
 │   ├── 11_vlb_flow_curve_nlsq_to_nuts.ipynb # NLSQ → NUTS workflows
 │   ├── 12_vlb_creep_nlsq_to_nuts.ipynb
 │   ├── 13_vlb_stress_relaxation_nlsq_to_nuts.ipynb
@@ -1177,11 +1176,13 @@ NLSQ → NUTS warm-start improves MCMC convergence:
 
 | Method | Convergence Time | Divergences | ESS/sec |
 |--------|------------------|-------------|---------|
-| Cold start (random init) | 45s | 15% | 44 |
+| Cold start (no prior fit) | 45s | 15% | 44 |
 | NLSQ warm-start | 18s | 0.2% | 111 |
 | **Improvement** | **2.5x faster** | **75x fewer** | **2.5x higher** |
 
 *Benchmarks on M1 MacBook Pro. GPU acceleration provides additional 5-20x speedups for large datasets.*
+
+Without a prior `fit()`, NUTS can also settle far from the data and still report good R-hat; `fit_bayesian` emits a `RuntimeWarning` in that case.
 
 ## Contributing
 

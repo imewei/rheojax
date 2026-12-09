@@ -21,7 +21,7 @@ services live in `rheojax/gui/foundation/`:
   `foundation/pipeline_bridge.py`, `foundation/metrics.py`,
   `foundation/priors.py`, `foundation/contract.py` — supporting services
   (change notification, step invalidation, pipeline execution glue, priors,
-  and the step-controller contract each mode's controller implements).
+  and the per-protocol input-column contract).
 
 ## The Three Modes
 
@@ -56,7 +56,7 @@ once the previous step is both ready and valid.
 ## File Menu / Project Model
 
 `WorkspaceWindow._build_file_menu()` adds New / Open / Save / Save As /
-Close under **File**. Save and Open round-trip through
+Close / Preferences under **File**. Save and Open round-trip through
 `foundation/project_codec.py`'s `.rheojax` v2 format: a zip archive with
 JSON metadata/state files (`fit.json`, `transform.json`, `pipeline.json`,
 `job_history.json`, `project.json`, `ui.json`) plus HDF5 payloads for

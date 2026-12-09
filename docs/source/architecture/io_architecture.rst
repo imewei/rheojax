@@ -461,8 +461,10 @@ Generic CSV Reader
 
 - **Delimiter auto-detection**: ``csv.Sniffer`` → heuristic fallback → whitespace regex
 - **Encoding cascade**: UTF-8-sig (strict) → UTF-8 (replace) → UTF-16le
-- **European decimal support**: Samples 20 values to distinguish US (``1,234.56``)
-  from EU (``1.234,56``) formats; handles comma-only EU (``1,56``)
+- **Number format**: inferred from every value in the column (``1,234.56``,
+  ``1.234,56``, ``1,56``); a column that mixes formats so that a value is
+  ambiguous raises ``ValueError``. Comma-only values such as ``1,234`` are read
+  as European decimals with a warning; ``decimal=``/``thousands=`` fix the format
 - **Encoding corruption detection**: Checks for ``\ufffd`` replacement characters in
   numeric columns → raises ``ValueError`` if detected
 - **Column mapping**: Optional ``column_mapping`` dict applied before any lookup

@@ -27,33 +27,38 @@ Basic Pipeline
 
 **Example - Basic Usage**:
 
+The file names in the examples on this page are placeholders: ``data.txt`` holds
+an oscillation sweep (``G'``, ``G''``) and ``relaxation.csv`` holds
+``time`` and ``G_t`` columns.
+
 .. code-block:: python
 
    from rheojax.pipeline import Pipeline
 
    # Create pipeline and chain operations
-   results = (Pipeline()
+   pipeline = (Pipeline()
        .load('data.txt')                   # Load data
-       .transform('smooth', window=11)     # Smooth noisy data
-       .fit('maxwell')                     # Fit model
-       .plot(show=True)                    # Visualize
-       .get_results())                     # Retrieve results
+       .fit('maxwell')                     # Fit model (NLSQ)
+       .plot(show=True))                   # Visualize
 
-   print(f"R^2 = {results['r2']:.4f}")
-   print(f"Parameters: {results['parameters']}")
+   result = pipeline.get_fit_result()
+   print(f"R^2 = {result.r_squared:.4f}")
+   print(f"Parameters: {pipeline.get_fitted_parameters()}")
 
 **Key Methods**:
 
-``load(source, format='auto', **kwargs)``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``load(file_path, format='auto', **kwargs)``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Load data from file or RheoData object.
+Load data from a file. To start from a ``RheoData`` object, pass it to the
+constructor: ``Pipeline(data)``.
 
 **Parameters**:
 
-- ``source`` (str or RheoData): File path or data object
-- ``format`` (str): File format - 'auto', 'trios', 'csv', 'excel'
-- ``**kwargs``: Format-specific arguments
+- ``file_path`` (str or Path): File path
+- ``format`` (str): 'auto' (default) or an explicit format such as 'csv'
+- ``test_mode`` (str, optional): Protocol of the data, e.g. 'relaxation'
+- ``**kwargs``: Reader-specific arguments such as ``x_col`` and ``y_col``
 
 **Returns**: self (for chaining)
 
@@ -61,27 +66,32 @@ Load data from file or RheoData object.
 
 .. code-block:: python
 
+   import numpy as np
+   from rheojax.core import RheoData
+
    # Auto-detect format
    pipeline = Pipeline().load('data.txt')
 
-   # Explicit format
-   pipeline = Pipeline().load('data.csv', format='csv',
-                               x_col='frequency', y_col='modulus')
+   # Explicit format and columns
+   pipeline = Pipeline().load('relaxation.csv', format='csv',
+                              x_col='time', y_col='G_t')
 
-   # From RheoData object
-   from rheojax.core import RheoData
-   data = RheoData(x=freq, y=modulus, ...)
-   pipeline = Pipeline().load(data)
+   # From a RheoData object
+   t = np.logspace(-2, 1, 50)
+   data = RheoData(x=t, y=1e5 * np.exp(-t), domain='time',
+                   initial_test_mode='relaxation')
+   pipeline = Pipeline(data)
 
-``transform(name, **params)``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``transform(transform, **kwargs)``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Apply data transform.
 
 **Parameters**:
 
-- ``name`` (str): Transform name - 'smooth', 'fft', 'mastercurve', etc.
-- ``**params``: Transform-specific parameters
+- ``transform`` (str or BaseTransform): Registry name, e.g. 'smooth_derivative',
+  'fft_analysis', 'cox_merz' (see ``TransformRegistry.list_transforms()``)
+- ``**kwargs``: Constructor arguments of the transform
 
 **Returns**: self (for chaining)
 
@@ -89,87 +99,92 @@ Apply data transform.
 
 .. code-block:: python
 
-   # Single transform
+   # Savitzky-Golay first derivative (deriv >= 1)
    pipeline = (Pipeline()
-       .load('data.txt')
-       .transform('smooth', method='savgol', window=11))
+       .load('relaxation.csv', x_col='time', y_col='G_t')
+       .transform('smooth_derivative', deriv=1, window_length=11))
 
-   # Multiple transforms (chained)
+   # Chained: differentiate, then take the spectrum
    pipeline = (Pipeline()
-       .load('data.txt')
-       .transform('smooth', window=11)
-       .transform('fft', window='hann'))
+       .load('relaxation.csv', x_col='time', y_col='G_t')
+       .transform('smooth_derivative', deriv=1, window_length=11)
+       .transform('fft_analysis', window='hann'))
 
-``fit(model, initial_params=None, bounds=None, **kwargs)``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``fit(model, method='auto', **fit_kwargs)``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Fit rheological model to data.
 
 **Parameters**:
 
 - ``model`` (str or BaseModel): Model name or instance
-- ``initial_params`` (dict, optional): Initial parameter values
-- ``bounds`` (dict, optional): Parameter bounds
-- ``**kwargs``: Optimization options
+- ``method`` (str): Optimization method
+- ``**fit_kwargs``: Options passed to ``model.fit``
 
 **Returns**: self (for chaining)
+
+Set initial values and bounds on a model instance, then pass the instance.
 
 **Example**:
 
 .. code-block:: python
+
+   from rheojax.models import Maxwell
 
    # By name
    pipeline = Pipeline().load('data.txt').fit('maxwell')
 
-   # With initial parameters
+   # With initial values and bounds
+   model = Maxwell()
+   model.parameters.set_bounds('G0', (1e3, 1e7))    # Pa
+   model.parameters.set_bounds('eta', (1e1, 1e7))   # Pa.s
+   model.parameters.set_value('G0', 1e5)
+   model.parameters.set_value('eta', 1e5)
+   pipeline = Pipeline().load('data.txt').fit(model)
+
+   # Several models (comparison)
    pipeline = (Pipeline()
        .load('data.txt')
-       .fit('maxwell',
-            initial_params={'G_s': 1e5, 'eta_s': 1e3},
-            bounds={'G_s': (1e3, 1e7), 'eta_s': (1e1, 1e5)}))
+       .compare_models(['maxwell', 'zener', 'springpot']))
 
-   # Multiple models (comparison)
-   pipeline = (Pipeline()
-       .load('data.txt')
-       .fit(['maxwell', 'zener', 'springpot']))
+``plot(show=True, style='default', include_prediction=False, **plot_kwargs)``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``plot(show=False, save=None, style='default', **kwargs)``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Visualize data and model fit.
+Plot the current data. ``plot_fit()`` plots the data with the fitted model.
 
 **Parameters**:
 
 - ``show`` (bool): Display interactive plot
-- ``save`` (str, optional): Save to file
 - ``style`` (str): Plot style - 'default', 'publication', 'presentation'
-- ``**kwargs``: Plotting options
+- ``include_prediction`` (bool): Overlay the model prediction
 
 **Returns**: self (for chaining)
 
 **Example**:
 
 .. code-block:: python
+
+   pipeline = Pipeline().load('data.txt').fit('maxwell')
 
    # Show plot
    pipeline.plot(show=True)
 
    # Save to file
-   pipeline.plot(save='fit_result.png', dpi=300)
+   pipeline.plot(show=False, include_prediction=True)
+   pipeline.save_figure('fit_result.png', dpi=300)
 
-   # Custom style
-   pipeline.plot(show=True, style='publication',
-                 include_residuals=True, title='Maxwell Fit')
+   # Fit with residual panel
+   pipeline.plot_fit(show=True, style='publication', show_residuals=True)
 
-``save(filepath, format='hdf5', **kwargs)``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``save(file_path, format=None, **kwargs)``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Export results to file.
+Save the current data. Use ``export()`` for a full analysis report.
 
 **Parameters**:
 
-- ``filepath`` (str): Output file path
-- ``format`` (str): Format - 'hdf5', 'excel', 'csv'
+- ``file_path`` (str or Path): Output file path
+- ``format`` (str, optional): 'hdf5', 'excel', 'csv'; inferred from the suffix
 - ``**kwargs``: Format-specific options
 
 **Returns**: self (for chaining)
@@ -178,37 +193,30 @@ Export results to file.
 
 .. code-block:: python
 
-   # HDF5 (full fidelity)
+   # HDF5 data
    pipeline.save('results.hdf5')
 
-   # Excel report
-   pipeline.save('report.xlsx', format='excel', include_plots=True)
+   # Excel analysis report (parameters, data, figures)
+   pipeline.export('report.xlsx')
 
-``get_results()``
-~~~~~~~~~~~~~~~~~
+Reading results
+~~~~~~~~~~~~~~~
 
-Retrieve analysis results as dictionary.
-
-**Returns**: dict with keys:
-
-- ``'parameters'``: Fitted parameter values
-- ``'r2'``: R^2 score
-- ``'rmse'``: Root mean squared error
-- ``'predictions'``: Model predictions
-- ``'residuals'``: Fit residuals
-- ``'data'``: Original RheoData object
-- ``'model'``: Fitted model instance
+- ``get_fit_result()``: ``FitResult`` with ``params``, ``r_squared``, ``rmse``,
+  ``aic``, ``bic``, ``fitted_curve``, ``residuals``
+- ``get_fitted_parameters()``: dict of parameter values
+- ``get_result()``: current ``RheoData``
+- ``get_last_model()``: fitted model instance
 
 **Example**:
 
 .. code-block:: python
 
-   results = pipeline.get_results()
+   result = pipeline.get_fit_result()
 
-   print(f"R^2 = {results['r2']:.4f}")
-   print(f"RMSE = {results['rmse']:.2e}")
-   print(f"Parameters:")
-   for name, value in results['parameters'].items():
+   print(f"R^2 = {result.r_squared:.4f}")
+   print(f"RMSE = {result.rmse:.2e}")
+   for name, value in pipeline.get_fitted_parameters().items():
        print(f"  {name} = {value:.4e}")
 
 Specialized Workflows
@@ -273,6 +281,7 @@ ModelComparisonPipeline
 
 .. code-block:: python
 
+   from rheojax.io import auto_load
    from rheojax.pipeline import ModelComparisonPipeline
 
    # Models to compare
@@ -282,36 +291,29 @@ ModelComparisonPipeline
    # Create comparison pipeline
    comparison = ModelComparisonPipeline(models)
 
-   # Load data and run comparison
-   comparison.load('data.txt')
-   comparison.run()
+   # Fit all models to one dataset
+   comparison.run(auto_load('data.txt'))
 
-   # Get comparison table
-   results = comparison.get_results()
-   comparison_table = results['comparison']
-
-   # Print comparison
-   print("\\nModel Comparison:")
+   # Print comparison: {model name: metrics}
    print(f"{'Model':<30} {'R^2':<10} {'RMSE':<12} {'AIC':<12}")
    print("-" * 70)
-   for row in comparison_table:
-       print(f"{row['model']:<30} {row['r2']:<10.4f} "
+   for name, row in comparison.get_comparison_table().items():
+       print(f"{name:<30} {row['r_squared']:<10.4f} "
              f"{row['rmse']:<12.2e} {row['aic']:<12.1f}")
 
-   # Get best model
-   best = comparison.get_best_model(criterion='aic')  # 'aic', 'bic', 'r2'
-   print(f"\\nBest model (AIC): {best['name']}")
-
-   # Visualize comparison
-   comparison.plot_comparison(show=True)
-   comparison.plot_ranking(criterion='aic', show=True)
+   # Name of the best model; AIC and BIC are minimized
+   best = comparison.get_best_model(metric='aic')
+   print(f"Best model (AIC): {best}")
+   print(comparison.get_model_result(best)['parameters'])
 
 **Key Methods**:
 
-- ``run()``: Fit all models
-- ``get_best_model(criterion)``: Select best by AIC, BIC, or R^2
-- ``plot_comparison()``: Multi-panel plot of all models
-- ``plot_ranking()``: Bar chart ranking by criterion
+- ``run(data)``: Fit all models
+- ``get_comparison_table()``: Metrics per model (``rmse``, ``rel_rmse``,
+  ``r_squared``, ``aic``, ``bic``, ``n_params``)
+- ``get_best_model(metric='rmse', minimize=True)``: Name of the best model; use
+  ``minimize=False`` for ``r_squared``
+- ``get_model_result(name)``: Full result for one model
 
 CreepToRelaxationPipeline
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -321,21 +323,22 @@ CreepToRelaxationPipeline
    :undoc-members:
    :show-inheritance:
 
-**Description**: Convert creep compliance J(t) to relaxation modulus G(t).
+**Description**: Convert creep compliance J(t) to relaxation modulus G(t). Only
+the approximate conversion :math:`G(t) \approx 1/J(t)` is implemented
+(``method='exact'`` raises ``NotImplementedError``).
 
 **Example**:
 
 .. code-block:: python
 
+   from rheojax.io import load_csv
    from rheojax.pipeline import CreepToRelaxationPipeline
 
-   converter = CreepToRelaxationPipeline(
-       method='integration',    # 'integration' or 'approximate'
-       regularization=0.01      # Regularization parameter
-   )
+   creep = load_csv('creep.csv', x_col='time', y_col='compliance')
 
-   converter.load('creep_data.txt')
-   relaxation_data = converter.convert()
+   converter = CreepToRelaxationPipeline()
+   converter.run(creep, method='approximate')
+   relaxation_data = converter.get_result()
 
    # Fit model to relaxation data
    converter.fit('maxwell')
@@ -355,13 +358,16 @@ FrequencyToTimePipeline
 
 .. code-block:: python
 
+   from rheojax.io import auto_load
    from rheojax.pipeline import FrequencyToTimePipeline
+
+   frequency_data = auto_load('data.txt')   # RheoData, domain="frequency"
 
    # G*(omega) -> G(t) via a Prony-series fit to G' and G''
    # (input needs both G' and G'': complex y or an (N, 2) array)
    ft_pipeline = FrequencyToTimePipeline()
    ft_pipeline.run(
-       frequency_data,           # RheoData, domain="frequency"
+       frequency_data,
        time_range=(1e-3, 1e3),   # Time range for output (s); default 1/w_max..1/w_min
        n_points=200,             # Number of time points
    )
@@ -393,18 +399,20 @@ BayesianPipeline
 
    # Create and execute pipeline
    pipeline = (BayesianPipeline()
-       .load('data.csv', x_col='time', y_col='stress')
+       .load('relaxation.csv', x_col='time', y_col='G_t',
+             test_mode='relaxation')
        .fit_nlsq('maxwell')                    # Fast point estimate
        .fit_bayesian(num_samples=2000,         # NUTS with warm-start
                      num_warmup=1000)
        .plot_posterior()                       # Posterior distributions
        .plot_trace()                           # MCMC trace plots
-       .save('results.hdf5'))                  # Export results
+       .save('results.hdf5'))                  # Export data
 
    # Access results
    summary = pipeline.get_posterior_summary()
    diagnostics = pipeline.get_diagnostics()
-   intervals = pipeline.get_credible_intervals()
+   intervals = pipeline.get_last_model().get_credible_intervals(
+       pipeline._bayesian_result.posterior_samples, credibility=0.95)
 
 **Example - ArviZ Diagnostic Suite**:
 
@@ -438,7 +446,6 @@ BayesianPipeline
 - ``plot_ess(**kwargs)``: Plot effective sample size (ArviZ)
 - ``get_posterior_summary()``: Get posterior summary statistics
 - ``get_diagnostics()``: Get convergence diagnostics (R-hat, ESS)
-- ``get_credible_intervals(credibility=0.95)``: Get credible intervals
 
 Pipeline Builder
 ----------------
@@ -459,47 +466,26 @@ Pipeline Builder
    # Build custom pipeline
    builder = PipelineBuilder()
 
-   builder.add_load_step('data.txt', format='auto')
-   builder.add_transform_step('smooth', method='savgol', window=11)
-   builder.add_transform_step('fft', window='hann')
-   builder.add_fit_step('maxwell', initial_params={'G_s': 1e5})
-   builder.add_plot_step(show=False, save='result.png')
+   builder.add_load_step('relaxation.csv', x_col='time', y_col='G_t')
+   builder.add_fit_step('maxwell', test_mode='relaxation')
+   builder.add_plot_step(show=False)
    builder.add_save_step('result.hdf5')
 
-   # Build and execute
+   # build() validates the step order, executes the steps and returns the Pipeline
    pipeline = builder.build()
-   results = pipeline.execute()
-
-**Example - Conditional Logic**:
-
-.. code-block:: python
-
-   builder = PipelineBuilder()
-
-   builder.add_load_step('data.txt')
-
-   # Conditional transform
-   builder.add_conditional_step(
-       condition=lambda state: state['data'].metadata.get('noisy', False),
-       true_step=('transform', {'name': 'smooth', 'window': 11}),
-       false_step=None  # Skip if not noisy
-   )
-
-   builder.add_fit_step('maxwell')
-
-   pipeline = builder.build()
-   results = pipeline.execute()
+   print(pipeline.get_fitted_parameters())
 
 **Key Methods**:
 
-- ``add_load_step(source, **kwargs)``: Add data loading step
-- ``add_transform_step(name, **params)``: Add transform step
-- ``add_fit_step(model, **kwargs)``: Add model fitting step
-- ``add_plot_step(**kwargs)``: Add visualization step
-- ``add_save_step(filepath, **kwargs)``: Add export step
-- ``add_conditional_step(condition, true_step, false_step)``: Add conditional logic
-- ``build()``: Build pipeline
-- ``execute()``: Execute built pipeline
+- ``add_load_step(file_path, format='auto', **kwargs)``: Add data loading step
+- ``add_transform_step(transform_name, **kwargs)``: Add transform step
+- ``add_fit_step(model_name, method='auto', **kwargs)``: Add model fitting step
+- ``add_bayesian_step(num_warmup, num_samples, num_chains, seed)``: Add NUTS step
+- ``add_predict_step(store_as=None)``: Add prediction step
+- ``add_plot_step(show=False, style='default')``: Add visualization step
+- ``add_save_step(file_path, format='hdf5')``: Add data save step
+- ``add_export_step(output_path, format='auto')``: Add analysis export step
+- ``build()``: Validate, execute and return the ``Pipeline``
 
 Batch Processing
 ----------------
@@ -509,7 +495,11 @@ Batch Processing
    :undoc-members:
    :show-inheritance:
 
-**Description**: Process multiple datasets with the same workflow in parallel.
+**Description**: Replay one workflow on multiple datasets.
+
+The template is an ordinary ``Pipeline`` that has already run on one file. Its
+transform, fit, Bayesian and export steps are replayed on every file; ``plot``
+and ``save`` steps are not.
 
 **Example - Basic Batch**:
 
@@ -517,54 +507,46 @@ Batch Processing
 
    from rheojax.pipeline import Pipeline, BatchPipeline
 
-   # Define template pipeline
+   # Define the template on one representative file
    template = (Pipeline()
-       .transform('smooth', window=11)
-       .fit('maxwell')
-       .plot(save='${filename}_fit.png')  # ${filename} replaced per file
-       .save('${filename}_results.hdf5'))
+       .load('data/sample1.csv', x_col='time', y_col='G_t')
+       .fit('maxwell', test_mode='relaxation'))
 
    # Create batch processor
    batch = BatchPipeline(template)
 
-   # Process directory
-   batch.process_directory('data/', pattern='*.txt')
+   # Process directory (extra keywords go to the reader)
+   batch.process_directory('data/', pattern='*.csv',
+                           x_col='time', y_col='G_t')
 
-   # Get all results
-   all_results = batch.get_all_results()
+   # Get all results: list of (path, RheoData, metrics)
+   all_results = batch.get_results()
 
    # Export summary
    batch.export_summary('batch_summary.xlsx')
 
-**Example - Parallel Processing**:
+**Example - Specific Files**:
 
 .. code-block:: python
 
-   # Use multiple cores
-   batch = BatchPipeline(template, n_jobs=4)  # 4 parallel workers
+   files = ['data/sample1.csv', 'data/sample2.csv']
+   batch = BatchPipeline(template)
+   batch.process_files(files, x_col='time', y_col='G_t')
 
-   # Process with progress bar
-   batch.process_directory('data/', pattern='*.txt',
-                            progress_bar=True)
-
-   # Process specific files
-   files = ['sample1.txt', 'sample2.txt', 'sample3.txt']
-   batch.process_files(files)
+   for path, error in batch.get_errors():
+       print(f"{path} failed: {error}")
 
 **Key Methods**:
 
-- ``process_directory(path, pattern)``: Process all matching files in directory
-- ``process_files(file_list)``: Process specific files
-- ``get_all_results()``: Retrieve results from all files
-- ``export_summary(filepath)``: Export comparison table
-- ``get_failed_files()``: Get list of failed processing attempts
-
-**Parameters**:
-
-- ``template`` (Pipeline): Template pipeline to apply
-- ``n_jobs`` (int): Number of parallel workers (-1 = all cores)
-- ``fail_on_error`` (bool): Raise exception on first error (default: False)
-- ``progress_bar`` (bool): Show progress bar (default: False)
+- ``process_directory(directory, pattern='*.csv', recursive=False)``: Process
+  all matching files
+- ``process_files(file_paths, parallel=False, n_workers=None)``: Process
+  specific files. ``parallel=True`` uses threads and is not recommended for
+  fitting workflows (JAX compilation races)
+- ``get_results()``: Results from all successful files
+- ``get_summary_dataframe()``: Summary table as a DataFrame
+- ``export_summary(output_path, format='excel')``: Export summary table
+- ``get_errors()``: List of ``(path, exception)`` for failed files
 
 Error Handling
 --------------
@@ -572,37 +554,14 @@ Error Handling
 Pipeline Error Management
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. code-block:: python
-
-   pipeline = (Pipeline()
-       .load('data.txt')
-       .fit('maxwell', fail_on_error=False))  # Don't raise exception
-
-   # Check for errors
-   if pipeline.has_errors():
-       errors = pipeline.get_errors()
-       print(f"Errors encountered: {errors}")
-   else:
-       results = pipeline.get_results()
-
-Pipeline Validation
-~~~~~~~~~~~~~~~~~~~
-
-Validate before execution:
+Pipeline steps raise on failure; catch the exception:
 
 .. code-block:: python
 
-   pipeline = (Pipeline()
-       .load('data.txt')
-       .fit('maxwell'))
-
-   # Validate pipeline
-   is_valid, messages = pipeline.validate()
-
-   if is_valid:
-       results = pipeline.execute()
-   else:
-       print(f"Validation failed: {messages}")
+   try:
+       pipeline = Pipeline().load('data.txt').fit('maxwell')
+   except (ValueError, RuntimeError) as e:
+       print(f"Fit failed: {e}")
 
 Debug Mode
 ~~~~~~~~~~
@@ -611,17 +570,14 @@ Enable debugging output:
 
 .. code-block:: python
 
-   # Enable debug logging
-   pipeline = Pipeline(debug=True)
+   from rheojax.logging import configure_logging
 
-   # Or set verbosity
-   pipeline = Pipeline(verbose=2)  # 0=silent, 1=info, 2=debug
+   configure_logging(level='DEBUG')
 
-   # Inspect pipeline state
-   state = pipeline.get_state()
-   print(f"Current step: {state['current_step']}")
-   print(f"Data loaded: {state['data_loaded']}")
-   print(f"Model fitted: {state['model_fitted']}")
+   pipeline = Pipeline().load('data.txt').fit('maxwell')
+
+   # Inspect the executed steps
+   print(pipeline.get_history())
 
 Best Practices
 --------------
@@ -633,12 +589,10 @@ Method Chaining Style
 
 .. code-block:: python
 
-   results = (Pipeline()
+   pipeline = (Pipeline()
        .load('data.txt')
-       .transform('smooth', window=11)
        .fit('maxwell')
-       .plot(show=True)
-       .get_results())
+       .plot(show=True))
 
 **Acceptable** (for debugging):
 
@@ -646,10 +600,8 @@ Method Chaining Style
 
    pipeline = Pipeline()
    pipeline.load('data.txt')
-   pipeline.transform('smooth', window=11)
    pipeline.fit('maxwell')
    pipeline.plot(show=True)
-   results = pipeline.get_results()
 
 Error Recovery
 ~~~~~~~~~~~~~~
@@ -661,27 +613,11 @@ Error Recovery
 
    for model_name in models:
        try:
-           results = (Pipeline()
-               .load('data.txt')
-               .fit(model_name)
-               .get_results())
+           pipeline = Pipeline().load('data.txt').fit(model_name)
            print(f"Success with {model_name}")
            break
        except Exception as e:
            print(f"{model_name} failed: {e}")
-           continue
-
-Performance Optimization
-~~~~~~~~~~~~~~~~~~~~~~~~
-
-.. code-block:: python
-
-   # Cache intermediate results
-   pipeline = Pipeline(cache=True)
-
-   # Process in chunks for large batches
-   batch = BatchPipeline(template, n_jobs=-1)
-   batch.process_directory('data/', chunk_size=10)
 
 See Also
 --------

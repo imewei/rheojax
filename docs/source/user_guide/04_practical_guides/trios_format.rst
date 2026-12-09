@@ -306,6 +306,10 @@ Priority-Based Detection
 8. Torque
 9. Normal stress
 
+Exception: when x is a shear rate (flow ramp), viscosity (not complex viscosity)
+is taken first, as in the TRIOS CSV, JSON and Excel readers. Select shear stress
+with ``quantity="stress"`` or ``y_col``.
+
 Complex Modulus Construction
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -433,6 +437,8 @@ Multi-Temperature Mastercurve
 
 .. code-block:: python
 
+   import numpy as np
+
    from rheojax.io.readers import load_trios
    from rheojax.transforms import Mastercurve
 
@@ -452,7 +458,7 @@ Multi-Temperature Mastercurve
 
    print(f"\nShift factors (log10 aT):")
    for T, aT in shift_factors.items():
-       print(f"  {T - 273.15:.1f} °C: {aT:.3f}")
+       print(f"  {T - 273.15:.1f} °C: {np.log10(aT):.3f}")  # values are aT
 
 Large LAOS File Processing
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -490,7 +496,8 @@ Large LAOS File Processing
 
    result = spp.transform(full_data)
    metrics = spp.get_results()
-   print(f"Cage modulus: {metrics['G_cage']:.0f} Pa")
+   # G_cage is time-resolved (one value per sample)
+   print(f"Mean cage modulus: {np.mean(metrics['G_cage']):.0f} Pa")
    print(f"Static yield stress: {metrics['sigma_sy']:.1f} Pa")
 
 Troubleshooting
@@ -525,16 +532,8 @@ If RheoJAX selects the wrong x/y columns:
    print(f"Detected columns: {data.metadata.get('columns')}")
    print(f"Detected units: {data.metadata.get('units')}")
 
-   # Manually specify columns using CSV reader
-   from rheojax.io.readers import read_csv
-
-   data = read_csv(
-       'file.txt',
-       x_column='Angular frequency',
-       y_column='Storage modulus',
-       delimiter='\t',
-       skip_rows=15,  # Skip header
-   )
+   # Select the y column by name
+   data = load_trios('file.txt', y_col='Loss modulus')
 
 Memory Issues with Large Files
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

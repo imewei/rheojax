@@ -83,12 +83,16 @@ Quick Examples
 
 .. code-block:: python
 
-   from rheojax.pipeline.batch import BatchPipeline
+   from rheojax.pipeline import Pipeline, BatchPipeline
 
-   batch = BatchPipeline()
-   batch.load_directory('experiments/', pattern='*.txt')
-   batch.fit_all('fractional_zener_ss')
-   batch.save_summary('summary.xlsx')
+   template = (Pipeline()
+       .load('experiments/sample1.csv', x_col='time', y_col='G_t')
+       .fit('fractional_zener_ss', test_mode='relaxation'))
+
+   batch = BatchPipeline(template)
+   batch.process_directory('experiments/', pattern='*.csv',
+                           x_col='time', y_col='G_t')
+   batch.export_summary('summary.xlsx')
 
 Next Steps
 ----------

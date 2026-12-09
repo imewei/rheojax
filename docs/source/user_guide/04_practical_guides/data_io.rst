@@ -26,28 +26,30 @@ Quick Reference
 
 .. code-block:: python
 
-   from rheojax.io.readers import auto_read
+   from rheojax.io import auto_load
 
-   data = auto_read('experiment.txt')  # Detects format automatically
+   data = auto_load('experiment.txt')  # Detects format automatically
 
 **Specific readers**:
 
 .. code-block:: python
 
-   from rheojax.io.readers import read_trios, read_csv, read_excel, read_anton_paar
+   from rheojax.io import load_trios, load_csv, load_excel, load_anton_paar
 
-   data = read_trios('stress_relaxation.txt')
-   data = read_csv('data.csv', x_column='Time', y_column='Stress')
-   data = read_excel('results.xlsx', sheet_name='SAOS')
+   data = load_trios('stress_relaxation.txt')
+   data = load_csv('data.csv', x_col='Time', y_col='Stress')
+   data = load_excel('results.xlsx', x_col='Time', y_col='Stress', sheet='SAOS')
+   data = load_anton_paar('rheocompass_export.csv')
 
 **Writers**:
 
 .. code-block:: python
 
-   from rheojax.io.writers import write_hdf5, write_excel
+   from rheojax.io import save_hdf5, save_excel
 
-   write_hdf5(data, 'results.h5')  # Full fidelity
-   write_excel(data, 'results.xlsx', sheet_name='Analysis')
+   save_hdf5(data, 'results.h5')  # RheoData, full fidelity
+   # save_excel takes a results dictionary, not a RheoData
+   save_excel({'parameters': {'G0': 1e5, 'eta': 1e5}}, 'report.xlsx')
 
 Supported Formats
 -----------------
@@ -63,16 +65,16 @@ Supported Formats
      - ``load_trios()``
      - Auto-detects test mode, auto-chunks large files. See :doc:`trios_format`
    * - Anton Paar
-     - ``read_anton_paar()``
+     - ``load_anton_paar()``
      - RheoCompass export
    * - CSV
-     - ``read_csv()``
+     - ``load_csv()``
      - Specify column names
    * - Excel
-     - ``read_excel()``
+     - ``load_excel()``
      - .xlsx, .xls supported
    * - HDF5
-     - ``read_hdf5()``
+     - ``load_hdf5()``
      - RheoJAX native format
 
 Chunked Reading (Large Files)
@@ -90,14 +92,14 @@ For TRIOS files > 5 MB, auto-chunking is enabled by default (v0.4.0+):
 
    # Explicit chunked generator for memory-constrained processing
    for chunk in load_trios_chunked('large_file.txt', chunk_size=10000):
-       process(chunk)
+       print(len(chunk.x))
 
 See :doc:`trios_format` for detailed chunked reading documentation.
 
 Summary
 -------
 
-RheoJAX supports multiple instrument formats with auto-detection. Use ``auto_read()`` for convenience,
+RheoJAX supports multiple instrument formats with auto-detection. Use ``auto_load()`` for convenience,
 or specific readers for fine control. Save in HDF5 for full fidelity or Excel for sharing.
 
 Further Reading

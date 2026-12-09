@@ -11,7 +11,7 @@ Requirements
 * SciPy >= 1.17.0
 * NLSQ >= 0.6.10 (GPU-accelerated optimization)
 * NumPyro >= 0.20.0 (Bayesian inference)
-* ArviZ >= 0.23.4 (Bayesian visualization)
+* ArviZ >= 1.2.0 (Bayesian visualization)
 
 Basic Installation
 ------------------

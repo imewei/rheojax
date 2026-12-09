@@ -98,8 +98,12 @@ and ``eta`` (Pa·s):
    # Make predictions (the fitted protocol is reused)
    predictions = model.predict(data.x)
 
-Without ``test_mode`` the protocol is inferred from the data; state it for raw
-arrays. See :doc:`user_guide/04_practical_guides/modular_api` for parameters,
+Without ``test_mode``, ``fit`` uses a protocol detected from the data only when
+the evidence is conclusive (a ``test_mode`` in the metadata, complex ``y``, a
+frequency domain, frequency or shear-rate units on ``x``, or a time unit on
+``x`` with monotonic ``y``). Otherwise the model's default protocol is used.
+Real-valued raw arrays carry no such evidence, so pass ``test_mode`` for them.
+See :doc:`user_guide/04_practical_guides/modular_api` for parameters,
 bounds and custom fitting.
 
 Available Models

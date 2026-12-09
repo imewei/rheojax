@@ -56,7 +56,7 @@ Find models that support a specific experimental protocol, such as Large Amplitu
     generalized_maxwell ... oscillation, flow_curve, startup, laos Generalized Maxwell Model...
     sgr_conventional    ... startup, oscillation, laos           Soft Glassy Rheology (SGR)...
     sgr_generic         ... startup, oscillation, laos           Soft Glassy Rheology (SGR)...
-    spp_yield_stress    flow_curve, laos                         SPP-based yield stress model...
+    spp_yield_stress    flow_curve, oscillation, laos            SPP-based yield stress model...
     stz_conventional    ... startup, oscillation, laos           Conventional Shear Transformation Zone...
 
 Filter by Transform Type
@@ -92,7 +92,7 @@ Finding Compatible Models
     # Find all models that support Creep experiments
     creep_models = ModelRegistry.find(protocol=Protocol.CREEP)
     print(creep_models)
-    # Output: ['maxwell', 'zener', 'springpot', 'fractional_maxwell', ...]
+    # Output: ['maxwell', 'fractional_burgers', 'fractional_jeffreys', ...]
 
     # Instantiate a model by name
     model_name = creep_models[0]
@@ -109,7 +109,7 @@ Finding Transforms
     # Find spectral transforms (Time <-> Frequency)
     transforms = TransformRegistry.find(type=TransformType.SPECTRAL)
     print(transforms)
-    # Output: ['fft_analysis']
+    # Output: ['fft_analysis', 'prony_conversion', 'spectrum_inversion']
 
 Core Definitions
 ----------------

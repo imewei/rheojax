@@ -57,6 +57,8 @@ rheojax/gui/
 │   │   └── .gitkeep
 │   └── styles/                    # Themes and styles
 │       ├── __init__.py
+│       ├── base.qss               # Shared rules
+│       ├── tokens.py              # Theme tokens (ThemeManager)
 │       ├── light.qss              # Light theme
 │       ├── dark.qss               # Dark theme
 │       └── plot_styles/           # Matplotlib styles
@@ -65,8 +67,7 @@ rheojax/gui/
     ├── __init__.py
     ├── config.py                  # Configuration management
     ├── jax_utils.py               # JAX utilities (USES safe_import_jax)
-    ├── provenance.py              # Provenance tracking
-    └── seeds.py                   # Random seed management (USES safe_import_jax)
+    └── provenance.py              # Provenance tracking
 ```
 
 ## Architecture
@@ -102,8 +103,8 @@ uv sync
 ```
 
 **Core Dependencies:**
-- PySide6 >= 6.7.0
-- matplotlib >= 3.8.0
+- PySide6 >= 6.10.2
+- matplotlib >= 3.10.8
 - Additional from main RheoJAX requirements
 
 ## Usage
@@ -118,7 +119,7 @@ main()
 
 Or from command line:
 ```bash
-python -m rheojax.gui
+rheojax-gui
 ```
 
 ### Programmatic Access
@@ -128,30 +129,13 @@ from rheojax.gui.services import DataService, ModelService
 
 # Load data
 data_service = DataService()
-rheo_data = data_service.load_file("data.csv")
+rheo_data = data_service.load_file("data.csv", x_col="time", y_col="G_t")
 
 # Fit model
 model_service = ModelService()
-model = model_service.fit_model("maxwell", rheo_data, test_mode="relaxation")
+result = model_service.fit("maxwell", rheo_data, params={}, test_mode="relaxation")
+print(result.success, result.parameters)
 ```
-
-## Development Status
-
-**Current Version**: 0.6.0
-
-All modules are currently **stub implementations** with:
-- Complete docstrings
-- Type annotations
-- Interface definitions
-- Example usage
-
-**Next Steps:**
-1. Implement core state management (Store, Actions, Signals)
-2. Implement service layer with RheoJAX integration
-3. Implement MainWindow and page navigation
-4. Implement custom widgets (PlotCanvas, ParameterTable, etc.)
-5. Add Qt stylesheets and themes
-6. Comprehensive testing
 
 ## Important Notes
 
@@ -168,8 +152,10 @@ jax, jnp = safe_import_jax()
 **Current modules with JAX:**
 - `jobs/fit_worker.py`
 - `jobs/bayesian_worker.py`
+- `jobs/transform_worker.py`
+- `jobs/subprocess_fit.py`
+- `jobs/subprocess_bayesian.py`
 - `utils/jax_utils.py`
-- `utils/seeds.py`
 
 ### Float64 Critical
 
@@ -180,7 +166,7 @@ GUI operations that call RheoJAX models inherit float64 configuration automatica
 When implementing GUI components:
 
 1. **Follow Architecture**: Use service layer, don't call RheoJAX directly from widgets
-2. **State Management**: All state changes through Actions, read via Selectors
+2. **State Management**: Mutate the `AppState` dataclasses and route downstream invalidation through `apply_cascade()`
 3. **Background Work**: Use WorkerPool for long operations (>100ms)
 4. **Error Handling**: Comprehensive try-catch, user-friendly messages
 5. **Progress Feedback**: Always show progress for operations >1 second

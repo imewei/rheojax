@@ -73,12 +73,12 @@ Basic Usage
 
 .. code-block:: python
 
-   from rheojax.io.readers import auto_read
+   from rheojax.io import auto_load
    from rheojax.visualization import plot_rheo_data
    import matplotlib.pyplot as plt
 
    # Load data (auto-detect format)
-   data = auto_read("stress_relaxation.txt")
+   data = auto_load("stress_relaxation.txt")
 
    # Check detected test mode
    print(f"Test mode: {data.test_mode}")  # relaxation
