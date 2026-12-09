@@ -730,8 +730,12 @@ def reference_key(
     likelihood space, the model class and, for each parameter, its name,
     effective bounds (``bayesian_parameter_bounds`` applied), fixed flag,
     declared prior and units (not its value). ``units`` are the (x, y) unit
-    labels of the observations (``None``, or both labels ``None``: unknown, and
-    equal to each other); a change of units is another reference. Numbers are encoded at fixed
+    labels of the observations: the labels of the ``RheoData`` the caller
+    passed, taken before any frequency conversion (the conversion is
+    deterministic in the label and the hashed arrays are the converted ones, so
+    equal labels and arrays are the same problem); ``None`` for a label that is
+    unknown (plain arrays, an explicit ``y`` replacing the RheoData's). ``None``
+    and both labels ``None`` are equal; a change of units is another reference. Numbers are encoded at fixed
     width, mappings by sorted key, so equal configurations give equal keys.
     Priors from code (``bayesian_prior_factory``) cannot be hashed; ``plan``
     checks the reference against the sampler's traced support instead.
@@ -953,8 +957,9 @@ def plan(
 
     ``protocol`` is the one resolved forward context (see Task 4): Task 5 must
     key the snapshot and call ``plan`` on that same resolved protocol, and pass
-    ``units`` (x and y unit labels, ``None`` when unknown) of the data it
-    samples: a snapshot made on other units is not reused.
+    ``units``: the source labels (x, y) of the ``RheoData`` it was given,
+    together with the arrays the sampler sees (converted ones), ``None`` for an
+    unknown label. A snapshot made on other labels is not reused.
     """
     if fit_check not in ("warn", "raise", "off"):
         raise ValueError(
@@ -1061,7 +1066,9 @@ def snapshot_after_fit(
 
     Keyed on the data and protocol the fit stored on the model (``X_data``,
     ``y_data``, ``_test_mode`` or the stored ``test_mode``, ``_last_fit_kwargs``)
-    and the model's likelihood space. A parameter without a value is recorded
+    and the model's likelihood space. ``units`` are the source labels (x, y)
+    of the ``RheoData`` passed to ``fit`` (see ``reference_key``). A parameter
+    without a value is recorded
     as ``nan`` (the plan then reports the reference as not trusted).
     """
     stored = getattr(model, "_last_fit_kwargs", None) or {}
