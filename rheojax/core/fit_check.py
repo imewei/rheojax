@@ -1128,10 +1128,15 @@ def snapshot_after_fit(
 # Wiring into ``BaseModel.fit_bayesian``
 # ---------------------------------------------------------------------------
 
-# Precision floor of the variance term (see ``precision_floor``): 0.1% of each
-# observed value. Real rheometer data cannot resolve a structural miss smaller
-# than that, so a noise-free benchmark whose misses lie below it reads ``ok`` by
-# design. Provisional until the Task 9 recalibration.
+# Precision floor of the variance term (see ``precision_floor``). It is a
+# pooled, RMS-level tolerance, not a per-point guarantee: in linear space the
+# check is an absolute-SSE check dominated by the large points, exactly like
+# the sampler's own linear likelihood, so a slow mode that is tiny next to an
+# early large modulus can be missed; use ``likelihood_space="log"`` (positive
+# data) for a relative / tail check. With a near-exact reference the exact F
+# threshold (400 draws, 2 free parameters) is about 0.022% of the data RMS,
+# so misses well below that read ``ok``, and a uniform 0.03% offset can still
+# be flagged. Provisional until the Task 9 recalibration.
 REFERENCE_FLOOR = 1e-3
 
 
@@ -1179,12 +1184,15 @@ def suspect_message(check: FitCheck) -> str:
 def precision_floor(y_jax, *, complex_data: bool, log_space: bool) -> dict[str, float]:
     """Per-part precision floor, in RMS units of the part, for ``evaluate``.
 
-    Each observed value carries a floor ``REFERENCE_FLOOR * |y_i|`` (absolute
-    ``REFERENCE_FLOOR`` in log space); a part's floor is the RMS of those, so
-    ``floor_sse = sum_i (REFERENCE_FLOOR * |y_i|)**2``. It stands in for the
-    reference error in the variance term only, so noise-free data do not make
-    every draw look bad while a miss the data can resolve is still caught. An
-    all-zero part gets ``1e-12 * max|y|`` over all parts (never zero).
+    The floor of a part is the RMS of ``REFERENCE_FLOOR * |y_i|`` over its
+    points (``floor_sse = sum_i (REFERENCE_FLOOR * |y_i|)**2``; the absolute
+    ``REFERENCE_FLOOR`` in log space). It stands in for the reference error in
+    the variance term only, so noise-free data do not make every draw look bad
+    while a miss the data can resolve is still caught. Being pooled, it is an
+    RMS-level tolerance dominated by the large points, not a 0.1% bound at
+    every point (see ``REFERENCE_FLOOR``). An all-zero part gets
+    ``1e-12 * max|y|`` over all parts, and never zero (the caller reports
+    all-zero data as ``not_checked``).
     """
     y = np.asarray(y_jax, dtype=np.float64)
     if log_space:
@@ -1194,7 +1202,9 @@ def precision_floor(y_jax, *, complex_data: bool, log_space: bool) -> dict[str, 
         data = {"real": y[:half], "imag": y[half:]}
     else:
         data = {"real": y}
-    tiny = 1e-12 * float(np.max(np.abs(y))) if y.size else 0.0
+    tiny = max(
+        1e-12 * float(np.max(np.abs(y))) if y.size else 0.0, np.finfo(float).tiny
+    )
     return {
         part: float(max(REFERENCE_FLOOR * np.sqrt(np.mean(obs**2)), tiny))
         for part, obs in data.items()
@@ -1215,6 +1225,29 @@ def validate_options(fit_check, warm_start) -> None:
         raise ValueError(f"warm_start must be a bool, got {warm_start!r}")
 
 
+def validate_call(model, *args, **kwargs) -> None:
+    """``validate_options`` on the options of a ``fit_bayesian`` call.
+
+    Binds the call (positional and keyword) to ``BaseModel.fit_bayesian``, so
+    overrides can reject a bad option before they change any protocol state.
+    A call that does not bind is left to the real method to report.
+    """
+    import inspect
+
+    from rheojax.core.base import BaseModel
+
+    try:
+        bound = inspect.signature(BaseModel.fit_bayesian).bind_partial(
+            model, *args, **kwargs
+        )
+    except TypeError:
+        return
+    validate_options(
+        bound.arguments.get("fit_check", "off"),
+        bound.arguments.get("warm_start", False),
+    )
+
+
 @dataclass(frozen=True)
 class Prepared:
     """Outcome of the pre-sampling stage of ``fit_bayesian``.
@@ -1232,6 +1265,7 @@ class Prepared:
     skip_reason: str | None
     init: InitProvenance
     warnings: tuple[str, ...] = ()  # to emit once the result is published
+    start_handed: bool = False  # the copy fit's values went to the sampler
 
 
 def _join(*notes: str | None) -> str | None:
@@ -1250,6 +1284,7 @@ def prepare(
     initial_values,
     warm_start: bool,
     fit_check: str,
+    sampler_options: dict | None = None,
 ) -> Prepared:
     """Plan the reference and start values, and fit the copy if one is needed.
 
@@ -1261,8 +1296,19 @@ def prepare(
     given = dict(initial_values) if initial_values else None
     if fit_check == "off" and not warm_start:
         return Prepared(given, None, None, 0, None, InitProvenance())
+    # Whether the copy's values could become the start, decided before any
+    # setup runs (the plan's cold warm-start row): a failure then drops it.
+    eligible = bool(
+        warm_start
+        and not given
+        and not getattr(model, "fitted_", False)
+        and not getattr(model, "_warm_start_applied", False)
+    )
     try:
-        return _prepare(
+        guard = _guard(model, X, y, test_mode, fit_check, sampler_options or {})
+        if guard and not warm_start:
+            return Prepared(given, None, None, 0, guard, InitProvenance())
+        prep = _prepare(
             model,
             X=X,
             y=y,
@@ -1274,6 +1320,11 @@ def prepare(
             warm_start=warm_start,
             fit_check=fit_check,
         )
+        if guard and prep.skip_reason is None:
+            prep = dataclasses.replace(
+                prep, skip_reason=guard, reference=None, source=None
+            )
+        return prep
     except Exception as exc:
         logger.warning(
             "Fit check setup failed",
@@ -1282,11 +1333,25 @@ def prepare(
             exc_info=True,
         )
         reason = f"fit check setup failed: {type(exc).__name__}: {exc}"
-        note, message = _warm_start_skipped(warm_start, reason)
-        init = InitProvenance(
-            requested=warm_start, attempted=warm_start and not given, note=note
-        )
+        if eligible:
+            note, message = _warm_start_skipped(True, reason)
+        else:  # a preserved start is untouched; only the check is unavailable
+            note = "warm start skipped: start values are kept" if warm_start else None
+            message = ()
+        init = InitProvenance(requested=warm_start, attempted=eligible, note=note)
         return Prepared(given, None, None, 0, reason, init, message)
+
+
+def _guard(model, X, y, test_mode, fit_check: str, sampler_options: dict) -> str | None:
+    """Reason the check cannot run whatever the sampler does, or ``None``."""
+    if fit_check == "off":
+        return None
+    if not np.any(np.asarray(y) != 0):
+        return "data are identically zero"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        _, _, mode = model._resolve_test_mode(X, test_mode)
+    return model._fit_check_unavailable(X, mode, sampler_options)
 
 
 def _warm_start_skipped(
@@ -1410,7 +1475,7 @@ def _prepare(
         init = dataclasses.replace(
             p.init, attempted=True, applied=not clamped, note=_join(p.init.note, note)
         )
-    return Prepared(start, values, "copy_fit", n_latent, None, init)
+    return Prepared(start, values, "copy_fit", n_latent, None, init, (), want_start)
 
 
 def check_posterior(
@@ -1487,10 +1552,8 @@ def finish_check(
 ) -> FitCheck:
     """The verdict for a finished sampler run; never raises."""
     init = prep.init
-    if (
-        init.applied
-        and init.attempted
-        and getattr(model, "_nuts_init_strategy", None) == "uniform_fallback"
+    if prep.start_handed and getattr(model, "_nuts_init_strategy", None) == (
+        "uniform_fallback"
     ):
         init = dataclasses.replace(
             init,

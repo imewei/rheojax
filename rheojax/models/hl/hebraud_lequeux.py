@@ -466,6 +466,27 @@ class HebraudLequeux(BaseModel):
                 ctx["_n_bins"] = n_bins
         return ctx
 
+    def _fit_check_unavailable(self, X, test_mode, sampler_options):
+        """With ``jit_model_args`` NumPyro traces ``X``, and the scan length then
+        comes from the ``t_max`` stored by the last fit, not from the data; the
+        check evaluates the concrete ``X``. They agree only when the range is
+        unchanged."""
+        mode = getattr(test_mode, "value", test_mode)
+        stored = (self._fit_data_metadata or {}).get("t_max")
+        if (
+            not sampler_options.get("jit_model_args")
+            or mode not in ("creep", "relaxation", "startup", "laos")
+            or stored is None
+        ):
+            return None
+        end = float(np.asarray(X, dtype=np.float64)[-1])
+        if np.isclose(stored, end, rtol=1e-9, atol=0.0):
+            return None
+        return (
+            "with jit_model_args the sampler's time grid follows the stored fit "
+            f"t_max ({stored:g}), not the data (t_max {end:g})"
+        )
+
     def fit_bayesian(self, X, y=None, *args, **kwargs):
         """Bayesian fit; alias protocol kwargs are canonicalized first.
 
@@ -474,11 +495,9 @@ class HebraudLequeux(BaseModel):
         would leave both keys and make predict() (canonical wins) disagree
         with the NUTS model_function (call kwargs win).
         """
-        from rheojax.core.fit_check import validate_options
+        from rheojax.core.fit_check import validate_call
 
-        validate_options(
-            kwargs.get("fit_check", "off"), kwargs.get("warm_start", False)
-        )
+        validate_call(self, X, y, *args, **kwargs)
         return super().fit_bayesian(X, y, *args, **_canonical_protocol_kwargs(kwargs))
 
     def _fit_steady_shear(self, gdot: np.ndarray, stress: np.ndarray, **kwargs):
