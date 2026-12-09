@@ -47,14 +47,22 @@ def _case(name, y, pred_ref, pred_draws, parts, n_latent) -> Case:
     )
 
 
-def _linear_gaussian(name, X, y, sigma, parts, rng, n_draws=N_DRAWS) -> Case:
-    """Exact posterior of ``y = X @ beta + N(0, sigma**2)``, flat prior, known sigma.
+def _posterior(X, y, sigma, rng, n_draws=N_DRAWS):
+    """Mean and draws of the exact posterior of ``y = X @ beta + N(0, sigma**2)``.
 
-    The reference is the least-squares optimum (the posterior mean).
+    Flat prior, known ``sigma`` (a scalar or one value per row). The mean is
+    the weighted least-squares optimum.
     """
-    beta_hat, *_ = np.linalg.lstsq(X, y, rcond=None)
-    cov = sigma**2 * np.linalg.inv(X.T @ X)
-    draws = rng.multivariate_normal(beta_hat, cov, size=n_draws)
+    w = 1.0 / np.broadcast_to(sigma, y.shape)
+    Xw, yw = X * w[:, None], y * w
+    beta_hat, *_ = np.linalg.lstsq(Xw, yw, rcond=None)
+    cov = np.linalg.inv(Xw.T @ Xw)
+    return beta_hat, rng.multivariate_normal(beta_hat, cov, size=n_draws)
+
+
+def _linear_gaussian(name, X, y, sigma, parts, rng) -> Case:
+    """Exact posterior draws; the reference is the posterior mean."""
+    beta_hat, draws = _posterior(X, y, sigma, rng)
     return _case(name, y, X @ beta_hat, draws @ X.T, parts, X.shape[1])
 
 
@@ -79,10 +87,11 @@ def _family_case(name, X, mean, noise_frac, parts, rng) -> Case:
 
 
 def calibrated_family(seed: int) -> list[Case]:
-    """Seven linear-Gaussian cases with exact posteriors; data vary with the seed.
+    """Eight linear-Gaussian cases with exact posteriors; data vary with the seed.
 
     1 to 3 parameters, 12 to 60 values, noise 1% to 10% of the RMS signal,
-    real, log-space and complex (two-part) scoring.
+    real, log-space and complex (two-part) scoring, and complex channels with
+    noise scales 1e4 apart.
     """
     rng = np.random.default_rng(10_000 + seed)
     cases = []
@@ -131,7 +140,67 @@ def calibrated_family(seed: int) -> list[Case]:
             "complex_48_3pct", X, X @ [50.0, 20.0], 0.03, ("real", "imag"), rng
         )
     )
+    cases.append(calibrated_hetero_complex(seed))
     return cases
+
+
+def _hetero_complex(rng):
+    """G' = a w^2 (noise 100), G'' = b w (noise 0.01), 24 frequencies, stacked."""
+    w = np.geomspace(0.1, 1.0, 24)
+    zero = np.zeros_like(w)
+    X = np.vstack([np.column_stack([w**2, zero]), np.column_stack([zero, w])])
+    sigma = np.concatenate([np.full(24, 100.0), np.full(24, 0.01)])
+    y = X @ [5e4, 20.0] + rng.normal(0.0, sigma)
+    return w, X, y, sigma
+
+
+def calibrated_hetero_complex(seed: int) -> Case:
+    """Complex data whose channels have noise scales 1e4 apart, exact posterior.
+
+    The sampler fits one noise scale per channel (``sigma_real``,
+    ``sigma_imag``); this is that posterior with both scales known.
+    """
+    rng = np.random.default_rng(20_000 + seed)
+    _, X, y, sigma = _hetero_complex(rng)
+    return _linear_gaussian("complex_hetero_48", X, y, sigma, ("real", "imag"), rng)
+
+
+def precise_channel_miss(seed: int = 0) -> Case:
+    """The heteroscedastic complex case with only the precise channel missed.
+
+    Reference RMS about (100, 0.01); draws keep G' at its posterior but put
+    G'' about 1 away (RMS about (100, 1)): 100 times the reference's error
+    in that channel, invisible in a pooled sum of squares.
+    """
+    rng = np.random.default_rng(seed)
+    w, X, y, sigma = _hetero_complex(rng)
+    beta_hat, draws = _posterior(X, y, sigma, rng)
+    r = w * beta_hat[1] - y[24:]  # orthogonal to w at the optimum
+    delta = np.sqrt((1.0 - np.mean(r**2)) / np.mean(w**2))
+    draws[:, 1] = beta_hat[1] + delta * (1.0 + 0.01 * rng.standard_normal(N_DRAWS))
+    return _case(
+        "precise_channel_miss", y, X @ beta_hat, draws @ X.T, ("real", "imag"), 2
+    )
+
+
+def k_worse(seed: int, dof: int, k: float) -> Case:
+    """Line ``y = a + b x`` (5% noise) whose posterior is at least k times worse.
+
+    ``dof + 2`` points. Exact posterior draws, each prediction shifted by a
+    constant ``d`` with ``mean((r + d)**2) = k**2 * mean(r**2)`` (``r`` the
+    reference residuals, which average zero), so every draw's RMS error is at
+    least about ``k`` times the reference's.
+    """
+    rng = np.random.default_rng(30_000 + 1000 * dof + seed)
+    x = np.linspace(0.0, 5.0, dof + 2)
+    X = np.column_stack([np.ones_like(x), x])
+    mean = X @ [1.0, 0.5]
+    sigma = 0.05 * np.sqrt(np.mean(mean**2))
+    y = mean + rng.normal(0.0, sigma, x.size)
+    beta_hat, draws = _posterior(X, y, sigma, rng)
+    ref = np.sqrt(np.mean((X @ beta_hat - y) ** 2))
+    d = ref * np.sqrt(k**2 - 1.0)
+    return _case(f"k_worse_{dof}_{k}", y, X @ beta_hat, draws @ X.T + d, ("real",), 2)
 
 
 def cold_zener(seed: int = 0) -> Case:
