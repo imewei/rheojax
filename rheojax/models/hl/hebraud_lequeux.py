@@ -474,6 +474,11 @@ class HebraudLequeux(BaseModel):
         would leave both keys and make predict() (canonical wins) disagree
         with the NUTS model_function (call kwargs win).
         """
+        from rheojax.core.fit_check import validate_options
+
+        validate_options(
+            kwargs.get("fit_check", "off"), kwargs.get("warm_start", False)
+        )
         return super().fit_bayesian(X, y, *args, **_canonical_protocol_kwargs(kwargs))
 
     def _fit_steady_shear(self, gdot: np.ndarray, stress: np.ndarray, **kwargs):

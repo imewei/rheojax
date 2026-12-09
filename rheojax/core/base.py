@@ -939,10 +939,9 @@ class BaseModel(BayesianMixin, ABC):
             ... )
         """
         reject_removed_options(nuts_kwargs)
-        if fit_check not in ("warn", "raise", "off"):
-            raise ValueError(
-                f"fit_check must be 'warn', 'raise' or 'off', got {fit_check!r}"
-            )
+        from rheojax.core.fit_check import validate_options
+
+        validate_options(fit_check, warm_start)
         # Get data shape for logging
         _shape = getattr(X, "shape", None)
         data_shape = (
@@ -1095,6 +1094,10 @@ class BaseModel(BayesianMixin, ABC):
                 y=y,
                 test_mode=self._test_mode,
             )
+            # Notices from the setup (a dropped warm start) wait until the
+            # result is stored, so promoting them to errors cannot lose it.
+            for message in prep.warnings:
+                warnings.warn(message, RuntimeWarning, stacklevel=2)
             self._warn_if_inadmissible(result.posterior_samples)
 
             # Log completion with diagnostics

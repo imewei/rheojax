@@ -381,9 +381,17 @@ def evaluate(
     n_values: int,
     n_latent: int,
     n_chains: int = 1,
+    precision_floor: Mapping[str, float] | None = None,
 ) -> FitCheck:
     """Apply ``RULE`` to scored draws; returns ``ok`` or ``suspect``, never
     ``not_checked``.
+
+    ``precision_floor`` (per part, RMS units; see ``precision_floor``) replaces
+    the reference error in the *variance* term only: the offset keeps the true
+    reference error, so with an exact reference a draw is bad when its squared
+    error exceeds ``ref**2 + max(ref, floor)**2 * n_latent * q / dof``. A part
+    whose floor exceeds its reference error is named in ``reason``. ``None``
+    applies no floor (the calibrated rule above).
 
     ``n_values`` counts all observed values (real and imaginary parts each
     count); each part holds ``n_values / n_parts`` of them. ``n_latent`` is
@@ -424,7 +432,13 @@ def evaluate(
     # n_latent noise variances read off the reference, against an F quantile.
     # Bonferroni over parts keeps the per-draw level at RULE.level jointly.
     q = stats.f.ppf(1.0 - (1.0 - RULE.level) / len(parts), n_latent, dof)
-    cut = ref**2 * (1.0 + n_latent * q / dof)  # bad when err**2 > cut
+    floor = np.zeros_like(ref)
+    if precision_floor is not None:
+        floor = np.array([precision_floor[p] for p in parts], dtype=np.float64)
+        if not np.all(np.isfinite(floor)) or np.any(floor < 0):
+            raise ValueError(f"precision floors must be finite and >= 0, got {floor}")
+    spread = np.maximum(ref, floor)  # noise scale of the variance term
+    cut = ref**2 + spread**2 * (n_latent * q / dof)  # bad when err**2 > cut
     # NaN errors are bad; with an exact reference (cut 0) any error is bad.
     bad = (~(scores.err**2 <= cut)).any(axis=1) | scores.nonfinite
     frac = float(bad.mean())
@@ -436,6 +450,14 @@ def evaluate(
             f"{frac:.1%} of {n_draws} posterior draws fit the data much worse "
             f"than the reference (cutoff {RULE.bad_fraction:.0%})"
         )
+    active = [p for p, r, f in zip(parts, ref, floor, strict=True) if f > r]
+    if active:
+        shown = ", ".join(
+            f"{p} (reference {reference_err[p]:.3g} < floor {f:.3g})"
+            for p, f in ((p, floor[parts.index(p)]) for p in active)
+        )
+        floor_note = f"precision floor active for {shown}"
+        reason = f"{reason}; {floor_note}" if reason else floor_note
     if RULE.bad_fraction / 2 <= frac <= RULE.bad_fraction * 2:
         se, how = _bad_fraction_se(bad, n_chains)
         note = f"bad fraction {frac:.2%}, standard error {se:.2%} ({how})"
@@ -878,7 +900,10 @@ class Plan:
     at plan time (``requested`` as asked; ``attempted`` and ``applied`` stay
     ``False``, and ``note`` may carry a *planned* start-value preview).
     ``skip_reason``: the ``not_checked`` reason, when there is no verdict to
-    compute.
+    compute. ``copy_start``: permission to hand the copy fit's values to the
+    sampler as the start; true only for the cold warm-start row without
+    ``initial_values`` (elsewhere a copy serves the reference only and the
+    start the plan preserves, the fitted or app-written values, is kept).
     """
 
     copy_fit_needed: bool
@@ -886,6 +911,7 @@ class Plan:
     init_values: dict[str, float] | None
     init: InitProvenance
     skip_reason: str | None
+    copy_start: bool = False  # the copy fit's values may become the start
 
 
 def _untrusted(ref: FitReference) -> str | None:
@@ -1059,6 +1085,7 @@ def plan(
             given,
             provenance(note, planned=planned if given else None),
             None,
+            copy_start=not given,
         )
     return Plan(checking, None, given, provenance(planned=planned), None)
 
@@ -1101,7 +1128,11 @@ def snapshot_after_fit(
 # Wiring into ``BaseModel.fit_bayesian``
 # ---------------------------------------------------------------------------
 
-REFERENCE_FLOOR = 1e-3  # of the data's RMS (linear parts); absolute in log space
+# Precision floor of the variance term (see ``precision_floor``): 0.1% of each
+# observed value. Real rheometer data cannot resolve a structural miss smaller
+# than that, so a noise-free benchmark whose misses lie below it reads ``ok`` by
+# design. Provisional until the Task 9 recalibration.
+REFERENCE_FLOOR = 1e-3
 
 
 class FitCheckError(RuntimeError):
@@ -1145,29 +1176,43 @@ def suspect_message(check: FitCheck) -> str:
     )
 
 
-def floored_reference_error(
-    ref: DrawScores, y_jax, *, complex_data: bool, log_space: bool
-) -> dict[str, float]:
-    """The reference's RMS error per part, raised to a floor.
+def precision_floor(y_jax, *, complex_data: bool, log_space: bool) -> dict[str, float]:
+    """Per-part precision floor, in RMS units of the part, for ``evaluate``.
 
-    The floor is ``REFERENCE_FLOOR`` times the RMS of the part's observations
-    (likelihood units; ``REFERENCE_FLOOR`` itself in log space), so noise-free
-    data, whose reference error is rounding noise, do not make every draw
-    look bad. ``evaluate`` applies no floor of its own.
+    Each observed value carries a floor ``REFERENCE_FLOOR * |y_i|`` (absolute
+    ``REFERENCE_FLOOR`` in log space); a part's floor is the RMS of those, so
+    ``floor_sse = sum_i (REFERENCE_FLOOR * |y_i|)**2``. It stands in for the
+    reference error in the variance term only, so noise-free data do not make
+    every draw look bad while a miss the data can resolve is still caught. An
+    all-zero part gets ``1e-12 * max|y|`` over all parts (never zero).
     """
     y = np.asarray(y_jax, dtype=np.float64)
+    if log_space:
+        return {"log": REFERENCE_FLOOR}
     if complex_data:
         half = y.shape[0] // 2
-        scales = (y[:half], y[half:])
-    elif log_space:
-        scales = (None,)
+        data = {"real": y[:half], "imag": y[half:]}
     else:
-        scales = (y,)
-    out = {}
-    for i, (part, obs) in enumerate(zip(ref.parts, scales, strict=True)):
-        scale = 1.0 if obs is None else float(np.sqrt(np.mean(obs**2)))
-        out[part] = float(max(ref.err[0, i], REFERENCE_FLOOR * scale))
-    return out
+        data = {"real": y}
+    tiny = 1e-12 * float(np.max(np.abs(y))) if y.size else 0.0
+    return {
+        part: float(max(REFERENCE_FLOOR * np.sqrt(np.mean(obs**2)), tiny))
+        for part, obs in data.items()
+    }
+
+
+def validate_options(fit_check, warm_start) -> None:
+    """Reject bad ``fit_check`` / ``warm_start`` values (``ValueError``).
+
+    Called first by ``fit_bayesian`` and by every override that changes
+    protocol state before delegating, so a rejected call leaves no trace.
+    """
+    if fit_check not in ("warn", "raise", "off"):
+        raise ValueError(
+            f"fit_check must be 'warn', 'raise' or 'off', got {fit_check!r}"
+        )
+    if not isinstance(warm_start, (bool, np.bool_)):
+        raise ValueError(f"warm_start must be a bool, got {warm_start!r}")
 
 
 @dataclass(frozen=True)
@@ -1186,6 +1231,7 @@ class Prepared:
     n_latent: int
     skip_reason: str | None
     init: InitProvenance
+    warnings: tuple[str, ...] = ()  # to emit once the result is published
 
 
 def _join(*notes: str | None) -> str | None:
@@ -1236,26 +1282,24 @@ def prepare(
             exc_info=True,
         )
         reason = f"fit check setup failed: {type(exc).__name__}: {exc}"
-        note = _warm_start_skipped(warm_start, reason, stacklevel=4)
+        note, message = _warm_start_skipped(warm_start, reason)
         init = InitProvenance(
             requested=warm_start, attempted=warm_start and not given, note=note
         )
-        return Prepared(given, None, None, 0, reason, init)
+        return Prepared(given, None, None, 0, reason, init, message)
 
 
 def _warm_start_skipped(
-    warm_start: bool, reason: str, *, stacklevel: int = 5
-) -> str | None:
-    """Warn that a requested warm start was dropped; the provenance note."""
+    warm_start: bool, reason: str
+) -> tuple[str | None, tuple[str, ...]]:
+    """Provenance note and deferred warning for a dropped warm start."""
     if not warm_start:
-        return None
-    warnings.warn(
+        return None, ()
+    message = (
         f"warm start skipped ({reason}); sampling starts from the model's "
-        "default start values",
-        RuntimeWarning,
-        stacklevel=stacklevel,
+        "default start values"
     )
-    return f"warm start not applied: {reason}"
+    return f"warm start not applied: {reason}", (message,)
 
 
 def _prepare(
@@ -1306,7 +1350,7 @@ def _prepare(
     if not p.copy_fit_needed:
         return Prepared(given, None, None, n_latent, None, p.init)
 
-    want_start = warm_start and not given  # the copy's values would be the start
+    want_start = p.copy_start  # the copy's values would be the start
     values: dict[str, float] | None = None
     reason: str | None = None
     clone = None
@@ -1340,21 +1384,32 @@ def _prepare(
             if bad:
                 reason = "reference outside the sampler's support: " + ", ".join(bad)
     if reason is not None:
-        init = p.init
-        if warm_start:
-            note = _warm_start_skipped(True, reason, stacklevel=6)
+        init, message = p.init, ()
+        if want_start:  # a reference-only copy failing drops no start
+            note, message = _warm_start_skipped(True, reason)
             init = dataclasses.replace(
-                p.init,
-                attempted=want_start,
-                applied=False,
-                note=_join(p.init.note, note),
+                p.init, attempted=True, applied=False, note=_join(p.init.note, note)
             )
-        return Prepared(given, None, None, n_latent, reason, init)
+        return Prepared(given, None, None, n_latent, reason, init, message)
     init = p.init
     start = given
     if want_start:
         start = dict(values)
-        init = dataclasses.replace(p.init, attempted=True, applied=True)
+        # The sampler moves a start off a closed bound before it uses it.
+        clamped = []
+        for name in support.free:
+            lo, hi = model._compute_safe_interval(*support.bounds[name])
+            moved = min(max(values[name], lo), hi)
+            if moved != values[name]:
+                clamped.append(f"{name}={values[name]!r} -> {moved!r}")
+        note = None
+        if clamped:
+            note = "start values clamped to the sampler's safe interval: " + ", ".join(
+                clamped
+            )
+        init = dataclasses.replace(
+            p.init, attempted=True, applied=not clamped, note=_join(p.init.note, note)
+        )
     return Prepared(start, values, "copy_fit", n_latent, None, init)
 
 
@@ -1412,7 +1467,9 @@ def check_posterior(
     ref_scores = score_draws(loc_fn, y_jax, reference[None, :], **kw)
     if ref_scores.nonfinite[0] or not np.all(np.isfinite(ref_scores.err)):
         return unchecked("the reference's prediction is not finite")
-    ref_err = floored_reference_error(ref_scores, y_jax, **kw)
+    ref_err = {
+        p: float(e) for p, e in zip(ref_scores.parts, ref_scores.err[0], strict=True)
+    }
     scores = score_draws(loc_fn, y_jax, draws, **kw)
     check = evaluate(
         scores,
@@ -1420,6 +1477,7 @@ def check_posterior(
         n_values=int(y_jax.shape[0]),
         n_latent=prep.n_latent,
         n_chains=result.num_chains,
+        precision_floor=precision_floor(y_jax, **kw),
     )
     return dataclasses.replace(check, reference_source=prep.source, init=init)
 
