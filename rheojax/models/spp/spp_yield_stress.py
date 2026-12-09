@@ -630,12 +630,10 @@ class SPPYieldStress(BaseModel):
             Forwarded to ``BaseModel.fit_bayesian``; ``yield_type`` ('static'
             or 'dynamic'), if present, is consumed here instead.
         """
-        from rheojax.core.fit_check import validate_options
+        from rheojax.core.fit_check import validate_call
 
         # Before any state change below.
-        validate_options(
-            kwargs.get("fit_check", "off"), kwargs.get("warm_start", False)
-        )
+        validate_call(self, X, y, **kwargs)
         yield_type = kwargs.pop("yield_type", None)
         if yield_type is not None:
             if yield_type not in ("static", "dynamic"):

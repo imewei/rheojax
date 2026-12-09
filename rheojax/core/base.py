@@ -721,6 +721,17 @@ class BaseModel(BayesianMixin, ABC):
         """
         return dict(protocol_kwargs)
 
+    def _fit_check_unavailable(
+        self, X: Any, test_mode: Any, sampler_options: dict
+    ) -> str | None:
+        """Reason the fit check cannot score this call, or ``None`` (default).
+
+        Models whose forward model, as the sampler traces it, can differ from
+        the one the check evaluates on the concrete data override this.
+        ``sampler_options`` holds the call's ``jit_model_args``.
+        """
+        return None
+
     def _fit_check_clone(self) -> BaseModel:
         """Independent copy for the fit check: the model, minus sampler state.
 
@@ -897,10 +908,13 @@ class BaseModel(BayesianMixin, ABC):
                 on the model and carried by the error). The verdict is
                 ``result.fit_check``. The reference is the fitted values of a
                 model that was fitted (no extra fit), else one fit of a copy.
-                The check measures in-sample curve fit only; it is
-                ``not_checked`` when the data cannot support it (fewer than 4
-                distinct abscissae per free parameter) or the reference fit
-                fails, and then neither warns nor raises. Any other value is a
+                The check measures in-sample curve fit only. In linear space
+                it is an absolute-error check dominated by the large points,
+                like the likelihood; use ``likelihood_space="log"`` (positive
+                data) for a relative / tail check. It is ``not_checked`` when
+                the data cannot support it (fewer than 4 distinct abscissae per
+                free parameter, or all zero) or the reference fit fails, and
+                then neither warns nor raises. Any other value is a
                 ``ValueError`` before sampling.
             warm_start: If True, fit a copy of the model (same data, test mode
                 and protocol inputs) and start NUTS from its parameter values.
@@ -1038,6 +1052,7 @@ class BaseModel(BayesianMixin, ABC):
             initial_values=initial_values,
             warm_start=warm_start,
             fit_check=fit_check,
+            sampler_options={"jit_model_args": nuts_kwargs.get("jit_model_args")},
         )
         initial_values = prep.initial_values
 
@@ -1059,6 +1074,8 @@ class BaseModel(BayesianMixin, ABC):
             and not self.fitted_
             # set by callers that write start values onto the parameters
             and not getattr(self, "_warm_start_applied", False)
+            # a dropped warm start is explained by its own (deferred) notice
+            and not prep.warnings
         ):
             warnings.warn(
                 "NUTS is starting without an NLSQ warm start. With wide priors it "

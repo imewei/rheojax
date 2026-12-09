@@ -130,3 +130,45 @@ def test_complex_zero_channel_is_not_a_division_by_zero():
         precision_floor=floor,
     )
     assert miss.status == "suspect" and exact.status == "ok"
+
+
+def test_linear_floor_limit_is_pinned_and_log_space_detects():
+    # Documented limit: in linear space the check is an absolute-SSE check
+    # dominated by the large points (as the sampler's own linear likelihood
+    # is), so a slow mode that is tiny next to the early modulus can be lost.
+    # Log space (positive data) is the relative / tail check.
+    t = np.geomspace(1e-3, 100.0, 60)
+
+    def g(a_slow):
+        return 1e5 * np.exp(-t / 0.1) + a_slow * np.exp(-t / 10.0)
+
+    y, draw = g(10.0), g(0.1)  # reference exact; draws lose 99% of the slow mode
+
+    linear = evaluate(
+        _scores(np.full(200, np.sqrt(np.mean((draw - y) ** 2)))),
+        {"real": 1e-12},
+        n_values=60,
+        n_latent=2,
+        precision_floor=precision_floor(y, complex_data=False, log_space=False),
+    )
+    assert linear.status == "ok"
+    assert "precision floor active" in linear.reason
+
+    log = evaluate(
+        _scores(
+            np.full(200, np.sqrt(np.mean((np.log(draw) - np.log(y)) ** 2))), ("log",)
+        ),
+        {"log": 1e-12},
+        n_values=60,
+        n_latent=2,
+        precision_floor=precision_floor(y, complex_data=False, log_space=True),
+    )
+    assert log.status == "suspect"
+
+
+def test_all_zero_data_never_gets_a_zero_floor():
+    for complex_data in (False, True):
+        floor = precision_floor(
+            np.zeros(20), complex_data=complex_data, log_space=False
+        )
+        assert all(f > 0.0 and np.isfinite(f) for f in floor.values())

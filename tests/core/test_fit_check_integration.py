@@ -395,7 +395,6 @@ def test_failed_copy_under_warnings_as_errors_still_samples_cold(monkeypatch):
     model = Zener()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        warnings.filterwarnings("ignore", message=COLD_NOTICE)
         warnings.filterwarnings("ignore", message="Bayesian fit has questionable")
         with pytest.raises(RuntimeWarning, match="warm start skipped"):
             run(model, "relaxation", fit_check="warn", warm_start=True)
@@ -441,3 +440,140 @@ def test_invalid_options_leave_protocol_state_untouched():
     assert not hasattr(epm, "_cached_gamma")
     with pytest.raises(ValueError, match="warm_start"):
         Zener().fit_bayesian(x, y, warm_start="yes")
+
+
+# ---------------------------------------------------------------------------
+# Fix round 2
+# ---------------------------------------------------------------------------
+
+
+def test_all_zero_data_is_not_checked():
+    x = np.logspace(-2.0, 2.0, 20)
+    result = Zener().fit_bayesian(
+        x,
+        np.zeros_like(x),
+        test_mode="relaxation",
+        fit_check="warn",
+        num_warmup=50,
+        num_samples=50,
+        num_chains=1,
+        progress_bar=False,
+    )
+    assert result.fit_check.status == "not_checked"
+    assert result.fit_check.reason == "data are identically zero"
+
+
+def test_setup_failure_keeps_a_fitted_start_without_a_default_start_warning(
+    monkeypatch,
+):
+    x, y = zener_data("relaxation")
+    model = Zener().fit(x, y, test_mode="relaxation")
+    fitted = values(model)
+
+    def boom(self):
+        raise RuntimeError("cannot copy")
+
+    monkeypatch.setattr(Zener, "_fit_check_clone", boom)
+    seen = _spy_start(monkeypatch)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # a default-start warning would abort
+        warnings.filterwarnings("ignore", message="Bayesian fit has questionable")
+        result = model.fit_bayesian(
+            x, y, test_mode="relaxation", fit_check="warn", warm_start=True, **KW
+        )
+    assert seen == [fitted]
+    assert result.fit_check.status == "not_checked"
+    assert "setup failed" in result.fit_check.reason
+    assert not result.fit_check.init.attempted
+    assert "default start" not in (result.fit_check.init.note or "")
+
+
+def test_setup_failure_keeps_a_caller_start_without_a_default_start_warning(
+    monkeypatch,
+):
+    def boom(self):
+        raise RuntimeError("cannot copy")
+
+    monkeypatch.setattr(Zener, "_fit_check_clone", boom)
+    seen = _spy_start(monkeypatch)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", message="Bayesian fit has questionable")
+        result = run(
+            Zener(),
+            "relaxation",
+            fit_check="warn",
+            warm_start=True,
+            initial_values={"Ge": 50.0},
+        )
+    assert seen == [{"Ge": 50.0}]
+    assert result.fit_check.status == "not_checked"
+    assert not result.fit_check.init.attempted
+
+
+def test_uniform_retry_after_a_clamped_start_is_recorded(monkeypatch):
+    original = BayesianMixin._build_warm_start_values
+
+    def invalid_first_start(self, **kw):
+        start = original(self, **kw)
+        start["Gm"] = -1.0  # outside the support: NUTS cannot initialise here
+        return start
+
+    monkeypatch.setattr(BayesianMixin, "_build_warm_start_values", invalid_first_start)
+    model = Zener()
+    model.parameters["Ge"].bounds = (150.0, 1e9)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = run(model, "relaxation", fit_check="off", warm_start=True)
+    init = result.fit_check.init
+    assert init.attempted and not init.applied
+    assert "clamped" in init.note and "uniform" in init.note
+
+
+def test_positional_options_are_validated_before_protocol_state_changes():
+    epm = LatticeEPM(L=4)
+    x, y = np.array([0.0, 1.0]), np.array([1.0, 0.5])
+    with pytest.raises(ValueError, match="fit_check"):
+        epm.fit_bayesian(x, y, 2, 2, 1, None, "relaxation", 0, "strict", gamma=0.7)
+    assert not hasattr(epm, "_cached_gamma")
+    with pytest.raises(ValueError, match="warm_start"):
+        epm.fit_bayesian(x, y, 2, 2, 1, None, "relaxation", 0, "off", "no", gamma=0.7)
+    assert not hasattr(epm, "_cached_gamma")
+
+
+def test_hl_traced_axis_with_a_changed_time_range_is_not_checked():
+    from rheojax.core.fit_check import prepare
+
+    model = HebraudLequeux()
+    model._fit_data_metadata = {"t_max": 200.0}
+    t = np.linspace(0.005, 0.1, 20)
+    y = np.exp(-t)
+
+    def go(**options):
+        return prepare(
+            model,
+            X=t,
+            y=y,
+            test_mode="relaxation",
+            protocol_kwargs={},
+            likelihood_space="linear",
+            units=None,
+            initial_values=None,
+            warm_start=False,
+            fit_check="warn",
+            sampler_options=options,
+        )
+
+    prep = go(jit_model_args=True)
+    assert prep.skip_reason and "t_max" in prep.skip_reason
+    assert "200" in prep.skip_reason
+    model._fit_data_metadata = {"t_max": 0.1}
+    assert (
+        model._fit_check_unavailable(t, "relaxation", {"jit_model_args": True}) is None
+    )
+    assert model._fit_check_unavailable(t, "relaxation", {}) is None
+    model._fit_data_metadata = {"t_max": 200.0}
+    assert model._fit_check_unavailable(t, "relaxation", {}) is None  # concrete X
+    assert (
+        model._fit_check_unavailable(t, "oscillation", {"jit_model_args": True}) is None
+    )
