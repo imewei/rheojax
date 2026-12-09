@@ -638,6 +638,10 @@ class BaseModel(BayesianMixin, ABC):
         # advisory there so a fit reports the domain once.
         was_quiet, self._passive_quiet = self._passive_quiet, True
         self._fit_success = None
+        nlsq_before = self._nlsq_result
+        from rheojax.core.data import RheoData
+
+        units = (X.x_units, X.y_units) if isinstance(X, RheoData) else None
         try:
             fitted = FitOrchestrator().execute(
                 self,
@@ -657,12 +661,14 @@ class BaseModel(BayesianMixin, ABC):
             )
         finally:
             self._passive_quiet = was_quiet
-        self._store_fit_reference(fitted)
+        self._store_fit_reference(fitted, nlsq_before, units)
         if not check_physics:  # check_fit_physics reports the same domain
             self._warn_if_inadmissible()
         return fitted
 
-    def _store_fit_reference(self, fitted: Any) -> None:
+    def _store_fit_reference(
+        self, fitted: Any, nlsq_before: Any, units: tuple | None
+    ) -> None:
         """Snapshot the fitted values for the Bayesian fit check.
 
         Runs after every ``fit()`` that returned (not after a failed one that
@@ -675,12 +681,19 @@ class BaseModel(BayesianMixin, ABC):
         try:
             from rheojax.core.fit_check import snapshot_after_fit
 
-            # Only a status the model published during this fit counts: a
-            # FitResult rebuilt from predict(), or an older _nlsq_result, says
-            # nothing about whether this solve converged.
+            # Evidence of convergence: the status the model published during
+            # this fit, else the success flag of a solver result this fit
+            # stored (a different object from the one present before it).
+            # A FitResult rebuilt from predict() or an older _nlsq_result says
+            # nothing about this solve.
             flag = self._fit_success
+            result = self._nlsq_result
+            if flag is None and result is not nlsq_before:
+                flag = getattr(result, "success", None)
+                if not isinstance(flag, (bool, np.bool_)):
+                    flag = None
             self._fit_reference = snapshot_after_fit(
-                self, converged=None if flag is None else bool(flag)
+                self, converged=None if flag is None else bool(flag), units=units
             )
         except Exception:
             logger.warning(

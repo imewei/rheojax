@@ -283,6 +283,7 @@ class Maxwell(BaseModel):
         keeps noise-level differences from moving a result.
         """
         first = self._nlsq_result
+        first_success = self._fit_success  # restored together with the result
         stopped = "callback" in str(first.message)  # the user asked to stop
         if stopped or np.ndim(g) != 1 or np.iscomplexobj(g) or not np.max(t) > 0:
             return
@@ -350,6 +351,7 @@ class Maxwell(BaseModel):
         except (ValueError, RuntimeError) as exc:  # e.g. a custom constraint
             logger.debug("Relaxation refit rejected", error_message=str(exc))
         self._nlsq_result = first
+        self._fit_success = first_success
         self.parameters.set_values(list(fitted))
 
     def _initialize_relaxation_parameters(self, X, y) -> bool:
