@@ -55,7 +55,16 @@ class StubModel:
         return self
 
     def fit_bayesian(
-        self, x, y, *, test_mode, num_warmup, num_samples, num_chains, seed
+        self,
+        x,
+        y,
+        *,
+        test_mode,
+        num_warmup,
+        num_samples,
+        num_chains,
+        seed,
+        fit_check="off",
     ):
         self.bayesian_kwargs = {
             "test_mode": test_mode,

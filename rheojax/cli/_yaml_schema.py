@@ -80,6 +80,7 @@ STEP_SCHEMAS: dict[str, dict[str, list[str]]] = {
             "num_chains",
             "seed",
             "warm_start",
+            "fit_check",
             "target_accept_prob",
             "test_mode",
             "magnitude",

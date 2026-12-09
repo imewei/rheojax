@@ -18,6 +18,7 @@ from typing import Any
 
 from rheojax.cli._output import create_progress, get_console, print_error, print_success
 from rheojax.cli._yaml_schema import PipelineConfig, load_config, validate_config
+from rheojax.core.fit_check import validate_options
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger
 from rheojax.pipeline.builder import PipelineBuilder
@@ -47,6 +48,7 @@ _STEP_ALLOWED_DEFAULTS: dict[str, set[str]] = {
         "num_chains",
         "seed",
         "warm_start",
+        "fit_check",
         "magnitude",
     },
     "export": set(),  # export has no rheological defaults
@@ -146,6 +148,8 @@ def config_to_builder(config: PipelineConfig) -> PipelineBuilder:
                 builder.add_fit_step(model_name, **merged)
 
         elif step_type == "bayesian":
+            # Reject a bad value now rather than after the data has loaded.
+            validate_options(merged.get("fit_check", "off"), True)
             builder.add_bayesian_step(**merged)
 
         elif step_type == "export":
@@ -307,6 +311,7 @@ _STEP_ALLOWED_KEYS: dict[str, set[str]] = {
         "num_chains",
         "seed",
         "warm_start",
+        "fit_check",
         "target_accept_prob",
         "test_mode",
         "magnitude",
