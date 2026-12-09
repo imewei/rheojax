@@ -1405,6 +1405,12 @@ class BayesianMixin:
             copy.deepcopy(_raw_lfk) if _raw_lfk is not None else {}
         )
 
+        # The protocol record published with a result; rolled back on failure
+        # (with its absence) so it never pairs another call's context with the
+        # result that stays on the model.
+        _had_bayes_protocol = hasattr(self, "_bayes_protocol_kwargs")
+        _saved_bayes_protocol = getattr(self, "_bayes_protocol_kwargs", None)
+
         _fit_bayesian_succeeded = False
 
         with log_bayesian(
@@ -1609,6 +1615,10 @@ class BayesianMixin:
                     elif hasattr(self, "_test_mode"):
                         del self._test_mode
                     self._last_fit_kwargs = _saved_last_fit_kwargs
+                    if _had_bayes_protocol:
+                        self._bayes_protocol_kwargs = _saved_bayes_protocol
+                    elif hasattr(self, "_bayes_protocol_kwargs"):
+                        del self._bayes_protocol_kwargs
 
     @staticmethod
     def _prior_dict_to_dist(prior_spec: dict, dist_module):

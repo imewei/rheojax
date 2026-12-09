@@ -1406,6 +1406,8 @@ class EPMBase(BaseModel):
                 xtol=kwargs.get("xtol", 1e-6),
             )
 
+            # Published for the fit check (see BaseModel._fit_success).
+            self._fit_success = bool(result.success)
             if not result.success:
                 logger.warning(
                     f"{self.__class__.__name__} fit warning: {result.message}"

@@ -62,3 +62,41 @@ def test_epm_sampler_seed_differs_from_forward_seed():
     ctx = m._fit_check_context(m._bayes_protocol_kwargs)
     assert ctx["gamma_dot"] == 0.31
     assert ctx["seed"] == 42  # forward seed model_function uses, not the NUTS 19
+
+
+@pytest.mark.unit
+def test_unconverged_epm_fit_is_published_and_the_snapshot_rejected(monkeypatch):
+    """A finite but unsuccessful solve must not become a trusted reference."""
+    import rheojax.utils.optimization as opt
+
+    real = opt.nlsq_optimize
+
+    def unsuccessful(*args, **kwargs):
+        res = real(*args, **kwargs)
+        res.success = False
+        return res
+
+    monkeypatch.setattr(opt, "nlsq_optimize", unsuccessful)
+    m = _tiny()
+    m.fit(_GDOT, np.array([0.5, 1.0]), test_mode="flow_curve", max_iter=2)
+    assert m._fit_success is False
+    assert np.isfinite(m.parameters.get_values()).all()
+    assert m._fit_reference.converged is False
+    assert m._fit_success is False
+
+
+@pytest.mark.unit
+def test_converged_epm_fit_publishes_success(monkeypatch):
+    import rheojax.utils.optimization as opt
+
+    real = opt.nlsq_optimize
+
+    def successful(*args, **kwargs):
+        res = real(*args, **kwargs)
+        res.success = True
+        return res
+
+    monkeypatch.setattr(opt, "nlsq_optimize", successful)
+    m = _tiny()
+    m.fit(_GDOT, np.array([0.5, 1.0]), test_mode="flow_curve", max_iter=2)
+    assert m._fit_reference.converged is True

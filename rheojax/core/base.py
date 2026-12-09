@@ -743,6 +743,15 @@ class BaseModel(BayesianMixin, ABC):
             clone = copy.deepcopy(self, memo)
         except Exception as exc:
             raise FitCheckUnavailable("model cannot be copied") from exc
+        # A copy hook may hand back the model itself or a shell over the same
+        # parameter objects; clearing or fitting that would change this model.
+        own = {id(p) for p in self.parameters.values()}
+        if (
+            clone is self
+            or clone.parameters is self.parameters
+            or any(id(p) in own for p in clone.parameters.values())
+        ):
+            raise FitCheckUnavailable("model copy is not independent")
         clone._bayesian_result = None
         clone._closure_cache = OrderedDict()
         clone._fit_reference = None
