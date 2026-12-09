@@ -25,11 +25,13 @@ from rheojax.core._validation import reject_removed_options
 from rheojax.core.arviz_utils import arviz_figure, arviz_plot_kwargs, import_arviz
 from rheojax.core.base import BaseModel
 from rheojax.core.data import angular_frequency_x
+from rheojax.core.fit_check import FitCheckError
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
 from rheojax.core.test_modes import drop_unknown_test_mode
 from rheojax.logging import get_logger, log_bayesian, log_fit
 from rheojax.pipeline.base import (
+    BAYESIAN_REPLAY_KEYS,
     Pipeline,
     _is_jax_array,
     _mode_label,
@@ -334,7 +336,14 @@ class BayesianPipeline(Pipeline):
                 "initial_values": initial_values,
             }
             _bay_kwargs.update(nuts_kwargs)
-            result = self._last_model.fit_bayesian(X, y, **_bay_kwargs)
+            try:
+                result = self._last_model.fit_bayesian(X, y, **_bay_kwargs)
+            except FitCheckError as e:
+                # Keep the sampled result reachable for diagnosis, then fail.
+                self._record_bayesian_step(
+                    e.result, num_warmup, num_samples, num_chains, nuts_kwargs
+                )
+                raise
             if "test_mode" in nuts_kwargs:
                 self._fit_test_mode = _mode_label(nuts_kwargs["test_mode"])
 
@@ -363,21 +372,9 @@ class BayesianPipeline(Pipeline):
                     ctx["ess_min"] = None
                     logger.warning("All ESS values are NaN — diagnostics invalid")
 
-        # Store results
-        self._bayesian_result = result
-        self._diagnostics = result.diagnostics
-        # Record the step and sampling kwargs so batch replay re-runs NUTS.
-        self._last_model._last_bayesian_kwargs = {
-            "num_warmup": num_warmup,
-            "num_samples": num_samples,
-            "num_chains": num_chains,
-            **{
-                k: v
-                for k, v in nuts_kwargs.items()
-                if k in ("seed", "target_accept_prob")
-            },
-        }
-        self.steps.append(("fit_bayesian", self._last_model))
+        self._record_bayesian_step(
+            result, num_warmup, num_samples, num_chains, nuts_kwargs
+        )
 
         # Add to history
         _div_hist = result.diagnostics.get("divergences")
@@ -399,6 +396,20 @@ class BayesianPipeline(Pipeline):
         )
 
         return self
+
+    def _record_bayesian_step(
+        self, result, num_warmup, num_samples, num_chains, nuts_kwargs
+    ) -> None:
+        """Publish a result and record the options a batch replay re-applies."""
+        self._bayesian_result = result
+        self._diagnostics = result.diagnostics
+        self._last_model._last_bayesian_kwargs = {
+            "num_warmup": num_warmup,
+            "num_samples": num_samples,
+            "num_chains": num_chains,
+            **{k: v for k, v in nuts_kwargs.items() if k in BAYESIAN_REPLAY_KEYS},
+        }
+        self.steps.append(("fit_bayesian", self._last_model))
 
     def get_diagnostics(self) -> dict[str, Any]:
         """Get convergence diagnostics from Bayesian inference.

@@ -121,6 +121,7 @@ def test_pipeline_bayesian_preserves_sampling_and_test_mode(shear_data):
     _SpyModel.reset()
     pipeline = Pipeline(data=shear_data)
     pipeline._last_model = _SpyModel()
+    pipeline._last_model.fitted_ = True  # fitted route: no model-level warm start
 
     pipeline.fit_bayesian(
         seed=7,

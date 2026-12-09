@@ -70,6 +70,18 @@ def resolve_data_test_mode(data: Any, entry: str = "fit") -> str | None:
     return mode
 
 
+# Bayesian call options a batch replay re-applies (see BatchPipeline).
+BAYESIAN_REPLAY_KEYS = (
+    "num_warmup",
+    "num_samples",
+    "num_chains",
+    "seed",
+    "target_accept_prob",
+    "fit_check",
+    "likelihood_space",
+)
+
+
 def _mode_label(mode: Any) -> str | None:
     """Plain string for a test mode given as str or TestModeEnum (None stays None)."""
     if mode is None:
@@ -1453,10 +1465,10 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         # We avoid model_obj.__class__() which crashes for models with required
         # constructor args (GeneralizedMaxwell(n_modes), STZ(variant), etc.).
         use_warm_start = bayesian_kwargs.pop("warm_start", True)
-        if model is not None and not getattr(model_obj, "fitted_", False):
-            # Named or passed-in unfitted model: the model-level warm start (fit
-            # a copy, start NUTS from it).  The model=None path reuses the last
-            # fitted model, whose NLSQ values already are the start.
+        if not getattr(model_obj, "fitted_", False):
+            # Unfitted model, however it was resolved: the model-level warm start
+            # (fit a copy, start NUTS from it).  A fitted model already carries
+            # its NLSQ values as the start.
             bayesian_kwargs["warm_start"] = bool(use_warm_start)
         if not use_warm_start:
             import math  # noqa: PLC0415
@@ -1500,16 +1512,10 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 # contains protocol kwargs from NLSQ — Bayesian sampling
                 # params (num_warmup, num_samples, num_chains, seed) are
                 # consumed by NumPyro and never stored there.
-                _sampling_keys = {
-                    "num_warmup",
-                    "num_samples",
-                    "num_chains",
-                    "seed",
-                    "target_accept_prob",
-                    "fit_check",
-                }
                 model_obj._last_bayesian_kwargs = {
-                    k: v for k, v in bayesian_kwargs.items() if k in _sampling_keys
+                    k: v
+                    for k, v in bayesian_kwargs.items()
+                    if k in BAYESIAN_REPLAY_KEYS
                 }
                 self.steps.append(("fit_bayesian", model_obj))
                 self.history.append(("fit_bayesian", model_obj.__class__.__name__))

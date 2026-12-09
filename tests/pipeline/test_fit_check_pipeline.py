@@ -123,3 +123,132 @@ def test_batch_replay_carries_fit_check_and_fails_file(
     assert [p.name for p, _ in batch.errors] == ["bad.csv"]
     assert batch.errors[0][1] is error
     assert [p.name for p, _, _ in batch.results] == ["good.csv"]
+
+
+# --- fix round 1 -----------------------------------------------------------
+
+
+def write_csvs(tmp_path, names):
+    for name in names:
+        data = relaxation_data()
+        (tmp_path / f"{name}.csv").write_text(
+            "t,G\n" + "\n".join(f"{a},{b}" for a, b in zip(data.x, data.y)) + "\n"
+        )
+    return [tmp_path / f"{n}.csv" for n in names]
+
+
+def replay(template, paths):
+    batch = BatchPipeline(template)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        batch.process_files(
+            paths, format="csv", x_col="t", y_col="G", parallel_io=False
+        )
+    return batch
+
+
+def test_follow_up_call_on_unfitted_recorded_model_keeps_warm_start(monkeypatch):
+    calls = []
+
+    def fake(_self, _x, _y, **k):
+        calls.append(k)
+        return object()  # the model stays unfitted, as after a real warm start
+
+    monkeypatch.setattr(Zener, "fit_bayesian", fake)
+    pipeline = Pipeline(relaxation_data()).fit_bayesian(model="zener", **KW)
+    pipeline.fit_bayesian(warm_start=True, **KW)
+    assert [c["warm_start"] for c in calls] == [True, True]
+
+
+def test_batch_replays_named_only_template_and_strict_error_fails_file(
+    tmp_path, monkeypatch, strict_run
+):
+    _, error = strict_run
+    paths = write_csvs(tmp_path, ["a", "b"])
+    calls = []
+
+    def fake(_self, _x, _y, **k):
+        calls.append(k)
+        if len(calls) == 3:  # template, file a, file b
+            raise error
+        return object()
+
+    monkeypatch.setattr(Zener, "fit_bayesian", fake)
+    template = Pipeline(relaxation_data()).fit_bayesian(
+        model="zener", fit_check="raise", **KW
+    )
+    batch = replay(template, paths)
+
+    assert len(calls) == 3
+    assert [c["fit_check"] for c in calls] == ["raise"] * 3
+    assert [c["warm_start"] for c in calls[1:]] == [True, True]
+    assert [p.name for p, _ in batch.errors] == ["b.csv"]
+    assert [p.name for p, _, _ in batch.results] == ["a.csv"]
+
+
+def test_batch_replays_bayesian_step_on_the_templates_model_class(
+    tmp_path, monkeypatch
+):
+    from rheojax.models import Maxwell
+
+    paths = write_csvs(tmp_path, ["a"])
+    seen = []
+    monkeypatch.setattr(
+        Zener, "fit_bayesian", lambda s, x, y, **k: seen.append(("zener", k))
+    )
+    monkeypatch.setattr(
+        Maxwell, "fit_bayesian", lambda s, x, y, **k: seen.append(("maxwell", k))
+    )
+    template = (
+        Pipeline(relaxation_data())
+        .fit("maxwell", test_mode="relaxation")
+        .fit_bayesian(model="zener", fit_check="raise", **KW)
+    )
+    seen.clear()
+    batch = replay(template, paths)
+
+    assert [name for name, _ in seen] == ["zener"]
+    assert seen[0][1]["fit_check"] == "raise"
+    assert not batch.errors
+
+
+def test_batch_replay_carries_likelihood_space(tmp_path, monkeypatch):
+    paths = write_csvs(tmp_path, ["a"])
+    calls = []
+
+    def fake(_self, _x, _y, **k):
+        calls.append(k)
+        return object()
+
+    monkeypatch.setattr(Zener, "fit_bayesian", fake)
+    template = Pipeline(relaxation_data()).fit_bayesian(
+        model="zener", fit_check="raise", likelihood_space="log", **KW
+    )
+    replay(template, paths)
+    assert [c["likelihood_space"] for c in calls] == ["log", "log"]
+
+
+def test_bayesian_pipeline_publishes_strict_error_and_records_policy(
+    monkeypatch, strict_run
+):
+    from rheojax.pipeline import BayesianPipeline
+
+    _, error = strict_run
+    pipeline = BayesianPipeline(relaxation_data())
+    pipeline.fit_nlsq("zener", test_mode="relaxation")
+    model = pipeline._last_model
+
+    def fake(_self, _x, _y, **k):
+        raise error
+
+    monkeypatch.setattr(Zener, "fit_bayesian", fake)
+    with pytest.raises(FitCheckError):
+        pipeline.fit_bayesian(
+            fit_check="raise",
+            likelihood_space="log",
+            **{k: KW[k] for k in ("num_warmup", "num_samples", "num_chains")},
+        )
+    assert pipeline._bayesian_result.fit_check.status == "suspect"
+    assert pipeline.steps[-1] == ("fit_bayesian", model)
+    assert model._last_bayesian_kwargs["fit_check"] == "raise"
+    assert model._last_bayesian_kwargs["likelihood_space"] == "log"
