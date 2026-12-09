@@ -23,6 +23,7 @@ Float64 Precision Enforcement:
 
 # Runtime version check (must be first)
 import contextlib
+import importlib
 import sys
 
 # CRITICAL: Import NLSQ before JAX
@@ -124,7 +125,8 @@ def __getattr__(name: str):
     Model registration decorators fire the first time models are accessed.
     """
     if name == "models":
-        from . import models  # noqa: F401
+        # "from . import models" looks the attribute up again and recurses
+        models = importlib.import_module(".models", __name__)
 
         globals()["models"] = models
         return models

@@ -113,6 +113,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - MIKH and MLIKH startup and relaxation no longer return all-NaN at long times. These stiff transients now use an implicit solver at tighter tolerances; creep is unchanged.
 - `TensorialEPM.fit_bayesian()` after `fit()` no longer raises `UnexpectedTracerError`.
+- `from rheojax import models` and `rheojax.models` no longer raise `RecursionError` when nothing has imported the submodule yet.
 - `Maxwell` relaxation `fit` could return its starting values, or a modulus on the upper bound, and report success on noisy data: the starting estimate used the slope between two neighbouring points. Each result is now compared with a search over the relaxation time; if the search halves the cost, the fit is run again from there. Other results are unchanged.
 - HebraudLequeux transient protocols counted the stress bin at `+sigma_c` as yielded but not the one at `-sigma_c`, which stressed a resting sample and shifted the viscosity.
 - `fit_bayesian` warns when it starts without an NLSQ warm start: with wide priors NUTS can report good R-hat for a posterior far from the data.
