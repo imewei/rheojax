@@ -1,12 +1,15 @@
 """Calibration of the fit-check rule on posteriors that are known exactly.
 
 The rule in ``rheojax.core.fit_check`` was chosen by the measurements these
-tests repeat (see the module docstring there for the numbers). Candidates A
-and B of the plan are kept here, as rejected, with the failure that ruled
-them out.
+tests repeat; ``test_reported_measurements_reproduce`` pins the numbers its
+module docstring reports. Candidates A and B of the plan are kept here, as
+rejected, with the failures that ruled them out.
 """
 
 from __future__ import annotations
+
+import re
+from functools import cache
 
 import numpy as np
 import pytest
@@ -26,10 +29,14 @@ from tests.core.fit_check_cases import (
     calibrated_flow,
     cold_zener,
     creep_missed_viscous,
+    k_worse,
+    precise_channel_miss,
 )
 
-SEEDS = range(200)
-DETECT_SEEDS = range(20)
+TUNING_SEEDS = range(200)  # used to choose the rule
+UNSEEN_SEEDS = range(1000, 1200)  # new draws, and new data for the family
+TUNING_FAIL_SEEDS = range(50)
+UNSEEN_FAIL_SEEDS = range(1000, 1050)
 
 
 def _run(case, **kw):
@@ -42,28 +49,36 @@ def _run(case, **kw):
     )
 
 
-def _calibrated_runs():
-    runs: dict[str, list] = {"flow": [calibrated_flow(s) for s in SEEDS]}
-    for seed in SEEDS:
+@cache
+def _calibrated_runs(seeds: range) -> dict[str, list]:
+    runs: dict[str, list] = {"flow": [calibrated_flow(s) for s in seeds]}
+    for seed in seeds:
         for case in calibrated_family(seed):
             runs.setdefault(case.name, []).append(case)
     return runs
+
+
+def _suspect_counts(runs: dict[str, list]) -> dict[str, int]:
+    return {k: sum(_run(c).status == "suspect" for c in cs) for k, cs in runs.items()}
 
 
 # --- rejected candidates -----------------------------------------------------
 
 
 def _candidate_a_suspect(case) -> bool:
-    """Spec draft: error over 3 x max(reference, 0.1% of data RMS), 2% of draws."""
+    """Spec draft: error over 3 x max(reference, floor), 2% of draws.
+
+    The floor is 0.1% of the data RMS, or the constant 0.001 in log space.
+    """
     parts = case.scores.parts
     ref = np.array([case.reference_err[p] for p in parts])
-    floor = 1e-3 * np.array([case.data_rms[p] for p in parts])
+    floor = np.array([1e-3 if p == "log" else 1e-3 * case.data_rms[p] for p in parts])
     bad = (case.scores.err > 3.0 * np.maximum(ref, floor)).any(axis=1)
     return (bad | case.scores.nonfinite).mean() > 0.02
 
 
 def _candidate_b_suspect(case, level: float = 0.999) -> bool:
-    """Likelihood excess over the chi-square(n_latent) quantile, 2% of draws."""
+    """Pooled likelihood excess over the chi-square(n_latent) quantile, 2% of draws."""
     m = case.n_values / len(case.scores.parts)
     ref = np.array([case.reference_err[p] for p in case.scores.parts])
     sse_ref = m * np.sum(ref**2)
@@ -74,26 +89,31 @@ def _candidate_b_suspect(case, level: float = 0.999) -> bool:
 
 
 def test_rejected_candidates_fail_where_measured():
-    """A and B flag every run of the calibrated flow case; A misses the creep case."""
-    flow = [calibrated_flow(s) for s in SEEDS]
+    """A and B flag every flow run; A misses creep; B misses most channel misses."""
+    flow = _calibrated_runs(TUNING_SEEDS)["flow"]
     assert all(_candidate_a_suspect(c) for c in flow)
     assert all(_candidate_b_suspect(c) for c in flow)
-    assert not any(_candidate_a_suspect(creep_missed_viscous(s)) for s in DETECT_SEEDS)
+    creep = [creep_missed_viscous(s) for s in TUNING_FAIL_SEEDS]
+    assert not any(_candidate_a_suspect(c) for c in creep)
+    miss = [precise_channel_miss(s) for s in TUNING_FAIL_SEEDS]
+    assert sum(_candidate_b_suspect(c) for c in miss) == 20
 
 
-# --- the chosen rule ---------------------------------------------------------
+# --- the chosen rule: calibration --------------------------------------------
 
 
-def test_false_alarm_rate_on_calibrated_posteriors():
-    runs = _calibrated_runs()
-    assert len(runs) >= 7
-    rates = {}
-    for name, cases in runs.items():
-        results = [_run(c) for c in cases]
-        assert all(r.status in ("ok", "suspect") for r in results)
-        rates[name] = np.mean([r.status == "suspect" for r in results])
+@pytest.mark.parametrize(
+    "seeds", [TUNING_SEEDS, UNSEEN_SEEDS], ids=["tuning", "unseen"]
+)
+def test_false_alarm_rate_on_calibrated_posteriors(seeds):
+    runs = _calibrated_runs(seeds)
+    assert len(runs) >= 9
+    for cases in runs.values():
+        assert all(_run(c).status in ("ok", "suspect") for c in cases)
+    counts = _suspect_counts(runs)
+    rates = {k: counts[k] / len(seeds) for k in counts}
     assert max(rates.values()) <= 0.01, rates
-    assert np.mean(list(rates.values())) <= 0.01, rates
+    assert sum(counts.values()) / (len(seeds) * len(runs)) <= 0.01, rates
 
     # The flow case's residuals are far below its noise, the worst case for a
     # rule that reads the noise off the reference. Its mean bad fraction must
@@ -102,18 +122,50 @@ def test_false_alarm_rate_on_calibrated_posteriors():
     assert flow_bad < RULE.bad_fraction / 10
 
 
-def test_detects_cold_zener():
-    for seed in DETECT_SEEDS:
-        result = _run(cold_zener(seed))
+def test_reported_measurements_reproduce():
+    """The module docstring's false-alarm counts, exactly."""
+    zero = dict.fromkeys(_calibrated_runs(TUNING_SEEDS), 0)
+    assert _suspect_counts(_calibrated_runs(TUNING_SEEDS)) == {
+        **zero,
+        "line_20_1pct": 1,
+        "quad_60_2pct": 1,
+    }
+    assert _suspect_counts(_calibrated_runs(UNSEEN_SEEDS)) == {
+        **zero,
+        "quad_12_10pct": 1,
+    }
+
+
+@pytest.mark.parametrize(
+    "make", [cold_zener, creep_missed_viscous, precise_channel_miss]
+)
+def test_detects_failures_on_all_seeds(make):
+    for seed in [*TUNING_FAIL_SEEDS, *UNSEEN_FAIL_SEEDS]:
+        result = _run(make(seed))
         assert result.status == "suspect", seed
         assert result.bad_fraction == 1.0
 
 
-def test_detects_creep_missed_viscous():
-    for seed in DETECT_SEEDS:
-        result = _run(creep_missed_viscous(seed))
-        assert result.status == "suspect", seed
-        assert result.bad_fraction == 1.0
+def test_precise_channel_miss_matches_reported_errors():
+    result = _run(precise_channel_miss(0))
+    assert result.reference_error["real"] == pytest.approx(100.0, rel=0.3)
+    assert result.reference_error["imag"] == pytest.approx(0.01, rel=0.3)
+    assert result.sample_error["imag"] == pytest.approx(1.0, rel=0.05)
+
+
+@pytest.mark.parametrize(
+    ("dof", "k_below", "k_min"), [(3, 20, 24), (6, 4, 5), (12, 1.5, 2), (30, 1.1, 1.25)]
+)
+def test_power_table(dof, k_below, k_min):
+    """Smallest k on the grid detected in >= 95% of 200 seeds (docstring table)."""
+
+    def power(k):
+        return np.mean(
+            [_run(k_worse(s, dof, k)).status == "suspect" for s in range(200)]
+        )
+
+    assert power(k_min) >= 0.95
+    assert power(k_below) < 0.95
 
 
 def test_bad_reference_is_a_documented_limit():
@@ -124,13 +176,13 @@ def test_bad_reference_is_a_documented_limit():
     one-sided against its reference; rejecting such a reference is the job of
     the reference validation (spec review item 2), not of this rule.
     """
-    for seed in DETECT_SEEDS:
+    for seed in TUNING_FAIL_SEEDS:
         result = _run(bad_reference_flow(seed))
         assert result.status == "ok"
         assert result.bad_fraction == 0.0
 
 
-# --- evaluate contract -------------------------------------------------------
+# --- the chosen rule: exact thresholds ---------------------------------------
 
 
 def _scores(err, nonfinite=None):
@@ -145,6 +197,44 @@ def _k_bad(k, n=500, n_values=100):
     err = np.ones(n)
     err[:k] = 10.0
     return _scores(err), {"real": 1.0}, n_values
+
+
+@pytest.mark.parametrize(("k", "status"), [(10, "ok"), (11, "suspect")])
+def test_bad_fraction_brackets_two_percent(k, status):
+    scores, ref, n_values = _k_bad(k)
+    assert evaluate(scores, ref, n_values=n_values, n_latent=1).status == status
+
+
+@pytest.mark.parametrize("n_parts", [1, 2])
+@pytest.mark.parametrize(("rel", "bad"), [(1 - 1e-9, False), (1 + 1e-9, True)])
+def test_error_brackets_the_f_cutoff(n_parts, rel, bad):
+    """A part's squared error just below / above ref^2 (1 + p q / dof).
+
+    q is the F(p, dof) quantile at 1 - (1 - level) / n_parts, computed here
+    independently; one bad part makes the draw bad.
+    """
+    m, p, ref = 40, 3, 0.7
+    q = stats.f.isf(1e-4 / n_parts, p, m - p)
+    err = np.full((100, n_parts), 0.5 * ref)
+    err[:, -1] = ref * np.sqrt((1 + p * q / (m - p)) * rel)
+    parts = ("real", "imag")[:n_parts]
+    result = evaluate(
+        DrawScores(err, parts, np.zeros(100, dtype=bool)),
+        dict.fromkeys(parts, ref),
+        n_values=m * n_parts,
+        n_latent=p,
+    )
+    assert result.bad_fraction == (1.0 if bad else 0.0)
+
+
+def test_each_part_uses_its_own_reference():
+    """Codex's case: errors (100, 1) against a reference (100, 0.01), 24 x 2 values."""
+    scores = _scores(np.tile([100.0, 1.0], (500, 1)))
+    result = evaluate(scores, {"real": 100.0, "imag": 0.01}, n_values=48, n_latent=2)
+    assert result.status == "suspect"
+
+
+# --- evaluate contract -------------------------------------------------------
 
 
 def test_reports_medians_reference_and_counts():
@@ -178,8 +268,7 @@ def test_borderline_verdict_carries_standard_error(k, status):
     result = evaluate(scores, ref, n_values=n_values, n_latent=1)
     assert result.status == status
     assert result.bad_fraction == pytest.approx(k / 500)
-    se = np.sqrt(k / 500 * (1 - k / 500) / 500)
-    assert f"standard error {se:.1%}" in result.reason
+    assert f"bad fraction {k / 500:.2%}, standard error" in result.reason
 
 
 def test_far_from_cutoff_suspect_has_no_standard_error():
@@ -189,13 +278,49 @@ def test_far_from_cutoff_suspect_has_no_standard_error():
     assert "standard error" not in result.reason
 
 
-def test_standard_error_is_chain_aware():
-    """Bad draws all in one of two chains: between-chain spread exceeds binomial."""
-    scores, ref, n_values = _k_bad(15, n=500)
-    result = evaluate(scores, ref, n_values=n_values, n_latent=1, n_chains=2)
-    per_chain = np.array([15 / 250, 0.0])
-    se = per_chain.std(ddof=1) / np.sqrt(2)
-    assert f"standard error {se:.1%} over 2 chains" in result.reason
+def _se(mask, n_chains=1):
+    err = np.where(mask, 10.0, 1.0)
+    result = evaluate(
+        _scores(err), {"real": 1.0}, n_values=100, n_latent=1, n_chains=n_chains
+    )
+    return float(re.search(r"standard error ([\d.]+)%", result.reason)[1]), result
+
+
+def test_standard_error_sees_serial_dependence_in_one_chain():
+    """200 bad of 10,000: adjacent (two batches of 100) vs evenly interleaved.
+
+    Batch means: the adjacent mask has batch-mean variance
+    (2 (1-0.02)^2 + 98 (0.02)^2) / 99 over 100 batches, SE 1.41 points;
+    the interleaved one has none and falls back to the binomial 0.14 points.
+    """
+    clustered = np.zeros(10_000, dtype=bool)
+    clustered[5000:5200] = True
+    interleaved = np.zeros(10_000, dtype=bool)
+    interleaved[::50] = True
+    se_c, res_c = _se(clustered)
+    se_i, _ = _se(interleaved)
+    assert se_c == pytest.approx(1.41, abs=0.005)
+    assert se_i == pytest.approx(0.14, abs=0.005)
+    assert "batch means, 100 batches of 100 per chain, 1 chain" in res_c.reason
+
+
+def test_standard_error_with_equal_chain_fractions():
+    """Two chains with 100 bad draws each; only their serial order differs."""
+    clustered = np.zeros((2, 5000), dtype=bool)
+    clustered[:, 1000:1100] = True
+    interleaved = np.zeros((2, 5000), dtype=bool)
+    interleaved[:, ::50] = True
+    se_c, _ = _se(clustered.ravel(), n_chains=2)
+    se_i, _ = _se(interleaved.ravel(), n_chains=2)
+    assert se_c > 5 * se_i
+
+
+def test_short_chains_fall_back_to_binomial():
+    mask = np.zeros(500, dtype=bool)
+    mask[:10] = True
+    se, result = _se(mask, n_chains=10)  # 50 draws per chain: 7 batches of 7
+    assert se == pytest.approx(100 * np.sqrt(0.02 * 0.98 / 500), abs=0.005)
+    assert "binomial, 10 chains too short for 10 batches" in result.reason
 
 
 def test_chains_must_divide_draws():
@@ -227,20 +352,35 @@ def test_zero_reference_error():
     assert result.bad_fraction == pytest.approx(0.1)
 
 
-def test_reference_parts_must_match():
-    scores, _, n_values = _k_bad(0)
-    with pytest.raises(ValueError, match="parts"):
-        evaluate(scores, {"imag": 1.0}, n_values=n_values, n_latent=1)
+@pytest.mark.parametrize(
+    ("ref", "n_values", "n_latent", "match"),
+    [
+        ({"imag": 1.0}, 100, 1, "parts"),
+        ({"real": np.nan}, 100, 1, "finite"),
+        ({"real": np.inf}, 100, 1, "finite"),
+        ({"real": -1.0}, 100, 1, "finite"),
+        ({"real": 1.0}, 100, 0, "n_latent"),
+        ({"real": 1.0}, 2, 2, "residual degree"),
+        ({"real": 1.0}, 3, 3, "residual degree"),
+    ],
+)
+def test_rejects_inputs_outside_the_rule(ref, n_values, n_latent, match):
+    scores, _, _ = _k_bad(0)
+    with pytest.raises(ValueError, match=match):
+        evaluate(scores, ref, n_values=n_values, n_latent=n_latent)
 
 
-def test_needs_a_latent_parameter():
-    scores, ref, n_values = _k_bad(0)
-    with pytest.raises(ValueError, match="n_latent"):
-        evaluate(scores, ref, n_values=n_values, n_latent=0)
+def test_rejects_too_few_values_per_part():
+    """4 values over 2 parts leave 2 per part: no residual dof with 2 latents."""
+    scores = _scores(np.ones((10, 2)))
+    with pytest.raises(ValueError, match="residual degree"):
+        evaluate(scores, {"real": 1.0, "imag": 1.0}, n_values=4, n_latent=2)
+    with pytest.raises(ValueError, match="divisible"):
+        evaluate(scores, {"real": 1.0, "imag": 1.0}, n_values=5, n_latent=1)
 
 
 def test_rule_is_the_measured_one():
     assert isinstance(RULE, Rule)
-    assert RULE.statistic == "likelihood_excess_f"
+    assert RULE.statistic == "likelihood_excess_f_per_part"
     assert RULE.level == 0.9999
     assert RULE.bad_fraction == 0.02

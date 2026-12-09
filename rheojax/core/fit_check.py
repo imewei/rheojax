@@ -6,41 +6,61 @@ quantity the likelihood compares with the data. Every draw is scored; draws
 are processed in chunks to bound memory, never subsampled.
 
 Rule (``RULE``, ``evaluate``), chosen by measurement on posteriors known
-exactly (``tests/core/fit_check_cases.py``; 500 draws per run, calibrated
-cases on seeds 0-199, failure cases on seeds 0-49). With ``m`` values, ``p``
-latent parameters and ``SSE`` the sum of squared errors over all parts, a
-draw is bad when its prediction is not finite or
+exactly (``tests/core/fit_check_cases.py``, 500 independent draws per run).
 
-    (SSE_draw - SSE_ref) / (p * SSE_ref / (m - p))  >  F_{0.9999}(p, m - p),
+Statistic. Per part ``j`` (real, imaginary or log, each with ``m`` values;
+``p`` latent parameters shared; ``e_j`` the draw's RMS error, ``r_j`` the
+reference's), the draw's excess sum of squares in units of the noise
+variance read off the reference's residuals,
 
-the likelihood excess over the reference with the noise read off the
-reference's residuals; the F quantile accounts for that noise being an
-estimate (for a linear-Gaussian model it is exact under the posterior with
-unknown noise). The result is suspect when more than 2% of draws are bad.
+    (m e_j^2 - m r_j^2) / (p m r_j^2 / (m - p)),
 
-Fraction of runs flagged suspect (calibrated cases are false alarms, the
-last three should be flagged; bad_reference_flow is the documented limit):
+is compared with the F(p, m - p) quantile at ``1 - (1 - level) / n_parts``
+(Bonferroni, ``level = 0.9999``). A draw is bad when any part exceeds its
+cutoff or its prediction is not finite; the result is suspect when more than
+2% of draws are bad. Parts are separate because the sampler fits one noise
+scale per channel (``sigma_real``, ``sigma_imag``): pooling them lets a miss
+in the precise channel pass.
 
-    case                    draft A    B chi2(.999)    chosen
-    flow (4 pts, 1 par)      100%         100%          0%
-    7 linear-Gaussian        0-0.5%       0-17%         0-0.5% (worst 1/200)
-    cold_zener (50x)         100%         100%          100%
-    creep_missed_viscous       0%         100%          100%
-    bad_reference_flow         0%           0%          0%
+Contract. The cutoff is exact (each draw bad with probability at most
+``1 - level`` under the posterior) for a full-rank, unconstrained linear
+model per part, a least-squares reference, white Gaussian noise common
+within a part, a flat prior on the coefficients and ``1/sigma^2`` on each
+noise scale. For anything else (nonlinear or constrained models, informative
+priors, rank deficiency, non-Gaussian noise) it is a heuristic with the
+measured behaviour below. The reference error serves both as the baseline
+and as the noise estimate, so a floor applied upstream (Task 3) raises both.
+The check is one-sided: a reference worse than the draws lets them pass.
 
-Draft A is error over 3 x max(reference error, 0.1% of data RMS); B is the
-same excess divided by the noise estimate alone, over chi-square(p). Both fail
-the flow case, whose residuals (RMS 0.024) are far below its noise (0.1);
-A also misses the creep case under its floor. The chosen rule's mean bad
-fraction on the flow case is 0.0000 and at most 0.0003 on any calibrated case.
+Measured (observed rates, not guarantees; "ub" is the one-sided 95%
+Clopper-Pearson upper bound). Runs flagged suspect out of 200 per calibrated
+case (9 cases: Maxwell flow with 4 points; 1-3 parameter real, log-space,
+complex and heteroscedastic-complex linear models, 12-60 values, 1-10% noise):
 
-Limits: the smallest RMS-error ratio to the reference that the rule detects
-grows as ``m - p`` shrinks: 16 at 3 residual degrees of freedom (1 parameter),
-3.1 at 9 (3 parameters), 1.5 at 27 (3 parameters); the data-count gate is the
-caller's. The check is one-sided: a reference that fits worse than the draws
-lets them pass. ``reference_err`` is used as given (no floor): an exact
-reference makes every draw that misses the data bad. Per-part RMS errors are
-turned into sums of squares assuming every part has ``m / n_parts`` values.
+    seeds              worst case         all cases pooled
+    0-199 (tuning)     1/200 (ub 2.4%)    2/1800 (ub 0.35%)
+    1000-1199 (new)    1/200 (ub 2.4%)    1/1800 (ub 0.26%)
+
+Mean bad fraction per case at most 0.0003 (0.00000 on the flow case).
+Detection, seeds 0-49 and 1000-1049: cold Zener (draws 50x the reference
+error), Maxwell creep missing 99% of the viscous rise, and a complex case
+whose precise channel is missed (RMS (100, 1) against (100, 0.01)) are
+suspect on 100/100 seeds each. Rejected candidates on the tuning seeds:
+the draft (3 x max(reference, 0.1% floor), 2%) flags 200/200 flow runs and
+0/50 creep; pooled excess over chi-square(p) at .999 flags 200/200 flow runs,
+up to 21% on the others, and catches 20/50 channel misses.
+
+Power, for a 2-parameter line (5% noise) whose draws are all at least ``k``
+times the reference's RMS error; smallest ``k`` on the grid 1.1, 1.25, 1.5,
+2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32 detected in >= 95% of 200 seeds:
+
+    residual dof (m - p)    3     6     12    30
+    smallest k              24    5     2     1.25
+
+At 3 residual degrees of freedom a posterior 16 times worse than the
+reference passes; the minimum residual dof is the caller's gate (Task 3).
+Case ``bad_reference_flow`` (draws wrong by 5x but closer to
+the data than a stalled reference) passes: the documented limit.
 """
 
 from __future__ import annotations
@@ -257,11 +277,11 @@ class Rule:
     """Statistic and cutoffs of the fit check (see the module docstring)."""
 
     statistic: str
-    level: float  # F quantile a draw's statistic must exceed to be bad
+    level: float  # joint per-draw level of the F cutoffs (Bonferroni over parts)
     bad_fraction: float  # suspect above this fraction of bad draws
 
 
-RULE = Rule(statistic="likelihood_excess_f", level=0.9999, bad_fraction=0.02)
+RULE = Rule(statistic="likelihood_excess_f_per_part", level=0.9999, bad_fraction=0.02)
 
 
 @dataclass(frozen=True)
@@ -288,6 +308,35 @@ class FitCheck:
     init: InitProvenance = field(default_factory=InitProvenance)
 
 
+def _bad_fraction_se(bad: np.ndarray, n_chains: int) -> tuple[float, str]:
+    """Standard error of the bad fraction, and how it was computed.
+
+    Within each chain the bad-draw indicator is split into non-overlapping
+    batches of ``floor(sqrt(n))`` draws (``n`` draws per chain) and the
+    variance of the batch means estimates that of the chain's fraction; the
+    chains are combined as independent, equal-length means. The estimate is
+    never below the binomial error of independent draws. A chain too short
+    for 10 batches (fewer than 100 draws) gives the binomial error, and the
+    returned description says so.
+    """
+    n = bad.size
+    frac = float(bad.mean())
+    iid = float(np.sqrt(frac * (1.0 - frac) / n))
+    per_chain = bad.reshape(n_chains, -1).astype(np.float64)
+    size = int(np.sqrt(per_chain.shape[1]))
+    n_batches = per_chain.shape[1] // size
+    chains = f"{n_chains} chain" + ("s" if n_chains > 1 else "")
+    if n_batches < 10:
+        return iid, f"binomial, {chains} too short for 10 batches of draws"
+    batches = per_chain[:, : n_batches * size].reshape(n_chains, n_batches, size)
+    means = batches.mean(axis=2)
+    chain_var = means.var(axis=1, ddof=1) / n_batches
+    se = float(np.sqrt(chain_var.sum()) / n_chains)
+    return max(
+        se, iid
+    ), f"batch means, {n_batches} batches of {size} per chain, {chains}"
+
+
 def evaluate(
     scores: DrawScores,
     reference_err: dict[str, float],
@@ -296,14 +345,19 @@ def evaluate(
     n_latent: int,
     n_chains: int = 1,
 ) -> FitCheck:
-    """Apply ``RULE`` to scored draws; returns ``ok`` or ``suspect``.
+    """Apply ``RULE`` to scored draws; returns ``ok`` or ``suspect``, never
+    ``not_checked``.
 
-    ``n_values`` counts the observed values (real and imaginary parts each
-    count), ``n_latent`` the sampled parameters that shape the prediction.
-    Draws must be ordered chain by chain (as ``get_samples()`` flattens them),
-    ``n_chains`` dividing their number; the standard error reported for a
-    borderline verdict is the larger of the binomial one and the spread of
-    per-chain bad fractions.
+    ``n_values`` counts all observed values (real and imaginary parts each
+    count); each part holds ``n_values / n_parts`` of them. ``n_latent`` is
+    the number of sampled parameters that shape the prediction, shared by all
+    parts. Draws must be ordered chain by chain (as ``get_samples()``
+    flattens them), ``n_chains`` dividing their number.
+
+    Inputs outside the rule's domain raise ``ValueError``: fewer than one
+    residual degree of freedom per part, a negative or non-finite reference
+    error, parts that differ from the scored ones. The caller's eligibility
+    gate (Task 3) turns those cases into ``not_checked`` before calling this.
     """
     parts = scores.parts
     if set(reference_err) != set(parts):
@@ -311,21 +365,31 @@ def evaluate(
             f"reference_err parts {sorted(reference_err)} differ from the "
             f"scored parts {list(parts)}"
         )
+    ref = np.array([reference_err[p] for p in parts], dtype=np.float64)
+    if not np.all(np.isfinite(ref)) or np.any(ref < 0):
+        raise ValueError(f"reference errors must be finite and >= 0, got {ref}")
     if n_latent < 1:
         raise ValueError(f"n_latent must be at least 1, got {n_latent}")
+    per_part, rest = divmod(n_values, len(parts))
+    if rest:
+        raise ValueError(f"n_values={n_values} is not divisible by {len(parts)} parts")
+    dof = per_part - n_latent
+    if dof < 1:
+        raise ValueError(
+            f"{per_part} values per part and n_latent={n_latent} leave no "
+            "residual degree of freedom"
+        )
     n_draws = scores.err.shape[0]
     if n_chains < 1 or n_draws % n_chains:
         raise ValueError(f"n_chains={n_chains} does not divide {n_draws} draws")
 
-    per_part = n_values / len(parts)
-    ref = np.array([reference_err[p] for p in parts], dtype=np.float64)
-    sse_ref = per_part * np.sum(ref**2)
-    excess = per_part * np.sum(scores.err**2, axis=1) - sse_ref
-    dof = max(n_values - n_latent, 1)
-    cut = stats.f.ppf(RULE.level, n_latent, dof) * n_latent * sse_ref / dof
-    # NaN excess (non-finite error) is bad; with an exact reference (cut 0)
-    # any positive excess is bad.
-    bad = ~(excess <= cut) | scores.nonfinite
+    # Per part: excess of the draw's SSE over the reference's, in units of
+    # n_latent noise variances read off the reference, against an F quantile.
+    # Bonferroni over parts keeps the per-draw level at RULE.level jointly.
+    q = stats.f.ppf(1.0 - (1.0 - RULE.level) / len(parts), n_latent, dof)
+    cut = ref**2 * (1.0 + n_latent * q / dof)  # bad when err**2 > cut
+    # NaN errors are bad; with an exact reference (cut 0) any error is bad.
+    bad = (~(scores.err**2 <= cut)).any(axis=1) | scores.nonfinite
     frac = float(bad.mean())
     status: Literal["ok", "suspect"] = "suspect" if frac > RULE.bad_fraction else "ok"
 
@@ -336,12 +400,8 @@ def evaluate(
             f"than the reference (cutoff {RULE.bad_fraction:.0%})"
         )
     if RULE.bad_fraction / 2 <= frac <= RULE.bad_fraction * 2:
-        se = np.sqrt(frac * (1 - frac) / n_draws)
-        if n_chains > 1:
-            chain_frac = bad.reshape(n_chains, -1).mean(axis=1)
-            se = max(se, chain_frac.std(ddof=1) / np.sqrt(n_chains))
-        chains = f"{n_chains} chain" + ("s" if n_chains > 1 else "")
-        note = f"bad fraction {frac:.1%}, standard error {se:.1%} over {chains}"
+        se, how = _bad_fraction_se(bad, n_chains)
+        note = f"bad fraction {frac:.2%}, standard error {se:.2%} ({how})"
         reason = f"{reason}; borderline: {note}" if reason else f"borderline: {note}"
 
     return FitCheck(
