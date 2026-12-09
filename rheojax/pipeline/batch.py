@@ -26,6 +26,7 @@ import pandas as pd
 from rheojax.core._validation import reject_removed_options
 from rheojax.core.base import _as_complex_if_two_column
 from rheojax.core.data import RheoData, angular_frequency_x
+from rheojax.core.fit_check import FitCheckError
 from rheojax.io.writers.excel_writer import sanitize_excel_cell
 from rheojax.logging import get_logger, log_fit, log_pipeline_stage
 from rheojax.pipeline.base import (
@@ -592,6 +593,7 @@ class BatchPipeline:
                             "num_chains",
                             "seed",
                             "target_accept_prob",
+                            "fit_check",
                         ):
                             if _bk in _template_bayes:
                                 _bayes_kwargs.setdefault(_bk, _template_bayes[_bk])
@@ -607,6 +609,13 @@ class BatchPipeline:
                         model=type(pipeline._last_model).__name__,
                         filepath=str(path),
                     )
+                except FitCheckError as _fe:
+                    # Strict check: the file fails (raising routes it to
+                    # BatchPipeline.errors), but its sampled result stays
+                    # reachable on the replay pipeline for diagnosis.
+                    pipeline._last_bayesian_result = _fe.result
+                    metrics["bayesian_replay_failed"] = True
+                    raise
                 except Exception as _be:
                     logger.error(
                         "Bayesian replay failed; skipping",

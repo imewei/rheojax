@@ -28,6 +28,7 @@ import numpy as np
 from rheojax.core._validation import reject_removed_options
 from rheojax.core.base import BaseModel, BaseTransform
 from rheojax.core.data import RheoData, angular_frequency_x, is_hz_unit
+from rheojax.core.fit_check import FitCheckError
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry, TransformRegistry
 from rheojax.core.test_modes import (
@@ -1452,6 +1453,11 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         # We avoid model_obj.__class__() which crashes for models with required
         # constructor args (GeneralizedMaxwell(n_modes), STZ(variant), etc.).
         use_warm_start = bayesian_kwargs.pop("warm_start", True)
+        if model is not None and not getattr(model_obj, "fitted_", False):
+            # Named or passed-in unfitted model: the model-level warm start (fit
+            # a copy, start NUTS from it).  The model=None path reuses the last
+            # fitted model, whose NLSQ values already are the start.
+            bayesian_kwargs["warm_start"] = bool(use_warm_start)
         if not use_warm_start:
             import math  # noqa: PLC0415
 
@@ -1484,8 +1490,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
             pipeline_id=self._id,
             model=model_obj.__class__.__name__,
         ) as ctx:
-            try:
-                result = model_obj.fit_bayesian(X, y, **bayesian_kwargs)
+
+            def publish(result) -> None:
                 self._last_bayesian_result = result
                 self._last_model = model_obj
                 self._fit_test_mode = _mode_label(bayesian_kwargs.get("test_mode"))
@@ -1500,6 +1506,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                     "num_chains",
                     "seed",
                     "target_accept_prob",
+                    "fit_check",
                 }
                 model_obj._last_bayesian_kwargs = {
                     k: v for k, v in bayesian_kwargs.items() if k in _sampling_keys
@@ -1508,6 +1515,14 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 self.history.append(("fit_bayesian", model_obj.__class__.__name__))
                 ctx["num_samples"] = getattr(result, "num_samples", None)
                 ctx["num_chains"] = getattr(result, "num_chains", None)
+
+            try:
+                publish(model_obj.fit_bayesian(X, y, **bayesian_kwargs))
+            except FitCheckError as e:
+                # The sampled result is still useful for diagnosis; keep it
+                # reachable on the pipeline before the error propagates.
+                publish(e.result)
+                raise
             except Exception as e:
                 logger.error(
                     "Bayesian fitting failed",
