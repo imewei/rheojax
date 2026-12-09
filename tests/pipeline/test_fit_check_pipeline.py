@@ -307,34 +307,136 @@ def test_consecutive_bayesian_only_steps_both_start_from_the_fit(tmp_path, monke
     assert len({i for i, _ in seen}) == 1
 
 
-def test_named_only_replay_rejects_the_wrong_flow_observable(monkeypatch):
-    calls = []
+def flow_data(y, units, quantity):
+    rate = np.logspace(-2, 2, 20)
+    return RheoData(
+        x=rate,
+        y=y(rate),
+        x_units="1/s",
+        y_units=units,
+        domain="time",
+        metadata={"test_mode": "rotation", "y_quantity": quantity},
+        validate=False,
+    )
+
+
+@pytest.mark.parametrize("explicit_fit", [False, True])
+def test_wrong_flow_observable_fails_the_file_either_way(
+    tmp_path, monkeypatch, explicit_fit
+):
     from rheojax.models import PowerLaw
 
+    calls = []
     monkeypatch.setattr(PowerLaw, "fit_bayesian", lambda *_a, **k: calls.append(k))
-    rate = np.logspace(-2, 2, 20)
-
-    def flow(y, units, quantity):
-        return RheoData(
-            x=rate,
-            y=y,
-            x_units="1/s",
-            y_units=units,
-            domain="time",
-            metadata={"test_mode": "rotation", "y_quantity": quantity},
-            validate=False,
-        )
-
-    template = Pipeline(flow(2.0 * rate**-0.5, "Pa.s", "viscosity")).fit_bayesian(
-        model="power_law", **KW
+    visc = flow_data(lambda r: 2.0 * r**-0.5, "Pa.s", "viscosity")
+    stress = flow_data(lambda r: 2.0 * r**0.5, "Pa", "stress")
+    template = Pipeline(visc)
+    if explicit_fit:
+        template.fit("power_law", test_mode="rotation")
+    template.fit_bayesian(model="power_law", **KW)
+    template.steps.append(
+        ("export", {"output_path": str(tmp_path / "out"), "format": "directory"})
     )
     calls.clear()
-    batch = BatchPipeline(template)
-    _, metrics = batch._process_file(
-        "x.csv", preloaded_data=flow(2.0 * rate**0.5, "Pa", "stress")
+    monkeypatch.setattr(
+        Pipeline, "load", lambda self, *_a, **_k: setattr(self, "data", stress) or self
     )
+    batch = BatchPipeline(template)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        batch.process_files([tmp_path / "x.csv"], parallel_io=False)
+
     assert calls == []
+    assert [p.name for p, _ in batch.errors] == ["x.csv"]
+    assert batch.results == []
+    assert not (tmp_path / "out").exists()
+
+
+def test_implicit_fit_takes_the_data_mode_over_the_template_cache(monkeypatch):
+    seen = {}
+    original = Zener.fit
+
+    def spy_fit(self, x, y, **k):
+        seen["fit"] = k.get("test_mode")
+        return original(self, x, y, **k)
+
+    monkeypatch.setattr(Zener, "fit", spy_fit)
+    monkeypatch.setattr(
+        Zener, "fit_bayesian", lambda _s, _x, _y, **k: seen.update(bayes=k["test_mode"])
+    )
+    w = np.logspace(-2.0, 2.0, 30)
+    g = np.asarray(Zener().model_function(w, jnp.asarray(TRUE), TestMode.OSCILLATION))
+    template_model = Zener()
+    template_model._last_fit_kwargs = {"test_mode": "relaxation"}
+    template_model._last_bayesian_kwargs = {"num_samples": 10}
+    template = Pipeline()
+    template.steps = [("fit_bayesian", template_model)]
+
+    def run(data):
+        seen.clear()
+        batch = BatchPipeline(template)
+        monkeypatch.setattr(
+            Pipeline,
+            "load",
+            lambda self, *_a, **_k: setattr(self, "data", data) or self,
+        )
+        batch._process_file("x.csv")
+        return dict(seen)
+
+    # conclusive from domain / units alone, nothing in the metadata
+    mag = RheoData(
+        x=w,
+        y=np.abs(g),
+        x_units="rad/s",
+        y_units="Pa",
+        domain="frequency",
+        validate=False,
+    )
+    assert run(mag) == {"fit": "oscillation", "bayes": "oscillation"}
+    # an explicit tag beats the template's cached mode
+    t = np.logspace(-2.0, 2.0, 30)
+    creep = RheoData(
+        x=t,
+        y=1e-3 * (1 + t),
+        domain="time",
+        metadata={"test_mode": "creep"},
+        validate=False,
+    )
+    assert run(creep) == {"fit": "creep", "bayes": "creep"}
+
+
+def test_switched_implicit_fit_drops_the_previous_posterior(monkeypatch):
+    from rheojax.models import Maxwell
+
+    kept = []
+    original = BatchPipeline._clone_pipeline
+
+    def clone(self, pipeline):
+        kept.append(original(self, pipeline))
+        return kept[-1]
+
+    monkeypatch.setattr(BatchPipeline, "_clone_pipeline", clone)
+    monkeypatch.setattr(Zener, "fit_bayesian", lambda *_a, **_k: object())
+
+    def boom(*_a, **_k):
+        raise RuntimeError("sampler failed")
+
+    monkeypatch.setattr(Maxwell, "fit_bayesian", boom)
+    first, second = Zener(), Maxwell()
+    for m in (first, second):
+        m._last_fit_kwargs = {"test_mode": "relaxation"}
+        m._last_bayesian_kwargs = {"num_samples": 10}
+    template = Pipeline()
+    template.steps = [("fit_bayesian", first), ("fit_bayesian", second)]
+    data = relaxation_data()
+    monkeypatch.setattr(
+        Pipeline, "load", lambda self, *_a, **_k: setattr(self, "data", data) or self
+    )
+    _, metrics = BatchPipeline(template)._process_file("x.csv")
+
     assert metrics["bayesian_replay_failed"] is True
+    assert type(kept[0]._last_model) is Maxwell
+    assert kept[0]._last_bayesian_result is None
 
 
 def test_strict_bayesian_pipeline_publishes_protocol_and_history(

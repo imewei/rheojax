@@ -459,7 +459,7 @@ class BatchPipeline:
                     )
                     continue
                 fit_kwargs_replay, _fit_X, _fit_y = self._replay_fit(
-                    pipeline, step_action, step_obj, path
+                    pipeline, step_action, step_obj, type(step_obj)(), path
                 )
             elif step_action == "transform":
                 # Re-apply the transform to the pipeline's current data.
@@ -524,6 +524,34 @@ class BatchPipeline:
                 _template_bayes = getattr(step_obj, "_last_bayesian_kwargs", None)
                 if _template_bayes is not None:
                     reject_removed_options(dict(_template_bayes))
+                # No replayed model of the template step's class (named-only
+                # template, or an explicit model switch): replay an implicit
+                # NLSQ fit of that class first, so NUTS starts from a fit.  It
+                # runs outside the sampler's catch, so a rejected or failing fit
+                # fails the file like an explicit fit step; only being unable to
+                # instantiate the model is a logged skip.
+                if (
+                    type(pipeline._last_model) is not type(step_obj)
+                    and pipeline.data.y is not None
+                ):
+                    try:
+                        _new_model = type(step_obj)()
+                    except Exception as _ce:
+                        logger.error(
+                            "Bayesian replay failed; skipping",
+                            model=type(step_obj).__name__,
+                            error=str(_ce),
+                        )
+                        metrics["bayesian_replay_failed"] = True
+                        continue
+                    fit_kwargs_replay, _fit_X, _fit_y = self._replay_fit(
+                        pipeline,
+                        "fit_nlsq",
+                        step_obj,
+                        _new_model,
+                        path,
+                        data_mode_first=True,
+                    )
                 try:
                     X = angular_frequency_x(pipeline.data)
                     if pipeline.data.y is None:
@@ -543,18 +571,6 @@ class BatchPipeline:
                         for _bk in BAYESIAN_REPLAY_KEYS:
                             if _bk in _template_bayes:
                                 _bayes_kwargs.setdefault(_bk, _template_bayes[_bk])
-                    # Replay on the template's model class: reuse the replayed
-                    # fit's model when it is that class; otherwise (named-only
-                    # template, or an explicit model switch) replay an implicit
-                    # NLSQ fit of that class first, so NUTS starts from a fit.
-                    if type(pipeline._last_model) is not type(step_obj):
-                        fit_kwargs_replay, _fit_X, _fit_y = self._replay_fit(
-                            pipeline, "fit_nlsq", step_obj, path
-                        )
-                        if "test_mode" in fit_kwargs_replay:
-                            _bayes_kwargs["test_mode"] = fit_kwargs_replay["test_mode"]
-                        else:
-                            _bayes_kwargs.pop("test_mode", None)
                     _bayes_model = pipeline._last_model
                     reject_removed_options(_bayes_kwargs)
                     bayes_result = _bayes_model.fit_bayesian(X, y, **_bayes_kwargs)
@@ -690,9 +706,11 @@ class BatchPipeline:
         pipeline: Pipeline,
         step_action: str,
         step_obj: Any,
+        new_model: Any,
         path: Path,
+        data_mode_first: bool = False,
     ) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
-        """Fit a fresh model of ``step_obj``'s class on ``pipeline.data``.
+        """Fit ``new_model`` (fresh, of ``step_obj``'s class) on ``pipeline.data``.
 
         Used for a template fit step and for the implicit fit a Bayesian-only
         step needs. Sets ``pipeline._last_model`` and records the step; returns
@@ -726,13 +744,18 @@ class BatchPipeline:
         # The new file's own protocol (not the template's) must drive
         # the fit; otherwise creep/oscillation files fit as relaxation.
         _tm_new = (getattr(pipeline.data, "metadata", None) or {}).get("test_mode")
-        if _tm_new is not None:
+        if data_mode_first:
+            _tm_data = resolve_data_test_mode(pipeline.data, "batch replay")
+            if _tm_data is not None:
+                fit_kwargs_replay["test_mode"] = _tm_data
+        elif _tm_new is not None:
             fit_kwargs_replay.setdefault("test_mode", _tm_new)
         check_flow_quantity(
             new_model, pipeline.data, fit_kwargs_replay.get("test_mode")
         )
         new_model.fit(X, y, **fit_kwargs_replay)
         pipeline._last_model = new_model
+        pipeline._last_bayesian_result = None
         pipeline.steps.append((step_action, new_model))
         logger.debug(
             "Replayed fit step",
