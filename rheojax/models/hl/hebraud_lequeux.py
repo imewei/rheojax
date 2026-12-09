@@ -450,15 +450,20 @@ class HebraudLequeux(BaseModel):
             g0 = self._last_fit_kwargs.get("_G0_relax")
         if g0 is not None:
             ctx["_G0_relax"] = g0
-        if mode is not None:
+        # The stationary flow kernel ignores the grid: it is no part of that
+        # forward model. Elsewhere each of the two resolves on its own (a call
+        # value, else the grid the fit of this protocol stored), as the sampler
+        # reads them.
+        if mode is not None and _GRID_FAMILY.get(mode, mode) != "flow_curve":
             sigma_max, n_bins = self._fit_grid(mode, (None, 0))
             if call.get("_sigma_max") is not None:
                 sigma_max = call["_sigma_max"]
-                n_bins = call.get("_n_bins") or n_bins
+            if call.get("_n_bins") is not None:
+                n_bins = call["_n_bins"]
             if sigma_max is not None:
                 ctx["_sigma_max"] = sigma_max
-                if n_bins:
-                    ctx["_n_bins"] = n_bins
+            if n_bins:
+                ctx["_n_bins"] = n_bins
         return ctx
 
     def fit_bayesian(self, X, y=None, *args, **kwargs):

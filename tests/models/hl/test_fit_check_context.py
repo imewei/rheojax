@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from rheojax.core import fit_check as fc
 from rheojax.core.fit_check import plan
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.models.hl import HebraudLequeux
@@ -224,3 +225,58 @@ def test_relaxation_snapshot_is_reused_with_the_private_state_in_the_key():
 
     assert _plan({}).use_snapshot is m._fit_reference
     assert _plan({"_G0_relax": 9.0}).use_snapshot is None  # another modulus
+
+
+def _grid_state(mode="startup", sigma_max=4.0, n_bins=501):
+    m = _cold(mode)
+    m._last_fit_kwargs.update(
+        {"_grid_mode": mode, "_sigma_max": sigma_max, "_n_bins": n_bins}
+    )
+    return m
+
+
+@pytest.mark.smoke
+def test_n_bins_and_sigma_max_resolve_independently_cold():
+    ctx = _cold("startup")._fit_check_context({"_n_bins": 77})
+    assert ctx["_n_bins"] == 77 and "_sigma_max" not in ctx
+    ctx = _cold("startup")._fit_check_context({"_sigma_max": 9.0})
+    assert ctx["_sigma_max"] == 9.0 and "_n_bins" not in ctx
+
+
+@pytest.mark.smoke
+def test_n_bins_and_sigma_max_resolve_independently_over_a_stored_grid():
+    m = _grid_state()
+    ctx = m._fit_check_context({"_n_bins": 77})
+    assert (ctx["_sigma_max"], ctx["_n_bins"]) == (4.0, 77)
+    ctx = m._fit_check_context({"_sigma_max": 9.0})
+    assert (ctx["_sigma_max"], ctx["_n_bins"]) == (9.0, 501)
+    ctx = m._fit_check_context({})
+    assert (ctx["_sigma_max"], ctx["_n_bins"]) == (4.0, 501)
+
+
+@pytest.mark.smoke
+def test_stored_grid_of_another_protocol_is_ignored_but_a_call_value_is_kept():
+    m = _grid_state("relaxation")
+    m._test_mode = "startup"
+    ctx = m._fit_check_context({"_n_bins": 77})
+    assert ctx["_n_bins"] == 77 and "_sigma_max" not in ctx
+
+
+@pytest.mark.smoke
+def test_flow_context_has_no_grid_and_the_key_ignores_it():
+    """The stationary flow kernel does not read the grid: it is not identity."""
+    m = _grid_state("flow_curve")
+    assert "_sigma_max" not in m._fit_check_context({})
+    ctx = m._fit_check_context({"_sigma_max": 9.0, "_n_bins": 77})
+    assert "_sigma_max" not in ctx and "_n_bins" not in ctx
+    gd = np.logspace(-2, 1, 6)
+    y = np.ones_like(gd)
+
+    def key(call):
+        return fc.reference_key(
+            gd, y, "flow_curve", m._fit_check_context(call), "linear", m
+        )
+
+    base = key({})
+    m._last_fit_kwargs["_sigma_max"] = 8.0
+    assert key({"_n_bins": 99}) == base
