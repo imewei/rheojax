@@ -45,12 +45,19 @@ logger = get_logger(__name__)
 _STRESS_NAMES = ("stress_target", "sigma_applied", "stress")
 _GAMMA0_NAMES = ("gamma0", "gamma_0")
 _GDOT_NAMES = ("gdot", "gamma_dot")
-# Protocol inputs each time-domain protocol reads (canonical names).
+# Values ``predict`` and ``model_function`` use for a protocol input given
+# neither by the call nor by the last fit; the fit-check context resolves to the
+# same constants.
+_STRESS_DEFAULT = 1.0
+_GAMMA0_DEFAULT = 1.0
+_GDOT_DEFAULT = 1.0
+_OMEGA_DEFAULT = 1.0
+# Protocol inputs each time-domain protocol reads (canonical names -> default).
 _PROTOCOL_INPUTS = {
-    "creep": ("stress_target",),
-    "relaxation": ("gamma0",),
-    "startup": ("gdot",),
-    "laos": ("gamma0", "omega"),
+    "creep": {"stress_target": _STRESS_DEFAULT},
+    "relaxation": {"gamma0": _GAMMA0_DEFAULT},
+    "startup": {"gdot": _GDOT_DEFAULT},
+    "laos": {"gamma0": _GAMMA0_DEFAULT, "omega": _OMEGA_DEFAULT},
 }
 # SAOS defaults shared by _fit_oscillation, _predict and model_function.
 _SAOS_N_CYCLES_DEFAULT = 10
@@ -404,34 +411,54 @@ class HebraudLequeux(BaseModel):
         return self
 
     def _fit_check_context(self, protocol_kwargs: dict) -> dict:
-        """Fit-ready protocol inputs of the active protocol, as the sampler reads them.
+        """Fit-ready forward inputs of the active protocol, as the sampler reads them.
 
         ``model_function`` takes each input from the call kwargs, else from the
-        state of the last fit, so the cached value is resolved here into the
-        explicit kwarg a copy fit needs (the orchestrator clears the stored
-        state before it fits). Only inputs the active protocol uses appear, in
-        canonical names; the fit's own grid and modulus are model state, not
-        protocol input. SAOS reads its fitted amplitude and cycle count from
-        the dedicated ``_saos_*`` keys and maps them to ``gamma0``/``n_cycles``.
+        state of the last fit, else from a built-in default. The same order is
+        resolved here into explicit kwargs (canonical names), because the copy
+        fit starts from cleared state and some fitters require the input. The
+        context also carries the material state the likelihood reads whatever
+        the protocol: the modulus ``_G0_relax`` and, when the sampler would use
+        it for this protocol, the stored grid ``_sigma_max``/``_n_bins`` (a call
+        value wins). The grid is part of the forward model's identity, not a fit
+        input: the copy fit sizes its own. SAOS maps the fitted ``_saos_*``
+        amplitude and cycle count to ``gamma0``/``n_cycles``.
         """
         call = _canonical_protocol_kwargs(protocol_kwargs)
         cached = _canonical_protocol_kwargs(self._last_fit_kwargs)
         mode = getattr(self._test_mode, "value", self._test_mode)
         if mode in ("oscillation", "saos"):
-            names = ("gamma0", "n_cycles")
+            wanted = {
+                "gamma0": _SAOS_GAMMA0_DEFAULT,
+                "n_cycles": _SAOS_N_CYCLES_DEFAULT,
+            }
             cached = {
                 "gamma0": cached.get("_saos_gamma0"),
                 "n_cycles": cached.get("_saos_n_cycles"),
             }
         else:
-            names = _PROTOCOL_INPUTS.get(mode, ())
+            wanted = _PROTOCOL_INPUTS.get(mode, {})
         ctx = {}
-        for name in names:
+        for name, default in wanted.items():
             value = call.get(name)
             if value is None:
                 value = cached.get(name)
-            if value is not None:
-                ctx[name] = value
+            ctx[name] = default if value is None else value
+
+        g0 = call.get("_G0_relax")
+        if g0 is None:
+            g0 = self._last_fit_kwargs.get("_G0_relax")
+        if g0 is not None:
+            ctx["_G0_relax"] = g0
+        if mode is not None:
+            sigma_max, n_bins = self._fit_grid(mode, (None, 0))
+            if call.get("_sigma_max") is not None:
+                sigma_max = call["_sigma_max"]
+                n_bins = call.get("_n_bins") or n_bins
+            if sigma_max is not None:
+                ctx["_sigma_max"] = sigma_max
+                if n_bins:
+                    ctx["_n_bins"] = n_bins
         return ctx
 
     def fit_bayesian(self, X, y=None, *args, **kwargs):
@@ -1078,7 +1105,7 @@ class HebraudLequeux(BaseModel):
             )
 
         elif self._test_mode == "creep":
-            stress_target = _kw(_STRESS_NAMES, 1.0)
+            stress_target = _kw(_STRESS_NAMES, _STRESS_DEFAULT)
             t_max = float(X_jax[-1])
             dt_pred = self._creep_stable_dt(
                 max(self._min_dt, t_max / self._max_scan_steps_creep),
@@ -1101,7 +1128,7 @@ class HebraudLequeux(BaseModel):
                 )
             )
         elif self._test_mode == "relaxation":
-            gamma0 = _kw(_GAMMA0_NAMES, 1.0)
+            gamma0 = _kw(_GAMMA0_NAMES, _GAMMA0_DEFAULT)
             G0 = modulus
             # Kernel works in σ/G0 units (modulus 1) on the normalized grid
             # stored during fit.
@@ -1128,7 +1155,7 @@ class HebraudLequeux(BaseModel):
                 * G0
             )
         elif self._test_mode == "startup":
-            gdot = _kw(_GDOT_NAMES, 1.0)
+            gdot = _kw(_GDOT_NAMES, _GDOT_DEFAULT)
             t_max = float(X_jax[-1])
             dt_pred, _ = self._cfl_dt(
                 self._adaptive_dt(t_max)[0],
@@ -1151,8 +1178,8 @@ class HebraudLequeux(BaseModel):
                 )
             )
         elif self._test_mode == "laos":
-            gamma0 = _kw(_GAMMA0_NAMES, 1.0)
-            omega = _kw(("omega",), 1.0)
+            gamma0 = _kw(_GAMMA0_NAMES, _GAMMA0_DEFAULT)
+            omega = _kw(("omega",), _OMEGA_DEFAULT)
             t_max = float(X_jax[-1])
             dt_pred, _ = self._cfl_dt(
                 self._adaptive_dt(t_max)[0],
@@ -1277,7 +1304,7 @@ class HebraudLequeux(BaseModel):
             return run_flow_curve(X_jax, alpha, tau, sigma_c, modulus=_g0)
 
         elif mode == "creep":
-            stress_target = _kw(_STRESS_NAMES, 1.0)
+            stress_target = _kw(_STRESS_NAMES, _STRESS_DEFAULT)
             # Diffusion-stable dt at the current parameter values (alpha, tau
             # and sigma_c may be tracers; the scan length must be static).
             _dt0, _n0 = get_dt_and_n_steps(X_host, creep=True)
@@ -1302,7 +1329,7 @@ class HebraudLequeux(BaseModel):
 
         elif mode == "relaxation":
             dt, n_steps = get_dt_and_n_steps(X_host)
-            gamma0 = _kw(_GAMMA0_NAMES, 1.0)
+            gamma0 = _kw(_GAMMA0_NAMES, _GAMMA0_DEFAULT)
             G0 = modulus
             sigma_c_norm = sigma_c / G0  # Kernel works in σ/G0 units (modulus 1)
 
@@ -1317,7 +1344,7 @@ class HebraudLequeux(BaseModel):
 
         elif mode == "startup":
             dt, n_steps = get_dt_and_n_steps(X_host)
-            gdot = _kw(_GDOT_NAMES, 1.0)
+            gdot = _kw(_GDOT_NAMES, _GDOT_DEFAULT)
             dt, n_steps = self._cfl_dt_steps(
                 dt, n_steps, modulus_est * abs(gdot), sigma_max, n_bins
             )
@@ -1331,8 +1358,8 @@ class HebraudLequeux(BaseModel):
 
         elif mode == "laos":
             dt, n_steps = get_dt_and_n_steps(X_host)
-            gamma0 = _kw(_GAMMA0_NAMES, 1.0)
-            omega = _kw("omega", 1.0)
+            gamma0 = _kw(_GAMMA0_NAMES, _GAMMA0_DEFAULT)
+            omega = _kw("omega", _OMEGA_DEFAULT)
             dt, n_steps = self._cfl_dt_steps(
                 dt, n_steps, modulus_est * abs(gamma0 * omega), sigma_max, n_bins
             )
