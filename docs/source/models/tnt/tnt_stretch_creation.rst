@@ -525,7 +525,7 @@ From Creep/Recovery
 -------------------
 
 - **Steady-state compliance** affected by :math:`\kappa` through modified network structure
-- **Recovery shape** nonexponential due to stretch-dependent relaxation
+- **Recovery shape** nonexponential due to stretch-dependent bond creation
 - **Permanent strain** (if any) indicates irreversible bond rearrangement
 
 From LAOS
@@ -1098,7 +1098,7 @@ This startup behavior contrasts sharply with the Bell model, where startup shows
 Creep Hardening
 ============================
 
-Under applied constant stress (creep), stretching raises the creation rate :math:`k_{on}`, the network stiffens and the strain rate :math:`\dot{\gamma}(t)` decreases monotonically to its steady value. There is no creep ringing: the model has no inertia and the approach is not oscillatory.
+Under applied constant stress (creep), stretching raises the creation rate :math:`k_{on}`, the network stiffens and the strain rate :math:`\dot{\gamma}(t)` falls. The approach to its steady value is not always monotonic: at high stress the rate can dip below the steady value (by roughly 10 % in strong cases) and return.
 
 The steady strain rate is *lower* than the Tanaka-Edwards prediction, reflecting the hardened network. The material does not arrest: the steady shear stress increases monotonically with :math:`\dot{\gamma}`, so every applied stress has a finite, non-zero steady shear rate.
 

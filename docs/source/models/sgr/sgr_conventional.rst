@@ -870,7 +870,10 @@ where :math:`\eta^* = G^*/i\omega` is the complex viscosity.
 **SGR predictions for Cox-Merz**:
 
 - **:math:`x > 2`** (Newtonian): Cox-Merz holds approximately
-- **:math:`1 < x < 2`** (power-law fluid): Cox-Merz fails due to infinite zero-shear viscosity
+- **:math:`1 < x < 2`** (power-law fluid): :math:`|\eta^*|` and :math:`\eta(\dot{\gamma})` diverge with
+  the same exponent, :math:`x-2`, but differ by a constant factor. In RheoJAX
+  :math:`\eta(\dot{\gamma}=\omega)/|\eta^*(\omega)|` tends to about 0.66 at :math:`x=1.2` and
+  0.41 at :math:`x=1.5`
 - **:math:`x < 1`** (glass): :math:`|\eta^*|` and :math:`\eta(\dot{\gamma})` both diverge, as
   :math:`1/\omega` and :math:`1/\dot{\gamma}`. In RheoJAX :math:`|G^*| \to G_0` and
   :math:`\sigma \to \sigma_y`, so :math:`\eta(\dot{\gamma} = \omega)/|\eta^*(\omega)| \to
