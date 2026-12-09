@@ -166,6 +166,9 @@ class PipelineBuilder:
             **kwargs: Additional arguments for fit_bayesian(), e.g.
                 ``fit_check="raise"``. A suspect fit check does not stop the
                 later steps; the ``FitCheckError`` is raised after the last.
+                Under ``raise`` the raw draws persist only through a directory
+                export (``results/posterior_samples.npz``); an Excel export
+                holds summaries only.
 
         Returns:
             self for method chaining
