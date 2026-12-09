@@ -231,9 +231,12 @@ class TensorialEPM(EPMBase):
         """
         nu = float(self.parameters.get_value("nu") or 0.3)
         if nu != self._propagator_nu_cache:
-            self._propagator_q_norm_cache = make_tensorial_propagator_q(
-                self.L, nu=nu, mu=1.0
-            )
+            # may first be read inside a jitted model_function: build a concrete
+            # array so the instance cache never holds a tracer
+            with jax.ensure_compile_time_eval():
+                self._propagator_q_norm_cache = make_tensorial_propagator_q(
+                    self.L, nu=nu, mu=1.0
+                )
             self._propagator_nu_cache = nu
         return self._propagator_q_norm_cache
 
