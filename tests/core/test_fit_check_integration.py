@@ -79,15 +79,39 @@ def test_cold_zener_raise_carries_draws():
     assert model._bayesian_result.fit_check is e.value.check
 
 
-def test_warm_start_makes_it_ok_and_leaves_model_unchanged():
+def test_warm_start_makes_it_ok_and_leaves_model_unchanged(monkeypatch):
     model = Zener()
+    previous = run(model, "relaxation", fit_check="off")  # a result already held
+    cache, keys = model._closure_cache, list(model._closure_cache)
+    params = model.parameters
+    objects = {n: params[n] for n in params}
     before = values(model)
+    seen = []
+    original = Zener.fit
+
+    def spy(self, *a, **k):  # the copy fit, before sampling
+        seen.append(
+            (
+                self is not model,
+                model._bayesian_result is previous,
+                model._closure_cache is cache and list(cache) == keys,
+                model._fit_reference,
+                model.fitted_,
+            )
+        )
+        return original(self, *a, **k)
+
+    monkeypatch.setattr(Zener, "fit", spy)
     with warnings.catch_warnings():
         warnings.filterwarnings("error", message=COLD_NOTICE)  # not emitted
         result = run(model, "relaxation", fit_check="warn", warm_start=True)
+    assert seen == [(True, True, True, None, False)]
     assert result.fit_check.status == "ok", result.fit_check
     assert result.fit_check.init.requested and result.fit_check.init.applied
-    assert model.fitted_ is False
+    assert model.fitted_ is False and model._fit_reference is None
+    assert model._bayesian_result is result
+    assert model.parameters is params
+    assert all(model.parameters[n] is obj for n, obj in objects.items())
     assert values(model) == before
 
 
@@ -170,7 +194,7 @@ def test_warm_start_uses_warm_start_nuts_defaults():
     assert cold._target_accept_prob == 0.99
 
 
-def test_partial_initial_values_keep_the_given_value(monkeypatch):
+def _check_partial_initial_values(monkeypatch):
     seen = []
     original = BayesianMixin._build_warm_start_values
 
@@ -192,7 +216,7 @@ def test_partial_initial_values_keep_the_given_value(monkeypatch):
     assert "initial_values given" in init.note
 
 
-def test_start_outside_the_support_is_not_applied():
+def _check_start_outside_the_support():
     model = Zener()
     model.parameters["Ge"].prior = {"type": "uniform", "low": 1.0, "high": 10.0}
     result = run(model, "relaxation", fit_check="warn", warm_start=True)
@@ -201,6 +225,11 @@ def test_start_outside_the_support_is_not_applied():
     assert "outside the sampler's support" in init.note
     assert result.fit_check.status == "not_checked"
     assert "outside the sampler's support" in result.fit_check.reason
+
+
+def test_partial_initial_values_and_init_fallback(monkeypatch):
+    _check_partial_initial_values(monkeypatch)
+    _check_start_outside_the_support()
 
 
 def test_data_gate_gives_not_checked_after_sampling():
@@ -269,3 +298,146 @@ def test_overrides_pass_options_through(factory):
         **kw,
     )
     assert result.fit_check.status == "off"
+
+
+# ---------------------------------------------------------------------------
+# Fix round 1
+# ---------------------------------------------------------------------------
+
+
+def _spy_start(monkeypatch):
+    seen = []
+    original = BayesianMixin._build_warm_start_values
+
+    def spy(self, **kw):
+        seen.append(kw["initial_values"])
+        return original(self, **kw)
+
+    monkeypatch.setattr(BayesianMixin, "_build_warm_start_values", spy)
+    return seen
+
+
+def test_stale_snapshot_keeps_the_fitted_start(monkeypatch):
+    # Fitted on one curve, sampled on another: the copy serves the reference
+    # only and never replaces the fitted start.
+    x, y = zener_data("relaxation")
+    model = Zener().fit(x, y, test_mode="relaxation")
+    fitted = values(model)
+    seen = _spy_start(monkeypatch)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = model.fit_bayesian(
+            x,
+            1.5 * y,
+            test_mode="relaxation",
+            fit_check="warn",
+            warm_start=True,
+            **KW,
+        )
+    assert seen == [fitted]
+    init = result.fit_check.init
+    assert init.requested and not init.applied
+    assert "already fitted" in init.note
+    assert result.fit_check.reference_source == "copy_fit"
+
+
+def test_stale_snapshot_reference_copy_failure_does_not_claim_a_default_start(
+    monkeypatch,
+):
+    x, y = zener_data("relaxation")
+    model = Zener().fit(x, y, test_mode="relaxation")
+    fitted = values(model)
+
+    def broken(self, *a, **k):
+        raise RuntimeError("no fit today")
+
+    monkeypatch.setattr(Zener, "fit", broken)
+    seen = _spy_start(monkeypatch)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = model.fit_bayesian(
+            x,
+            1.5 * y,
+            test_mode="relaxation",
+            fit_check="warn",
+            warm_start=True,
+            **KW,
+        )
+    assert seen == [fitted]
+    assert result.fit_check.status == "not_checked"
+    assert not [w for w in caught if "default start values" in str(w.message)]
+    assert "default start values" not in (result.fit_check.init.note or "")
+
+
+def test_app_marked_start_is_not_replaced_by_the_copy(monkeypatch):
+    x, y = zener_data("relaxation")
+    model = Zener()
+    for name, v in {"Ge": 90.0, "Gm": 900.0, "eta": 900.0}.items():
+        model.parameters.set_value(name, v)
+    model._warm_start_applied = True
+    seen = _spy_start(monkeypatch)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = model.fit_bayesian(
+            x, y, test_mode="relaxation", fit_check="warn", warm_start=True, **KW
+        )
+    assert seen == [None]  # no start from the copy, none invented
+    init = result.fit_check.init
+    assert not init.applied and "written onto the model" in init.note
+    assert values(model) == {"Ge": 90.0, "Gm": 900.0, "eta": 900.0}
+
+
+def test_failed_copy_under_warnings_as_errors_still_samples_cold(monkeypatch):
+    def broken(self, *a, **k):
+        raise RuntimeError("no fit today")
+
+    monkeypatch.setattr(Zener, "fit", broken)
+    model = Zener()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", message=COLD_NOTICE)
+        warnings.filterwarnings("ignore", message="Bayesian fit has questionable")
+        with pytest.raises(RuntimeWarning, match="warm start skipped"):
+            run(model, "relaxation", fit_check="warn", warm_start=True)
+    stored = model._bayesian_result  # sampled cold, stored before the warning
+    assert stored is not None and stored.fit_check.status == "not_checked"
+    init = stored.fit_check.init
+    assert init.attempted and not init.applied
+    assert "reference fit failed" in init.note
+
+
+def test_clamped_start_is_not_reported_applied():
+    # NLSQ pins Ge on its (finite) lower bound; the sampler starts just inside.
+    model = Zener()
+    model.parameters["Ge"].bounds = (150.0, 1e9)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = run(model, "relaxation", fit_check="off", warm_start=True)
+    init = result.fit_check.init
+    assert init.attempted and not init.applied
+    assert "clamped" in init.note and "Ge" in init.note
+    assert [w for w in caught if "clamped to the nearest valid bound" in str(w.message)]
+
+
+def test_invalid_options_leave_protocol_state_untouched():
+    x, y = np.logspace(-2, 0, 8), 60.0 * np.logspace(-2, 0, 8) ** 0.7
+    spp = SPPYieldStress()
+    assert spp._yield_type == "static"
+    with pytest.raises(ValueError, match="fit_check"):
+        spp.fit_bayesian(
+            x, y, test_mode="oscillation", yield_type="dynamic", fit_check="strict"
+        )
+    assert spp._yield_type == "static"
+
+    epm = LatticeEPM(L=4)
+    with pytest.raises(ValueError, match="fit_check"):
+        epm.fit_bayesian(
+            np.array([0.0, 1.0]),
+            np.array([1.0, 0.5]),
+            test_mode="relaxation",
+            gamma=0.7,
+            fit_check="strict",
+        )
+    assert not hasattr(epm, "_cached_gamma")
+    with pytest.raises(ValueError, match="warm_start"):
+        Zener().fit_bayesian(x, y, warm_start="yes")

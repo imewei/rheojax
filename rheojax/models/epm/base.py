@@ -1552,6 +1552,12 @@ class EPMBase(BaseModel):
         ``_substepped_scan``) and only forward-mode AD applies for any
         protocol. An explicit ``forward_mode_differentiation`` wins.
         """
+        from rheojax.core.fit_check import validate_options
+
+        # Before the protocol inputs are cached on the model.
+        validate_options(
+            kwargs.get("fit_check", "off"), kwargs.get("warm_start", False)
+        )
         inputs = _resolve_protocol_inputs(kwargs)
         for key in _PROTOCOL_INPUT_KEYS:
             kwargs.pop(key, None)
