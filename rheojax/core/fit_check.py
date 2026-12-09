@@ -1140,6 +1140,16 @@ def snapshot_after_fit(
 REFERENCE_FLOOR = 1e-3
 
 
+class FitCheckWarning(RuntimeWarning):
+    """A suspect fit check under ``fit_check="warn"``.
+
+    A ``RuntimeWarning`` subclass, so existing filters and ``pytest.warns``
+    keep matching. It is issued after the finished result is stored on the
+    model (``_bayesian_result``, with ``fit_check`` set), so a caller that
+    promotes it to an exception can still recover the result.
+    """
+
+
 class FitCheckError(RuntimeError):
     """A suspect fit check under ``fit_check="raise"``.
 

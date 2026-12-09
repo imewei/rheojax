@@ -242,25 +242,183 @@ def test_malformed_fit_reference_is_ignored(monkeypatch):
     assert result.posterior_samples
 
 
-def test_suspect_warning_promoted_to_error_keeps_the_result():
+def _fit_check_warning():
+    from rheojax.core.fit_check import FitCheckWarning
+
+    return FitCheckWarning
+
+
+def test_fit_check_warning_is_a_runtime_warning_and_is_what_core_emits():
     if os.environ.get("RHEOJAX_SKIP_MCMC"):
         pytest.skip("MCMC disabled via env")
-    # Too few warmup draws on a reference-fit start: the verdict is suspect
-    # (precondition checked with the default filters).
-    ref = _NLSQ["fit_reference"]
-    with pytest.warns(RuntimeWarning, match="fit check") as seen:
-        first = _sample(ref)
-    if first.fit_check["status"] != "suspect":
-        pytest.skip("this tiny run did not come out suspect")
-    assert any("fit check" in str(w.message) for w in seen)
-
     import warnings
 
+    cls = _fit_check_warning()
+    assert issubclass(cls, RuntimeWarning)
+    # Existing expectations (RuntimeWarning, message) keep holding.
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        first = _sample(_NLSQ["fit_reference"])
+    if first.fit_check["status"] != "suspect":
+        pytest.skip("this tiny run did not come out suspect")
+    ours = [w for w in seen if "fit check" in str(w.message)]
+    assert ours and all(type(w.message) is cls for w in ours)
+    assert all(issubclass(w.category, RuntimeWarning) for w in ours)
+
+
+@pytest.mark.parametrize("blanket", [False, True], ids=["category", "blanket-error"])
+def test_suspect_warning_promoted_to_error_keeps_the_result(blanket):
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    import warnings
+
+    ref = _NLSQ["fit_reference"]
     with warnings.catch_warnings():
-        warnings.filterwarnings("error", message="fit check")
+        warnings.simplefilter("ignore")
+        if _sample(ref).fit_check["status"] != "suspect":
+            pytest.skip("this tiny run did not come out suspect")
+    before = list(warnings.filters)
+    with warnings.catch_warnings():
+        if blanket:
+            warnings.simplefilter("error")  # PYTHONWARNINGS=error
+            # Raised by core's sampler before any result exists (out of scope
+            # here); everything else, fit-check warning included, is an error.
+            warnings.filterwarnings(
+                "ignore", message="Bayesian fit has questionable convergence"
+            )
+        else:
+            warnings.simplefilter("error", _fit_check_warning())
+        inside = list(warnings.filters)
         again = _sample(ref)
+        assert list(warnings.filters) == inside  # the service never touches them
+    assert warnings.filters == before
     assert again.fit_check["status"] == "suspect"
     assert again.posterior_samples
+
+
+def test_overlapping_calls_with_and_without_the_error_filter_both_return():
+    """Thread A holds a promoting filter open while thread B runs a whole call
+    and A then runs its own; the service leaves the filters alone, so neither
+    call loses its result and the filters end where they started. (The
+    sampling itself is serialized: NumPyro's handler stack is process-global.)"""
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    import threading
+    import warnings
+
+    ref = _NLSQ["fit_reference"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if _sample(ref).fit_check["status"] != "suspect":
+            pytest.skip("this tiny run did not come out suspect")
+    entered, b_done = threading.Event(), threading.Event()
+    out: dict = {}
+
+    def thread_a():
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", _fit_check_warning())
+                entered.set()
+                b_done.wait(timeout=300)
+                out["a"] = _sample(ref)
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            out["a"] = exc
+            entered.set()
+
+    def thread_b():
+        try:
+            entered.wait(timeout=60)
+            out["b"] = _sample(ref)
+        except BaseException as exc:  # noqa: BLE001 - reported below
+            out["b"] = exc
+        finally:
+            b_done.set()
+
+    before = list(warnings.filters)
+    threads = [threading.Thread(target=thread_a), threading.Thread(target=thread_b)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=300)
+    for name in ("a", "b"):
+        assert not isinstance(out[name], BaseException), out[name]
+        assert out[name].fit_check["status"] == "suspect"
+        assert out[name].posterior_samples
+    assert warnings.filters == before
+    # Other categories keep following whoever set the policy.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        with pytest.raises(UserWarning):
+            warnings.warn("unrelated", UserWarning)
+
+
+@pytest.mark.parametrize(
+    "converged",
+    ["false", "true", "", 0, 1, np.array([False]), np.bool_(False), [False]],
+    ids=lambda v: f"{type(v).__name__}-{v!r}",
+)
+def test_malformed_convergence_flag_attaches_no_reference(monkeypatch, converged):
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    calls = _count_fits(monkeypatch)
+    ref = {**_NLSQ["fit_reference"], "converged": converged}
+    result = _sample(ref)  # same key and values as the real snapshot
+    assert calls["fit"] == 1  # the core fits a copy; nothing is trusted
+    assert result.fit_check["reference_source"] == "copy_fit"
+    assert result.posterior_samples
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda r: {**r, "key": 7},
+        lambda r: {**r, "values": ["G0"]},
+        lambda r: {**r, "values": {**r["values"], "G0": "1.0"}},
+        lambda r: {**r, "values": {**r["values"], "G0": float("nan")}},
+        lambda r: {**r, "values": {**r["values"], "G0": True}},
+        lambda r: {k: v for k, v in r.items() if k != "converged"},
+        lambda r: [r],
+    ],
+    ids=[
+        "key-int",
+        "values-list",
+        "value-str",
+        "value-nan",
+        "value-bool",
+        "no-converged",
+        "not-a-mapping",
+    ],
+)
+def test_malformed_snapshot_fields_attach_no_reference(monkeypatch, mutate):
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    calls = _count_fits(monkeypatch)
+    result = _sample(mutate(_NLSQ["fit_reference"]))
+    assert calls["fit"] == 1
+    assert result.fit_check["reference_source"] == "copy_fit"
+
+
+@pytest.mark.parametrize(
+    ("converged", "fits", "status", "source"),
+    [
+        (True, 0, "ok_or_suspect", "caller_values"),
+        (None, 0, "ok_or_suspect", "caller_values"),
+        (False, 0, "not_checked", "caller_values"),
+    ],
+)
+def test_valid_convergence_flags_keep_their_behaviour(
+    monkeypatch, converged, fits, status, source
+):
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    calls = _count_fits(monkeypatch)
+    result = _sample({**_NLSQ["fit_reference"], "converged": converged})
+    assert calls["fit"] == fits
+    if status == "not_checked":
+        assert result.fit_check["status"] == "not_checked"
+    else:
+        assert result.fit_check["status"] in ("ok", "suspect")
+        assert result.fit_check["reference_source"] == source
 
 
 def test_epm_alias_protocol_reuses_the_fit_time_reference():
