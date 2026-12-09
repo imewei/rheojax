@@ -10,6 +10,7 @@ import copy
 import dataclasses
 import pickle
 
+import jax.numpy as jnp
 import numpy as np
 import numpyro.distributions as dist
 import pytest
@@ -451,11 +452,14 @@ class ScriptedMaxwell(Maxwell):
     """
 
     status: bool | None = None
+    result = None  # a solver result to store, as overrides of _fit do
 
     def _fit(self, X, y, **kwargs):
         self.parameters.set_value("G0", 5.0)
         self.parameters.set_value("eta", 10.0)
         self._test_mode = TestMode.RELAXATION
+        if self.result is not None:
+            self._nlsq_result = self.result
         if self.status is not None:
             self._fit_success = self.status
         return self
@@ -476,6 +480,84 @@ def test_converged_comes_only_from_the_published_status(data, return_result):
     model.status = False
     model.fit(t, y, test_mode="relaxation")
     assert _plan(model, data).skip_reason.startswith("reference")
+
+
+def _solver_result(data, success):
+    t, y = data
+    real = Maxwell().fit(t, y, test_mode="relaxation")._nlsq_result
+    return dataclasses.replace(real, success=success)
+
+
+@pytest.mark.parametrize("return_result", [False, True])
+def test_a_fresh_unpublished_solver_result_gives_its_status(data, return_result):
+    t, y = data
+    model = ScriptedMaxwell()
+    model.result = _solver_result(data, False)
+    model.fit(t, y, test_mode="relaxation", return_result=return_result)
+    assert model._fit_reference.converged is False
+    assert _plan(model, data).skip_reason.startswith("reference")
+    model.result = _solver_result(data, True)
+    model.fit(t, y, test_mode="relaxation", return_result=return_result)
+    assert model._fit_reference.converged is True
+
+
+@pytest.mark.parametrize("return_result", [False, True])
+def test_a_stale_solver_result_is_not_evidence(data, return_result):
+    t, y = data
+    model = ScriptedMaxwell()
+    model.result = _solver_result(data, True)
+    model.fit(t, y, test_mode="relaxation")
+    assert model._fit_reference.converged is True
+    stale = model._nlsq_result
+    model.result = None  # the next fit stores nothing: the old object stays
+    model.fit(t, y, test_mode="relaxation", return_result=return_result)
+    assert model._nlsq_result is stale
+    assert model._fit_reference.converged is None
+    # The same object stored again is not a fresh solve either.
+    model.result = stale
+    model.fit(t, y, test_mode="relaxation", return_result=return_result)
+    assert model._fit_reference.converged is None
+
+
+def test_a_published_flag_beats_the_stored_result(data):
+    t, y = data
+    model = ScriptedMaxwell()
+    model.result = _solver_result(data, True)
+    model.status = False  # e.g. a solver working in another parameter space
+    model.fit(t, y, test_mode="relaxation")
+    assert model._fit_reference.converged is False
+
+
+class _Result:
+    def __init__(self, success, fun):
+        self.success, self.fun, self.message = success, fun, ""
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ((False, 1.0), (True, 2.0), False),  # refit rejected: the first stays
+        ((True, 1.0), (False, 2.0), True),
+        ((False, 2.0), (True, 1.0), True),  # refit accepted: the second counts
+        ((True, 2.0), (False, 1.0), False),
+    ],
+)
+def test_rejected_maxwell_refit_restores_the_first_status(
+    data, monkeypatch, first, second, expected
+):
+    t, y = data
+    model = Maxwell()
+    model._test_mode = TestMode.RELAXATION
+    model.parameters.set_values([5.0, 1e12])  # flat: a tau search halves the cost
+    model._nlsq_result, model._fit_success = _Result(*first), first[0]
+
+    def refit(self, *args, **kwargs):
+        self._nlsq_result, self._fit_success = _Result(*second), second[0]
+
+    monkeypatch.setattr(Maxwell, "_standard_nlsq_fit", refit)
+    model_fn = lambda x, p: p[0] * jnp.exp(-x * p[0] / p[1])  # noqa: E731
+    model._refit_if_stalled(t, y, model_fn, {})
+    assert model._fit_success is expected
 
 
 def test_a_real_solve_publishes_its_status(data):
@@ -863,3 +945,42 @@ def test_hook_skips_an_error_result_and_keeps_the_old_snapshot(data):
     with pytest.raises(RuntimeError):
         model.fit(t, y, test_mode="relaxation")
     assert model._fit_reference is kept
+
+
+# units
+
+
+def test_units_are_part_of_the_key_and_the_plan(data):
+    t, y = data
+    model = Maxwell().fit(t, y, test_mode="relaxation")  # array input: no units
+    key = lambda units=None: fc.reference_key(  # noqa: E731
+        t, y, "relaxation", {}, "linear", model, units=units
+    )
+    assert key() == key((None, None))
+    assert key(("s", "Pa")) != key(("ms", "Pa")) != key(("s", "kPa"))
+    assert key(("s", "Pa")) == key(("s", "Pa"))
+    kw = dict(
+        X=t, y=y, test_mode=MODE, protocol={}, initial_values=None,
+        warm_start=False, fit_check="warn",
+    )  # fmt: skip
+    assert plan(model, **kw).use_snapshot is model._fit_reference
+    changed = plan(model, units=("s", "Pa"), **kw)
+    assert changed.use_snapshot is None and changed.copy_fit_needed is True
+
+
+def test_rheodata_units_reach_the_snapshot(data):
+    from rheojax.core.data import RheoData
+
+    t, y = data
+    rheo = RheoData(
+        x=t, y=y, x_units="s", y_units="Pa", domain="time",
+        metadata={"test_mode": "relaxation"},
+    )  # fmt: skip
+    model = Maxwell().fit(rheo)
+    kw = dict(
+        X=t, y=y, test_mode=MODE, protocol={}, initial_values=None,
+        warm_start=False, fit_check="warn",
+    )  # fmt: skip
+    assert plan(model, units=("s", "Pa"), **kw).use_snapshot is model._fit_reference
+    assert plan(model, units=("ms", "Pa"), **kw).copy_fit_needed is True
+    assert plan(model, **kw).copy_fit_needed is True

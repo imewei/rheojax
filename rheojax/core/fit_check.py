@@ -711,7 +711,14 @@ def _model_config(model, X, y, mode: TestMode | None) -> dict:
 
 
 def reference_key(
-    X, y, test_mode: str | None, protocol: dict, likelihood_space: str, model
+    X,
+    y,
+    test_mode: str | None,
+    protocol: dict,
+    likelihood_space: str,
+    model,
+    *,
+    units: tuple[str | None, str | None] | None = None,
 ) -> str:
     """Hash of what a reference is a reference *for*.
 
@@ -722,7 +729,9 @@ def reference_key(
     private entries such as Maxwell's ``_relaxation_offset`` count), the
     likelihood space, the model class and, for each parameter, its name,
     effective bounds (``bayesian_parameter_bounds`` applied), fixed flag,
-    declared prior and units (not its value). Numbers are encoded at fixed
+    declared prior and units (not its value). ``units`` are the (x, y) unit
+    labels of the observations (``None``, or both labels ``None``: unknown, and
+    equal to each other); a change of units is another reference. Numbers are encoded at fixed
     width, mappings by sorted key, so equal configurations give equal keys.
     Priors from code (``bayesian_prior_factory``) cannot be hashed; ``plan``
     checks the reference against the sampler's traced support instead.
@@ -741,6 +750,7 @@ def reference_key(
             "y": ys,
             "mode": _mode_text(mode),
             "likelihood": str(likelihood_space),
+            "units": None if units is None or not any(units) else list(units),
             "protocol": _forward_protocol(protocol),
             "model": _model_config(model, xs, ys, resolved),
         },
@@ -892,6 +902,7 @@ def plan(
     initial_values,
     warm_start: bool,
     fit_check: str,
+    units: tuple[str | None, str | None] | None = None,
 ) -> Plan:
     """Decide the reference and the start values for one ``fit_bayesian`` call.
 
@@ -941,7 +952,9 @@ def plan(
     is ``False`` if the sampler did not start from the planned values.
 
     ``protocol`` is the one resolved forward context (see Task 4): Task 5 must
-    key the snapshot and call ``plan`` on that same resolved protocol.
+    key the snapshot and call ``plan`` on that same resolved protocol, and pass
+    ``units`` (x and y unit labels, ``None`` when unknown) of the data it
+    samples: a snapshot made on other units is not reused.
     """
     if fit_check not in ("warn", "raise", "off"):
         raise ValueError(
@@ -979,6 +992,7 @@ def plan(
         protocol,
         getattr(model, "_bayes_likelihood_space", "linear"),
         model,
+        units=units,
     )
     snap = getattr(model, "_fit_reference", None)
     app_marked = bool(getattr(model, "_warm_start_applied", False))
@@ -1037,7 +1051,12 @@ def plan(
     return Plan(checking, None, given, provenance(planned=planned), None)
 
 
-def snapshot_after_fit(model, *, converged: bool | None) -> FitReference:
+def snapshot_after_fit(
+    model,
+    *,
+    converged: bool | None,
+    units: tuple[str | None, str | None] | None = None,
+) -> FitReference:
     """Snapshot of ``model`` right after a successful ``fit()``.
 
     Keyed on the data and protocol the fit stored on the model (``X_data``,
@@ -1058,5 +1077,6 @@ def snapshot_after_fit(model, *, converged: bool | None) -> FitReference:
         stored,
         getattr(model, "_bayes_likelihood_space", "linear"),
         model,
+        units=units,
     )
     return FitReference(values=values, key=key, source="fitted", converged=converged)
