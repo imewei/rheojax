@@ -435,8 +435,105 @@ def test_switched_implicit_fit_drops_the_previous_posterior(monkeypatch):
     _, metrics = BatchPipeline(template)._process_file("x.csv")
 
     assert metrics["bayesian_replay_failed"] is True
+    assert not metrics.get("bayesian_completed")
     assert type(kept[0]._last_model) is Maxwell
     assert kept[0]._last_bayesian_result is None
+
+
+def test_explicit_fit_after_bayesian_step_resets_completed_flag(monkeypatch):
+    from rheojax.models import Maxwell
+
+    kept = []
+    original = BatchPipeline._clone_pipeline
+
+    def clone(self, pipeline):
+        kept.append(original(self, pipeline))
+        return kept[-1]
+
+    monkeypatch.setattr(BatchPipeline, "_clone_pipeline", clone)
+    monkeypatch.setattr(Zener, "fit_bayesian", lambda *_a, **_k: object())
+    bayes, fit = Zener(), Maxwell()
+    bayes._last_bayesian_kwargs = {"num_samples": 10}
+    fit._last_fit_kwargs = {"test_mode": "relaxation"}
+    template = Pipeline()
+    template.steps = [("fit_bayesian", bayes), ("fit", fit)]
+    data = relaxation_data()
+    monkeypatch.setattr(
+        Pipeline, "load", lambda self, *_a, **_k: setattr(self, "data", data) or self
+    )
+    _, metrics = BatchPipeline(template)._process_file("x.csv")
+
+    assert not metrics.get("bayesian_completed")
+    assert type(kept[0]._last_model) is Maxwell
+    assert kept[0]._last_bayesian_result is None
+
+
+def _counting_zener(monkeypatch, fail_on_call=None):
+    """Instrument Zener.__init__; ``fail_on_call`` is the 1-based call that raises."""
+    calls = []
+    original = Zener.__init__
+
+    def init(self, *a, **k):
+        calls.append(1)
+        if len(calls) == fail_on_call:
+            raise RuntimeError("constructor failed")
+        original(self, *a, **k)
+
+    monkeypatch.setattr(Zener, "__init__", init)
+    return calls
+
+
+def _run_template(monkeypatch, steps, data):
+    monkeypatch.setattr(
+        Pipeline, "load", lambda self, *_a, **_k: setattr(self, "data", data) or self
+    )
+    template = Pipeline()
+    template.steps = steps
+    return BatchPipeline(template)._process_file("x.csv")
+
+
+@pytest.mark.parametrize("route", ["explicit_fit", "implicit_fit"])
+def test_replay_constructs_the_model_once(monkeypatch, route):
+    model = Zener()
+    model._last_fit_kwargs = {"test_mode": "relaxation"}
+    model._last_bayesian_kwargs = {"num_samples": 10}
+    monkeypatch.setattr(Zener, "fit_bayesian", lambda *_a, **_k: object())
+    data = relaxation_data()  # builds a Zener itself: before instrumenting
+    calls = _counting_zener(monkeypatch)
+    _run_template(
+        monkeypatch,
+        [("fit", model)] if route == "explicit_fit" else [("fit_bayesian", model)],
+        data,
+    )
+    assert len(calls) == 1
+
+
+def test_implicit_fit_survives_a_constructor_that_fails_second(monkeypatch):
+    model = Zener()
+    model._last_bayesian_kwargs = {"num_samples": 10}
+    sampled = []
+    monkeypatch.setattr(
+        Zener, "fit_bayesian", lambda *_a, **_k: sampled.append(1) or object()
+    )
+    data = relaxation_data()
+    _counting_zener(monkeypatch, fail_on_call=2)
+    _, metrics = _run_template(monkeypatch, [("fit_bayesian", model)], data)
+    assert metrics["bayesian_completed"] is True
+    assert sampled == [1]
+
+
+def test_failed_first_construction_is_a_logged_skip(monkeypatch):
+    model = Zener()
+    model._last_bayesian_kwargs = {"num_samples": 10}
+    sampled = []
+    monkeypatch.setattr(
+        Zener, "fit_bayesian", lambda *_a, **_k: sampled.append(1) or object()
+    )
+    data = relaxation_data()
+    _counting_zener(monkeypatch, fail_on_call=1)
+    _, metrics = _run_template(monkeypatch, [("fit_bayesian", model)], data)
+    assert metrics["bayesian_replay_failed"] is True
+    assert sampled == []
 
 
 def test_strict_bayesian_pipeline_publishes_protocol_and_history(
