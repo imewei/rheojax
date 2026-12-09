@@ -503,6 +503,7 @@ class BayesianWorker(QRunnable):
                 num_chains=self._num_chains,
                 inference_data=getattr(bayesian_result, "inference_data", None),
                 diagnostics_valid=bool(diagnostics.get("diagnostics_valid", True)),
+                fit_check=getattr(bayesian_result, "fit_check", None),
             )
 
             # Log convergence diagnostics at DEBUG level
