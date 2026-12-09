@@ -18,20 +18,21 @@ from rheojax.core.fit_check import (
     FitCheckUnavailable,
     full_draw_matrix,
     make_loc_fn,
+    resolved_site_values,
     score_draws,
 )
 from rheojax.core.numpyro_model_builder import build_numpyro_model, observation_y
 from rheojax.core.parameters import ParameterSet
 from rheojax.core.test_modes import TestMode
-from rheojax.models import Maxwell, VLBLocal, Zener
+from rheojax.models import FractionalMaxwellGel, Maxwell, VLBLocal, Zener
 
 # ---------------------------------------------------------------------------
 # Parity with the sampler
 # ---------------------------------------------------------------------------
 
 
-def _sampler_trace(model, X, y, mode, *, is_complex):
-    """Return (trace, scale_info) of the sampler's model at the model's values."""
+def _build_sampler(model, X, mode, *, is_complex):
+    """Return (sampler, scale_info) from ``build_numpyro_model``."""
     names = list(model.parameters)
     bounds = {n: model.parameters[n].bounds for n in names}
     scale_info: dict[str, float | None] = {"n_points": int(X.shape[0])}
@@ -41,6 +42,13 @@ def _sampler_trace(model, X, y, mode, *, is_complex):
     else:
         scale_info.update(data_scale=1.0, data_mean=1.0)
     sampler = build_numpyro_model(model, names, bounds, mode, is_complex, scale_info)
+    return sampler, scale_info
+
+
+def _sampler_trace(model, X, y, mode, *, is_complex):
+    """Return (trace, scale_info) of the sampler's model at the model's values."""
+    sampler, scale_info = _build_sampler(model, X, mode, is_complex=is_complex)
+    names = list(model.parameters)
     values = {n: jnp.asarray(model.parameters[n].value) for n in names}
     seeded = numpyro.handlers.seed(numpyro.handlers.substitute(sampler, data=values), 0)
     return numpyro.handlers.trace(seeded).get_trace(X, y), scale_info
@@ -108,6 +116,8 @@ def test_observation_loc_matches_sampler_trace_two_column_complex():
     np.testing.assert_allclose(loc, expected, rtol=1e-12)
     np.testing.assert_allclose(trace["obs_real"]["fn"].loc, expected.real, rtol=1e-12)
     np.testing.assert_allclose(trace["obs_imag"]["fn"].loc, expected.imag, rtol=1e-12)
+    np.testing.assert_array_equal(trace["obs_real"]["value"], raw[:, 0])
+    np.testing.assert_array_equal(trace["obs_imag"]["value"], raw[:, 1])
 
 
 def test_observation_loc_matches_sampler_trace_two_column_magnitude():
@@ -356,17 +366,27 @@ def test_score_draws_rejects_non_positive_chunk(chunk):
 # ---------------------------------------------------------------------------
 
 
+def _maxwell_sites(model):
+    """Build the sampler for ``model`` and return (resolved, posterior-with-eta-only)."""
+    t = jnp.logspace(-3.0, 1.0, 8)
+    sampler, _ = _build_sampler(model, t, TestMode.RELAXATION, is_complex=False)
+    return resolved_site_values(sampler, t), {"eta": np.array([1.0, 2.0, 3.0])}
+
+
 def test_full_draw_matrix_fills_fixed_parameters():
     model = Maxwell()
     model.parameters.fix("G0", 7.0)
-    eta = np.array([1.0, 2.0, 3.0])
+    resolved, posterior = _maxwell_sites(model)
 
-    matrix = full_draw_matrix(model, {"eta": eta})
+    assert resolved["G0"] == 7.0
+    matrix = full_draw_matrix(model, posterior, resolved)
 
     assert matrix.shape == (3, 2)
     assert list(model.parameters) == ["G0", "eta"]
     np.testing.assert_array_equal(matrix[:, 0], 7.0)
-    np.testing.assert_array_equal(matrix[:, 1], eta)
+    np.testing.assert_array_equal(matrix[:, 1], posterior["eta"])
+    with pytest.raises(FitCheckUnavailable, match="G0"):
+        full_draw_matrix(model, posterior)
 
 
 def _pinned_maxwell():
@@ -376,29 +396,48 @@ def _pinned_maxwell():
     return model
 
 
-def test_full_draw_matrix_fills_equal_bounds_and_rejects_unknown():
-    matrix = full_draw_matrix(_pinned_maxwell(), {"eta": np.array([1.0, 2.0])})
+def test_full_draw_matrix_uses_the_sampler_traced_pinned_value():
+    model = _pinned_maxwell()
+    resolved, posterior = _maxwell_sites(model)
+    assert resolved["G0"] == 5.0
+
+    # Editing the model after the sampler was built must not change the fill.
+    model.parameters["G0"].prior = {"type": "normal", "loc": 5.0, "scale": 1.0}
+    model.parameters["G0"].bounds = (1.0, 100.0)
+    matrix = full_draw_matrix(model, posterior, resolved)
     np.testing.assert_array_equal(matrix[:, 0], 5.0)
-
-    with pytest.raises(FitCheckUnavailable):
-        full_draw_matrix(Maxwell(), {"eta": np.array([1.0, 2.0])})
+    np.testing.assert_array_equal(matrix[:, 1], posterior["eta"])
 
 
-def test_full_draw_matrix_does_not_fill_a_parameter_with_an_explicit_prior():
-    eta = {"eta": np.array([1.0, 2.0])}
-
+def test_full_draw_matrix_rejects_a_parameter_the_sampler_draws_from_a_prior():
     model = _pinned_maxwell()
     model.parameters["G0"].prior = {"type": "normal", "loc": 5.0, "scale": 1.0}
-    with pytest.raises(FitCheckUnavailable):
-        full_draw_matrix(model, eta)
+    resolved, posterior = _maxwell_sites(model)
 
-    model = _pinned_maxwell()
-    model.bayesian_prior_factory = lambda name, lo, hi: dist.Normal(5.0, 1.0)
-    with pytest.raises(FitCheckUnavailable):
-        full_draw_matrix(model, eta)
+    assert "G0" not in resolved  # sampled from the prior despite equal bounds
+    with pytest.raises(FitCheckUnavailable, match="G0"):
+        full_draw_matrix(model, posterior, resolved)
 
-    # A factory that declines, and a malformed prior dict, fall back as the sampler does.
-    model = _pinned_maxwell()
-    model.bayesian_prior_factory = lambda name, lo, hi: None
-    model.parameters["G0"].prior = {"type": "no-such-prior"}
-    np.testing.assert_array_equal(full_draw_matrix(model, eta)[:, 0], 5.0)
+
+def test_full_draw_matrix_rejects_a_near_pinned_fractional_order():
+    model = FractionalMaxwellGel()
+    model.parameters["alpha"].value = 0.5
+    model.parameters["alpha"].bounds = (0.5, 0.5 + 1e-11)
+    X = jnp.logspace(-1.0, 2.0, 8)
+    sampler, _ = _build_sampler(model, X, TestMode.OSCILLATION, is_complex=True)
+    resolved = resolved_site_values(sampler, X)
+
+    assert "alpha" not in resolved  # the builder samples alpha from a Beta
+    posterior = {
+        "c_alpha": np.array([1.0, 2.0]),
+        "eta": np.array([1.0, 2.0]),
+    }
+    with pytest.raises(FitCheckUnavailable, match="alpha"):
+        full_draw_matrix(model, posterior, resolved)
+
+
+def test_resolved_site_values_handles_improper_priors():
+    model = Maxwell()
+    model.parameters["eta"].bounds = (0.0, None)  # ImproperUniform, not samplable
+    resolved, _ = _maxwell_sites(model)
+    assert "eta" not in resolved

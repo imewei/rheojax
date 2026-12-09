@@ -8,8 +8,7 @@ are processed in chunks to bound memory, never subsampled.
 
 from __future__ import annotations
 
-import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -18,7 +17,6 @@ from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.numpyro_model_builder import (
     observation_loc,
     observation_log_loc,
-    prior_dict_to_dist,
 )
 
 jax, jnp = safe_import_jax()
@@ -147,32 +145,43 @@ def score_draws(
     return DrawScores(np.concatenate(errs), parts, np.concatenate(flags))
 
 
-def _has_explicit_prior(model, name: str, lower, upper) -> bool:
-    """Whether the sampler would draw ``name`` from a user-supplied prior.
+def resolved_site_values(numpyro_model, X, *, seed: int = 0) -> dict[str, float]:
+    """Values of the sites the sampler holds constant, read from its own closure.
 
-    Follows the builder's precedence: ``bayesian_prior_factory`` first, then a
-    valid ``Parameter.prior`` dict.
+    ``numpyro_model`` is the function returned by ``build_numpyro_model`` and
+    ``X`` its independent variable. The model is traced once (no MCMC, no
+    observations) with sampled sites initialised by ``init_to_uniform``, which
+    also works for improper priors; every scalar deterministic site (fixed
+    parameters and parameters pinned by equal bounds) is returned. A parameter
+    drawn from a prior, including one with equal bounds, is not.
     """
-    factory = getattr(model, "bayesian_prior_factory", None)
-    lo = -math.inf if lower is None else float(lower)
-    hi = math.inf if upper is None else float(upper)
-    if callable(factory) and factory(name, lo, hi) is not None:
-        return True
-    prior = getattr(model.parameters[name], "prior", None)
-    if isinstance(prior, dict):
-        import numpyro.distributions as dist
+    import numpyro
+    from numpyro.infer import init_to_uniform
 
-        return prior_dict_to_dist(prior, dist) is not None
-    return False
+    seeded = numpyro.handlers.seed(numpyro_model, seed)
+    substituted = numpyro.handlers.substitute(seeded, substitute_fn=init_to_uniform)
+    trace = numpyro.handlers.trace(substituted).get_trace(X)
+    return {
+        name: float(site["value"])
+        for name, site in trace.items()
+        if site["type"] == "deterministic" and np.ndim(site["value"]) == 0
+    }
 
 
-def full_draw_matrix(model, posterior_samples: dict[str, np.ndarray]) -> np.ndarray:
+def full_draw_matrix(
+    model,
+    posterior_samples: dict[str, np.ndarray],
+    resolved: Mapping[str, float] | None = None,
+) -> np.ndarray:
     """Posterior draws as ``(n_draws, n_params)`` in ``list(model.parameters)`` order.
 
-    A name absent from ``posterior_samples`` is filled by the sampler's own
-    rule: the fixed value of a fixed parameter, else the lower bound when the
-    bounds coincide; otherwise ``FitCheckUnavailable`` is raised.
+    A name absent from ``posterior_samples`` is filled from ``resolved`` (see
+    ``resolved_site_values``: the sampler's own constant sites); a name found
+    in neither raises ``FitCheckUnavailable``. MCMC ``get_samples()`` already
+    contains the deterministic sites, so ``resolved`` only matters for
+    posteriors that were filtered by hand.
     """
+    resolved = {} if resolved is None else resolved
     names = list(model.parameters)
     sampled = {
         n: np.asarray(posterior_samples[n], dtype=np.float64).reshape(-1)
@@ -187,29 +196,11 @@ def full_draw_matrix(model, posterior_samples: dict[str, np.ndarray]) -> np.ndar
     for name in names:
         if name in sampled:
             columns.append(sampled[name])
-            continue
-        param = model.parameters[name]
-        if param.fixed:
-            value = float(param.value)
+        elif name in resolved:
+            columns.append(np.full(n_draws, float(resolved[name])))
         else:
-            lower, upper = param.bounds if param.bounds is not None else (None, None)
-            if _has_explicit_prior(model, name, lower, upper):
-                raise FitCheckUnavailable(
-                    f"parameter {name!r} has an explicit prior but is missing "
-                    "from the posterior"
-                )
-            if (
-                lower is not None
-                and upper is not None
-                and math.isfinite(lower)
-                and math.isfinite(upper)
-                and abs(upper - lower) < 1e-10 * max(abs(lower), 1.0)
-            ):
-                value = float(lower)
-            else:
-                raise FitCheckUnavailable(
-                    f"parameter {name!r} is missing from the posterior and is "
-                    "neither fixed nor has equal bounds"
-                )
-        columns.append(np.full(n_draws, value))
+            raise FitCheckUnavailable(
+                f"parameter {name!r} is in neither the posterior samples nor the "
+                "sampler's constant sites"
+            )
     return np.column_stack(columns)
