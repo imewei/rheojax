@@ -20,6 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from rheojax.core.fit_check import FitCheckError
 from rheojax.core.registry import ModelRegistry, TransformRegistry
 from rheojax.logging import get_logger
 from rheojax.pipeline.base import Pipeline
@@ -162,7 +163,9 @@ class PipelineBuilder:
             num_chains: Number of MCMC chains
             seed: Random seed for reproducibility
             warm_start: Whether to use NLSQ results as initial values
-            **kwargs: Additional arguments for fit_bayesian()
+            **kwargs: Additional arguments for fit_bayesian(), e.g.
+                ``fit_check="raise"``. A suspect fit check does not stop the
+                later steps; the ``FitCheckError`` is raised after the last.
 
         Returns:
             self for method chaining
@@ -283,6 +286,7 @@ class PipelineBuilder:
             explicit ``magnitude`` declaration (a real single column holds
             |G*|); the key is consumed here and never forwarded to the model.
         """
+        check_error: FitCheckError | None = None
         for i, (step_type, step_kwargs) in enumerate(self.steps):
             if on_step is not None:
                 on_step(i, step_type)
@@ -308,7 +312,12 @@ class PipelineBuilder:
             elif step_type == "bayesian":
                 # Delegate to Pipeline.fit_bayesian which handles
                 # warm_start, test_mode propagation, and result caching
-                pipeline.fit_bayesian(**kwargs)
+                try:
+                    pipeline.fit_bayesian(**kwargs)
+                except FitCheckError as e:
+                    # Keep going so later export steps still write the draws;
+                    # the error is re-raised after the last step.
+                    check_error = e
             elif step_type == "export":
                 output_path = kwargs.pop("output_path")
                 pipeline.export(output_path, **kwargs)
@@ -316,6 +325,8 @@ class PipelineBuilder:
                 pipeline.plot(**kwargs)
             elif step_type == "save":
                 pipeline.save(**kwargs)
+        if check_error is not None:
+            raise check_error
 
     def _validate_pipeline(self):
         """Validate pipeline construction.

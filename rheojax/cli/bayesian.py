@@ -9,6 +9,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import sys
 import time
@@ -116,6 +117,14 @@ Examples:
         default=True,
         help="Run NLSQ first and use results to warm-start NUTS (default: on; "
         "use --no-warm-start for a cold start)",
+    )
+    parser.add_argument(
+        "--fit-check",
+        choices=("warn", "raise", "off"),
+        default="off",
+        help="Check the posterior curves against the data: 'warn' reports a "
+        "suspect fit, 'raise' also exits 1 after writing the output "
+        "(default: off)",
     )
     from rheojax.cli._common import add_magnitude_arg
 
@@ -275,6 +284,9 @@ def main(args: list[str] | None = None) -> int:
             logger.warning("NLSQ warm-start failed", error=str(e))
 
     # Run Bayesian inference
+    from rheojax.core.fit_check import FitCheckError
+
+    check_error: FitCheckError | None = None
     try:
         start_time = time.perf_counter()
 
@@ -292,6 +304,7 @@ def main(args: list[str] | None = None) -> int:
             num_samples=parsed.samples,
             num_chains=parsed.chains,
             seed=parsed.seed,
+            fit_check=parsed.fit_check,
         )
 
         sampling_time = time.perf_counter() - start_time
@@ -301,6 +314,14 @@ def main(args: list[str] | None = None) -> int:
             model=parsed.model,
             time=f"{sampling_time:.2f}s",
         )
+
+    except FitCheckError as e:
+        # The draws are still worth writing; the exit code carries the verdict.
+        sampling_time = time.perf_counter() - start_time
+        result = e.result
+        check_error = e
+        print(f"Error: {e}", file=sys.stderr)
+        logger.error("Fit check failed", model=parsed.model, error=str(e))
 
     except Exception as e:
         print(f"Error during Bayesian inference: {e}", file=sys.stderr)
@@ -366,6 +387,11 @@ def main(args: list[str] | None = None) -> int:
         and (min_ess is None or min_ess >= ESS_THRESHOLD)
     )
     output["diagnostics"]["warm_start"] = bool(parsed.warm_start)
+    output["fit_check"] = (
+        {"status": "off"}
+        if result.fit_check is None
+        else dataclasses.asdict(result.fit_check)
+    )
     if not output["diagnostics"]["converged"]:
         print(
             "Warning: convergence diagnostics are questionable "
@@ -387,6 +413,7 @@ def main(args: list[str] | None = None) -> int:
             f"Time: {sampling_time:.3f}s",
             f"Divergences: {diagnostics.get('divergences', 0)}",
             f"Converged: {output['diagnostics']['converged']}",
+            f"Fit check: {output['fit_check']['status']}",
             "",
             "Posterior Summary:",
             f"{'Parameter':20s} {'Mean':>12s} {'Std':>12s} "
@@ -418,4 +445,4 @@ def main(args: list[str] | None = None) -> int:
         print(output_text)
         sys.stdout.flush()
 
-    return 0
+    return 1 if check_error is not None else 0
