@@ -129,15 +129,17 @@ Special case :math:`\alpha = 0`: upper-convected Maxwell (UCM) model.
 Parameters and Protocols
 -------------------------
 
-**Single-mode parameters** (3):
+**Single-mode parameters** (5):
 
-* ``G``: Elastic modulus (Pa)
+* ``eta_p``: Polymer viscosity (Pa·s); the modulus is :math:`G = \eta_p/\lambda`
 * ``lambda_1``: Relaxation time (s)
 * ``alpha``: Mobility parameter (0-0.5, dimensionless)
+* ``eta_s``: Solvent viscosity (Pa·s)
+* ``beta_cc``: Cole-Cole broadening exponent (1 = single Maxwell mode)
 
-**Multi-mode parameters** (per mode: 3):
+**Multi-mode parameters** (3 per mode, plus the shared ``eta_s``):
 
-* ``G_i``, ``lambda_i``, ``alpha_i`` for mode :math:`i=1,\ldots,N`
+* ``eta_p_i``, ``lambda_i``, ``alpha_i`` for mode :math:`i=0,\ldots,N-1`
 
 **Supported protocols** (6):
 
@@ -170,9 +172,10 @@ Basic SAOS Fitting
    model.fit(omega, G_star, test_mode='oscillation')
 
    # Extract parameters
-   G = model.parameters.get_value('G')
+   eta_p = model.parameters.get_value('eta_p')
    lambda_1 = model.parameters.get_value('lambda_1')
    alpha = model.parameters.get_value('alpha')
+   G = eta_p / lambda_1
 
    print(f"Modulus: {G:.1f} Pa")
    print(f"Relaxation time: {lambda_1:.3f} s")
@@ -211,9 +214,9 @@ Normal Stress Differences
    # First normal stress coefficient
    Psi_1 = N1 / gamma_dot_range**2
 
-   # Check N₁/|N₂| ratio (theory: 1/(2α) - 1)
-   ratio = -N1[25] / N2[25]  # Midpoint
-   alpha_effective = 1 / (2 * (ratio + 1))
+   # Check N₁/|N₂| ratio (low-shear-rate limit: 2/α)
+   ratio = -N1[0] / N2[0]  # Lowest shear rate
+   alpha_effective = 2 / ratio
    print(f"N₁/|N₂| ratio: {ratio:.2f}")
    print(f"Implied alpha: {alpha_effective:.3f}")
 
@@ -230,9 +233,10 @@ Multi-Mode Fitting
 
    # Extract mode parameters
    for i in range(3):
-       G_i = model.parameters.get_value(f'G_{i+1}')
-       lambda_i = model.parameters.get_value(f'lambda_{i+1}')
-       alpha_i = model.parameters.get_value(f'alpha_{i+1}')
+       eta_p_i = model.parameters.get_value(f'eta_p_{i}')
+       lambda_i = model.parameters.get_value(f'lambda_{i}')
+       alpha_i = model.parameters.get_value(f'alpha_{i}')
+       G_i = eta_p_i / lambda_i
        print(f"Mode {i+1}: G={G_i:.1f} Pa, λ={lambda_i:.3f} s, α={alpha_i:.3f}")
 
 .. note::
@@ -255,39 +259,49 @@ IKH models describe **thixotropic fluids** with evolving microstructure:
 
 Four model variants:
 
-1. **MIKH** (Maxwell Isotropic-Kinematic Hardening): Liquid-like, single relaxation time
-2. **MLIKH** (Maxwell Liquid Isotropic-Kinematic Hardening): Extended liquid formulation
-3. **FIKH** (Fractional Isotropic-Kinematic Hardening): MIKH + fractional derivative
-4. **FMLIKH** (Fractional Maxwell Liquid Isotropic-Kinematic Hardening): MLIKH + fractional derivative
+1. **MIKH** (Maxwell Isotropic-Kinematic Hardening): single mode
+2. **MLIKH** (Multi-Lambda Isotropic-Kinematic Hardening): parallel modes, each with its own structure parameter
+3. **FIKH** (Fractional Isotropic-Kinematic Hardening): MIKH + fractional structure kinetics
+4. **FMLIKH** (Fractional Multi-Layer Isotropic-Kinematic Hardening): multi-mode FIKH
 
 Structure Evolution
 --------------------
 
 .. math::
 
-   \frac{d\lambda}{dt} = \underbrace{\frac{1 - \lambda}{t_{\text{eq}}}}_{\text{buildup}} - \underbrace{a \lambda |\dot{\gamma}|^c}_{\text{breakdown}}
+   \frac{d\lambda}{dt} = \underbrace{\frac{1 - \lambda}{\tau_{\text{thix}}}}_{\text{buildup}} - \underbrace{\Gamma \lambda |\dot{\gamma}^p|}_{\text{breakdown}}
 
 * :math:`\lambda = 1`: Fully structured (rest state)
 * :math:`\lambda = 0`: Fully broken (high shear)
-* :math:`t_{\text{eq}}`: Equilibrium buildup time
-* :math:`a, c`: Breakdown rate and exponent
+* :math:`\tau_{\text{thix}}`: Structure rebuilding time
+* :math:`\Gamma`: Breakdown coefficient
+* :math:`\dot{\gamma}^p`: Plastic shear rate
+* The yield stress is :math:`\sigma_y = \sigma_{y0} + \Delta\sigma_y \lambda`
+* FIKH/FMLIKH replace :math:`d/dt` with a Caputo derivative of order :math:`\alpha`
 
 Parameters and Protocols
 -------------------------
 
-**MIKH/MLIKH parameters** (5-6):
+**MIKH parameters** (11):
 
-* ``G_0``: Modulus at full structure (Pa)
-* ``eta_inf``: Viscosity at infinite shear (Pa·s)
-* ``lambda_0``: Initial structure parameter (0-1)
-* ``a``: Breakdown rate coefficient (s^c)
-* ``c``: Breakdown exponent (0.5-2.0)
-* ``t_eq``: Buildup time (s, MLIKH only)
+* ``G``: Shear modulus (Pa)
+* ``eta``: Maxwell viscosity (Pa·s)
+* ``C``, ``gamma_dyn``, ``m``: Kinematic hardening modulus, dynamic recovery, recovery exponent
+* ``sigma_y0``, ``delta_sigma_y``: Destructured yield stress and structural increment (Pa)
+* ``tau_thix``: Rebuilding time (s)
+* ``Gamma``: Breakdown coefficient
+* ``eta_inf``: High-shear viscosity (Pa·s)
+* ``mu_p``: Plastic (regularization) viscosity (Pa·s)
 
-**FIKH/FMLIKH parameters** (6-7):
+**MLIKH parameters**: ``G_i``, ``C_i``, ``gamma_dyn_i``, ``sigma_y0_i``,
+``delta_sigma_y_i``, ``tau_thix_i``, ``Gamma_i`` per mode (:math:`i=1,\ldots,N`),
+plus ``eta_inf`` and ``mu_p`` (default ``yield_mode='per_mode'``).
 
-* All MIKH/MLIKH parameters plus:
-* ``alpha``: Fractional order (0-1, dimensionless)
+**FIKH/FMLIKH parameters**:
+
+* ``alpha_structure``: Fractional order of the structure kinetics (0-1)
+* Thermal coupling parameters (``include_thermal=True`` by default)
+* FMLIKH has ``G_i``, ``eta_i``, ``C_i``, ``gamma_dyn_i`` per mode (:math:`i=0,\ldots,N-1`)
 
 **Supported protocols** (6 each):
 
@@ -301,22 +315,28 @@ Thixotropic Loop in Flow Curves
 
 .. code-block:: python
 
-   from rheojax.models import MIKHLocal
-
-   # Forward sweep: low → high shear rate
-   gamma_dot_forward = np.logspace(-2, 2, 30)
-
-   model = MIKHLocal()
-   model.parameters.set_value('lambda_0', 1.0)  # Start fully structured
-   stress_forward = model.predict(gamma_dot_forward, test_mode='flow_curve')
-
-   # Reverse sweep: high → low shear rate (requires re-fitting)
-   gamma_dot_reverse = gamma_dot_forward[::-1]
-   model.parameters.set_value('lambda_0', 0.5)  # Start partially broken
-   stress_reverse = model.predict(gamma_dot_reverse, test_mode='flow_curve')
-
-   # Hysteresis area
+   from rheojax.models import MIKH
+   import numpy as np
    import matplotlib.pyplot as plt
+
+   # Shear-rate ramp: low → high → low
+   n = 200
+   t_ramp = np.linspace(0, 200, 2 * n)
+   gamma_dot_forward = np.logspace(-2, 1, n)
+   gamma_dot_reverse = gamma_dot_forward[::-1]
+   rate = np.concatenate([gamma_dot_forward, gamma_dot_reverse])
+   strain = np.concatenate(
+       [[0.0], np.cumsum(0.5 * (rate[1:] + rate[:-1]) * np.diff(t_ramp))]
+   )
+
+   # The structure evolves along the supplied (time, strain) history
+   model = MIKH()
+   stress = np.asarray(
+       model.predict(np.stack([t_ramp, strain]), test_mode='startup')
+   )
+   stress_forward = stress[:n]
+   stress_reverse = stress[n:]
+
    plt.loglog(gamma_dot_forward, stress_forward, 'b-', label='Up sweep')
    plt.loglog(gamma_dot_reverse, stress_reverse, 'r--', label='Down sweep')
    plt.xlabel('Shear rate (s⁻¹)')
@@ -328,47 +348,42 @@ Fractional Memory Effects
 
 .. code-block:: python
 
-   from rheojax.models import FMLIKHLocal
+   from rheojax.models import FMLIKH
+
+   # Startup data at 1 s⁻¹: stress σ(t) in Pa (synthetic here)
+   t_su = np.linspace(0, 10, 100)
+   strain_su = 1.0 * t_su
+   stress_su = 100 * (1 - np.exp(-t_su)) + 20 * t_su * np.exp(-t_su)
 
    # Fit FMLIKH with fractional order α
-   model = FMLIKHLocal()
-   model.fit(t, G_t, test_mode='relaxation')
+   model = FMLIKH(n_modes=2, include_thermal=False)
+   model.fit(t_su, stress_su, test_mode='startup', strain=strain_su)
 
-   alpha = model.parameters.get_value('alpha')
+   alpha = model.parameters.get_value('alpha_structure')
    print(f"Fractional order: {alpha:.3f}")
 
    # Compare with integer-order MLIKH
-   from rheojax.models import MLIKHLocal
-   model_integer = MLIKHLocal()
-   model_integer.fit(t, G_t, test_mode='relaxation')
+   from rheojax.models import MLIKH
+   model_integer = MLIKH(n_modes=2)
+   model_integer.fit(t_su, stress_su, test_mode='startup', strain=strain_su)
 
-   # Fractional model captures power-law relaxation better
-   # α ≈ 0.3-0.7 for complex fluids
-
-Startup Overshoot and Structure Decay
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Startup Overshoot
+~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-   # Simulate startup at constant shear rate
-   t = np.linspace(0.01, 100, 400)
+   # Startup at constant shear rate, given as a (time, strain) history
+   t = np.linspace(0, 20, 400)
    gamma_dot = 1.0
 
-   # Get full ODE state (stress + structure)
-   result = model.simulate_startup(t, gamma_dot, return_full=True)
-   stress = result['stress']
-   lambda_t = result['lambda']
+   model = MIKH()
+   stress = model.predict(np.stack([t, gamma_dot * t]), test_mode='startup')
 
-   # Plot stress and structure evolution
-   fig, (ax1, ax2) = plt.subplots(2, 1, sharex=True)
-   ax1.plot(t, stress)
-   ax1.set_ylabel('Stress (Pa)')
-   ax1.axhline(stress[-1], ls='--', color='gray', label='Steady state')
-
-   ax2.plot(t, lambda_t)
-   ax2.set_ylabel('Structure λ')
-   ax2.set_xlabel('Time (s)')
-   ax2.set_ylim([0, 1])
+   fig, ax = plt.subplots()
+   ax.plot(t, stress)
+   ax.axhline(stress[-1], ls='--', color='gray', label='Steady state')
+   ax.set_xlabel('Time (s)')
+   ax.set_ylabel('Stress (Pa)')
 
 .. admonition:: Key Insight
 
@@ -399,32 +414,32 @@ Structure Evolution (Fluidity)
 
 .. math::
 
-   \frac{df}{dt} = -\underbrace{\frac{f - f_{\text{eq}}}{t_{\text{th}}}}_{\text{aging}} + \underbrace{b |\dot{\gamma}|^n}_{\text{rejuvenation}}
+   \frac{df}{dt} = \underbrace{\frac{f_{\text{age}} - f}{t_a}}_{\text{aging}} + \underbrace{b |\dot{\gamma}|^{n_{\text{rej}}} (f_{\text{flow}} - f)}_{\text{rejuvenation}}
 
-* :math:`f = 1`: High fluidity (flowing)
-* :math:`f = 0`: Low fluidity (jammed/aging)
-* :math:`t_{\text{th}}`: Thixotropic timescale
-* :math:`b, n`: Rejuvenation rate and exponent
+* :math:`f`: Fluidity, units 1/(Pa·s)
+* :math:`f_{\text{age}}`, :math:`f_{\text{flow}}`: Fluidity of the aged (jammed) and the fully rejuvenated state
+* :math:`t_a`: Aging timescale
+* :math:`b, n_{\text{rej}}`: Rejuvenation amplitude and exponent
 
 Parameters and Protocols
 -------------------------
 
-**Local model parameters** (7-8):
+**Local model parameters** (10, or 12 with full coupling):
 
 * ``G``: Elastic modulus (Pa)
-* ``k_d_0``: Baseline relaxation rate (s⁻¹)
-* ``tau_y``: Baseline yield stress (Pa)
-* ``f_eq``: Equilibrium fluidity (0-1)
-* ``t_th``: Thixotropic time (s)
-* ``b``: Rejuvenation rate (s^(1-n))
-* ``n``: Rejuvenation exponent (0.5-2.0)
-* ``k_age``: Aging yield increment (Pa, full coupling only)
+* ``eta_s``: Solvent viscosity (Pa·s)
+* ``tau_y0``: Yield stress (Pa)
+* ``K_HB``, ``n_HB``: Herschel-Bulkley consistency and exponent
+* ``f_age``, ``f_flow``: Aging and flow fluidity limits (1/(Pa·s))
+* ``t_a``: Aging time (s)
+* ``b``, ``n_rej``: Rejuvenation amplitude and exponent
+* ``tau_y_coupling``, ``m_yield``: Yield-stress aging coefficient and exponent (full coupling only)
 
 **Nonlocal model** adds:
 
-* ``n_points``: Spatial discretization (51-201)
-* ``gap_width``: Gap size (m)
-* ``D_f``: Fluidity diffusion coefficient (m²/s)
+* ``xi``: Cooperativity length (m), constructor argument and parameter
+* ``N_y``: Number of grid points (constructor argument, default 51)
+* ``H``: Gap width (m, constructor argument)
 
 **Supported protocols** (6):
 
@@ -450,7 +465,7 @@ Yield Stress with Elasticity
    model.fit(gamma_dot, sigma, test_mode='flow_curve')
 
    # Extract yield stress
-   tau_y = model.parameters.get_value('tau_y')
+   tau_y = model.parameters.get_value('tau_y0')
    print(f"Yield stress: {tau_y:.1f} Pa")
 
    # Verify Herschel-Bulkley behavior at low shear rates
@@ -466,7 +481,7 @@ Creep with Viscosity Bifurcation
 
    # Below yield: creep compliance saturates
    sigma_low = 0.8 * tau_y
-   gamma_low, f_low = model.simulate_creep(t, sigma_low)
+   gamma_low, f_low = model.simulate_creep(t, sigma_low)  # strain, fluidity
 
    # Above yield: unbounded creep (viscous flow)
    sigma_high = 1.2 * tau_y
@@ -489,7 +504,7 @@ Normal Stress from UCM Tensor
    gamma_dot_range = np.logspace(-2, 2, 50)
    N1, N2 = model.predict_normal_stresses(gamma_dot_range)
 
-   # UCM limit: N₁ = 2λG·γ̇², N₂ = 0
+   # UCM limit: N₁ = 2Gλ²·γ̇², N₂ = 0
    # (Saramito uses λ = 1/(G f))
 
    print(f"First normal stress coefficient: {N1[25]/gamma_dot_range[25]**2:.1f} Pa·s²")
@@ -501,30 +516,23 @@ Shear Banding with Nonlocal Model
 
    from rheojax.models.fluidity.saramito import FluiditySaramitoNonlocal
 
-   # Nonlocal model with structure diffusion
-   model_nl = FluiditySaramitoNonlocal(coupling="full", n_points=51)
-   model_nl.parameters.set_value('D_f', 1e-9)  # m²/s
-   model_nl.parameters.set_value('gap_width', 1e-3)  # 1 mm gap
+   # Nonlocal model with fluidity diffusion across a 1 mm gap
+   model_nl = FluiditySaramitoNonlocal(coupling="full", N_y=51, H=1e-3, xi=1e-5)
 
-   # Predict steady-state profile
+   # Startup at an average shear rate
+   t_nl = np.linspace(0.01, 500, 200)
    gamma_dot_avg = 10.0
-   result = model_nl.simulate_steady_shear(gamma_dot_avg, t_end=500)
+   _, bulk_stress, fluidity_profile = model_nl.simulate_startup(t_nl, gamma_dot_avg)
+   y_positions = np.linspace(0, model_nl.H, model_nl.N_y)
 
-   # Extract spatial profiles
-   y_positions = result['y']
-   gamma_dot_profile = result['gamma_dot']
-   fluidity_profile = result['fluidity']
-
-   # Detect banding (high/low shear regions)
-   banding = model_nl.detect_banding(result, threshold=0.1)
-   if banding['has_banding']:
-       print(f"Band interface at y = {banding['interface_position']:.4f} mm")
-       print(f"Shear rate ratio: {banding['shear_ratio']:.1f}")
+   # Detect banding from the final fluidity profile
+   is_banded, cv, ratio = model_nl.detect_shear_bands(fluidity_profile, threshold=0.3)
+   print(f"Banded: {is_banded}, CV = {cv:.3f}, f_max/f_min = {ratio:.1f}")
 
 .. warning::
 
    Nonlocal models solve PDEs on spatial grids (51-201 points).
-   Memory scales as O(n_points × n_timesteps). Use ``n_points=51`` for prototyping,
+   Memory scales as O(N_y × n_timesteps). Use ``N_y=51`` for prototyping,
    increase to 101-201 only for publication-quality profiles.
 
 
@@ -555,12 +563,11 @@ ODE models are computationally expensive for MCMC. Always use NLSQ to initialize
    )
 
    # Step 3: Check convergence
-   import arviz as az
-   rhat = az.rhat(result.posterior_samples)
-   ess = az.ess(result.posterior_samples)
+   rhat = result.diagnostics['r_hat']
+   ess = result.diagnostics['ess']
 
-   print(f"R-hat (should be <1.01): {rhat.max():.3f}")
-   print(f"ESS (should be >400): {ess.min():.0f}")
+   print(f"R-hat (should be <1.01): {max(rhat.values()):.3f}")
+   print(f"ESS (should be >400): {min(ess.values()):.0f}")
 
 Memory Considerations
 ---------------------
@@ -579,7 +586,7 @@ Memory Considerations
    else:
        num_warmup, num_samples = 500, 1000
 
-   result = model.fit_bayesian(t, stress, test_mode='startup',
+   result = model.fit_bayesian(t, stress, test_mode='startup', gamma_dot=1.0,
                                num_warmup=num_warmup, num_samples=num_samples)
 
 Prior Selection
@@ -588,23 +595,23 @@ Prior Selection
 .. code-block:: python
 
    # Tighten priors for ODE models (improves convergence)
-   from rheojax.core.parameter import Prior
+   from rheojax.models import MIKH
 
-   model = MIKHLocal()
+   model = MIKH()
 
-   # Structure parameter: informative beta prior
-   model.parameters['lambda_0'].prior = Prior('beta', alpha=2.0, beta=2.0)
+   # Priors are plain dicts on each Parameter
+   # Recovery exponent: narrow around physical values
+   model.parameters['m'].prior = {
+       'type': 'truncatednormal', 'loc': 1.0, 'scale': 0.2, 'low': 0.5, 'high': 3.0
+   }
 
-   # Breakdown exponent: narrow around physical values
-   model.parameters['c'].prior = Prior('truncated_normal', loc=1.0, scale=0.2)
-
-   # Log-normal for positive-only parameters (G, eta_inf)
-   model.parameters['G_0'].prior = Prior('lognormal', loc=np.log(1000), scale=1.0)
+   # Log-normal for positive-only parameters
+   model.parameters['G'].prior = {'type': 'lognormal', 'loc': np.log(1000), 'scale': 1.0}
 
 .. note::
 
    ODE models with >8 parameters may require tighter priors or reparameterization.
-   Consider fixing less-sensitive parameters (e.g., ``c``, ``n``) based on literature values.
+   Consider fixing less-sensitive parameters (e.g., ``m``, ``mu_p``) based on literature values.
 
 
 Visualization and Diagnostics
@@ -615,15 +622,22 @@ Stress Overshoot Visualization
 
 .. code-block:: python
 
-   from rheojax.visualization import plot_startup_overshoot
+   from rheojax.models import GiesekusSingleMode
+   import numpy as np
+   import matplotlib.pyplot as plt
 
-   # Automatic detection of peak stress
-   fig, axes = plot_startup_overshoot(
-       model,
-       gamma_dot_values=[0.1, 1.0, 10.0],
-       t_max=50,
-       mark_overshoot=True
-   )
+   model = GiesekusSingleMode()
+   t = np.linspace(0.01, 50, 500)
+
+   fig, ax = plt.subplots()
+   for rate in [0.1, 1.0, 10.0]:
+       stress = np.asarray(model.predict(t, test_mode='startup', gamma_dot=rate))
+       line, = ax.plot(t, stress, label=f'{rate} s$^{{-1}}$')
+       i_max = np.argmax(stress)
+       ax.plot(t[i_max], stress[i_max], 'o', color=line.get_color())  # Peak
+   ax.set_xlabel('Time (s)')
+   ax.set_ylabel('Stress (Pa)')
+   ax.legend()
    plt.savefig('giesekus_startup.png', dpi=300)
 
 Normal Stress Comparison
@@ -631,13 +645,15 @@ Normal Stress Comparison
 
 .. code-block:: python
 
-   from rheojax.visualization import plot_normal_stresses
+   gamma_dot_range = np.logspace(-2, 2, 50)
+   N1, N2 = model.predict_normal_stresses(gamma_dot_range)
 
-   fig, ax = plot_normal_stresses(
-       model,
-       gamma_dot_range=np.logspace(-2, 2, 50),
-       plot_ratio=True  # Add N₁/|N₂| ratio
-   )
+   fig, ax = plt.subplots()
+   ax.loglog(gamma_dot_range, N1, label='$N_1$')
+   ax.loglog(gamma_dot_range, -N2, label='$-N_2$')
+   ax.set_xlabel('Shear rate (s$^{-1}$)')
+   ax.set_ylabel('Normal stress difference (Pa)')
+   ax.legend()
 
 Thixotropic Loop
 ----------------
@@ -672,14 +688,18 @@ Bayesian Posterior Plots
    # Pair plot for parameter correlations
    from rheojax.pipeline.bayesian import BayesianPipeline
 
-   pipeline = BayesianPipeline()
-   (pipeline.load_data(omega, G_star, test_mode='oscillation')
-            .fit_nlsq('giesekus_single')
+   from rheojax.core import RheoData
+
+   data = RheoData(x=omega, y=G_star, domain='frequency',
+                   initial_test_mode='oscillation')
+   pipeline = BayesianPipeline(data)
+   (pipeline.fit_nlsq('giesekus_single')
             .fit_bayesian(num_samples=2000)
-            .plot_pair(divergences=True)  # Mark divergent samples
+            .plot_pair(var_names=['eta_p', 'lambda_1', 'alpha'],
+                      divergences=True)  # Mark divergent samples
             .plot_forest(hdi_prob=0.95)   # Credible intervals
             .plot_trace()                  # MCMC chains
-            .save_results('giesekus_bayes.hdf5'))
+            .save('giesekus_bayes.hdf5'))
 
 
 Model Selection and Comparison
@@ -701,50 +721,50 @@ Comparison Table
    * - Giesekus (single)
      - Polymer solutions
      - Shear thinning + :math:`N_1`
-     - 3
+     - 5
      - 5
      - ~30s (startup)
    * - Giesekus (multi)
      - Polydisperse polymers
      - Multi-mode relaxation
-     - 3N
+     - 3N+1
      - 5N
      - ~60s (startup)
    * - MIKH
      - Thixotropic fluids
      - Structure buildup/breakdown
-     - 5
+     - 11
      - 6
      - ~40s (startup)
    * - MLIKH
      - Complex thixotropy
-     - Extended liquid formulation
-     - 6
+     - Parallel structure modes
+     - 7N+2
      - 6
      - ~40s (startup)
    * - FIKH
      - Fractional thixotropy
      - Power-law memory
-     - 6
+     - 12-20
      - 6
      - ~50s (startup)
    * - FMLIKH
      - Advanced thixotropy
-     - Fractional + liquid
-     - 7
+     - Fractional + multi-mode
+     - 4N+8 to 4N+16
      - 6
      - ~50s (startup)
    * - Saramito (local)
      - EVP fluids
      - Yield + thixotropy
-     - 7-8
+     - 10-12
      - 4
      - ~35s (startup)
    * - Saramito (nonlocal)
      - Banding EVP
      - Spatial heterogeneity
-     - 8-9
-     - 4×N_pts
+     - 11-13
+     - N_y+1
      - ~300s (startup)
 
 Performance Benchmarks
@@ -797,7 +817,7 @@ Computational Cost
 Physical Validity
 -----------------
 
-* **Mobility bounds**: Giesekus :math:`\alpha > 0.5` violates thermodynamics → enforce ``alpha.bounds = (0, 0.5)``
+* **Mobility bounds**: Giesekus :math:`\alpha > 0.5` violates thermodynamics → enforce ``model.parameters.set_bounds('alpha', (0.0, 0.5))``
 * **Fractional order**: FIKH/FMLIKH with :math:`\alpha > 0.9` behaves like integer model → check if fractional is needed
 * **Yield stress artifacts**: Von Mises criterion at :math:`|\tau| \approx \tau_y` causes stress discontinuities
 

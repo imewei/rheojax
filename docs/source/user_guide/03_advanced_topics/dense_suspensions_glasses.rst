@@ -68,7 +68,7 @@ The MCT framework describes the evolution of the density correlator through a ge
 where:
 
 - :math:`\Phi(t,t')` is the non-equilibrium correlator (0 = fully decorrelated, 1 = fully correlated)
-- :math:`\Gamma_0` is the bare relaxation rate
+- :math:`\Gamma_0` is the bare relaxation rate (parameter ``Gamma``)
 - :math:`m(\Phi)` is the memory kernel encoding particle interactions
 - Integration from :math:`t'` (past) to :math:`t` (present) captures memory effects
 
@@ -89,7 +89,8 @@ For :math:`0\le v_1<1`, the discontinuous transition occurs at :math:`v_{2,c}=(1
 
 - :math:`\epsilon > 0`: Glass state (permanent cages, yield stress)
 - :math:`\epsilon < 0`: Fluid state (transient cages, no yield stress)
-- :math:`\epsilon \approx 0`: Critical point (power-law relaxation)
+- :math:`\epsilon = 0`: Critical point. :math:`\Phi` decays as a power law onto the
+  critical plateau :math:`f_c` (:math:`1/2` at :math:`v_1 = 0`), so it counts as glass
 
 Strain Decorrelation
 ^^^^^^^^^^^^^^^^^^^^
@@ -115,7 +116,7 @@ The shear stress follows from the correlator through:
 
    \sigma(t) = G_0 \int_{-\infty}^{t} \dot{\gamma}(t') \Phi(t,t')^2\,dt'
 
-where :math:`G_0` is the high-frequency elastic modulus. For oscillatory deformations :math:`\gamma(t) = \gamma_0 \sin(\omega t)`, this yields complex modulus :math:`G^*(\omega)`.
+where :math:`G_0` is the high-frequency elastic modulus (parameter ``G_inf``). For oscillatory deformations :math:`\gamma(t) = \gamma_0 \sin(\omega t)`, this yields complex modulus :math:`G^*(\omega)`.
 
 Glass Transition Phenomenology
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -126,11 +127,15 @@ Near the glass transition, MCT predicts:
 - :math:`\alpha`\ **-relaxation**: Slow cage escape, time scale :math:`\tau_\alpha \sim |\epsilon|^{-\gamma}` (power-law divergence)
 - **Non-ergodicity parameter**: :math:`f_{\text{neq}} = \lim_{t \to \infty} \Phi(t,0)` jumps from 0 (fluid) to :math:`>0` (glass)
 
-For :math:`\epsilon > 0`, the system cannot fully relax and develops a yield stress:
+For :math:`\epsilon \geq 0`, the system cannot fully relax and develops a yield stress:
 
 .. math::
 
-   \tau_y \sim G_0 f_{\text{neq}}
+   \sigma_y = c_h \, G_0 \, \gamma_c \, f_{\text{neq}}^2, \qquad
+   c_h = \frac{\sqrt{\pi}}{2\sqrt{2}} \approx 0.627
+
+:math:`c_h` is the value for the Gaussian :math:`h(\gamma)` above (the default).
+``predict`` returns :math:`\sigma_y` at exactly zero shear rate.
 
 Practical Implementation
 ------------------------
@@ -345,13 +350,14 @@ Fitting Experimental Data
    model.fit(omega_exp, G_star_exp, test_mode='oscillation')
 
    # Extract fitted parameters
-   epsilon_fit = model.parameters.get_value('epsilon')
+   # ε is derived from the fitted vertices v1, v2; it is not a parameter
+   epsilon_fit = model.get_glass_transition_info()['epsilon']
    gamma_c_fit = model.parameters.get_value('gamma_c')
-   G0_fit = model.parameters.get_value('G_0')
+   G0_fit = model.parameters.get_value('G_inf')
 
    print(f"Fitted ε = {epsilon_fit:.3f}")
    print(f"Fitted γ_c = {gamma_c_fit:.3f}")
-   print(f"Fitted G_0 = {G0_fit:.2e} Pa")
+   print(f"Fitted G_inf = {G0_fit:.2e} Pa")
 
    # Interpret results
    if epsilon_fit > 0.01:
@@ -359,7 +365,7 @@ Fitting Experimental Data
    elif epsilon_fit < -0.01:
        print("→ Fluid state: system flows at all rates")
    else:
-       print("→ Near critical point: power-law relaxation")
+       print("→ Near critical point")
 
    # Predict and compare
    G_star_pred = model.predict(omega_exp, test_mode='oscillation')
@@ -382,98 +388,14 @@ Fitting Experimental Data
    plt.tight_layout()
    plt.show()
 
-Bayesian Inference: Uncertainty Quantification
------------------------------------------------
+Bayesian Inference
+------------------
 
-Phase Classification with Uncertainty
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-.. code-block:: python
-
-   from rheojax.pipeline.bayesian import BayesianPipeline
-   import arviz as az
-
-   # Bayesian workflow with NLSQ warm-start
-   model = ITTMCTSchematic()
-   result = model.fit_bayesian(
-       omega_exp, G_star_exp,
-       test_mode='oscillation',
-       num_warmup=1000,
-       num_samples=2000,
-       num_chains=4
-   )
-
-   # Extract epsilon posterior
-   epsilon_samples = result.posterior_samples['epsilon']
-   epsilon_mean = np.mean(epsilon_samples)
-   epsilon_std = np.std(epsilon_samples)
-
-   # Credible interval
-   intervals = model.get_credible_intervals(result.posterior_samples,
-                                            credibility=0.95)
-   eps_low, eps_high = intervals['epsilon']
-
-   print(f"ε = {epsilon_mean:.3f} ± {epsilon_std:.3f}")
-   print(f"95% CI: [{eps_low:.3f}, {eps_high:.3f}]")
-
-   # Probability of glass state
-   p_glass = np.mean(epsilon_samples > 0)
-   print(f"P(glass state | data) = {p_glass:.1%}")
-
-   # Plot posterior
-   fig, ax = plt.subplots(figsize=(8, 6))
-   ax.hist(epsilon_samples, bins=50, density=True, alpha=0.7)
-   ax.axvline(0, color='red', linestyle='--', linewidth=2, label='Glass transition')
-   ax.axvline(epsilon_mean, color='blue', linestyle='-', linewidth=2, label='Mean')
-   ax.axvspan(eps_low, eps_high, alpha=0.2, color='blue', label='95% CI')
-   ax.set_xlabel('ε')
-   ax.set_ylabel('Posterior density')
-   ax.legend()
-   plt.tight_layout()
-   plt.show()
-
-.. admonition:: Key Insight
-   :class: tip
-
-   Bayesian inference provides probabilistic phase classification. If the 95% credible interval for :math:`\varepsilon` spans zero, the data cannot definitively classify the system as glass or fluid — more data or different protocols needed.
-
-Diagnostics and Convergence
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-.. code-block:: python
-
-   # Check MCMC diagnostics
-   idata = az.from_dict(posterior=result.posterior_samples)
-
-   # R-hat (should be < 1.01 for convergence)
-   rhat = az.rhat(idata)
-   print("R-hat values:")
-   print(rhat)
-
-   # Effective sample size (should be > 400 per chain)
-   ess = az.ess(idata)
-   print("\nEffective sample sizes:")
-   print(ess)
-
-   # Trace plots
-   az.plot_trace(idata, var_names=['epsilon', 'gamma_c', 'G_0'])
-   plt.tight_layout()
-   plt.show()
-
-   # Pair plot (parameter correlations)
-   az.plot_pair(idata, var_names=['epsilon', 'gamma_c', 'v1', 'v2'],
-                divergences=True)
-   plt.tight_layout()
-   plt.show()
-
-   # Forest plot (credible intervals)
-   az.plot_forest(idata, var_names=['epsilon', 'gamma_c', 'G_0', 'Gamma_0'],
-                  hdi_prob=0.95)
-   plt.tight_layout()
-   plt.show()
-
-.. note::
-   High :math:`\hat{R}` (>1.01) or low ESS (<400) indicates poor convergence. Increase ``num_warmup`` or ``num_samples``. Check for divergences (yellow in pair plot) — may indicate difficult posterior geometry.
+Bayesian inference is not supported for the ITT-MCT models:
+``fit_bayesian`` raises ``NotImplementedError``, because the Prony
+decomposition of the memory kernel depends on the sampled vertices
+:math:`v_1, v_2`. Use NLSQ fitting, and report the parameter standard errors
+from ``model.get_parameter_uncertainties()``.
 
 Visualization and Interpretation
 ---------------------------------
@@ -497,7 +419,7 @@ Master Curves: Frequency-Temperature Superposition
    for data in datasets:
        model = ITTMCTSchematic()
        model.fit(data['omega'], data['G_star'], test_mode='oscillation')
-       eps = model.parameters.get_value('epsilon')
+       eps = model.get_glass_transition_info()['epsilon']
        epsilons.append(eps)
 
    # Plot ε(T) to locate glass transition temperature
@@ -522,7 +444,7 @@ Lissajous Curves: LAOS Visualization
    omega = 1.0
 
    strain = gamma_0 * np.sin(omega * t)
-   stress = model.predict(strain, test_mode='laos', omega=omega)
+   stress = model.predict(t, test_mode='laos', gamma_0=gamma_0, omega=omega)
 
    # Elastic Lissajous (σ vs γ)
    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
@@ -667,22 +589,24 @@ Best Practices
    model.precompile()  # 30-90s delay here, not during fitting
 
    # 2. Use appropriate test protocols
-   # SAOS: Best for determining ε (glass vs fluid)
+   # SAOS: the predicted G' has no low-frequency plateau, even for ε > 0,
+   # so do not classify glass vs fluid from the plateau
    # Flow curve: Best for yield stress
    # Startup: Best for overshoot dynamics
 
    # 3. Check convergence for fitted ε
-   result = model.fit(omega, G_star, test_mode='oscillation')
-   if not result.success:
+   model.fit(omega, G_star, test_mode='oscillation')
+   if not model.get_nlsq_result().success:
        print("Warning: fit did not converge")
 
-   # 4. Bayesian inference for phase classification
-   if abs(epsilon_fit) < 0.05:  # Near critical point
-       print("ε ≈ 0: Use Bayesian inference for uncertainty")
-       result_bayes = model.fit_bayesian(omega, G_star,
-                                         test_mode='oscillation')
+   # 4. Treat a fit near the critical point with care
+   epsilon_fit = model.get_glass_transition_info()['epsilon']
+   if abs(epsilon_fit) < 0.05:
+       print("ε ≈ 0: glass/fluid classification is sensitive to noise")
 
    # 5. Use ISM only when needed
+   from rheojax.models import ITTMCTIsotropic
+
    # Schematic for exploration, ISM for final quantitative comparison
    model_ism = ITTMCTIsotropic(phi=0.55)  # Slower but accurate
 

@@ -178,8 +178,8 @@ Computational Note
 
 RheoJAX computes Mittag-Leffler functions using the ``mittag_leffler`` module (:mod:`rheojax.utils.mittag_leffler`), which implements:
 
-- **One-parameter**: ``E_alpha(z, alpha)`` via series expansion + asymptotic approximations
-- **Two-parameter**: ``E_alpha_beta(z, alpha, beta)`` via series expansion
+- **One-parameter**: ``mittag_leffler_e(z, alpha)`` via series expansion + asymptotic approximations
+- **Two-parameter**: ``mittag_leffler_e2(z, alpha, beta)`` via series expansion
 
 These functions are JAX-compatible and GPU-accelerated for fast evaluation in optimization and Bayesian inference.
 

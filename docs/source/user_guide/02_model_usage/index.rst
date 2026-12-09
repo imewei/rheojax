@@ -111,12 +111,15 @@ Key Skills You'll Develop
 
    # After fitting, always validate:
 
-   # 1. Visual inspection
-   model.plot(t, G_t)  # Predicted vs. actual
+   # 1. Visual inspection (predicted vs. actual)
+   import matplotlib.pyplot as plt
+   plt.loglog(t, G_t, 'o', label='Data')
+   plt.loglog(t, model.predict(t), '-', label='Fit')
+   plt.legend()
 
    # 2. Parameter reasonableness
    assert model.parameters.get_value('G0') > 0, "Modulus must be positive"
-   assert 1e-6 < model.parameters.get_value('tau') < 1e6, "Relaxation time unrealistic"
+   assert 1e-6 < model.get_relaxation_time() < 1e6, "Relaxation time unrealistic"
 
    # 3. Residual analysis
    predictions = model.predict(t)
@@ -128,7 +131,7 @@ Key Skills You'll Develop
    from rheojax.utils.compatibility import check_model_compatibility
    compat = check_model_compatibility(model, t=t, G_t=G_t, test_mode='relaxation')
    if not compat['compatible']:
-       print(f"Warning: {compat['message']}")
+       print(f"Warnings: {compat['warnings']}")
 
 **4. Intelligent Initialization** (NEW in v0.2.0)
 
@@ -190,7 +193,9 @@ Common Pitfalls and How to Avoid Them
    # WRONG: Fitting flow data with viscoelastic model
    from rheojax.models import Maxwell
    model = Maxwell()
-   model.fit(shear_rate, viscosity, test_mode='rotation')  # Will fail!
+   # Runs, but is meaningless: in steady shear Maxwell is Newtonian and
+   # returns stress eta * shear_rate, not a shear-thinning viscosity
+   model.fit(shear_rate, viscosity, test_mode='rotation')
 
    # CORRECT: Use flow model for steady shear data
    from rheojax.models import PowerLaw
@@ -202,6 +207,7 @@ Common Pitfalls and How to Avoid Them
 .. code-block:: python
 
    # Enable compatibility checking
+   model = Maxwell()
    model.fit(t, G_t, test_mode='relaxation', check_compatibility=True)
 
    # If fitting fails, check the error message for physics-based guidance
@@ -218,7 +224,8 @@ Common Pitfalls and How to Avoid Them
    # BETTER: Use smart initialization (automatic for fractional models)
    model.fit(omega, G_star, test_mode='oscillation')  # Smart init applied
 
-   # OR: Provide reasonable initial guess
+   # OR: Provide reasonable initial guess (e.g. for Maxwell)
+   model = Maxwell()
    model.parameters.set_value('G0', 1e5)  # Estimate from data
    model.fit(omega, G_star)
 
@@ -228,10 +235,12 @@ Common Pitfalls and How to Avoid Them
 
    # WRONG: Using complex model for simple data
    from rheojax.models import FractionalBurgersModel  # 5 parameters
+   model = FractionalBurgersModel()
    model.fit(omega, G_star)  # Data only has 10 points → overfitting!
 
    # CORRECT: Start with simplest model
    from rheojax.models import Maxwell  # 2 parameters
+   model = Maxwell()
    model.fit(omega, G_star)
 
    # Add complexity only if needed

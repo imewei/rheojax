@@ -786,7 +786,7 @@ The 4 VLB Models
 1. **VLB Local** (3-4 params) — Basic distribution tensor network
 2. **VLB MultiNetwork** (:math:`3N` params) — Multiple interacting networks
 3. **VLB Variant** (5-6 params) — Bell force sensitivity + FENE extensibility
-4. **VLB Nonlocal** (4-5 params + n_points) — PDE for shear banding
+4. **VLB Nonlocal** (4-5 params + n_points) — 1D PDE for profiles across the gap (the VLB Bell flow curve is monotonic: no shear banding)
 
 **For detailed equations**: :doc:`/models/vlb/index`
 

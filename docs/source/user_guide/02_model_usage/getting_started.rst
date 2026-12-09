@@ -249,6 +249,7 @@ RheoJAX supports two optimization backends:
 .. code-block:: python
 
    # Default behavior (uses NLSQ)
+   model = Maxwell()
    model.fit(t, G_t, test_mode='relaxation')
 
 2. Scipy — Fallback
@@ -256,7 +257,7 @@ RheoJAX supports two optimization backends:
 
 **Advantages**:
 
-- No JAX dependency
+- Bypasses NLSQ automatic differentiation (helps some ODE-based models)
 - Familiar interface
 
 **Disadvantages**:

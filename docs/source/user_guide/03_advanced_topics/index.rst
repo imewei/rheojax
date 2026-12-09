@@ -95,15 +95,9 @@ Key Skills Summary
 
 **Multi-Technique Fitting**:
 
-.. code-block:: python
-
-   from rheojax.pipeline import ModelComparisonPipeline
-
-   pipeline = ModelComparisonPipeline()
-   pipeline.fit_multi_technique(
-       techniques=['relaxation', 'oscillation'],
-       data_dict={'relaxation': (t, G_t), 'oscillation': (omega, G_star)}
-   )
+There is no built-in joint-fit method. :doc:`multi_technique_fitting` shows how
+to fit shared parameters with a stacked residual and
+``scipy.optimize.least_squares``.
 
 **SGR Phase Classification**:
 
@@ -127,7 +121,7 @@ Key Skills Summary
    result = decomposer.transform(laos_data)
    spp_results = decomposer.get_results()
 
-   print(f"Cage modulus: {spp_results['G_cage']:.1f} Pa")
+   print(f"Mean cage modulus: {spp_results['G_cage'].mean():.1f} Pa")
    print(f"Static yield stress: {spp_results['sigma_sy']:.1f} Pa")
 
 Next Steps

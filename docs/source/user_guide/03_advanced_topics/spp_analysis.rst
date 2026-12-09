@@ -450,10 +450,11 @@ Basic SPP Analysis
 .. code-block:: python
 
    from rheojax.transforms import SPPDecomposer
-   from rheojax.io.readers import auto_read
+   from rheojax.io import auto_load
+   import numpy as np
 
-   # Load LAOS data
-   data = auto_read("laos_data.csv")
+   # Load LAOS data (stress vs time)
+   data = auto_load("laos_data.csv", x_col="time", y_col="stress")
 
    # Apply SPP decomposition
    decomposer = SPPDecomposer(
@@ -468,7 +469,8 @@ Basic SPP Analysis
    spp_results = decomposer.get_results()
 
    # Access key SPP quantities
-   print(f"Cage modulus: {spp_results['G_cage']:.1f} Pa")
+   # G_cage is time-resolved (one value per sample)
+   print(f"Mean cage modulus: {np.mean(spp_results['G_cage']):.1f} Pa")
    print(f"Static yield stress: {spp_results['sigma_sy']:.1f} Pa")
    print(f"Dynamic yield stress: {spp_results['sigma_dy']:.1f} Pa")
    print(f"I3/I1 ratio: {spp_results['I3_I1_ratio']:.4f}")
@@ -543,23 +545,28 @@ For comprehensive material characterization across strain amplitudes:
 
 .. code-block:: python
 
-   from rheojax.pipeline.spp import SPPAmplitudeSweepPipeline
+   from rheojax.pipeline import SPPAmplitudeSweepPipeline
    import numpy as np
 
    # Define amplitude sweep
    gamma_0_values = np.logspace(-2, 1, 20)  # 0.01 to 10 strain
 
+   # One LAOS waveform (RheoData: time, stress) per amplitude
+   sweep_data = [auto_load(path, x_col="time", y_col="stress")
+                 for path in amplitude_sweep_files]
+
    # Run amplitude sweep with SPP analysis
    pipeline = SPPAmplitudeSweepPipeline(omega=1.0)
-   results = pipeline.run_sweep(
-       data_files=amplitude_sweep_files,
-       gamma_0_values=gamma_0_values,
-   )
+   pipeline.run(sweep_data, gamma_0_values=list(gamma_0_values))
 
    # Extract amplitude-dependent quantities
-   G_cage_vs_gamma = results['G_cage']
-   sigma_sy_vs_gamma = results['sigma_sy']
-   sigma_dy_vs_gamma = results['sigma_dy']
+   yields = pipeline.get_yield_stresses()
+   sigma_sy_values = yields['sigma_sy']
+   sigma_dy_values = yields['sigma_dy']
+   G_cage_vs_gamma = [
+       np.mean(pipeline.get_amplitude_results(g)['G_cage'])
+       for g in gamma_0_values
+   ]
 
 Bayesian SPP Analysis
 ---------------------
@@ -569,29 +576,28 @@ For uncertainty quantification on SPP-extracted yield stresses:
 .. code-block:: python
 
    from rheojax.models import SPPYieldStress
-   from rheojax.core import RheoData
-
-   # Prepare SPP results for Bayesian fitting
-   rheo_data = RheoData(
-       x=gamma_0_values,
-       y=sigma_sy_values,
-       test_mode='spp_yield',
-   )
-
-   # Fit SPP yield stress model with Bayesian inference
+   # Fit the static yield stress scaling
+   # sigma_sy = sigma_sy_scale * gamma_0**sigma_sy_exp
    model = SPPYieldStress()
-   model.fit(rheo_data)  # NLSQ point estimate
+   model.fit(gamma_0_values, sigma_sy_values,
+             test_mode='oscillation', yield_type='static')  # NLSQ
 
    # Bayesian inference with uncertainty
-   result = model.fit_bayesian(rheo_data, num_warmup=1000, num_samples=2000)
+   result = model.fit_bayesian(
+       gamma_0_values, sigma_sy_values,
+       test_mode='oscillation', yield_type='static',
+       num_warmup=1000, num_samples=2000,
+   )
 
    # Get credible intervals
    intervals = model.get_credible_intervals(
        result.posterior_samples,
        credibility=0.95
    )
-   print(f"K = {intervals['K']['mean']:.2f} [{intervals['K']['lower']:.2f}, {intervals['K']['upper']:.2f}]")
-   print(f"n = {intervals['n']['mean']:.3f} [{intervals['n']['lower']:.3f}, {intervals['n']['upper']:.3f}]")
+   for name in ('sigma_sy_scale', 'sigma_sy_exp'):
+       lower, upper = intervals[name]
+       median = np.median(result.posterior_samples[name])
+       print(f"{name} = {median:.3f} [{lower:.3f}, {upper:.3f}]")
 
 Visualizing SPP Results
 -----------------------
@@ -601,6 +607,8 @@ Visualizing SPP Results
    import matplotlib.pyplot as plt
    import numpy as np
 
+   # strain, stress: one waveform; sigma_sy, sigma_dy, Gp_t, Gpp_t: from
+   # SPPDecomposer.results_; phase_in_cycle: omega * t in degrees
    fig, axes = plt.subplots(2, 2, figsize=(12, 10))
 
    # 1. Lissajous curve with SPP annotations
@@ -608,7 +616,6 @@ Visualizing SPP Results
    ax.plot(strain, stress, 'b-', linewidth=1.5)
    ax.axhline(sigma_sy, color='r', linestyle='--', label=r'$\sigma_{y,static}$')
    ax.axhline(sigma_dy, color='g', linestyle=':', label=r'$\sigma_{y,dynamic}$')
-   ax.axvline(gamma_y, color='orange', linestyle='-.', alpha=0.5, label=r'$\gamma_y$')
    ax.set_xlabel(r'Strain $\gamma$')
    ax.set_ylabel(r'Stress $\sigma$ (Pa)')
    ax.legend()
@@ -677,7 +684,7 @@ effective LAOS analysis.
      - Explained by power-law flow
      - Individual harmonics assigned physical meaning
    * - **Noise sensitivity**
-     - Higher near zero stress
+     - Higher (uses time derivatives)
      - Lower (averaging effect)
    * - **Standard metrics**
      - G\ :sub:`cage`, |sigma_sy|, |sigma_dy|, S/T factors
@@ -736,25 +743,31 @@ For comprehensive LAOS characterization:
    print(f"Fourier I_3/1 = {I31:.3f}")
    print(f"SPP I3/I1 ratio = {spp_metrics['I3_I1_ratio']:.3f}")
    print(f"SPP static yield = {spp_metrics['sigma_sy']:.0f} Pa")
-   print(f"SPP cage modulus = {spp_metrics['G_cage']:.0f} Pa")
+   print(f"SPP mean cage modulus = {np.mean(spp_metrics['G_cage']):.0f} Pa")
 
 Limitations and Caveats
 =======================
 
-Noise Sensitivity Near Zero Stress
-----------------------------------
+Noise Sensitivity
+-----------------
 
-SPP quantities involve ratios that become sensitive near zero stress:
+SPP uses time derivatives of the response trajectory
+:math:`\vec{r} = [\gamma, \dot{\gamma}/\omega, \sigma]`, which amplify noise:
 
 .. math::
 
-   G'_t = \frac{\sigma}{\gamma} \quad \text{(problematic when } \sigma \approx 0\text{)}
+   G'_t = -\frac{(\vec{r}' \times \vec{r}'')_0}{(\vec{r}' \times \vec{r}'')_2}, \qquad
+   G''_t = -\frac{(\vec{r}' \times \vec{r}'')_1}{(\vec{r}' \times \vec{r}'')_2}
+
+The numerators contain derivatives of the stress. The denominator contains only
+the strain and the strain rate, and it is a nonzero constant for sinusoidal
+strain, so near-zero stress does not make the moduli singular.
 
 .. warning::
 
-   **Near-zero stress**: When stress approaches zero (during flow reversal in some
-   materials), SPP ratios can become noisy or undefined. Apply smoothing or exclude
-   these regions from analysis.
+   :math:`\tan\delta_t = G''_t / G'_t` and the equilibrium strain estimate, which
+   divides by :math:`G'_t`, are ill-conditioned where :math:`G'_t \approx 0`
+   (for example during yielding).
 
 **Mitigation strategies:**
 
@@ -763,9 +776,8 @@ SPP quantities involve ratios that become sensitive near zero stress:
    import numpy as np
    from scipy.signal import savgol_filter
 
-   # Option 1: Apply stress threshold (filter data before analysis)
-   valid_mask = np.abs(stress) > 1.0  # Pa threshold
-   filtered_stress = stress[valid_mask]
+   # Option 1: Keep fewer harmonics in the Fourier reconstruction (low-pass)
+   spp = SPPDecomposer(omega=1.0, gamma_0=1.0, n_harmonics=15)
 
    # Option 2: Use higher tolerance for yield point detection
    spp = SPPDecomposer(omega=1.0, gamma_0=1.0, yield_tolerance=0.05)

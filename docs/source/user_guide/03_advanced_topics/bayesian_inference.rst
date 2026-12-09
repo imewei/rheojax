@@ -19,7 +19,7 @@ full Bayesian uncertainty quantification.
 
 **Implementation Status**: [done] **FULLY IMPLEMENTED** (v0.2.0, enhanced v0.4.0)
 
-Most models expose Bayesian inference. Check the model handbook for protocol and solver support. ITT-MCT Isotropic uses deterministic fitting.
+Most models expose Bayesian inference. Check the model handbook for protocol and solver support. The ITT-MCT models (Schematic and Isotropic) support deterministic fitting only.
 
 **v0.4.0 Enhancement**: Mode-aware Bayesian inference ensures correct posteriors for all test modes (relaxation, creep, oscillation).
 Previously, test_mode was captured as class state, causing all Bayesian fits to use the last-fitted mode.
@@ -383,17 +383,17 @@ Access ArviZ InferenceData for advanced analysis:
 .. code-block:: python
 
    # Get InferenceData from BayesianResult
-   idata = result.to_inference_data()
+   # (log_likelihood=True is required for az.loo)
+   idata = result.to_inference_data(log_likelihood=True)
 
    # Use any ArviZ function
    import arviz as az
    az.plot_trace(idata)
    az.summary(idata)
-   az.plot_posterior(idata)
+   az.plot_dist(idata)  # Marginal posteriors
 
    # Custom analysis
    az.loo(idata)  # Leave-one-out cross-validation
-   az.waic(idata)  # Widely applicable information criterion
 
 InferenceData Structure
 -----------------------
@@ -402,8 +402,8 @@ The InferenceData object contains:
 
 - **posterior**: Posterior samples for all parameters
 - **sample_stats**: NUTS diagnostics (energy, divergences, tree depth)
-- **observed_data**: Original observed data
-- **posterior_predictive**: Predictions from posterior (if available)
+- **log_likelihood**, **observed_data**: Pointwise log-likelihood and the data
+  (only with ``log_likelihood=True``)
 
 .. code-block:: python
 
@@ -497,8 +497,8 @@ Workflow Recommendations
       model.fit(t, G_data)  # NLSQ first
       result = model.fit_bayesian(t, G_data)  # Auto warm-start
 
-      # AVOID: Cold start
-      result = model.fit_bayesian(t, G_data, initial_values=None)
+      # AVOID: Cold start (model never fitted)
+      result = Maxwell().fit_bayesian(t, G_data)
 
 2. **Check convergence diagnostics**
 
@@ -578,14 +578,17 @@ Common Pitfalls
 1. Skipping NLSQ Warm-Start
 ---------------------------
 
-**Problem**: Cold-start MCMC converges slowly with many divergences.
+**Problem**: Without a prior ``fit()`` (or ``initial_values``), NUTS starts
+without an NLSQ warm start. With wide priors it can settle in a flat region far
+from the data and still report good R-hat, so the convergence diagnostics do not
+reveal the error. ``fit_bayesian`` emits a ``RuntimeWarning`` in this case.
 
 **Solution**: Always fit with NLSQ first:
 
 .. code-block:: python
 
-   # WRONG
-   result = model.fit_bayesian(t, G_data, initial_values=None)
+   # WRONG (cold start: model never fitted)
+   result = Maxwell().fit_bayesian(t, G_data)
 
    # RIGHT
    model.fit(t, G_data)  # NLSQ first
@@ -737,11 +740,11 @@ Example 3: Advanced ArviZ Analysis
    idata = result.to_inference_data()
 
    # Use ArviZ functions
-   summary = az.summary(idata, hdi_prob=0.95)
+   summary = az.summary(idata, ci_prob=0.95, ci_kind='hdi')
    print(summary)
 
    # Plot posterior with HDI
-   az.plot_posterior(idata, hdi_prob=0.95)
+   az.plot_dist(idata, ci_prob=0.95, ci_kind='hdi')
 
    # Analyze effective sample size
    ess_bulk = az.ess(idata, var_names=['G0', 'eta'])
@@ -768,7 +771,7 @@ Issue 1: R-hat > 1.01 (Not Converged)
 .. code-block:: python
 
    # Increase warmup iterations
-   result = pipeline.fit_bayesian(
+   pipeline.fit_bayesian(
        num_warmup=2000,  # Was: 1000
        num_samples=2000,
        num_chains=4
@@ -791,7 +794,7 @@ Issue 2: ESS < 400 (Poor Sampling Efficiency)
 .. code-block:: python
 
    # Increase number of samples
-   result = pipeline.fit_bayesian(
+   pipeline.fit_bayesian(
        num_warmup=1000,
        num_samples=5000,  # Was: 2000
        num_chains=4
@@ -814,11 +817,11 @@ Issue 3: High Divergence Rate (>1%)
 .. code-block:: python
 
    # Solution 1: Increase target_accept_prob
-   result = pipeline.fit_bayesian(
+   pipeline.fit_bayesian(
        num_warmup=1000,
        num_samples=2000,
        num_chains=4,
-       target_accept_prob=0.9  # Was: 0.8 (default)
+       target_accept_prob=0.99  # Default: 0.90 warm start, 0.99 cold start
    )
 
    # Solution 2: Check pair plot to see where divergences occur
@@ -838,6 +841,8 @@ Issue 4: Strong Parameter Correlations
 
    # Pair plot shows diagonal line between G_0 and eta
    import numpy as np
+   G0_samples = result.posterior_samples['G0']
+   eta_samples = result.posterior_samples['eta']
    correlation = np.corrcoef(G0_samples, eta_samples)[0, 1]
    print(f"Correlation: {correlation:.3f}")  # |rho| > 0.7
 
@@ -866,7 +871,7 @@ When Running Inference
 
 [done] Start with ``num_warmup=1000``, ``num_samples=2000``
 
-[done] Use warm-start from NLSQ (automatically done by BayesianPipeline)
+[done] Use warm-start from NLSQ (``BayesianPipeline`` does this after ``fit_nlsq``)
 
 [done] Monitor progress (NumPyro shows progress bars)
 
@@ -929,6 +934,8 @@ Bayesian Inference (NUTS)
 - Typical settings: ``num_warmup=1000``, ``num_samples=2000``
 - Good convergence: R-hat < 1.01, ESS > 400
 - Warm-start reduces divergences significantly (10-100x fewer)
+- Without a prior ``fit()``, NUTS can report good R-hat for a posterior far from
+  the data; ``fit_bayesian`` warns in that case
 
 Typical Performance
 -------------------

@@ -659,8 +659,9 @@ Solution: Use data-driven initialization, try multiple starting points
    G_min = np.min(np.abs(G_star))
 
    model = FractionalMaxwellGel()
-   model.parameters.set_value('G_s', G_min)  # Rubbery modulus ~ low freq
-   model.parameters.set_value('V', G_max)    # Fractional visc ~ high freq
+   # SpringPot dominates at high frequency: |G*| ~ c_alpha * omega**alpha
+   model.parameters.set_value('c_alpha', G_max / np.max(omega)**0.5)  # [Pa s^alpha]
+   model.parameters.set_value('eta', G_min / np.min(omega))  # Terminal viscosity
    model.parameters.set_value('alpha', 0.5)  # Mid-range fractional order
 
 **Pitfall 3: Ignoring test mode compatibility**
@@ -678,18 +679,17 @@ Solution: Check model documentation for supported test modes
 
 **Pitfall 4: Fitting noisy data without preprocessing**
 
-Solution: Use smoothing transforms before fitting
+Solution: Smooth the data before fitting
 
 .. code-block:: python
 
-   from rheojax.transforms import SmoothDerivative
+   from scipy.signal import savgol_filter
 
-   # Smooth noisy data before fitting
-   smoother = SmoothDerivative(method='savgol', window=11, order=2)
-   data_smooth = smoother.transform(data)
+   # Smooth noisy data before fitting (in log space for positive data)
+   y_smooth = np.exp(savgol_filter(np.log(y), window_length=11, polyorder=2))
 
    # Now fit model to smoothed data
-   model.fit(data_smooth.x, data_smooth.y)
+   model.fit(X, y_smooth)
 
 **Pitfall 5: Not checking parameter correlation**
 
@@ -697,14 +697,12 @@ Solution: Examine parameter confidence intervals and correlations
 
 .. code-block:: python
 
-   # After fitting, check parameter sensitivity
-   from rheojax.utils.optimization import calculate_confidence_intervals
-
-   ci = calculate_confidence_intervals(model, X, y, alpha=0.05)
-   print("95% Confidence Intervals:")
-   for param, (lower, upper) in ci.items():
+   # After fitting, check parameter uncertainty
+   std_err = model.get_parameter_uncertainties()  # from the NLSQ covariance
+   print("Approximate 95% Confidence Intervals:")
+   for param, se in (std_err or {}).items():
        value = model.parameters.get_value(param)
-       print(f"  {param}: {value:.2e} [{lower:.2e}, {upper:.2e}]")
+       print(f"  {param}: {value:.2e} [{value - 1.96*se:.2e}, {value + 1.96*se:.2e}]")
 
 Data-Driven Selection Criteria
 ------------------------------

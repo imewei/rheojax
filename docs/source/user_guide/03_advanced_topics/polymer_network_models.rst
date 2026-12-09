@@ -60,7 +60,7 @@ When to Use Transient Network Models
 - You prefer **tensor formulations** (continuum mechanics intuition)
 - You need **force-sensitive kinetics** (Bell model for bond rupture)
 - Your material shows **chain extensibility limits** (FENE stiffening)
-- You want to model **spatial heterogeneity** (shear banding with nonlocal variant)
+- You want to model **spatial heterogeneity** (nonlocal variant)
 
 Material Classification
 -----------------------
@@ -116,11 +116,11 @@ Crossover frequency: :math:`\omega_c \approx k_d`
 
 At low shear rates (:math:`\dot{\gamma} \ll k_d`): Newtonian plateau viscosity
 
-At high shear rates (:math:`\dot{\gamma} \gg k_d`): Shear thinning as bonds break faster than they reform
+At high shear rates (:math:`\dot{\gamma} \gg k_d`): Shear thinning, if stretch accelerates bond breakage
 
 **Startup Shear:**
 
-Initial elastic response → stress overshoot → steady state flow
+Initial elastic response → stress overshoot (needs stretch-dependent breakage) → steady state flow
 
 Overshoot magnitude controlled by chain stretch before bond rupture
 
@@ -148,13 +148,12 @@ Under deformation: :math:`\mu \neq I` (chains stretch/orient)
 
 .. math::
 
-   \frac{D\mu}{Dt} = \kappa \cdot \mu + \mu \cdot \kappa^T - k_d(\mu - I) + k_a(I - \mu)
+   \frac{D\mu}{Dt} = \kappa \cdot \mu + \mu \cdot \kappa^T + k_d(I - \mu)
 
 where:
    - :math:`D\mu/Dt`: Material derivative (advection with flow)
    - :math:`\kappa`: Velocity gradient tensor
-   - :math:`k_d`: Detachment rate (bond breaking)
-   - :math:`k_a`: Attachment rate (bond formation)
+   - :math:`k_d`: Detachment rate (broken chains reform unstretched at the same rate)
 
 Attachment vs Detachment Kinetics
 ----------------------------------
@@ -163,27 +162,29 @@ Attachment vs Detachment Kinetics
 
 .. math::
 
-   k_d = k_{d,0} = \text{constant}, \quad k_a = k_{a,0} = \text{constant}
+   k_d = \text{constant}
 
-Suitable for: Weak forces, low strain rates, thermoactivated processes
+Suitable for: Weak forces, low strain rates, thermoactivated processes.
+With linear chains this gives a constant steady shear viscosity and no startup overshoot.
 
 **Force-Enhanced Detachment (Bell Model)**:
 
 .. math::
 
-   k_d = k_{d,0} \exp\left(\frac{F}{F_{\text{ref}}}\right)
+   k_d = k_{d,0} \exp\left[\nu \left(\sqrt{\mathrm{tr}\,\mu / 3} - 1\right)\right]
 
-where :math:`F` is the force on the chain. Higher force → faster detachment → shear thinning
+where :math:`\nu` is the force sensitivity. Higher stretch → faster detachment → shear thinning
 
 Suitable for: Load-bearing networks, materials with force-sensitive bonds
 
-**FENE Extensibility Limit**:
+**FENE-P Extensibility Limit**:
 
 .. math::
 
-   F = \frac{k_B T}{b} \frac{r/r_{\max}}{1 - (r/r_{\max})^2}
+   \sigma = G_0 \, \frac{L_{\max}^2}{L_{\max}^2 - \mathrm{tr}\,\mu + 3} (\mu - I)
 
-Chains stiffen as they approach maximum extension :math:`r_{\max}`
+Chains stiffen as :math:`\mathrm{tr}\,\mu - 3` approaches :math:`L_{\max}^2`. In ``VLBVariant`` the
+prefactor of :math:`(\mu - I)` also enters the relaxation term, :math:`k_d (I - f\mu)`.
 
 Suitable for: Materials showing strain stiffening at large deformations
 
@@ -196,8 +197,8 @@ states or kinetics. Total stress is the sum over all populations.
 TNT SingleMode — Basic Transient Network
 -----------------------------------------
 
-The simplest transient network model: one population of chains with stress-dependent
-detachment.
+The simplest transient network model: one population of chains with a constant bond
+lifetime by default. Stretch-dependent breakage is selected with ``breakage=``.
 
 .. code-block:: python
 
@@ -206,28 +207,29 @@ detachment.
    model = TNTSingleMode()
    model.fit(omega, G_star, test_mode='oscillation')
 
-   G_0 = model.parameters.get_value('G_0')
-   k_d_0 = model.parameters.get_value('k_d_0')
-   beta = model.parameters.get_value('beta')
+   G = model.parameters.get_value('G')
+   tau_b = model.parameters.get_value('tau_b')
 
-   tau_net = 1.0 / k_d_0
-   print(f"Network relaxation time: {tau_net:.2f} s")
+   print(f"Network relaxation time: {tau_b:.2f} s")
 
 **Parameters:**
 
-- :math:`G_0` (Pa): Network modulus (number density :math:`\times k_B T`)
-- **k_d_0** (:math:`\text{s}^{-1}`): Baseline detachment rate (inverse lifetime)
-- **beta** (dimensionless): Nonlinearity parameter (stress-enhanced detachment)
+- **G** (Pa): Network modulus (number density :math:`\times k_B T`)
+- **tau_b** (s): Bond lifetime
+- **eta_s** (Pa·s): Solvent viscosity
+- Variant-dependent: **nu** (``breakage="bell"``), **m_break** (``"power_law"``),
+  **kappa** (``"stretch_creation"``), **L_max** (``stress_type="fene"``)
 
 **Physics:**
 
-Chain population :math:`\phi` evolves as:
+With constant breakage, the conformation tensor :math:`S` evolves as:
 
 .. math::
 
-   \frac{d\phi}{dt} = -k_d(\sigma) \phi + k_a (1 - \phi)
+   \frac{dS}{dt} = \kappa \cdot S + S \cdot \kappa^T + \frac{I - S}{\tau_b}
 
-where :math:`k_d = k_{d,0} \times (1 + \beta|\sigma/G_0|)`
+and the stress is :math:`\sigma = G (S - I)` plus the solvent term
+:math:`\eta_s \dot{\gamma}` in shear.
 
 **Use for:**
 
@@ -279,7 +281,7 @@ This gives **single effective mode** despite two processes.
 **Characteristic features:**
 
 - Single Maxwell peak in :math:`G'`, :math:`G''` vs :math:`\omega`
-- Shear thinning at high rates (breakage accelerated)
+- ``TNTCates`` predicts a linear (Newtonian) steady flow curve, with no shear thinning
 - Stress plateau in startup shear
 
 **Use for:**
@@ -310,19 +312,23 @@ Only bridges contribute to stress.
    model = TNTLoopBridge()
    model.fit(omega, G_star, test_mode='oscillation')
 
-   phi_bridge_0 = model.parameters.get_value('phi_bridge_0')
-   k_detach = model.parameters.get_value('k_detach')
-   k_attach = model.parameters.get_value('k_attach')
+   f_B_eq = model.parameters.get_value('f_B_eq')
+   tau_b = model.parameters.get_value('tau_b')
+   tau_a = model.parameters.get_value('tau_a')
 
-   print(f"Equilibrium bridge fraction: {phi_bridge_0:.2f}")
-   print(f"Bridge lifetime: {1.0/k_detach:.2f} s")
+   print(f"Equilibrium bridge fraction: {f_B_eq:.2f}")
+   print(f"Bridge conformation relaxation time: {tau_b:.2f} s")
+   print(f"Loop attachment time: {tau_a:.2f} s")
 
 **Parameters:**
 
-- :math:`G_0` (Pa): Modulus scale (bridge contribution)
-- **k_detach** (:math:`\text{s}^{-1}`): Bridge → loop detachment rate
-- **k_attach** (:math:`\text{s}^{-1}`): Loop → bridge attachment rate
-- **phi_bridge_0** (dimensionless): Equilibrium bridge fraction
+- **G** (Pa): Network modulus of the fully bridged state
+- **tau_b** (s): Relaxation time of the bridge conformation (the bridge-to-loop rate at rest
+  is set by ``tau_a`` and ``f_B_eq``, see below)
+- **tau_a** (s): Loop → bridge attachment time
+- **nu** (dimensionless): Bell force sensitivity
+- **f_B_eq** (dimensionless): Equilibrium bridge fraction
+- **eta_s** (Pa·s): Solvent viscosity
 
 **Physics:**
 
@@ -330,7 +336,9 @@ Two populations with interconversion:
 
 .. math::
 
-   \text{Bridge} \overset{k_{\text{detach}}}{\underset{k_{\text{attach}}}{\rightleftharpoons}} \text{Loop}
+   \frac{df_B}{dt} = \frac{1 - f_B}{\tau_a}
+   - f_B \, \frac{1 - f_B^{eq}}{f_B^{eq} \tau_a} \, e^{\nu (\lambda - 1)},
+   \quad \lambda = \sqrt{\mathrm{tr}\,S / 3}
 
 Under flow:
 
@@ -340,7 +348,8 @@ Under flow:
 
 **Characteristic features:**
 
-- Two-mode relaxation (fast: detachment, slow: loop/bridge exchange)
+- Single Maxwell mode in SAOS (modulus :math:`G f_B^{eq}`, time :math:`\tau_b`);
+  loop/bridge exchange appears only at finite deformation
 - Stronger shear thinning than single-mode TNT
 - Stress overshoot in startup more pronounced
 
@@ -368,15 +377,14 @@ broad relaxation spectra without assuming specific microstructure.
 
    for i in range(3):
        G_i = model.parameters.get_value(f'G_{i}')
-       k_d_i = model.parameters.get_value(f'k_d_{i}')
-       tau_i = 1.0 / k_d_i
+       tau_i = model.parameters.get_value(f'tau_b_{i}')
        print(f"Species {i}: G = {G_i:.1f} Pa, τ = {tau_i:.2e} s")
 
 **Parameters:**
 
 - **G_i** (Pa): Modulus contribution of species :math:`i`
-- **k_d_i** (:math:`\text{s}^{-1}`): Detachment rate of species :math:`i`
-- **(Optional) beta** (dimensionless): Shared nonlinearity parameter
+- **tau_b_i** (s): Bond lifetime of species :math:`i`
+- **eta_s** (Pa·s): Shared solvent viscosity
 
 Total: :math:`2N + 1` parameters for :math:`N` species
 
@@ -386,9 +394,9 @@ Each species evolves independently:
 
 .. math::
 
-   \frac{d\phi_i}{dt} = -k_{d,i}(\sigma_i) \phi_i + k_{a,i} (1 - \phi_i)
+   \frac{dS_i}{dt} = \kappa \cdot S_i + S_i \cdot \kappa^T + \frac{I - S_i}{\tau_{b,i}}
 
-Total stress: :math:`\sigma_{\text{total}} = \sum G_i \phi_i`
+Total stress: :math:`\sigma = \sum_i G_i (S_i - I)`, plus :math:`\eta_s \dot{\gamma}` in shear
 
 **Use for:**
 
@@ -415,35 +423,31 @@ the backbone. Captures both chain relaxation and association/dissociation.
 
    from rheojax.models import TNTStickyRouse
 
-   model = TNTStickyRouse()
+   model = TNTStickyRouse(n_modes=3)
    model.fit(omega, G_star, test_mode='oscillation')
 
-   G_0 = model.parameters.get_value('G_0')
-   tau_R = model.parameters.get_value('tau_R')
-   tau_s = model.parameters.get_value('tau_s')
-   N_s = model.parameters.get_value('N_s')
+   for k in range(3):
+       G_k = model.parameters.get_value(f'G_{k}')
+       tau_R_k = model.parameters.get_value(f'tau_R_{k}')
+       print(f"Mode {k}: G = {G_k:.1f} Pa, Rouse time = {tau_R_k:.2e} s")
 
-   print(f"Rouse time: {tau_R:.2e} s")
+   tau_s = model.parameters.get_value('tau_s')
    print(f"Sticker lifetime: {tau_s:.2e} s")
-   print(f"Stickers per chain: {N_s:.0f}")
 
 **Parameters:**
 
-- :math:`G_0` (Pa): Plateau modulus
-- **tau_R** (s): Longest Rouse relaxation time
+- **G_k** (Pa): Modulus of Rouse mode :math:`k`
+- **tau_R_k** (s): Rouse relaxation time of mode :math:`k`
 - **tau_s** (s): Sticker association lifetime
-- **N_s** (dimensionless): Number of stickers per chain
+- **eta_s** (Pa·s): Solvent viscosity
 
 **Physics:**
 
-Two contributions to stress:
+A multi-mode Maxwell model in which the sticker lifetime adds to every Rouse time:
 
-1. **Rouse modes**: Chain internal relaxation (modes :math:`p = 1, 2, \ldots, N_s`)
-2. **Sticker network**: Elastic contribution from associations
+.. math::
 
-Relaxation times: :math:`\tau_p = \tau_R / p^2` (Rouse spectrum)
-
-Effective modulus combines Rouse + sticker contributions
+   \tau_{\text{eff},k} = \tau_{R,k} + \tau_s
 
 **Characteristic features:**
 
@@ -480,21 +484,16 @@ variants extend this base model.
    model = VLBLocal()
    model.fit(omega, G_star, test_mode='oscillation')
 
-   G_0 = model.parameters.get_value('G_0')
-   k_d_0 = model.parameters.get_value('k_d_0')
-   k_a_0 = model.parameters.get_value('k_a_0')
+   G0 = model.parameters.get_value('G0')
+   k_d = model.parameters.get_value('k_d')
 
-   tau_d = 1.0 / k_d_0
-   tau_a = 1.0 / k_a_0
-   print(f"Detachment time: {tau_d:.2f} s")
-   print(f"Attachment time: {tau_a:.2f} s")
+   print(f"Network modulus: {G0:.1f} Pa")
+   print(f"Detachment time: {1.0 / k_d:.2f} s")
 
 **Parameters:**
 
-- :math:`G_0` (Pa): Network modulus
-- **k_d_0** (:math:`\text{s}^{-1}`): Baseline detachment rate
-- **k_a_0** (:math:`\text{s}^{-1}`): Attachment rate
-- **(Optional) beta** (dimensionless): Nonlinearity parameter
+- **G0** (Pa): Network modulus
+- **k_d** (:math:`\text{s}^{-1}`): Detachment rate
 
 **Governing equations:**
 
@@ -502,7 +501,7 @@ Distribution tensor evolution:
 
 .. math::
 
-   \frac{D\mu}{Dt} = \kappa \cdot \mu + \mu \cdot \kappa^T - k_d(\mu - I) + k_a(I - \mu)
+   \frac{D\mu}{Dt} = \kappa \cdot \mu + \mu \cdot \kappa^T + k_d(I - \mu)
 
 Stress:
 
@@ -514,9 +513,9 @@ For SAOS at frequency :math:`\omega`:
 
 .. math::
 
-   G^*(\omega) = \frac{G_0 i\omega}{i\omega + k_d + k_a}
+   G^*(\omega) = \frac{G_0 i\omega}{i\omega + k_d}
 
-This gives single Maxwell mode with :math:`\tau = 1/(k_d + k_a)`
+This gives single Maxwell mode with :math:`\tau = 1/k_d`
 
 **Use for:**
 
@@ -529,8 +528,8 @@ This gives single Maxwell mode with :math:`\tau = 1/(k_d + k_a)`
 
 .. note::
 
-   VLB Local with constant :math:`k_d`, :math:`k_a` is mathematically equivalent to TNT SingleMode
-   with :math:`\beta=0`. The difference is formalism: tensor (VLB) vs population (TNT).
+   VLB Local is mathematically equivalent to TNT SingleMode with constant breakage,
+   :math:`\tau_b = 1/k_d` and :math:`\eta_s = 0`.
 
 VLB MultiNetwork — Multiple Parallel Networks
 ----------------------------------------------
@@ -542,28 +541,29 @@ for polydisperse systems or multi-component materials.
 
    from rheojax.models import VLBMultiNetwork
 
-   model = VLBMultiNetwork(n_networks=3)
+   model = VLBMultiNetwork(n_modes=3)
    model.fit(omega, G_star, test_mode='oscillation')
 
    for i in range(3):
-       G_i = model.parameters.get_value(f'G_0_{i}')
-       k_d_i = model.parameters.get_value(f'k_d_0_{i}')
+       G_i = model.parameters.get_value(f'G_{i}')
+       k_d_i = model.parameters.get_value(f'k_d_{i}')
        tau_i = 1.0 / k_d_i
        print(f"Network {i}: G = {G_i:.1f} Pa, τ = {tau_i:.2e} s")
 
 **Parameters:**
 
-- **G_0_i** (Pa): Modulus of network :math:`i`
-- **k_d_0_i** (:math:`\text{s}^{-1}`): Detachment rate of network :math:`i`
-- **k_a_0_i** (:math:`\text{s}^{-1}`): Attachment rate of network :math:`i`
+- **G_i** (Pa): Modulus of network :math:`i`
+- **k_d_i** (:math:`\text{s}^{-1}`): Detachment rate of network :math:`i`
+- **eta_s** (Pa·s): Solvent viscosity
+- **G_e** (Pa): Permanent network modulus (only with ``include_permanent=True``)
 
-Total: :math:`3N` parameters for :math:`N` networks
+Total: :math:`2N+1` parameters for :math:`N` networks (:math:`2N+2` with the permanent network)
 
 **Physics:**
 
 Each network :math:`i` has independent :math:`\mu_i` evolving according to VLB equation.
 
-Total stress: :math:`\sigma_{\text{total}} = \sum G_{0,i} (\mu_i - I)`
+Total stress: :math:`\sigma = \sum_i G_i (\mu_i - I)`, plus the optional permanent and solvent terms
 
 **Use for:**
 
@@ -584,46 +584,43 @@ Captures shear thinning and strain stiffening.
    from rheojax.models import VLBVariant
 
    # Bell model only
-   model = VLBVariant(include_bell=True, include_fene=False)
+   model = VLBVariant(breakage="bell")
    model.fit(gamma_dot, sigma, test_mode='flow_curve')
 
-   F_ref = model.parameters.get_value('F_ref')
-   print(f"Bell force scale: {F_ref:.2e} N")
+   nu = model.parameters.get_value('nu')
+   print(f"Bell force sensitivity: {nu:.2f}")
 
    # FENE model only
-   model_fene = VLBVariant(include_bell=False, include_fene=True)
+   model_fene = VLBVariant(stress_type="fene")
    model_fene.fit(gamma_dot, sigma, test_mode='flow_curve')
 
-   b = model_fene.parameters.get_value('b')
-   print(f"FENE parameter: {b:.1f} (dimensionless)")
+   L_max = model_fene.parameters.get_value('L_max')
+   print(f"FENE extensibility: {L_max:.1f} (dimensionless)")
 
    # Combined Bell + FENE
-   model_full = VLBVariant(include_bell=True, include_fene=True)
+   model_full = VLBVariant(breakage="bell", stress_type="fene")
 
-**Additional parameters:**
+**Parameters** (base: ``G0``, ``k_d_0``, ``eta_s``):
 
-- **F_ref** (N): Bell force scale (force-enhanced detachment)
-- **b** (dimensionless): FENE parameter (finite extensibility)
+- **nu** (dimensionless): Bell force sensitivity
+- **L_max** (dimensionless): FENE-P maximum extensibility
 
 **Bell model physics:**
 
-Force on chain: :math:`F = G_0 \times |\mu - I|`
+Detachment rate: :math:`k_d = k_{d,0} \exp[\nu (\lambda - 1)]` with
+:math:`\lambda = \sqrt{\mathrm{tr}\,\mu / 3}`
 
-Detachment rate: :math:`k_d = k_{d,0} \times \exp(F / F_{\text{ref}})`
+Higher stretch → faster detachment → shear thinning
 
-Higher stretch → higher force → faster detachment → shear thinning
-
-**FENE physics:**
-
-Chain spring force:
+**FENE-P physics:**
 
 .. math::
 
-   F = \frac{k_B T}{b} \frac{\lambda}{1 - \lambda^2}
+   \sigma = G_0 f (\mu - I), \quad f = \frac{L_{\max}^2}{L_{\max}^2 - \mathrm{tr}\,\mu + 3}
 
-where :math:`\lambda = r/r_{\max}` is normalized extension
-
-As :math:`\lambda \to 1`: Force diverges (chains cannot extend beyond :math:`r_{\max}`) → strain stiffening
+As :math:`\mathrm{tr}\,\mu - 3 \to L_{\max}^2`, :math:`f` diverges → strain stiffening. In ``VLBVariant``
+:math:`f` also enters the relaxation term:
+:math:`D\mu/Dt = \kappa \cdot \mu + \mu \cdot \kappa^T + k_d(I - f\mu)`
 
 **Characteristic features:**
 
@@ -640,39 +637,38 @@ As :math:`\lambda \to 1`: Force diverges (chains cannot extend beyond :math:`r_{
 
 **Notebooks**: ``examples/vlb/08-09``
 
-VLB Nonlocal — Spatial PDE for Shear Banding
----------------------------------------------
+VLB Nonlocal — Spatial PDE
+--------------------------
 
-PDE extension with **spatial coupling** to capture heterogeneous flow. Predicts shear
-banding when constitutive curve is non-monotonic.
+PDE extension with **spatial coupling** to resolve flow across the gap.
 
 .. code-block:: python
 
    from rheojax.models import VLBNonlocal
 
-   model = VLBNonlocal(n_points=51, gap_width=1e-3)
+   model = VLBNonlocal(breakage="bell", n_points=51, gap_width=1e-3)
 
-   # Simulate steady shear with banding
+   # Simulate steady shear
    result = model.simulate_steady_shear(
        gamma_dot_avg=5.0,
        t_end=100.0
    )
 
-   # Extract spatial profiles
+   # Extract spatial profiles (result['gamma_dot'] has shape (n_times, n_points))
    y_coords = result['y']
-   gamma_dot_profile = result['gamma_dot_profile']
+   gamma_dot_profile = result['gamma_dot'][-1]
 
-   # Detect banding
+   # Check uniformity across the gap
    banding = model.detect_banding(result, threshold=0.1)
-   if banding['is_banded']:
-       print(f"Shear banding detected!")
-       print(f"High-rate band fraction: {banding['high_fraction']:.2f}")
+   print(f"Banding: {banding['is_banding']}")
 
-**Additional parameters:**
+**Settings and parameters:**
 
-- **n_points** (int): Spatial discretization (default: 51)
-- **D** (:math:`\text{m}^2/\text{s}`): Stress diffusion coefficient
-- **gap_width** (m): Gap width for spatial domain
+- **n_points** (int, constructor): Spatial discretization (default: 51)
+- **gap_width** (m, constructor): Gap width for spatial domain
+- **D_mu** (:math:`\text{m}^2/\text{s}`, parameter): Distribution tensor diffusivity
+
+``VLBNonlocal`` is simulation-only: ``fit()`` and ``predict()`` raise ``NotImplementedError``.
 
 **Physics:**
 
@@ -682,28 +678,23 @@ PDE evolution:
 
 .. math::
 
-   \frac{\partial \mu}{\partial t} = \ldots + D \frac{\partial^2 \mu}{\partial y^2}
+   \frac{\partial \mu}{\partial t} = \ldots + D_\mu \frac{\partial^2 \mu}{\partial y^2}
 
-Stress diffusion term couples neighboring spatial points.
+The diffusion term couples neighboring spatial points.
 
-When :math:`d\sigma/d\dot{\gamma} < 0` (non-monotonic constitutive curve): **Instability** → shear banding
-
-Material separates into coexisting bands:
-   - Low-rate band: high viscosity
-   - High-rate band: low viscosity
+Steady shear banding needs a non-monotonic flow curve (:math:`d\sigma/d\dot{\gamma} < 0`).
+The VLB flow curve is monotonic for every :math:`\nu`, with linear or FENE-P stress, so
+``VLBNonlocal`` does not predict steady shear bands.
 
 **Use for:**
 
-- Materials showing heterogeneous flow under shear
-- Wormlike micelles (common banding systems)
-- Materials with non-monotonic flow curves
 - Spatially-resolved predictions (not just bulk averages)
 
 **Notebooks**: ``examples/vlb/10``
 
 .. warning::
 
-   Shear banding simulations are computationally expensive (PDE solve at each timestep).
+   Nonlocal simulations are computationally expensive (PDE solve at each timestep).
    Use coarse spatial discretization (n_points=21-51) for exploratory work, refine
    (n_points=101-201) for quantitative predictions.
 
@@ -727,15 +718,15 @@ Use the same model to predict all rheological tests:
    G_star_data = ...  # Complex modulus data
    model.fit(omega, G_star_data, test_mode='oscillation')
 
-   # 2. Predict stress relaxation
+   # 2. Predict stress relaxation after cessation of steady shear
    t = np.logspace(-2, 2, 100)
-   G_t = model.predict(t, test_mode='relaxation')
+   sigma_relax = model.predict(t, test_mode='relaxation', gamma_dot=1.0)
 
    # 3. Predict flow curve
    gamma_dot = np.logspace(-3, 2, 50)
    sigma = model.predict(gamma_dot, test_mode='flow_curve')
 
-   # 4. Predict startup shear (stress overshoot)
+   # 4. Predict startup shear
    t_startup = np.linspace(0, 50, 500)
    sigma_startup = model.predict(
        t_startup,
@@ -764,21 +755,17 @@ The network relaxation time is a key physical parameter:
    model = VLBLocal()
    model.fit(omega, G_star, test_mode='oscillation')
 
-   k_d = model.parameters.get_value('k_d_0')
-   k_a = model.parameters.get_value('k_a_0')
-
-   # Total relaxation rate
-   k_total = k_d + k_a
-   tau_net = 1.0 / k_total
+   k_d = model.parameters.get_value('k_d')
+   tau_net = 1.0 / k_d
 
    print(f"Network relaxation time: {tau_net:.2f} s")
 
    # Compare to crossover frequency from SAOS
-   omega_c = k_total
+   omega_c = k_d
    print(f"Crossover frequency: {omega_c:.2f} rad/s")
 
-   # Verify: at ω = ω_c, G' ≈ G''
-   G_star_crossover = model.predict(omega_c, test_mode='oscillation')
+   # Verify: at ω = ω_c, G' = G''
+   G_star_crossover = model.predict(np.array([omega_c]), test_mode='oscillation')[0]
    print(f"G' = {np.real(G_star_crossover):.1f} Pa")
    print(f"G'' = {np.imag(G_star_crossover):.1f} Pa")
 
@@ -795,7 +782,11 @@ depend on network kinetics.
    import numpy as np
    import matplotlib.pyplot as plt
 
-   model = TNTSingleMode(G_0=1000.0, k_d_0=1.0, beta=0.5)
+   # Overshoot needs stretch-dependent breakage; constant breakage gives none
+   model = TNTSingleMode(breakage="bell")
+   model.parameters.set_value('G', 1000.0)
+   model.parameters.set_value('tau_b', 1.0)
+   model.parameters.set_value('nu', 3.0)
 
    # Simulate startup at different shear rates
    t = np.linspace(0, 10, 500)
@@ -839,14 +830,15 @@ depend on network kinetics.
 
 **Key insights:**
 
-- Overshoot time scales with network relaxation: :math:`t_{\text{overshoot}} \approx \tau_{\text{net}}`
+- Overshoot needs :math:`\dot{\gamma} \tau_b \gtrsim 1`; at 0.1 s⁻¹ the stress is monotonic and the
+  printed "peak" is just the last point
 - Higher shear rate → larger overshoot (more chain stretch before breaking)
-- In strain-space (not time), overshoot occurs at similar strain across rates
+- In strain-space (not time), the peaks fall at a strain of a few units (about 2 to 3 here)
 
 Bayesian Inference for Network Parameters
 ==========================================
 
-Network parameters (:math:`k_d`, :math:`k_a`, :math:`G_0`) often exhibit correlations. Bayesian inference
+Network parameters (:math:`k_d`, :math:`G_0`) often exhibit correlations. Bayesian inference
 quantifies parameter uncertainty and identifies non-identifiability.
 
 Basic Bayesian Workflow
@@ -861,7 +853,7 @@ Basic Bayesian Workflow
    model = VLBLocal()
    model.fit(omega, G_star, test_mode='oscillation')
 
-   # 2. Bayesian inference with warm-start
+   # 2. Bayesian inference
    result = model.fit_bayesian(
        omega, G_star,
        test_mode='oscillation',
@@ -893,7 +885,8 @@ Using BayesianPipeline for Complete Workflow
    from rheojax.pipeline.bayesian import BayesianPipeline
 
    pipeline = (BayesianPipeline()
-       .load('wormlike_micelles.csv', x_col='omega', y_col='G_star')
+       .load('wormlike_micelles.csv', x_col='omega',
+             y_cols=['G_prime', 'G_double_prime'], test_mode='oscillation')
        .fit_nlsq('tnt_cates')
        .fit_bayesian(num_samples=2000, num_warmup=1000))
 
@@ -905,8 +898,8 @@ Using BayesianPipeline for Complete Workflow
        .plot_rank(show=False).save_figure('rank.pdf')
        .plot_ess(kind='local', show=False).save_figure('ess.pdf'))
 
-   # Save results
-   pipeline.save('bayesian_results.hdf5')
+   # Save the pipeline data
+   pipeline.save('bayesian_data.hdf5')
 
 Detecting Parameter Correlations
 ---------------------------------
@@ -918,15 +911,16 @@ Network parameters often show correlations:
    import numpy as np
 
    # Extract posterior samples
-   G_0_samples = result.posterior_samples['G_0']
-   k_d_samples = result.posterior_samples['k_d_0']
+   # `result` is the VLBLocal fit_bayesian result from above
+   G0_samples = result.posterior_samples['G0']
+   k_d_samples = result.posterior_samples['k_d']
 
    # Compute correlation
-   correlation = np.corrcoef(G_0_samples, k_d_samples)[0, 1]
-   print(f"Correlation(G_0, k_d_0): {correlation:.3f}")
+   correlation = np.corrcoef(G0_samples, k_d_samples)[0, 1]
+   print(f"Correlation(G0, k_d): {correlation:.3f}")
 
-   # Visualize with pair plot
-   pipeline.plot_pair(var_names=['G_0', 'k_d_0'], divergences=True)
+   # Pair plot for the TNT Cates pipeline above
+   pipeline.plot_pair(var_names=['G_0', 'tau_break'], divergences=True)
 
 **Interpretation:**
 
@@ -937,7 +931,6 @@ Network parameters often show correlations:
 **Common correlations:**
 
 - :math:`G_0` and :math:`k_d`: Both affect modulus magnitude and timescale
-- :math:`k_d` and :math:`k_a`: Combined determine network relaxation time
 
 Visualization and Analysis
 ===========================
@@ -954,11 +947,10 @@ Plot steady-shear flow curves showing shear thinning:
    import matplotlib.pyplot as plt
 
    # Model with Bell force-enhanced detachment
-   model = VLBVariant(include_bell=True, include_fene=False)
-   model.parameters.set_value('G_0', 1000.0)
+   model = VLBVariant(breakage="bell")
+   model.parameters.set_value('G0', 1000.0)
    model.parameters.set_value('k_d_0', 1.0)
-   model.parameters.set_value('k_a_0', 0.1)
-   model.parameters.set_value('F_ref', 1e-10)  # Bell force scale
+   model.parameters.set_value('nu', 3.0)  # Bell force sensitivity
 
    gamma_dot = np.logspace(-3, 3, 100)
    sigma = model.predict(gamma_dot, test_mode='flow_curve')
@@ -1029,7 +1021,7 @@ Compare multiple TNT/VLB models on same data:
        ax.loglog(omega, np.imag(G_fit), '--', label=f"{name} G''", alpha=0.7)
 
        # Report R²
-       r_squared = model._last_fit_result.r_squared
+       r_squared = model.get_nlsq_result().r_squared
        print(f"{name}: R² = {r_squared:.4f}")
 
    ax.set_xlabel('ω (rad/s)')
@@ -1041,8 +1033,8 @@ Compare multiple TNT/VLB models on same data:
    plt.tight_layout()
    plt.savefig('saos_model_comparison.png', dpi=150)
 
-Shear Banding Visualization (Nonlocal)
----------------------------------------
+Spatial Profile Visualization (Nonlocal)
+-----------------------------------------
 
 .. code-block:: python
 
@@ -1050,13 +1042,12 @@ Shear Banding Visualization (Nonlocal)
    import numpy as np
    import matplotlib.pyplot as plt
 
-   model = VLBNonlocal(n_points=51, gap_width=1e-3)
+   model = VLBNonlocal(breakage="bell", n_points=51, gap_width=1e-3)
 
-   # Parameters that produce banding (non-monotonic flow curve)
-   model.parameters.set_value('G_0', 1000.0)
+   # The flow curve is monotonic, so the profile stays uniform (no banding)
+   model.parameters.set_value('G0', 1000.0)
    model.parameters.set_value('k_d_0', 1.0)
-   model.parameters.set_value('k_a_0', 0.5)
-   model.parameters.set_value('beta', 1.5)  # Strong nonlinearity
+   model.parameters.set_value('nu', 5.0)
 
    # Simulate steady shear
    result = model.simulate_steady_shear(
@@ -1065,8 +1056,7 @@ Shear Banding Visualization (Nonlocal)
    )
 
    y = result['y']
-   gamma_dot_profile = result['gamma_dot_profile']
-   sigma_profile = result['stress_profile']
+   gamma_dot_profile = result['gamma_dot'][-1]  # final profile
 
    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
 
@@ -1074,34 +1064,23 @@ Shear Banding Visualization (Nonlocal)
    axes[0].plot(y * 1e3, gamma_dot_profile)
    axes[0].set_xlabel('Position y (mm)')
    axes[0].set_ylabel('Local Shear Rate (s⁻¹)')
-   axes[0].set_title('Shear Banding: Spatial Profile')
+   axes[0].set_title('Shear Rate Profile')
    axes[0].grid(True, alpha=0.3)
 
-   # Stress profile (should be constant)
-   axes[1].plot(y * 1e3, sigma_profile)
-   axes[1].set_xlabel('Position y (mm)')
-   axes[1].set_ylabel('Local Stress (Pa)')
-   axes[1].set_title('Stress Profile (Plateau)')
+   # Wall stress vs time (spatially uniform across the gap)
+   axes[1].plot(result['t'], result['stress'])
+   axes[1].set_xlabel('Time (s)')
+   axes[1].set_ylabel('Stress (Pa)')
+   axes[1].set_title('Stress Evolution')
    axes[1].grid(True, alpha=0.3)
 
-   # Detect bands
+   # Check uniformity across the gap
    banding = model.detect_banding(result, threshold=0.1)
-   if banding['is_banded']:
-       low_idx = banding['low_band_indices']
-       high_idx = banding['high_band_indices']
-
-       axes[0].axvspan(y[low_idx[0]]*1e3, y[low_idx[-1]]*1e3,
-                       alpha=0.2, color='blue', label='Low-rate band')
-       axes[0].axvspan(y[high_idx[0]]*1e3, y[high_idx[-1]]*1e3,
-                       alpha=0.2, color='red', label='High-rate band')
-       axes[0].legend()
-
-       print(f"Banding detected!")
-       print(f"Low band: {len(low_idx)} points")
-       print(f"High band: {len(high_idx)} points")
+   print(f"Banding: {banding['is_banding']}")
+   print(f"Shear rate contrast: {banding['band_contrast']:.2f}")
 
    plt.tight_layout()
-   plt.savefig('shear_banding_profile.png', dpi=150)
+   plt.savefig('shear_rate_profile.png', dpi=150)
 
 Model Comparison Table
 ======================
@@ -1123,14 +1102,14 @@ Model Comparison Table
      - Chain populations (loops, bridges)
      - End-to-end vector distribution
    * - **Force Effects**
-     - Stress-dependent rates
+     - Stretch-dependent rates
      - Bell model, FENE extensibility
    * - **Spatial Variation**
      - Not available
      - Nonlocal PDE variant
    * - **Parameter Count**
-     - 3--5 (single mode), :math:`2N+1` (multi)
-     - 3-4 (basic), 5-6 (Bell+FENE)
+     - 3--5 (single mode), :math:`2N+1` (multi-species)
+     - 2 (local), 3--7 (variants), :math:`2N+1` (multi-network)
    * - **Best For**
      - Discrete microstructures
      - Continuum mechanics, force sensitivity
@@ -1154,9 +1133,6 @@ Model Comparison Table
    * - **Strain-Stiffening Gels**
      - VLB Variant (FENE)
      - Finite extensibility
-   * - **Shear Banding Systems**
-     - VLB Nonlocal
-     - Spatial coupling, PDE
    * - **Polydisperse Networks**
      - TNT MultiSpecies or VLB MultiNetwork
      - Multiple relaxation times
@@ -1190,17 +1166,12 @@ relaxation time**. Real materials often have:
 
 Use MultiSpecies/MultiNetwork for materials with broad :math:`G'`, :math:`G''` peaks.
 
-Shear Banding Prediction Limitations
--------------------------------------
+No Steady Shear Banding
+------------------------
 
-VLB Nonlocal predicts banding from **constitutive instability** (non-monotonic flow curve),
-but real shear banding involves:
-
-- **Concentration coupling** (density variations)
-- **Normal stress effects** (:math:`N_1`, :math:`N_2`)
-- **Structural heterogeneity** (pre-existing defects)
-
-Nonlocal VLB is a starting point; compare with experiments for validation.
+The VLB flow curve is monotonic, so ``VLBNonlocal`` has no constitutive instability and
+does not predict steady shear bands. For banding materials, use a model with a
+non-monotonic flow curve.
 
 No Entanglement Effects
 ------------------------
@@ -1214,7 +1185,7 @@ entangled transient networks (e.g., entangled wormlike micelles), use:
 Parameter Identifiability
 --------------------------
 
-Network parameters (:math:`G_0`, :math:`k_d`, :math:`k_a`) can be **correlated**, especially from SAOS data alone.
+Network parameters (:math:`G_0`, :math:`k_d`) can be **correlated**, especially from SAOS data alone.
 
 **Best practices:**
 
@@ -1268,7 +1239,7 @@ VLB Framework Tutorials
 
 8. Bell model (force-enhanced detachment, shear thinning)
 9. FENE model (finite extensibility, strain stiffening)
-10. Nonlocal PDE (shear banding prediction)
+10. Nonlocal PDE
 
 Each notebook includes:
 
@@ -1348,7 +1319,7 @@ Model Documentation
 - :doc:`/models/tnt/index` — TNT model family reference
 - :doc:`/models/vlb/index` — VLB model family reference
 - :doc:`/models/vlb/vlb_variant` — Bell and FENE extensions
-- :doc:`/models/vlb/vlb_nonlocal` — Spatial PDE for shear banding
+- :doc:`/models/vlb/vlb_nonlocal` — Spatial PDE
 
 Related Topics
 --------------

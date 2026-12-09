@@ -99,11 +99,11 @@ Always validate fits using these four criteria:
 
 .. code-block:: python
 
-   # Check physical bounds
-   G0 = model.parameters.get_value('G0')
-   tau = model.parameters.get_value('tau')
+   # Check physical bounds (FractionalZenerSolidSolid from above)
+   Ge = model.parameters.get_value('Ge')
+   tau = model.parameters.get_value('tau_alpha')
 
-   assert 1e0 < G0 < 1e10, f"G0={G0:.2e} Pa out of range"
+   assert 1e0 < Ge < 1e10, f"Ge={Ge:.2e} Pa out of range"
    assert 1e-6 < tau < 1e6, f"tau={tau:.2e} s unrealistic"
 
 4. Compatibility Checking (NEW v0.2.0)
@@ -118,8 +118,8 @@ Always validate fits using these four criteria:
    )
 
    if not compat['compatible']:
-       print(f"Warning: {compat['message']}")
-       print(f"Alternatives: {compat['alternatives']}")
+       print(f"Warnings: {compat['warnings']}")
+       print(f"Alternatives: {compat['recommendations']}")
 
 **What it checks**: Decay type (exponential vs power-law), material type (liquid vs solid vs gel)
 

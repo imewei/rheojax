@@ -311,7 +311,7 @@ These models are the most versatile, capable of simulating complex non-linear tr
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 *   **TNT:** Five variants for different network architectures: single-mode, wormlike micelles (Cates), telechelic loop-bridge, multi-species, and sticky Rouse chains.
-*   **VLB:** Distribution tensor formulation tracking chain end-to-end vector statistics. Variants include Bell force-sensitivity, FENE chain extensibility, and nonlocal PDE for shear banding.
+*   **VLB:** Distribution tensor formulation tracking chain end-to-end vector statistics. Variants include Bell force-sensitivity, FENE chain extensibility, and a nonlocal PDE that resolves profiles across the gap. The VLB Bell flow curve is monotonic, so it does not predict shear banding.
 
 11. Vitrimer Models (HVM, HVNM)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

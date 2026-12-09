@@ -85,7 +85,7 @@ Arrhenius Equation
 
 .. math::
 
-   \log(a_T) = \frac{E_a}{R} \left( \frac{1}{T} - \frac{1}{T_{\text{ref}}} \right)
+   \ln(a_T) = \frac{E_a}{R} \left( \frac{1}{T} - \frac{1}{T_{\text{ref}}} \right)
 
 **Parameters**:
    - :math:`E_a`: Activation energy (J/mol)
@@ -219,7 +219,7 @@ Fit adjacent curves, find their **intersection** in the overlap or gap region, c
 
        data = RheoData(
            x=omega,
-           y=np.column_stack([G_prime, G_double_prime]),
+           y=G_prime + 1j * G_double_prime,  # complex modulus G*
            domain='frequency',
            metadata={'temperature': T + 273.15}  # Kelvin
        )
@@ -359,9 +359,9 @@ Hybrid Workflow: Auto → Validate → Refine with Manual
 
    plt.subplot(1, 2, 2)
    # Plot mastercurves
-   plt.loglog(mastercurve_auto.x, mastercurve_auto.y[:, 0], 'o',
+   plt.loglog(mastercurve_auto.x, mastercurve_auto.y.real, 'o',
               alpha=0.5, label="G' (auto)")
-   plt.loglog(mastercurve_wlf.x, mastercurve_wlf.y[:, 0], 's',
+   plt.loglog(mastercurve_wlf.x, mastercurve_wlf.y.real, 's',
               alpha=0.5, label="G' (WLF)")
    plt.xlabel('Shifted frequency (rad/s)')
    plt.ylabel("G' (Pa)")
@@ -450,7 +450,7 @@ Storage/Loss Modulus Master Curves
 
           data = RheoData(
               x=omega,
-              y=np.column_stack([E_prime, E_double_prime]),
+              y=E_prime + 1j * E_double_prime,  # complex modulus E*
               domain='frequency',
               metadata={'temperature': T + 273.15}
           )
@@ -469,8 +469,8 @@ Storage/Loss Modulus Master Curves
       import matplotlib.pyplot as plt
 
       omega_master = mastercurve.x
-      E_prime_master = mastercurve.y[:, 0]
-      E_double_prime_master = mastercurve.y[:, 1]
+      E_prime_master = mastercurve.y.real
+      E_double_prime_master = mastercurve.y.imag
 
       plt.figure(figsize=(10, 6))
       plt.loglog(omega_master, E_prime_master, 'o', label="E' (mastercurve)")
@@ -511,7 +511,7 @@ Complex Viscosity Master Curves
 
        data = RheoData(
            x=omega,
-           y=np.column_stack([G_prime, G_double_prime]),
+           y=G_prime + 1j * G_double_prime,
            domain='frequency',
            metadata={'temperature': T + 273.15}
        )
@@ -524,8 +524,8 @@ Complex Viscosity Master Curves
    # Complex viscosity
    omega_master = mastercurve.x
    G_star_master = mastercurve.y
-   G_prime = G_star_master[:, 0]
-   G_double_prime = G_star_master[:, 1]
+   G_prime = G_star_master.real
+   G_double_prime = G_star_master.imag
 
    eta_star = np.sqrt(G_prime**2 + G_double_prime**2) / omega_master
 

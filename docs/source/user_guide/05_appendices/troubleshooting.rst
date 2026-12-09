@@ -53,9 +53,9 @@ Problem: File Not Loading
 
 **Solutions**:
 
-1. Use auto_read(): ``data = auto_read('file.txt')``
+1. Use auto_load(): ``data = rheojax.io.auto_load('file.txt')``
 2. Check file encoding (UTF-8 vs. Latin-1)
-3. Try specific reader: ``read_trios()``, ``read_csv()``
+3. Try specific reader: ``load_trios()``, ``load_csv()``
 4. Verify file path (absolute vs. relative)
 
 Problem: Test Mode Not Detected
@@ -100,7 +100,7 @@ Problem: Low ESS (Effective Sample Size < 400)
 **Solutions**:
 
 1. Increase num_samples: ``fit_bayesian(num_samples=5000)``
-2. Use NLSQ warm-start (done automatically)
+2. Call ``fit()`` before ``fit_bayesian``: the NLSQ result is then the warm start
 3. Check for multimodal posterior
 4. Increase num_warmup
 
@@ -130,7 +130,7 @@ Quick Reference Flowchart
       │      └─→ Try complex model, check compatibility
       │
       ├─→ File loading issues
-      │      └─→ Use auto_read(), check encoding
+      │      └─→ Use auto_load(), check encoding
       │
       └─→ Model selection
              └─→ Use flowchart, compatibility checking

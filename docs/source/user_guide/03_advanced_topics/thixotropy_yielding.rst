@@ -276,7 +276,7 @@ Five Thixotropic Frameworks
    # lam starts at 1 (structured), decays → stress overshoots then relaxes
 
    # Simulate creep (viscosity bifurcation)
-   t, gamma, gamma_dot, lam = model.simulate_creep(sigma_0=50.0, t_end=500.0)
+   t, gamma, gamma_dot_t, lam = model.simulate_creep(sigma_0=50.0, t_end=500.0)
    # Above yield: lam→0, flows continuously
    # Below yield: lam→1, arrested after transient
 
@@ -315,7 +315,7 @@ Five Thixotropic Frameworks
 - **Tensorial stress**: [:math:`\tau_{xx}`, :math:`\tau_{yy}`, :math:`\tau_{xy}`] for normal stress differences (:math:`N_1`)
 - **Von Mises yield criterion**: :math:`\alpha = \max(0, 1 - \tau_y/|\tau|)`
 - **Fluidity aging**: :math:`df/dt = \text{aging} + b|\dot{\gamma}|^n \cdot \text{rejuvenation}`
-- **Two coupling modes**: "minimal" (:math:`\lambda = 1/f` only) vs "full" (:math:`\lambda + \tau_y(f)` aging yield)
+- **Two coupling modes**: "minimal" (:math:`\lambda = 1/(Gf)` only) vs "full" (:math:`\lambda + \tau_y(f)` aging yield)
 
 **Protocols supported:** FLOW_CURVE, STARTUP, CREEP, RELAXATION, OSCILLATION, LAOS
 
@@ -336,6 +336,7 @@ Five Thixotropic Frameworks
 .. code-block:: python
 
    from rheojax.models import FluiditySaramitoLocal, FluiditySaramitoNonlocal
+   import numpy as np
 
    # Local model with minimal coupling
    model = FluiditySaramitoLocal(coupling="minimal")
@@ -344,17 +345,17 @@ Five Thixotropic Frameworks
    # Predict normal stress differences
    N1, N2 = model.predict_normal_stresses(gamma_dot)
 
-   # Startup with thixotropic stress overshoot
-   strain, stress, fluidity = model.simulate_startup(t, gamma_dot, t_wait=100)
+   # Startup with thixotropic stress overshoot (scalar shear rate)
+   t = np.linspace(0.01, 100, 300)
+   strain, stress, fluidity = model.simulate_startup(t, gamma_dot=1.0, t_wait=100)
 
    # Nonlocal model for shear banding
-   nonlocal = FluiditySaramitoNonlocal(coupling="full", n_points=51)
-   result = nonlocal.simulate_steady_shear(gamma_dot_avg=10.0, t_end=500.0)
+   model_nl = FluiditySaramitoNonlocal(coupling="full", N_y=51)
+   _, bulk_stress, f_profile = model_nl.simulate_startup(t, gamma_dot=10.0)
 
-   # Detect banding from spatial profiles
-   banding = nonlocal.detect_banding(result, threshold=0.1)
-   if banding['is_banded']:
-       print(f"High-rate band fraction: {banding['high_fraction']:.2f}")
+   # Detect banding from the final fluidity profile
+   is_banded, cv, ratio = model_nl.detect_shear_bands(f_profile)
+   print(f"Banded: {is_banded} (CV = {cv:.2f}, f_max/f_min = {ratio:.1f})")
 
 **See:** :doc:`/models/fluidity/index`, `Fluidity examples <https://github.com/imewei/rheojax/tree/main/examples/fluidity>`__
 
@@ -409,21 +410,22 @@ where :math:`P(\sigma, t)` is the probability density of local stress values.
    # Fit to flow curve with yield stress
    model.fit(gamma_dot, sigma, test_mode='flow_curve')
 
-   # Extract yield stress
-   sigma_y = model.parameters.get_value('sigma_y')
-   print(f"Yield stress: {sigma_y:.1f} Pa")
+   # sigma_c is the local yield threshold, not the macroscopic yield stress.
+   # A macroscopic yield stress exists only for alpha < 0.5 (glass).
+   sigma_c = model.parameters.get_value('sigma_c')
+   print(f"Local yield threshold: {sigma_c:.1f} Pa ({model.get_phase_state()})")
 
    # SAOS prediction (G', G'')
    omega = np.logspace(-2, 2, 50)
-   G_star = model.predict(omega, test_mode='oscillation', return_components=True)
+   G_star = model.predict(omega, test_mode='oscillation')  # complex G' + iG''
 
    # Startup shear with yielding transient
    t = np.linspace(0.1, 100, 300)
    sigma_t = model.predict(t, test_mode='startup', gamma_dot=1.0)
 
 **Warning:**
-   HL model requires PDE solver (JAX lax.scan). Memory-intensive for large grids;
-   recommend ``n_points`` :math:`\leq` 100 for stability.
+   HL model requires a PDE solver (JAX lax.scan), so fitting is slow and
+   memory-intensive for long time series.
 
 **See:** :doc:`/models/hl/index`, `Hebraud-Lequeux examples <https://github.com/imewei/rheojax/tree/main/examples/hl>`__
 
@@ -440,18 +442,20 @@ where :math:`P(\sigma, t)` is the probability density of local stress values.
 
 **Three variants:**
 
-- ``variant="minimal"``: :math:`\chi` only (2 parameters)
-- ``variant="standard"``: :math:`\chi + \Lambda` (STZ density, 4 parameters)
-- ``variant="full"``: :math:`\chi + \Lambda + m` (orientation, 6 parameters)
+- ``variant="minimal"``: :math:`\chi` only (7 parameters)
+- ``variant="standard"``: :math:`\chi + \Lambda` (STZ density, 8 parameters)
+- ``variant="full"``: :math:`\chi + \Lambda + m` (orientation, 10 parameters)
 
 **Effective temperature evolution:**
 
 .. math::
 
-   \frac{d\chi}{dt} = \frac{1}{\tau_0} \left[ \Delta_0 \dot{\gamma}^2
-                    - \frac{\chi - \chi_0}{1 + c \dot{\gamma}^2} \right]
+   \frac{d\chi}{dt} = \frac{\max(\sigma \dot{\gamma}^{pl}, 0)}{c_0 \sigma_y}
+                    \left( \chi_\infty - \chi \right)
 
-where :math:`\chi_0` is the "configurational temperature" and :math:`\chi > \chi_0` enables flow.
+where :math:`\chi_\infty` is the steady-state effective temperature under
+plastic flow (``chi_inf``), :math:`c_0` the effective specific heat (``c0``) and
+:math:`\dot{\gamma}^{pl}` the plastic strain rate.
 
 **Protocols supported:** FLOW_CURVE, STARTUP, CREEP, RELAXATION, OSCILLATION, LAOS
 
@@ -464,7 +468,7 @@ where :math:`\chi_0` is the "configurational temperature" and :math:`\chi > \chi
 **Key strengths:**
    - Grounded in Falk-Langer theory (Phys. Rev. E 1998)
    - :math:`\chi` has clear physical meaning (disorder)
-   - Predicts flow when :math:`\chi > \chi_0` (temperature-activated)
+   - STZ density grows with :math:`\chi` as :math:`e^{-e_z/\chi}` (``ez``)
    - Successfully describes metallic glass phenomenology
 
 **Example:**
@@ -481,15 +485,9 @@ where :math:`\chi_0` is the "configurational temperature" and :math:`\chi > \chi
 
    # Extract disorder parameters
    chi_inf = model.parameters.get_value('chi_inf')
-   chi_0 = model.parameters.get_value('chi_0')
+   sigma_y = model.parameters.get_value('sigma_y')
    print(f"Steady-state disorder: χ_∞ = {chi_inf:.3f}")
-   print(f"Threshold: χ_0 = {chi_0:.3f}")
-
-   # Check if material can flow at rest
-   if chi_inf > chi_0:
-       print("Material flows continuously (χ > χ_0)")
-   else:
-       print("Material is jammed at rest (χ < χ_0)")
+   print(f"Yield stress scale: σ_y = {sigma_y:.2e} Pa")
 
 **See:** :doc:`/models/stz/index`, `STZ examples <https://github.com/imewei/rheojax/tree/main/examples/stz>`__
 
@@ -538,6 +536,7 @@ where :math:`\chi_0` is the "configurational temperature" and :math:`\chi > \chi
 .. code-block:: python
 
    from rheojax.models import LatticeEPM
+   import numpy as np
 
    # Setup lattice (L × L)
    model = LatticeEPM(L=32)
@@ -545,15 +544,15 @@ where :math:`\chi_0` is the "configurational temperature" and :math:`\chi > \chi
    # Fit to flow curve (smooth mode)
    model.fit(gamma_dot, sigma, test_mode='flow_curve')
 
-   # Simulate startup with avalanches
-   result = model.simulate_startup(gamma_dot=1e-3, t_end=1000.0)
-
-   # Analyze avalanche statistics
-   sizes = result['avalanche_sizes']
-   print(f"Largest avalanche: {np.max(sizes)} blocks")
+   # Simulate startup with the hard-threshold (stochastic) rules
+   t = np.linspace(0.0, 100.0, 1001)
+   result = model.predict(t, test_mode='startup', gamma_dot=1e-2,
+                          smooth=False, seed=42)
+   print(f"Peak stress: {np.max(result.y):.3f} Pa")
 
 **Warning:**
-   EPM simulation mode is stochastic; each run differs. Use ``seed=42`` for reproducibility.
+   EPM simulation mode is stochastic. Pass ``seed=`` to control the disorder
+   realization (default 0).
 
 **See:** :doc:`/models/epm/index`, `EPM examples <https://github.com/imewei/rheojax/tree/main/examples/epm>`__
 
@@ -567,20 +566,20 @@ Diagnostic Workflow: Identifying Thixotropy
 
 .. code-block:: python
 
-   from rheojax.io.readers import auto_read
+   from rheojax.io import auto_load
    import numpy as np
 
    # Essential tests for thixotropy diagnosis:
    # 1. Flow curve (up-down ramp) for hysteresis
-   flow_up = auto_read("flow_up.csv")    # Low → high shear rate
-   flow_down = auto_read("flow_down.csv") # High → low shear rate
+   flow_up = auto_load("flow_up.csv")    # Low → high shear rate
+   flow_down = auto_load("flow_down.csv") # High → low shear rate
 
    # 2. Startup shear for stress overshoot
-   startup = auto_read("startup.csv")
+   startup = auto_load("startup.csv")
 
    # 3. Creep at different stress levels
-   creep_low = auto_read("creep_low_stress.csv")
-   creep_high = auto_read("creep_high_stress.csv")
+   creep_low = auto_load("creep_low_stress.csv")
+   creep_high = auto_load("creep_high_stress.csv")
 
 **Step 2: Check for thixotropic signatures**
 
@@ -637,11 +636,11 @@ Basic DMT Fitting Workflow
 .. code-block:: python
 
    from rheojax.models import DMTLocal
-   from rheojax.io.readers import auto_read
+   from rheojax.io import auto_load
    import numpy as np
 
    # 1. Load data
-   data = auto_read("flow_curve.csv")
+   data = auto_load("flow_curve.csv")
    gamma_dot = data.x
    sigma = data.y
 
@@ -691,58 +690,44 @@ Fluidity Nonlocal: Shear Banding Analysis
    # Setup nonlocal model with spatial grid
    model = FluiditySaramitoNonlocal(
        coupling="full",
-       n_points=51,           # Spatial grid points
-       gap_width=1e-3         # Geometry gap (m)
+       N_y=51,        # Spatial grid points
+       H=1e-3         # Geometry gap (m)
    )
 
    # Fit to flow curve
    model.fit(gamma_dot, sigma, test_mode='flow_curve')
 
-   # Simulate steady shear with spatial resolution
-   result = model.simulate_steady_shear(
-       gamma_dot_avg=10.0,    # Applied average shear rate
-       t_end=500.0            # Simulation time (s)
-   )
-
-   # Extract spatial profiles
-   y = result['y']           # Spatial coordinate
-   gamma_dot_local = result['gamma_dot_profile']  # Local shear rate
-   sigma_local = result['stress_profile']         # Local stress
-   f_local = result['fluidity_profile']           # Local fluidity
+   # Simulate startup with spatial resolution
+   t = np.linspace(0.01, 500.0, 500)
+   _, bulk_stress, f_local = model.simulate_startup(t, gamma_dot=10.0)
+   y = np.linspace(0, model.H, model.N_y)  # Spatial coordinate (m)
 
    # Detect shear banding
-   banding = model.detect_banding(result, threshold=0.1)
+   is_banded, cv, ratio = model.detect_shear_bands(f_local)
+   metrics = model.get_banding_metrics(f_local)
 
-   if banding['is_banded']:
+   if is_banded:
        print("SHEAR BANDING DETECTED")
-       print(f"High-rate band fraction: {banding['high_fraction']:.2%}")
-       print(f"Interface position: y = {banding['interface_pos']:.4f} mm")
+       print(f"High-fluidity band fraction: {metrics['band_fraction']:.2%}")
 
-       # Visualize bands
-       import matplotlib.pyplot as plt
-       fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+   # Visualize
+   import matplotlib.pyplot as plt
+   fig, axes = plt.subplots(1, 2, figsize=(10, 4))
 
-       ax = axes[0]
-       ax.plot(y * 1e3, gamma_dot_local)  # Convert to mm
-       ax.axvline(banding['interface_pos'] * 1e3, color='r', linestyle='--')
-       ax.set_xlabel('Position y (mm)')
-       ax.set_ylabel('γ̇ (s⁻¹)')
-       ax.set_title('Shear Rate Profile')
+   ax = axes[0]
+   ax.plot(t, bulk_stress)  # Gap stress is uniform in Couette flow
+   ax.set_xlabel('t (s)')
+   ax.set_ylabel('σ (Pa)')
+   ax.set_title('Bulk Stress')
 
-       ax = axes[1]
-       ax.plot(y * 1e3, sigma_local)
-       ax.set_xlabel('Position y (mm)')
-       ax.set_ylabel('σ (Pa)')
-       ax.set_title('Stress Profile (Should Be Constant)')
+   ax = axes[1]
+   ax.plot(y * 1e3, f_local)
+   ax.set_xlabel('Position y (mm)')
+   ax.set_ylabel('f (1/(Pa·s))')
+   ax.set_title('Final Fluidity Profile')
 
-       ax = axes[2]
-       ax.plot(y * 1e3, f_local)
-       ax.set_xlabel('Position y (mm)')
-       ax.set_ylabel('f (fluidity)')
-       ax.set_title('Fluidity Profile')
-
-       plt.tight_layout()
-       plt.savefig('shear_banding.png', dpi=150)
+   plt.tight_layout()
+   plt.savefig('shear_banding.png', dpi=150)
 
 Bayesian Inference for Thixotropic Models
 ==========================================
@@ -756,10 +741,10 @@ NLSQ → NUTS Workflow
 .. code-block:: python
 
    from rheojax.models import DMTLocal
-   from rheojax.io.readers import auto_read
+   from rheojax.io import auto_load
 
    # 1. Load data
-   data = auto_read("flow_curve.csv")
+   data = auto_load("flow_curve.csv")
    gamma_dot = data.x
    sigma = data.y
 
@@ -796,9 +781,12 @@ NLSQ → NUTS Workflow
        credibility=0.95
    )
 
+   import numpy as np
+
    print("\n95% Credible Intervals:")
    for param_name, (low, high) in intervals.items():
-       median = model.parameters.get_value(param_name)
+       # includes the noise parameter, which is not a model parameter
+       median = np.median(result.posterior_samples[param_name])
        print(f"  {param_name}: {median:.3e} [{low:.3e}, {high:.3e}]")
 
 Parameter Correlation Analysis
@@ -813,18 +801,14 @@ Use pair plots to diagnose:
    import matplotlib.pyplot as plt
 
    # Convert to ArviZ InferenceData
-   idata = az.from_dict(posterior=result.posterior_samples)
+   idata = result.to_inference_data()
 
    # Pair plot (correlations)
    az.plot_pair(
        idata,
        var_names=['eta_0', 'eta_inf', 't_eq', 'a', 'c'],
-       kind='kde',           # Kernel density estimate
-       marginals=True,       # Show 1D marginals
-       divergences=True      # Highlight divergent transitions
+       visuals={'divergence': True}  # Highlight divergent transitions
    )
-   plt.suptitle('Parameter Correlations (DMT Model)', y=1.02)
-   plt.tight_layout()
    plt.savefig('dmt_pair_plot.png', dpi=150)
 
    # Forest plot (credible intervals)
@@ -832,18 +816,16 @@ Use pair plots to diagnose:
        idata,
        var_names=['eta_0', 'eta_inf', 't_eq', 'a', 'c'],
        combined=True,
-       hdi_prob=0.95
+       ci_probs=(0.5, 0.95)
    )
-   plt.title('95% Credible Intervals (DMT Parameters)')
-   plt.tight_layout()
    plt.savefig('dmt_forest_plot.png', dpi=150)
 
 **Interpretation:**
 
 - **Strong correlation** (elliptical contours): Parameters are not independently identifiable;
   need more informative data or stronger priors
-- **Divergences** (red points): Sampling difficulties; increase ``num_warmup`` or
-  ``target_accept=0.95``
+- **Divergences** (highlighted points): Sampling difficulties; increase ``num_warmup`` or
+  ``target_accept_prob=0.95``
 
 Prediction Uncertainty
 ----------------------
@@ -952,20 +934,27 @@ Structure Parameter Evolution
    model = DMTLocal(closure="exponential", include_elasticity=True)
    model.fit(gamma_dot, sigma, test_mode='flow_curve')
 
-   # Simulate step strain rate experiment
+   # Step shear rate protocol, simulated segment by segment.
+   # Each segment starts from the structure left by the previous one.
    fig, axes = plt.subplots(3, 1, figsize=(10, 10), sharex=True)
 
-   # Shear rate protocol
-   t_total = 300  # seconds
-   t1, t2, t3 = 100, 200, 300
-   gamma_dot_protocol = np.zeros(t_total)
-   gamma_dot_protocol[0:t1] = 0.0    # Rest
-   gamma_dot_protocol[t1:t2] = 10.0  # Shear
-   gamma_dot_protocol[t2:t3] = 0.0   # Rest again
+   # Rest, 100 s (structure starts partly broken and recovers)
+   t1, s1, lam1 = model.simulate_startup(gamma_dot=0.0, t_end=100.0, lam_init=0.5)
+   # Shear at 10 1/s, 100 s
+   t2, s2, lam2 = model.simulate_startup(gamma_dot=10.0, t_end=100.0,
+                                         lam_init=float(lam1[-1]))
+   # Rest again: stress relaxes while structure rebuilds
+   t3, s3, lam3 = model.simulate_relaxation(t_end=100.0, sigma_init=float(s2[-1]),
+                                            lam_init=float(lam2[-1]))
 
-   # Simulate
-   t_sim = np.linspace(0.1, t_total, 1000)
-   results = model.simulate_step_protocol(t_sim, gamma_dot_protocol)
+   t_sim = np.concatenate([t1, 100 + t2, 200 + t3])
+   gamma_dot_protocol = np.concatenate(
+       [np.zeros_like(t1), np.full_like(t2, 10.0), np.zeros_like(t3)]
+   )
+   results = {
+       'lambda': np.concatenate([lam1, lam2, lam3]),
+       'sigma': np.concatenate([s1, s2, s3]),
+   }
 
    # Plot
    ax = axes[0]
@@ -1063,12 +1052,12 @@ Comparison on Same Data
 .. code-block:: python
 
    from rheojax.models import DMTLocal, FluidityLocal, HebraudLequeux, STZConventional
-   from rheojax.io.readers import auto_read
+   from rheojax.io import auto_load
    import matplotlib.pyplot as plt
    import numpy as np
 
    # Load data
-   data = auto_read("flow_curve.csv")
+   data = auto_load("flow_curve.csv")
    gamma_dot = data.x
    sigma = data.y
 
@@ -1178,16 +1167,20 @@ Fourier harmonics for thixotropic LAOS.
 
 .. code-block:: python
 
+   from rheojax.core import RheoData
    from rheojax.transforms import SPPDecomposer
+   import numpy as np
 
+   # t, stress: LAOS waveform at angular frequency omega, amplitude gamma_0
    # SPP operates in time domain, revealing intracycle structure evolution
-   spp = SPPDecomposer(n_harmonics=39)
-   result = spp.decompose(t, gamma, stress)
+   spp = SPPDecomposer(omega=1.0, gamma_0=1.0, n_harmonics=39)
+   spp.transform(RheoData(x=t, y=stress, domain='time'))
+   result = spp.get_results()
 
-   # Extract cage modulus, yield stress, flow curve parameters
-   G_cage = result['cage_modulus']
-   sigma_y_static = result['static_yield_stress']
-   sigma_y_dynamic = result['dynamic_yield_stress']
+   # Extract cage modulus and yield stresses
+   G_cage = np.mean(result['G_cage'])  # time-resolved array
+   sigma_y_static = result['sigma_sy']
+   sigma_y_dynamic = result['sigma_dy']
 
 See :doc:`spp_analysis` for details.
 

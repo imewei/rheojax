@@ -21,7 +21,7 @@ RheoJAX provides two constitutive models for vitrimers:
 
 .. admonition:: Key Insight
 
-   The vitrimer hallmark is that the exchangeable stress :math:`\sigma_E \to 0` at steady state, even though the network remains connected. The natural state tensor :math:`\boldsymbol{\mu}_{\text{nat}}` tracks deformation through BER, eliminating driving forces for stress relaxation.
+   The vitrimer hallmark is that the exchangeable stress :math:`\sigma_E \to 0` after a step strain, even though the network remains connected. The natural state tensor :math:`\boldsymbol{\mu}_{\text{nat}}` evolves toward the current conformation through BER, removing the elastic driving force.
 
 When to Use These Models
 =========================
@@ -208,7 +208,7 @@ HVM: Basic Usage
    model.parameters.set_value("G_D", 1000.0)    # Dissociative modulus (Pa)
    model.parameters.set_value("nu_0", 1e10)     # Attempt frequency (Hz)
    model.parameters.set_value("E_a", 80e3)      # Activation energy (J/mol)
-   model.parameters.set_value("V_act", 1e-5)    # Activation volume (m³)
+   model.parameters.set_value("V_act", 1e-5)    # Activation volume (m³/mol)
    model.parameters.set_value("k_d_D", 10.0)    # Dissociative rate (1/s)
    model.parameters.set_value("T", 373.15)      # Temperature (K)
 
@@ -244,22 +244,20 @@ RheoJAX provides five factory methods for common limiting cases:
    model = HVMLocal.zener(G_P=5000.0, G_D=1000.0, k_d_D=10.0)
    # Standard linear solid (Voigt + Maxwell parallel)
 
-**4. Pure Vitrimer (P + E)**
+**4. Pure Vitrimer (E only)**
 
 .. code-block:: python
 
    model = HVMLocal.pure_vitrimer(
-       G_P=5000.0,
        G_E=3000.0,
        nu_0=1e10,
        E_a=80e3,
        V_act=1e-5,
        T=373.15,
-       kinetics="stress"
    )
-   # Vitrimer without physical bonds
+   # Exchangeable network only
 
-**5. Partial Vitrimer (P + E + D)**
+**5. Partial Vitrimer (P + E)**
 
 .. code-block:: python
 
@@ -269,12 +267,11 @@ RheoJAX provides five factory methods for common limiting cases:
        nu_0=1e10,
        E_a=80e3,
        V_act=1e-5,
-       k_d_D=10.0,
-       G_D=1000.0,
        T=373.15,
-       kinetics="stress"
    )
-   # Full HVM with all subnetworks active
+   # Vitrimer with permanent crosslinks, no physical bonds
+
+For all three subnetworks (P + E + D), use ``HVMLocal()`` and set the parameters.
 
 .. admonition:: Key Insight
 
@@ -307,7 +304,8 @@ HVNM: Nanocomposite Usage
    # Predict reinforced modulus
    omega = np.logspace(-3, 3, 100)
    G_prime, G_double_prime = model.predict_saos(omega)
-   # Expect G' plateau ~ G_P * X(0.1) ~ 5000 * 1.391 ~ 6955 Pa
+   # As ω → 0 only P remains: G' → G_P * X(0.1) = 5000 * 1.391 = 6955 Pa
+   # (far below this window at T = 300 K, where exchange is slow)
 
 HVNM Factory Methods
 ---------------------
@@ -320,7 +318,7 @@ HVNM Factory Methods
        G_P=5000.0, G_E=3000.0, G_D=1000.0,
        nu_0=1e10, E_a=80e3
    )
-   # Identical to HVM.partial_vitrimer()
+   # Matrix equivalent to the full HVM (P + E + D)
 
 **2. Filled Elastomer (no exchange)**
 
@@ -356,12 +354,13 @@ HVNM Factory Methods
        G_P=5000.0, G_E=3000.0, phi=0.1,
        nu_0=1e10, E_a=80e3
    )
-   # P + E active, frozen interphase (E_a_int = 250e3)
+   # P + E + D (default G_D), frozen interphase (E_a_int = 250e3)
 
 Startup Shear: Stress Overshoot
 --------------------------------
 
-Vitrimers exhibit stress overshoot during startup due to BER relaxation:
+In the HVM, a startup stress overshoot comes from the TST feedback of stress on the
+bond exchange rate. It needs a large activation volume and a small permanent modulus:
 
 .. code-block:: python
 
@@ -369,8 +368,8 @@ Vitrimers exhibit stress overshoot during startup due to BER relaxation:
    import numpy as np
    import matplotlib.pyplot as plt
 
-   model = HVMLocal.partial_vitrimer(
-       G_P=5000, G_E=3000, nu_0=1e10, E_a=80e3, T=373.15
+   model = HVMLocal.pure_vitrimer(
+       G_E=3000, nu_0=1e10, E_a=80e3, V_act=5e-3, T=373.15
    )
 
    # Simulate startup at constant shear rate
@@ -378,26 +377,26 @@ Vitrimers exhibit stress overshoot during startup due to BER relaxation:
    result = model.simulate_startup(t, gamma_dot=1.0, return_full=True)
 
    # Extract results
-   stress = result["stress"][:, 2]  # σ_xy component
-   sigma_E = result["sigma_E"][:, 2]
-   sigma_P = result["sigma_P"][:, 2]
+   stress = result["stress"]  # total shear stress (here equal to σ_E)
 
    # Plot
    plt.figure(figsize=(10, 6))
    plt.plot(t, stress, label="Total σ", linewidth=2)
-   plt.plot(t, sigma_P, label="σ_P (permanent)", linestyle="--")
-   plt.plot(t, sigma_E, label="σ_E (exchangeable)", linestyle="--")
    plt.xlabel("Time (s)")
    plt.ylabel("Shear Stress (Pa)")
    plt.legend()
-   plt.title("HVM Startup: Stress Overshoot from BER")
+   plt.title("HVM Startup: Stress Overshoot from TST Feedback")
    plt.show()
 
 **Physical Interpretation:**
 
-- **Early time**: :math:`\boldsymbol{\mu}^E` builds faster than :math:`\boldsymbol{\mu}^E_{\text{nat}}` --- :math:`\sigma_E` increases
-- **Overshoot peak**: Maximum :math:`\sigma_E` when BER rate catches up
-- **Steady state**: :math:`\boldsymbol{\mu}^E_{\text{nat}}` tracks deformation --- :math:`\sigma_E \to 0`, only :math:`\sigma_P` remains
+- **Early time**: :math:`\boldsymbol{\mu}^E` departs from :math:`\boldsymbol{\mu}^E_{\text{nat}}` --- :math:`\sigma_E` increases
+- **Overshoot peak**: the growing E-network stress (mostly normal stress) accelerates :math:`k_{\text{BER}}`
+- **Long times**: :math:`\sigma_E \approx G_E \dot{\gamma} / (2 k_{\text{BER}})`, and it keeps decreasing slowly as :math:`k_{\text{BER}}` keeps rising
+
+With weak feedback (default ``V_act=1e-5``) :math:`\sigma_E` rises and approaches
+:math:`G_E \dot{\gamma} / (2 k_{\text{BER}})`. With :math:`G_P > 0`, the term :math:`\sigma_P = G_P \gamma`
+keeps growing and can hide the overshoot in the total stress.
 
 Temperature Sweep: Arrhenius Behavior
 --------------------------------------
@@ -408,7 +407,7 @@ Temperature Sweep: Arrhenius Behavior
    import numpy as np
    import matplotlib.pyplot as plt
 
-   model = HVMLocal.pure_vitrimer(
+   model = HVMLocal.partial_vitrimer(
        G_P=5000, G_E=3000, nu_0=1e10, E_a=80e3
    )
 
@@ -469,7 +468,7 @@ Comparison: Neat vs Filled Vitrimers
    # Check X(φ) factor
    X_phi = 1 + 2.5*0.15 + 14.1*0.15**2
    print(f"X(φ=0.15) = {X_phi:.3f}")
-   print(f"Expected G'_plateau (filled) ~ {5000 * X_phi:.0f} Pa")
+   print(f"Low-frequency limit of G' (filled): {5000 * X_phi:.0f} Pa")
 
 Bayesian Inference
 ==================
@@ -508,7 +507,7 @@ HVM: Oscillatory Fitting
    print("R-hat values:")
    for name in result.posterior_samples.keys():
        samples = result.posterior_samples[name]
-       print(f"  {name}: {result.diagnostics.get(f'{name}_rhat', np.nan):.4f}")
+       print(f"  {name}: {result.diagnostics['r_hat'].get(name, np.nan):.4f}")
 
    # Step 4: Credible intervals
    intervals = model.get_credible_intervals(result.posterior_samples, credibility=0.95)
@@ -533,7 +532,7 @@ HVNM: Startup Fitting
    )
    t = np.linspace(0.01, 50, 200)
    result_true = model_true.simulate_startup(t, gamma_dot=1.0, return_full=True)
-   stress_noisy = result_true["stress"][:, 2] * (1 + 0.05*np.random.randn(200))
+   stress_noisy = result_true["stress"] * (1 + 0.05*np.random.randn(200))
 
    # Fit with NLSQ
    model = HVNMLocal(kinetics="stress", include_dissociative=False)
@@ -552,7 +551,7 @@ HVNM: Startup Fitting
    )
 
 .. note::
-   HVNM startup uses 17-component ODE integration inside NUTS. Each leapfrog step requires forward + backward ODE solves. Reduce num_warmup/num_samples or use FAST_MODE for large datasets.
+   HVNM startup uses 17-component ODE integration inside NUTS. Each leapfrog step requires forward + backward ODE solves. Reduce num_warmup/num_samples for large datasets.
 
 Visualization and Diagnostics
 ==============================
@@ -568,10 +567,11 @@ ArviZ Integration
 
    # Pipeline with ArviZ diagnostics
    pipeline = BayesianPipeline()
-   (pipeline.load('vitrimer_saos.csv', x_col='omega', y_col='G_star')
+   (pipeline.load('vitrimer_saos.csv', x_col='omega',
+                  y_cols=['G_prime', 'G_double_prime'], test_mode='oscillation')
             .fit_nlsq('hvm')
             .fit_bayesian(num_warmup=1000, num_samples=2000)
-            .plot_pair(divergences=True, filter_degenerate=True)
+            .plot_pair(var_names=['G_P', 'G_E', 'G_D', 'E_a'], divergences=True)
             .plot_forest(hdi_prob=0.95)
             .plot_trace()
             .save('hvm_bayesian_results.hdf5'))
@@ -592,16 +592,22 @@ Subnetwork Decomposition
    import numpy as np
    import matplotlib.pyplot as plt
 
-   model = HVMLocal.partial_vitrimer(G_P=5000, G_E=3000, G_D=1000, nu_0=1e10, E_a=80e3)
+   model = HVMLocal()  # P + E + D
+   model.parameters.set_value("G_P", 5000.0)
+   model.parameters.set_value("G_E", 3000.0)
+   model.parameters.set_value("G_D", 1000.0)
+   model.parameters.set_value("nu_0", 1e10)
+   model.parameters.set_value("E_a", 80e3)
 
    t = np.linspace(0.01, 50, 300)
    result = model.simulate_startup(t, gamma_dot=1.0, return_full=True)
 
    # Extract subnetwork stresses
-   sigma_P = result["sigma_P"][:, 2]  # Permanent
-   sigma_E = result["sigma_E"][:, 2]  # Exchangeable
-   sigma_D = result["sigma_D"][:, 2]  # Dissociative
-   sigma_total = result["stress"][:, 2]
+   p = model.parameters
+   sigma_P = (1 - result["damage"]) * p.get_value("G_P") * result["strain"]  # Permanent
+   sigma_E = p.get_value("G_E") * (result["mu_E_xy"] - result["mu_E_nat_xy"])  # Exchangeable
+   sigma_D = p.get_value("G_D") * result["mu_D_xy"]  # Dissociative
+   sigma_total = result["stress"]
 
    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 10))
 
@@ -626,11 +632,14 @@ Subnetwork Decomposition
 
 .. admonition:: Key Insight
 
-   At steady state:
+   At long times under constant shear rate:
 
-   - :math:`\sigma_P` --- constant (elastic contribution)
-   - :math:`\sigma_E \to 0` (vitrimer signature!)
-   - :math:`\sigma_D \to 0` (physical bonds fully relaxed)
+   - :math:`\sigma_P = G_P \gamma` keeps growing (elastic contribution)
+   - :math:`\sigma_E` saturates (:math:`G_E \dot{\gamma}/(2 k_{\text{BER}})` at constant :math:`k_{\text{BER}}`;
+     with strong TST feedback it decreases again)
+   - :math:`\sigma_D \to G_D \dot{\gamma}/k_d^D`
+
+   After a step strain, :math:`\sigma_E` and :math:`\sigma_D` relax to zero.
 
 Comparison with Classical Models
 =================================
@@ -651,9 +660,9 @@ HVM vs Zener Model
    * - Natural state
      - Evolves via BER
      - Fixed reference config
-   * - Steady stress
-     - :math:`\sigma_E \to 0`, only :math:`\sigma_P`
-     - :math:`\sigma_{\text{spring}} + \sigma_{\text{Maxwell}}`
+   * - Long-time stress
+     - Step strain: only :math:`\sigma_P` remains
+     - Step strain: only the spring stress remains
    * - Temperature
      - Arrhenius :math:`k_{\text{BER}}(T)`
      - Time-temp superposition
@@ -673,12 +682,12 @@ HVM vs Zener Model
    import matplotlib.pyplot as plt
 
    # HVM (P + E, no D)
-   hvm = HVMLocal.pure_vitrimer(G_P=5000, G_E=3000, nu_0=1e10, E_a=80e3, T=373.15)
+   hvm = HVMLocal.partial_vitrimer(G_P=5000, G_E=3000, nu_0=1e10, E_a=80e3, T=373.15)
 
-   # Zener (G_e + G_eq in parallel with η)
+   # Zener (spring Ge in parallel with a Maxwell element Gm, η)
    zener = Zener()
-   zener.parameters.set_value("G_e", 5000)   # Elastic spring
-   zener.parameters.set_value("G_eq", 3000)  # Maxwell spring
+   zener.parameters.set_value("Ge", 5000)    # Elastic spring
+   zener.parameters.set_value("Gm", 3000)    # Maxwell spring
    zener.parameters.set_value("eta", 300)    # Maxwell dashpot (τ ~ 0.1s)
 
    t = np.linspace(0, 50, 300)
@@ -697,7 +706,7 @@ HVM vs Zener Model
    plt.title("HVM vs Zener: Stress Relaxation")
    plt.show()
 
-**Key Difference:** Zener relaxes to :math:`G_e + G_{eq}/(1 + t/\tau)`, while HVM relaxes to :math:`G_P` only (:math:`\sigma_E \to 0`).
+**Key Difference:** Zener has :math:`G(t) = G_e + G_m e^{-t/\tau}` with a fixed :math:`\tau = \eta/G_m`. HVM relaxes from :math:`G_P + G_E` to :math:`G_P` with a rate set by the temperature- and stress-dependent :math:`k_{\text{BER}}`.
 
 HVNM vs Filled Rubber Models
 -----------------------------
@@ -743,7 +752,7 @@ Computational Constraints
 
 **Mitigation strategies:**
 
-1. Use **FAST_MODE** (50+100 warmup/samples) for exploratory analysis
+1. Use short runs (``num_warmup=50, num_samples=100``) for exploratory analysis
 2. Reduce **num_chains=2** instead of default 4
 3. Subsample data for LAOS (1000 to 200 points)
 4. Use **NLSQ only** for parameter estimation if posteriors not needed
@@ -809,7 +818,7 @@ RheoJAX provides 13 HVM example notebooks:
 **Key notebooks:**
 
 - **07**: Comprehensive overview with all 6 protocols
-- **02**: Demonstrates :math:`\sigma_E \to 0` signature
+- **02**: Demonstrates the :math:`\sigma_E` relaxation signature
 - **03**: TST stress overshoot mechanism
 
 HVNM Tutorials
