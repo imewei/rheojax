@@ -709,6 +709,45 @@ class BaseModel(BayesianMixin, ABC):
             )
             self._fit_reference = None
 
+    def _fit_check_context(self, protocol_kwargs: dict) -> dict:
+        """Forward-protocol kwargs for ``model_function`` and ``plan``.
+
+        The kwargs ``fit()`` must receive so that its forward model equals the
+        sampler's ``model_function``. Models whose forward model depends on
+        state beyond the call kwargs (cached protocol inputs, a stored
+        ``yield_type``) add it here. The reference snapshot and the later
+        ``plan`` are keyed on this one resolved context.
+        """
+        return dict(protocol_kwargs)
+
+    def _fit_check_clone(self) -> BaseModel:
+        """Independent copy for the fit check: the model, minus sampler state.
+
+        Parameters, bounds, fixed flags, priors and protocol state are copied;
+        the Bayesian result, the sampler closure cache and the fit reference
+        are not (the memo hands them to ``deepcopy`` pre-resolved), so fitting
+        the copy cannot touch the original.
+        """
+        from rheojax.core.fit_check import FitCheckUnavailable
+
+        memo: dict[int, Any] = {}
+        for name, empty in (
+            ("_bayesian_result", None),
+            ("_closure_cache", OrderedDict()),
+            ("_fit_reference", None),
+        ):
+            held = getattr(self, name, None)
+            if held is not None:
+                memo[id(held)] = empty
+        try:
+            clone = copy.deepcopy(self, memo)
+        except Exception as exc:
+            raise FitCheckUnavailable("model cannot be copied") from exc
+        clone._bayesian_result = None
+        clone._closure_cache = OrderedDict()
+        clone._fit_reference = None
+        return clone
+
     def precompile(
         self,
         test_mode: str = "relaxation",

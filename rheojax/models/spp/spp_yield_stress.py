@@ -611,6 +611,10 @@ class SPPYieldStress(BaseModel):
         sigma = sigma_dy + K_flow * jnp.power(abs_rate, n_power_law)
         return sigma
 
+    def _fit_check_context(self, protocol_kwargs: dict) -> dict:
+        """The cached ``yield_type`` is part of the forward model."""
+        return {"yield_type": self._yield_type, **protocol_kwargs}
+
     def fit_bayesian(self, X, y=None, **kwargs):
         """Perform Bayesian inference, honoring the documented ``yield_type`` kwarg.
 

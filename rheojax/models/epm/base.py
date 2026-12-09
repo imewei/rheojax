@@ -1559,6 +1559,30 @@ class EPMBase(BaseModel):
             kwargs.setdefault("forward_mode_differentiation", True)
         return super().fit_bayesian(*args, **kwargs)
 
+    def _fit_check_context(self, protocol_kwargs: dict) -> dict:
+        """Protocol inputs and forward seed exactly as ``model_function`` resolves.
+
+        Explicit kwargs win over the cached inputs of the last fit or
+        ``fit_bayesian``; ``seed`` is the forward-model seed, never the NUTS one.
+        """
+        inputs = _resolve_protocol_inputs(protocol_kwargs)
+        ctx = {
+            k: v
+            for k, v in protocol_kwargs.items()
+            if k not in _PROTOCOL_INPUT_KEYS and k != "seed"
+        }
+        defaults = {
+            "gamma_dot": 0.1,
+            "gamma": 0.1,
+            "stress": 1.0,
+            "gamma0": 0.01,
+            "omega": 1.0,
+        }
+        for name, default in defaults.items():
+            ctx[name] = inputs.get(name, getattr(self, f"_cached_{name}", default))
+        ctx["seed"] = protocol_kwargs.get("seed", getattr(self, "_cached_seed", 42))
+        return ctx
+
     def _is_scalar_epm(self) -> bool:
         """Check if this is a scalar (not tensorial) EPM.
 

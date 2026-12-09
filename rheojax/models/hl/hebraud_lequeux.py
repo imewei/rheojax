@@ -396,6 +396,10 @@ class HebraudLequeux(BaseModel):
             self.fitted_ = True
         return self
 
+    def _fit_check_context(self, protocol_kwargs: dict) -> dict:
+        """Canonical protocol kwargs, as ``predict``/``model_function`` read them."""
+        return _canonical_protocol_kwargs(protocol_kwargs)
+
     def fit_bayesian(self, X, y=None, *args, **kwargs):
         """Bayesian fit; alias protocol kwargs are canonicalized first.
 
