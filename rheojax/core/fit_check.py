@@ -1134,9 +1134,9 @@ def snapshot_after_fit(
 # the sampler's own linear likelihood, so a slow mode that is tiny next to an
 # early large modulus can be missed; use ``likelihood_space="log"`` (positive
 # data) for a relative / tail check. With a near-exact reference the exact F
-# threshold (400 draws, 2 free parameters) is about 0.022% of the data RMS,
-# so misses well below that read ``ok``, and a uniform 0.03% offset can still
-# be flagged. Provisional until the Task 9 recalibration.
+# threshold (400 observations in the part, 2 free parameters) is about 0.022%
+# of the data RMS, so misses well below that read ``ok``, and a uniform 0.03%
+# offset can still be flagged. Provisional until the Task 9 recalibration.
 REFERENCE_FLOOR = 1e-3
 
 
@@ -1188,7 +1188,9 @@ def precision_floor(y_jax, *, complex_data: bool, log_space: bool) -> dict[str, 
     points (``floor_sse = sum_i (REFERENCE_FLOOR * |y_i|)**2``; the absolute
     ``REFERENCE_FLOOR`` in log space). It stands in for the reference error in
     the variance term only, so noise-free data do not make every draw look bad
-    while a miss the data can resolve is still caught. Being pooled, it is an
+    while misses above that RMS-level tolerance are still caught (a miss
+    confined to the small points of a wide-range linear part is not, see
+    ``REFERENCE_FLOOR``). Being pooled, it is an
     RMS-level tolerance dominated by the large points, not a 0.1% bound at
     every point (see ``REFERENCE_FLOOR``). An all-zero part gets
     ``1e-12 * max|y|`` over all parts, and never zero (the caller reports
@@ -1230,18 +1232,16 @@ def validate_call(model, *args, **kwargs) -> None:
 
     Binds the call (positional and keyword) to ``BaseModel.fit_bayesian``, so
     overrides can reject a bad option before they change any protocol state.
-    A call that does not bind is left to the real method to report.
+    A call that does not bind raises its ``TypeError`` here, before an override
+    can change any protocol state.
     """
     import inspect
 
     from rheojax.core.base import BaseModel
 
-    try:
-        bound = inspect.signature(BaseModel.fit_bayesian).bind_partial(
-            model, *args, **kwargs
-        )
-    except TypeError:
-        return
+    bound = inspect.signature(BaseModel.fit_bayesian).bind_partial(
+        model, *args, **kwargs
+    )  # a TypeError here is the call's own, raised before any state changes
     validate_options(
         bound.arguments.get("fit_check", "off"),
         bound.arguments.get("warm_start", False),
@@ -1303,11 +1303,14 @@ def prepare(
         and not given
         and not getattr(model, "fitted_", False)
         and not getattr(model, "_warm_start_applied", False)
+        and not all(p.fixed for p in model.parameters.values())
     )
     try:
         guard = _guard(model, X, y, test_mode, fit_check, sampler_options or {})
         if guard and not warm_start:
             return Prepared(given, None, None, 0, guard, InitProvenance())
+        # A guarded check cannot run: plan any start with checking off, so no
+        # reference-only copy is fitted for it, and keep the guard as the reason.
         prep = _prepare(
             model,
             X=X,
@@ -1318,9 +1321,9 @@ def prepare(
             units=units,
             given=given,
             warm_start=warm_start,
-            fit_check=fit_check,
+            fit_check="off" if guard else fit_check,
         )
-        if guard and prep.skip_reason is None:
+        if guard:
             prep = dataclasses.replace(
                 prep, skip_reason=guard, reference=None, source=None
             )
@@ -1336,7 +1339,13 @@ def prepare(
         if eligible:
             note, message = _warm_start_skipped(True, reason)
         else:  # a preserved start is untouched; only the check is unavailable
-            note = "warm start skipped: start values are kept" if warm_start else None
+            note = None
+            if warm_start:
+                note = "warm start skipped: " + (
+                    "no free parameter"
+                    if all(p.fixed for p in model.parameters.values())
+                    else "start values are kept"
+                )
             message = ()
         init = InitProvenance(requested=warm_start, attempted=eligible, note=note)
         return Prepared(given, None, None, 0, reason, init, message)
