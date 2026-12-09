@@ -444,41 +444,46 @@ def test_changed_relaxation_offset_is_not_reused(data):
 # 2. convergence status
 
 
-class StallingMaxwell(Maxwell):
-    """Commits finite values but reports an unsuccessful solve."""
+class ScriptedMaxwell(Maxwell):
+    """Commits fixed finite values and publishes the scripted solver status.
+
+    ``status`` None: the model does not publish one.
+    """
+
+    status: bool | None = None
 
     def _fit(self, X, y, **kwargs):
-        super()._fit(X, y, **kwargs)
-        self._fit_success = False
+        self.parameters.set_value("G0", 5.0)
+        self.parameters.set_value("eta", 10.0)
+        self._test_mode = TestMode.RELAXATION
+        if self.status is not None:
+            self._fit_success = self.status
         return self
 
 
-class SilentMaxwell(Maxwell):
-    """Reports no solver status at all."""
-
-    def _fit(self, X, y, **kwargs):
-        super()._fit(X, y, **kwargs)
-        self._nlsq_result = None
-        return self
-
-
-def test_unsuccessful_finite_fit_is_recorded_as_not_converged(data):
+@pytest.mark.parametrize("return_result", [False, True])
+def test_converged_comes_only_from_the_published_status(data, return_result):
     t, y = data
-    model = StallingMaxwell().fit(t, y, test_mode="relaxation")
+    model = ScriptedMaxwell()
+    seen = []
+    for status in (False, None, True, None):
+        model.status = status
+        model.fit(t, y, test_mode="relaxation", return_result=return_result)
+        seen.append(model._fit_reference.converged)
+    assert seen == [False, None, True, None]
     assert model.fitted_ is True
-    assert model._fit_reference.converged is False
+    # An unconverged reference is not trusted.
+    model.status = False
+    model.fit(t, y, test_mode="relaxation")
     assert _plan(model, data).skip_reason.startswith("reference")
-    # Unknown stays distinct from False, and a status does not leak to the next fit.
-    silent = SilentMaxwell().fit(t, y, test_mode="relaxation")
-    assert silent._fit_reference.converged is None
-    model._fit_success = None
-    assert (
-        StallingMaxwell.fit(
-            model, t, y, test_mode="relaxation"
-        )._fit_reference.converged
-        is False
-    )
+
+
+def test_a_real_solve_publishes_its_status(data):
+    t, y = data
     assert Maxwell().fit(t, y, test_mode="relaxation")._fit_reference.converged is True
+    kept = Maxwell().fit(t, y, test_mode="relaxation")
+    kept.fit(t, y, test_mode="relaxation", return_result=True)
+    assert kept._fit_reference.converged is True
 
 
 def test_hebraud_lequeux_flow_fit_reports_its_solver_status(monkeypatch):
@@ -495,15 +500,6 @@ def test_hebraud_lequeux_flow_fit_reports_its_solver_status(monkeypatch):
     model = HebraudLequeux().fit(g, 1.0 + 0.8 * g**0.5, test_mode="flow_curve")
     assert model.fitted_ is True
     assert model._fit_reference.converged is False
-
-
-def test_return_result_uses_the_results_own_status(data):
-    t, y = data
-    result = Maxwell().fit(t, y, test_mode="relaxation", return_result=True)
-    assert result.success
-    model = result._fitted_model if result._fitted_model is not None else None
-    if model is not None:
-        assert model._fit_reference.converged is True
 
 
 # 3. snapshot immutability
@@ -527,6 +523,17 @@ def test_snapshot_values_are_immutable_and_detached():
     assert hash(ref) == hash(
         FitReference({"G0": 1.0, "eta": 2.0}, "k", "caller_values", None)
     )
+    with pytest.raises(AttributeError):
+        del ref.values._items
+    with pytest.raises(AttributeError):
+        ref.values._items = ()
+
+
+def test_equal_snapshots_hash_equal_whatever_the_insertion_order():
+    a = FitReference({"G0": 1.0, "eta": 2.0}, "k", "fitted", True)
+    b = FitReference({"eta": 2.0, "G0": 1.0}, "k", "fitted", True)
+    assert a == b and hash(a) == hash(b) and len({a, b}) == 1
+    assert hash(a.values) == hash(b.values)
 
 
 @pytest.mark.parametrize(
@@ -655,16 +662,45 @@ def test_key_is_canonical(data):
     assert key() != a
 
 
-def test_unsorted_data_fit_then_plan_reuses_the_snapshot(data):
+def test_the_key_keeps_the_callers_row_order(data):
+    t, y = data
+    model = _fitted(data)
+    key = lambda tt, yy: fc.reference_key(tt, yy, "relaxation", {}, "linear", model)  # noqa: E731
+    assert key(t, y) == key(t.copy(), y.copy())
+    assert key(t[::-1], y[::-1]) != key(t, y)
+    assert key(t, y[::-1]) != key(t, y)
+
+
+def test_unsorted_data_costs_a_copy_fit_but_identical_order_reuses(data):
     t, y = data
     order = np.random.default_rng(1).permutation(t.size)
     model = Maxwell().fit(t[order], y[order], test_mode="relaxation")
-    result = plan(
-        model, X=t[order], y=y[order], test_mode=MODE, protocol={},
-        initial_values=None, warm_start=False, fit_check="warn",
+    kw = dict(
+        test_mode=MODE, protocol={}, initial_values=None, warm_start=False,
+        fit_check="warn",
     )  # fmt: skip
-    assert result.copy_fit_needed is False and result.use_snapshot is not None
-    assert _plan(model, data).use_snapshot is not None  # sorted input as well
+    # The fit sorted its pairs; the sampler would see the caller's order.
+    assert plan(model, X=t[order], y=y[order], **kw).copy_fit_needed is True
+    # The same ordered pairs the fit stored reuse the snapshot.
+    assert plan(model, X=t, y=y, **kw).use_snapshot is model._fit_reference
+
+
+def test_order_sensitive_model_does_not_reuse_a_reference_for_reversed_pairs():
+    from rheojax.models import HebraudLequeux
+
+    t = np.logspace(-2, 1, 12)
+    g = 0.5 + 1.5 * np.exp(-t / 0.7)
+    model = HebraudLequeux().fit(t, g, test_mode="relaxation", gamma0=0.1)
+    assert model._fit_reference is not None
+    kw = dict(
+        test_mode=MODE, protocol=dict(model._last_fit_kwargs), initial_values=None,
+        warm_start=False, fit_check="warn",
+    )  # fmt: skip
+    same = plan(model, X=t, y=g, **kw)
+    assert same.use_snapshot is model._fit_reference
+    # HL integrates to the last abscissa: reversed pairs are another problem.
+    reversed_ = plan(model, X=t[::-1], y=g[::-1], **kw)
+    assert reversed_.use_snapshot is None and reversed_.copy_fit_needed is True
 
 
 # 8. gate masks and empties
@@ -685,6 +721,27 @@ def test_data_gate_masks_nonfinite_abscissae_and_handles_empty_input():
 
 
 # 9. reserved fields
+
+
+def test_off_row_never_checks_the_mode_fields(data):
+    t, y = data
+    result = plan(
+        Maxwell(), X=t, y=y, test_mode="relaxation", protocol={"test_mode": "creep"},
+        initial_values=None, warm_start=False, fit_check="off",
+    )  # fmt: skip
+    assert result == fc.Plan(False, None, None, fc.InitProvenance(), None)
+
+
+def test_modes_are_compared_after_normalising_the_case(data):
+    model = _fitted(data)
+    t, y = data
+    result = plan(
+        model, X=t, y=y, test_mode="RELAXATION", protocol={"test_mode": "relaxation"},
+        initial_values=None, warm_start=False, fit_check="warn",
+    )  # fmt: skip
+    assert result.use_snapshot is model._fit_reference
+    same = fc.reference_key(t, y, "RELAXATION", {}, "linear", model)
+    assert same == fc.reference_key(t, y, "relaxation", {}, "linear", model)
 
 
 def test_test_mode_inside_the_protocol_is_resolved_once(data):
@@ -720,9 +777,15 @@ def test_overlap_off_comes_before_no_free_parameter(data):
 
 
 def test_overlap_no_free_parameter_comes_before_a_matching_snapshot(data):
+    t, y = data
     model = _fitted(data)
     model.parameters.fix("G0")
     model.parameters.fix("eta")
+    # A snapshot made after fixing: its key and values match the model.
+    model._fit_reference = fc.snapshot_after_fit(model, converged=True)
+    ref = model._fit_reference
+    assert ref.key == fc.reference_key(t, y, "relaxation", {}, "linear", model)
+    assert fc._same_values(ref, model)
     result = _plan(model, data)
     assert result.skip_reason == "no free parameter" and result.use_snapshot is None
 

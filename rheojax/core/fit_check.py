@@ -534,8 +534,12 @@ class FrozenValues(Mapping):
     def __len__(self) -> int:
         return len(self._items)
 
+    def __delattr__(self, name):
+        raise AttributeError("FrozenValues is immutable")
+
     def __hash__(self) -> int:
-        return hash(self._items)
+        # Consistent with Mapping equality, which ignores the order.
+        return hash(frozenset(self._items))
 
     def __repr__(self) -> str:
         return f"FrozenValues({dict(self._items)!r})"
@@ -630,13 +634,15 @@ def _encode(h, obj: Any) -> None:
         put(b"R", f"{type(obj).__qualname__}:{obj!r}".encode())
 
 
-def _canonical_pair(X, y) -> tuple[np.ndarray, np.ndarray]:
-    """The observations as the sampler reads them, in a canonical row order.
+def _observation_form(X, y) -> tuple[np.ndarray, np.ndarray]:
+    """The observations as the sampler reads them, in the caller's row order.
 
     A two-column real ``y`` is the sampler's complex ``G' + iG''``; real data is
-    float64, complex data complex128. A 1-D abscissa is put in ascending order
-    (the deterministic fit sorts its observations, so fit-then-sample of
-    unsorted data must see the same pairs), ties broken by the observation.
+    float64, complex data complex128. Rows are not reordered: the sampler
+    consumes the pairs in the order given, and order-sensitive forward models
+    (Hebraud-Lequeux integrates to the last abscissa) make another order
+    another problem. ``fit()`` sorts its observations, so unsorted data given
+    to ``fit_bayesian`` after ``fit`` costs one extra copy fit.
     """
     x = np.asarray(X)
     obs = np.asarray(y)
@@ -648,15 +654,12 @@ def _canonical_pair(X, y) -> tuple[np.ndarray, np.ndarray]:
         obs = obs.astype(np.float64)
     if x.dtype.kind in "biuf":
         x = x.astype(np.float64)
-    if x.ndim == 1 and obs.ndim == 1 and x.shape[0] == obs.shape[0] and x.size > 1:
-        keys = (obs.imag, obs.real) if obs.dtype.kind == "c" else (obs,)
-        order = np.lexsort((*keys, x))
-        x, obs = x[order], obs[order]
     return x, obs
 
 
 def _mode_text(test_mode: Any) -> str:
-    return "" if test_mode is None else str(getattr(test_mode, "value", test_mode))
+    text = "" if test_mode is None else str(getattr(test_mode, "value", test_mode))
+    return text.lower()
 
 
 def _as_mode(test_mode: Any) -> TestMode | None:
@@ -712,7 +715,8 @@ def reference_key(
 ) -> str:
     """Hash of what a reference is a reference *for*.
 
-    Covers the observations in canonical form (``_canonical_pair``), the test
+    Covers the observations in the sampler's form and the caller's row order
+    (``_observation_form``), the test
     mode (axis), every protocol entry that reaches the forward model (all but
     ``test_mode`` and the builder's own argument names, and ``None`` values;
     private entries such as Maxwell's ``_relaxation_offset`` count), the
@@ -724,7 +728,7 @@ def reference_key(
     checks the reference against the sampler's traced support instead.
     """
     mode = _resolve_mode(test_mode, protocol)
-    xs, ys = _canonical_pair(X, y)
+    xs, ys = _observation_form(X, y)
     h = hashlib.sha256()
     try:
         resolved = _as_mode(mode)
@@ -923,15 +927,21 @@ def plan(
     model's current values, which are the implicit start; not a start still to
     come from a copy fit) is checked against the traced support, and a
     conflict is appended to ``init.note`` as "planned start values outside the
-    sampler's support: ...". That is a preview: ``fit_bayesian``'s sanitizer
-    moves such values afterwards and NumPyro may still fall back to its own
-    initialisation. The caller owns the outcome and records it with
+    sampler's support: ...". That is a preview, not an outcome: the sampler's
+    sanitizer only clamps to the effective parameter bounds, so it does not
+    repair a start that a narrower custom prior excludes, and a closed edge of
+    a distribution's support need not be a usable unconstrained initialisation
+    (NumPyro may fall back to its own). The caller owns the outcome and records
+    it with
     ``dataclasses.replace(plan.init, ...)``: after a copy fit, ``attempted``
     is ``True`` and ``applied`` is ``True`` only if its values were handed to
     the sampler, with ``SamplerSupport.outside(copy_values)`` (from
     ``sampler_support``) deciding whether they were usable; after sampling, a
     clamp or NumPyro fallback it observed is added to ``note``, and ``applied``
     is ``False`` if the sampler did not start from the planned values.
+
+    ``protocol`` is the one resolved forward context (see Task 4): Task 5 must
+    key the snapshot and call ``plan`` on that same resolved protocol.
     """
     if fit_check not in ("warn", "raise", "off"):
         raise ValueError(
@@ -940,10 +950,10 @@ def plan(
     checking = fit_check != "off"
     given = dict(initial_values) if initial_values else None
     asked = InitProvenance(requested=bool(warm_start))
-    mode = _resolve_mode(test_mode, protocol)
 
     if not checking and not warm_start:
         return Plan(False, None, given, InitProvenance(), None)
+    mode = _resolve_mode(test_mode, protocol)
 
     support = sampler_support(model, X, y, mode, protocol)
     if not support.free:
