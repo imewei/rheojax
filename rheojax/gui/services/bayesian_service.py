@@ -7,6 +7,8 @@ Service for Bayesian inference with NumPyro and ArviZ diagnostics.
 
 from __future__ import annotations
 
+import dataclasses
+import warnings
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -26,6 +28,58 @@ from rheojax.gui.utils.rheodata import rheodata_from_dataset_state
 from rheojax.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _fit_check_dict(core_result: Any) -> dict[str, Any] | None:
+    """Core ``FitCheck`` of a sampled result as plain data, or None if absent."""
+    check = getattr(core_result, "fit_check", None)
+    return dataclasses.asdict(check) if dataclasses.is_dataclass(check) else None
+
+
+def _attach_warm_start_reference(
+    model: Any, x: Any, y: Any, test_mode: Any, options: dict[str, Any]
+) -> None:
+    """Record the app's NLSQ start values as the fit-check reference.
+
+    ``fit_bayesian`` then reuses them instead of fitting a second copy. Called
+    right before sampling so the key covers the final bounds, priors, protocol
+    state and test mode; it mirrors how ``fit_check.prepare`` keys the plan.
+    Without a full warm start (``_warm_start_applied``) nothing is attached,
+    and a failure only costs the reuse (the core then fits a copy).
+    """
+    if not getattr(model, "_warm_start_applied", False):
+        return
+    try:
+        from rheojax.core.bayesian import PROTOCOL_KEYS
+        from rheojax.core.fit_check import FitReference, reference_key
+
+        space = options.get("likelihood_space", "linear")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _, _, mode = model._resolve_test_mode(x, test_mode)
+        probe = model._fit_check_clone()
+        probe._test_mode = mode
+        probe._bayes_likelihood_space = space
+        context = probe._fit_check_context(
+            {k: v for k, v in options.items() if k in PROTOCOL_KEYS}
+        )
+        mode_text = str(getattr(mode, "value", mode) or "").lower() or None
+        values = {n: model.parameters.get_value(n) for n in model.parameters}
+        if any(v is None for v in values.values()):
+            return
+        model._fit_reference = FitReference(
+            values={n: float(v) for n, v in values.items()},
+            key=reference_key(x, y, mode_text, context, space, model, units=None),
+            source="caller_values",
+            converged=None,  # run_mcmc is not given the NLSQ convergence flag
+        )
+    except Exception:
+        logger.warning(
+            "Could not record the warm start as the fit reference; "
+            "the fit check will fit a copy",
+            exc_info=True,
+        )
+        model._fit_reference = None
 
 
 class BayesianService:
@@ -303,6 +357,11 @@ class BayesianService:
                 progress_callback("warmup", 1, 0, total_iterations)
                 # NumPyro NUTS does not accept a progress_callback arg; keep it GUI-side only.
 
+            # The app reports the fit check but never stops on it ("raise"
+            # would discard the draws); a caller cannot opt out of it here.
+            kwargs["fit_check"] = "warn"
+            _attach_warm_start_reference(model, x, y, test_mode, kwargs)
+
             result = model.fit_bayesian(
                 x,
                 y,
@@ -380,6 +439,7 @@ class BayesianService:
                 # so callers (e.g. step4_nuts.py's diagnostics display) can detect
                 # NaN-fallback diagnostics instead of always defaulting to True.
                 diagnostics_valid=bool(diagnostics.get("diagnostics_valid", True)),
+                fit_check=_fit_check_dict(result),
             )
 
         except CancellationError:

@@ -108,6 +108,20 @@ class VisualizeStep(QWidget):
             return "✓ converged"
         return "⚠ not-converged: " + "; ".join(verdict.get("reasons", []))
 
+    def fit_check_line_text(self) -> str:
+        """One line for a suspect fit check; empty for ok/not_checked/off/absent.
+
+        ``nuts_result["fit_check"]`` is the core verdict as plain data (None for
+        a result without one, e.g. a project saved before the check existed).
+        """
+        check = (self._state.nuts_result or {}).get("fit_check")
+        if not isinstance(check, dict) or check.get("status") != "suspect":
+            return ""
+        reason = (
+            check.get("reason") or "samples fit the data worse than a least-squares fit"
+        )
+        return f"⚠ fit check: suspect — {reason}"
+
     def _refresh_overlay(self) -> None:
         self._overlay.clear()
         try:
@@ -181,6 +195,12 @@ class VisualizeStep(QWidget):
         outer = QVBoxLayout(page)
         badge = QLabel(self.diagnostics_badge_text(), page)
         outer.addWidget(badge)
+        fit_check_label = QLabel("", page)
+        fit_check_label.setWordWrap(True)
+        fit_check_label.setStyleSheet(f"color: {themed('WARNING')};")
+        outer.addWidget(fit_check_label)
+        self._fit_check_label = fit_check_label
+        self._set_fit_check_line()
 
         self._rhat_label = QLabel("R-hat: --", page)
         self._ess_label = QLabel("ESS: --", page)
@@ -361,6 +381,7 @@ class VisualizeStep(QWidget):
         # parent tab no longer exists.
         for attr in (
             "_badge_label",
+            "_fit_check_label",
             "_rhat_label",
             "_ess_label",
             "_divergence_label",
@@ -369,9 +390,16 @@ class VisualizeStep(QWidget):
             if hasattr(self, attr):
                 delattr(self, attr)
 
+    def _set_fit_check_line(self) -> None:
+        if hasattr(self, "_fit_check_label"):
+            text = self.fit_check_line_text()
+            self._fit_check_label.setText(text)
+            self._fit_check_label.setVisible(bool(text))
+
     def _refresh_diagnostics(self) -> None:
         if hasattr(self, "_badge_label"):
             self._badge_label.setText(self.diagnostics_badge_text())
+        self._set_fit_check_line()
         if hasattr(self, "_rhat_label"):
             self._refresh_diagnostics_summary()
         if not self._arviz_canvases:

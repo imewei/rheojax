@@ -866,4 +866,5 @@ def bayesian_result_from_dict(d: dict[str, Any]) -> Any:
         inference_data=d.get("inference_data"),
         sample_stats=d.get("sample_stats"),
         diagnostics_valid=bool(d.get("diagnostics_valid", True)),
+        fit_check=d.get("fit_check"),
     )

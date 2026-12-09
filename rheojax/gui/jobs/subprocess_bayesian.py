@@ -375,6 +375,7 @@ def _run_bayesian_body(
         "sample_stats": sample_stats_np,  # Raw arrays for energy plot
         "bfmi": bfmi_val,
         "diagnostics_valid": bayesian_result.diagnostics_valid,
+        "fit_check": bayesian_result.fit_check,
         "y_band": y_band,
     }
 

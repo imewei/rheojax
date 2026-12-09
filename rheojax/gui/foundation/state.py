@@ -111,6 +111,9 @@ class BayesianResult:
     inference_data: Any | None = None  # Full ArviZ InferenceData with sample_stats
     sample_stats: dict[str, Any] | None = None  # Raw energy/diverging arrays from MCMC
     diagnostics_valid: bool = True  # False when R-hat/ESS fell back to NaN/defaults
+    # Core fit-check verdict (dataclasses.asdict of rheojax.core.fit_check.FitCheck);
+    # None when the check was not produced (old project, check off).
+    fit_check: dict[str, Any] | None = None
 
     @property
     def sampling_time(self) -> float:
