@@ -150,3 +150,11 @@ def test_linear_regime_saos_is_elastic_alpha_06():
     g = np.asarray(m.predict(w, test_mode="oscillation"))
     np.testing.assert_allclose(g.real, 1.0, atol=2e-2)
     assert np.all(np.abs(g.imag) < 3e-3)
+
+
+@pytest.mark.smoke
+def test_fit_check_context_is_canonical():
+    ctx = HebraudLequeux()._fit_check_context(
+        {"gamma_dot": 3.0, "gdot": 2.0, "stress": 0.5}
+    )
+    assert ctx == {"gdot": 2.0, "stress_target": 0.5}

@@ -911,7 +911,8 @@ def plan(
     """Decide the reference and the start values for one ``fit_bayesian`` call.
 
     ``protocol`` is the resolved forward context (the entries the sampler's
-    ``model_function`` receives); its ``test_mode`` entry, if any, must agree
+    ``model_function`` receives); callers pass ``model._fit_check_context(...)``,
+    the same context the snapshot was keyed on. Its ``test_mode`` entry, if any, must agree
     with the ``test_mode`` argument and is resolved once. Rows are exclusive
     and the first match wins:
 
@@ -1065,8 +1066,9 @@ def snapshot_after_fit(
     """Snapshot of ``model`` right after a successful ``fit()``.
 
     Keyed on the data and protocol the fit stored on the model (``X_data``,
-    ``y_data``, ``_test_mode`` or the stored ``test_mode``, ``_last_fit_kwargs``)
-    and the model's likelihood space. ``units`` are the source labels (x, y)
+    ``y_data``, ``_test_mode`` or the stored ``test_mode``) and protocol (the
+    model's ``_fit_check_context`` of ``_last_fit_kwargs``, the same resolved
+    context ``plan`` is called with) and the model's likelihood space. ``units`` are the source labels (x, y)
     of the ``RheoData`` passed to ``fit`` (see ``reference_key``). A parameter
     without a value is recorded
     as ``nan`` (the plan then reports the reference as not trusted).
@@ -1081,7 +1083,7 @@ def snapshot_after_fit(
         model.X_data,
         model.y_data,
         _mode_text(mode) or None,
-        stored,
+        model._fit_check_context(stored),
         getattr(model, "_bayes_likelihood_space", "linear"),
         model,
         units=units,

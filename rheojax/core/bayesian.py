@@ -1459,6 +1459,9 @@ class BayesianMixin:
                     ):
                         self._last_fit_kwargs: dict = {}
                     self._last_fit_kwargs.update(protocol_kwargs)
+                # The call's protocol kwargs, for the fit check to rebuild the
+                # sampler's forward context after sampling.
+                self._bayes_protocol_kwargs = dict(protocol_kwargs)
 
                 logger.info(
                     "Bayesian inference started",
