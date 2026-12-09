@@ -10,7 +10,6 @@ configure_logging
 ~~~~~~~~~~~~~~~~~
 
 .. autofunction:: rheojax.logging.configure_logging
-   :noindex:
 
    Configure the RheoJAX logging system.
 
@@ -27,13 +26,12 @@ configure_logging
       configure_logging(level="DEBUG")
 
       # With file output
-      configure_logging(level="INFO", log_file="rheojax.log")
+      configure_logging(level="INFO", file="rheojax.log")
 
 get_logger
 ~~~~~~~~~~
 
 .. autofunction:: rheojax.logging.get_logger
-   :noindex:
 
    Get a logger instance for the specified name.
 
@@ -50,9 +48,8 @@ LogConfig
 
 .. autoclass:: rheojax.logging.LogConfig
    :members:
-   :undoc-members:
+   :no-undoc-members:
    :show-inheritance:
-   :noindex:
 
 LogFormat
 ~~~~~~~~~
@@ -61,7 +58,34 @@ LogFormat
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
+
+get_config
+~~~~~~~~~~
+
+.. autofunction:: rheojax.logging.get_config
+
+is_configured
+~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.logging.is_configured
+
+reset_config
+~~~~~~~~~~~~
+
+.. autofunction:: rheojax.logging.reset_config
+
+RheoJAXLogger
+~~~~~~~~~~~~~
+
+.. autoclass:: rheojax.logging.RheoJAXLogger
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+clear_logger_cache
+~~~~~~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.logging.clear_logger_cache
 
 Environment Variables
 ~~~~~~~~~~~~~~~~~~~~~
@@ -97,7 +121,6 @@ log_fit
 ^^^^^^^
 
 .. autofunction:: rheojax.logging.log_fit
-   :noindex:
 
    Log model fitting operations with timing.
 
@@ -108,14 +131,13 @@ log_fit
       logger = get_logger(__name__)
 
       with log_fit(logger, model="Maxwell", data_shape=(100,)) as ctx:
-          result = model.fit(x, y)
-          ctx["R2"] = result.r_squared  # Add to completion log
+          model.fit(x, y)
+          ctx["R2"] = model.score(x, y)  # Add to completion log
 
 log_bayesian
 ^^^^^^^^^^^^
 
 .. autofunction:: rheojax.logging.log_bayesian
-   :noindex:
 
    Log Bayesian inference operations.
 
@@ -126,15 +148,14 @@ log_bayesian
       logger = get_logger(__name__)
 
       with log_bayesian(logger, "Maxwell", num_warmup=1000, num_samples=2000) as ctx:
-          result = model.fit_bayesian(x, y)
-          ctx["r_hat"] = compute_rhat(result)
-          ctx["divergences"] = result.divergences
+          result = model.fit_bayesian(x, y, num_warmup=1000, num_samples=2000)
+          ctx["r_hat"] = max(result.diagnostics["r_hat"].values())
+          ctx["divergences"] = result.diagnostics["divergences"]
 
 log_transform
 ^^^^^^^^^^^^^
 
 .. autofunction:: rheojax.logging.log_transform
-   :noindex:
 
    Log data transformation operations.
 
@@ -142,7 +163,6 @@ log_io
 ^^^^^^
 
 .. autofunction:: rheojax.logging.log_io
-   :noindex:
 
    Log I/O operations (file reading/writing).
 
@@ -150,7 +170,6 @@ log_pipeline_stage
 ^^^^^^^^^^^^^^^^^^
 
 .. autofunction:: rheojax.logging.log_pipeline_stage
-   :noindex:
 
    Log pipeline stage execution.
 
@@ -158,9 +177,13 @@ log_operation
 ^^^^^^^^^^^^^
 
 .. autofunction:: rheojax.logging.log_operation
-   :noindex:
 
    Generic operation logging context manager.
+
+log_gui_action
+^^^^^^^^^^^^^^
+
+.. autofunction:: rheojax.logging.log_gui_action
 
 Formatters
 ----------
@@ -172,7 +195,6 @@ StandardFormatter
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
 
    Standard log format: ``LEVEL - message [key=value ...]``
 
@@ -183,7 +205,6 @@ DetailedFormatter
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
 
    Detailed format with timestamp, logger name, file location.
 
@@ -194,7 +215,6 @@ JSONFormatter
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
 
    JSON output for machine parsing and log aggregation.
 
@@ -205,9 +225,13 @@ ScientificFormatter
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
 
    Scientific notation for numerical values.
+
+get_formatter
+~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.logging.get_formatter
 
 Handlers
 --------
@@ -219,7 +243,6 @@ RheoJAXStreamHandler
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
 
    Console output handler with optional color support.
 
@@ -230,7 +253,6 @@ RheoJAXRotatingFileHandler
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
 
    Rotating file handler for log rotation.
 
@@ -241,9 +263,21 @@ RheoJAXMemoryHandler
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
 
    In-memory buffer for log capture and testing.
+
+NullHandler
+~~~~~~~~~~~
+
+.. autoclass:: rheojax.logging.NullHandler
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+create_handlers
+~~~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.logging.create_handlers
 
 Examples
 --------
@@ -274,10 +308,10 @@ Production Configuration
 
    configure_logging(
        level="INFO",
-       log_file="/var/log/rheojax/app.log",
+       file="/var/log/rheojax/app.log",
        format="json",  # Machine-readable
-       max_bytes=10_000_000,  # 10 MB rotation
-       backup_count=5
+       file_max_bytes=10_000_000,  # 10 MB rotation
+       file_backup_count=5
    )
 
 Debugging Workflow
@@ -297,9 +331,10 @@ Debugging Workflow
 
    # All operations now logged at debug level
    with log_fit(logger, "FractionalMaxwell", data_shape=(500,)) as ctx:
-       result = model.fit(x, y)
+       model.fit(x, y)
+       result = model.get_nlsq_result()
        ctx["iterations"] = result.nit
-       ctx["final_cost"] = result.fun
+       ctx["final_cost"] = result.cost
 
 Integration with Model Fitting
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -325,8 +360,8 @@ Integration with Model Fitting
        ctx["R2"] = model.score(x, y)
 
    # Bayesian inference with logging
-   with log_bayesian(logger, "Maxwell", num_samples=2000) as ctx:
-       result = model.fit_bayesian(x, y, num_samples=2000)
+   with log_bayesian(logger, "Maxwell", num_warmup=1000, num_samples=2000) as ctx:
+       result = model.fit_bayesian(x, y, num_warmup=1000, num_samples=2000)
 
        ctx["r_hat"] = max(result.diagnostics["r_hat"].values())
        ctx["divergences"] = result.diagnostics.get("divergences", 0)

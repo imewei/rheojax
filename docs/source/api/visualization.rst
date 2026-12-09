@@ -95,6 +95,43 @@ Templates
 
 The templates module provides reusable plot templates for common visualization tasks.
 
+Fit and Transform Plotters
+--------------------------
+
+FitPlotter
+~~~~~~~~~~
+
+.. autoclass:: rheojax.visualization.fit_plotter.FitPlotter
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+compute_credible_band
+~~~~~~~~~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.visualization.fit_plotter.compute_credible_band
+
+generate_diagnostic_suite
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.visualization.fit_plotter.generate_diagnostic_suite
+
+TransformPlotter
+~~~~~~~~~~~~~~~~
+
+.. autoclass:: rheojax.visualization.transform_plotter.TransformPlotter
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+Matplotlib Configuration
+------------------------
+
+configure_matplotlib
+~~~~~~~~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.visualization.configure_matplotlib
+
 EPM Visualization
 -----------------
 
@@ -427,7 +464,7 @@ Raster Formats
     fig.savefig('figure.png', dpi=300, bbox_inches='tight')
 
     # JPEG - smaller file
-    fig.savefig('figure.jpg', dpi=150, quality=95)
+    fig.savefig('figure.jpg', dpi=150, pil_kwargs={'quality': 95})
 
 Vector Formats
 ~~~~~~~~~~~~~~

@@ -283,12 +283,20 @@ Functions and Classes
 
 .. autoclass:: rheojax.utils.optimization.OptimizationResult
    :members:
-   :undoc-members:
+   :no-undoc-members:
    :show-inheritance:
-   :noindex:
-   :exclude-members: x, fun, jac, success, message, nit, nfev, njev, optimality, active_mask, cost, grad, nlsq_result
+   :exclude-members: x, fun, jac, success, message, nit, nfev, njev, optimality, active_mask, cost, grad, nlsq_result, confidence_intervals, get_parameter_uncertainties, prediction_interval
 
    Result container for optimization.
+
+   .. automethod:: rheojax.utils.optimization.OptimizationResult.confidence_intervals
+      :noindex:
+
+   .. automethod:: rheojax.utils.optimization.OptimizationResult.get_parameter_uncertainties
+      :noindex:
+
+   .. automethod:: rheojax.utils.optimization.OptimizationResult.prediction_interval
+      :noindex:
 
 .. autofunction:: rheojax.utils.optimization.nlsq_optimize
    :noindex:
@@ -900,18 +908,15 @@ Functions
 .. autofunction:: rheojax.utils.data_quality.check_wide_frequency_range
    :noindex:
 
-   Comprehensive analysis of frequency-domain data to determine if it spans a wide range
-   (> 4 decades) and whether special optimization techniques are needed.
+   Checks whether the data span more than ``threshold_decades`` (default 8) and
+   returns ``is_wide_range``, ``decades`` and a ``recommendation`` string.
 
 .. autofunction:: rheojax.utils.data_quality.suggest_optimization_strategy
    :noindex:
 
-   Provides intelligent recommendations for optimization strategy based on data
-   characteristics (range, domain, test mode). Returns configuration for:
-
-   - Use of log-residuals (for wide-range data)
-   - Multi-start optimization (for complex landscapes)
-   - Recommended number of random starts
+   Recommends an optimization strategy from the data range and test mode.
+   Returns ``use_log_residuals`` (above 5 decades), ``use_multi_start`` (above 8),
+   ``use_subset_init`` (above 10), ``decades`` and ``rationale``.
 
 Wide-Range Data Challenges
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -934,7 +939,7 @@ by high-magnitude points, causing poor fits at low values.
 
    - Balances contributions across decades
    - Equivalent to minimizing relative error
-   - Automatically enabled for data > 4 decades
+   - ``fit()`` enables it automatically for data > 8 decades
 
 2. **Multi-Start Optimization**: Run multiple optimizations from random initial points
 
@@ -945,7 +950,7 @@ by high-magnitude points, causing poor fits at low values.
 Detection and Recommendations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The module automatically detects when to use these strategies:
+The module reports when to use these strategies:
 
 .. code-block:: python
 
@@ -953,25 +958,24 @@ The module automatically detects when to use these strategies:
     import numpy as np
 
     # Wide-range oscillation data
-    omega = np.logspace(-2, 3, 100)  # 5 decades
-    G_star = ...  # Complex modulus data
+    omega = np.logspace(-5, 4, 100)  # 9 decades
+    G_star = 1e5 * (1j * omega) / (1 + 1j * omega)  # complex modulus data
 
-    strategy = suggest_optimization_strategy(
-        x=omega,
-        test_mode='oscillation'
-    )
+    strategy = suggest_optimization_strategy(omega, G_star, test_mode='oscillation')
 
     print(f"Use log-residuals: {strategy['use_log_residuals']}")  # True
     print(f"Use multi-start: {strategy['use_multi_start']}")      # True
-    print(f"Number of starts: {strategy['n_starts']}")            # 10
 
     # Apply recommendations to model fitting
+    from rheojax.models import Maxwell
+
+    model = Maxwell()
     model.fit(
         omega, G_star,
         test_mode='oscillation',
         use_log_residuals=strategy['use_log_residuals'],
-        multi_start=strategy['use_multi_start'],
-        n_starts=strategy['n_starts']
+        use_multi_start=strategy['use_multi_start'],
+        n_starts=5
     )
 
 Examples
@@ -1005,17 +1009,14 @@ Check Frequency Range
 
     omega = np.logspace(-1, 3, 80)  # 4 decades
     result = check_wide_frequency_range(omega)
+    print(f"Is wide range: {result['is_wide_range']}")  # False
+    print(f"Decades: {result['decades']:.2f}")          # 4.00
 
-    print(f"Is wide range: {result['is_wide_range']}")      # True
-    print(f"Decades: {result['decades']:.2f}")              # 4.0
-    print(f"Recommend log: {result['use_log_residuals']}")  # True
-    print(f"Recommend multi-start: {result['use_multi_start']}")  # False
-
-    # Very wide range triggers multi-start
-    omega_very_wide = np.logspace(-2, 4, 100)  # 6 decades
+    # Above the threshold a recommendation is returned (and a UserWarning raised)
+    omega_very_wide = np.logspace(-6, 4, 100)  # 10 decades
     result = check_wide_frequency_range(omega_very_wide)
-    print(f"Multi-start: {result['use_multi_start']}")  # True
-    print(f"Starts: {result['n_starts']}")              # 15
+    print(f"Is wide range: {result['is_wide_range']}")  # True
+    print(result['recommendation'])
 
 Get Complete Strategy
 ^^^^^^^^^^^^^^^^^^^^^
@@ -1026,13 +1027,11 @@ Get Complete Strategy
     import numpy as np
 
     # Time-domain relaxation data
-    time = np.logspace(-3, 2, 100)  # 5 decades
-    G_t = ...  # Relaxation modulus
+    time = np.logspace(-4, 2, 100)  # 6 decades
+    G_t = 1e5 * np.exp(-time)  # relaxation modulus
 
-    strategy = suggest_optimization_strategy(
-        x=time,
-        test_mode='relaxation'
-    )
+    strategy = suggest_optimization_strategy(time, G_t, test_mode='relaxation')
+    print(strategy['rationale'])
 
     # Use strategy with BaseModel
     from rheojax.models import FractionalMaxwellLiquid
@@ -1041,21 +1040,22 @@ Get Complete Strategy
     model.fit(
         time, G_t,
         test_mode='relaxation',
-        **strategy  # Unpack all recommended settings
+        use_log_residuals=strategy['use_log_residuals'],
+        use_multi_start=strategy['use_multi_start']
     )
 
 Integration with BaseModel
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The `BaseModel._fit()` method automatically uses `suggest_optimization_strategy()` when
-no explicit optimization configuration is provided. This ensures optimal fitting for all
-data ranges without user intervention.
+``BaseModel.fit()`` does not call ``suggest_optimization_strategy()``. It measures
+the range with ``detect_data_range_decades()`` and sets the options that were not
+given explicitly:
 
 **Automatic behavior**:
 
-- Data < 3 decades: Standard least-squares
-- Data 3-5 decades: Log-residuals enabled
-- Data > 5 decades: Log-residuals + multi-start (10-20 starts)
+- Data up to 8 decades: Standard least-squares
+- Data > 8 decades: Log-residuals enabled
+- Data > 10 decades: Log-residuals + multi-start (``n_starts``, default 5)
 
 Performance Considerations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1077,7 +1077,7 @@ Use Cases
 See Also
 --------
 
-- :doc:`core` - BaseModel integration with automatic strategy selection
+- :doc:`core` - BaseModel integration with automatic range detection
 - :doc:`../user_guide/02_model_usage/getting_started` - Basic fitting examples
 - :mod:`rheojax.utils.optimization` - Optimization functions using these strategies
 
@@ -1269,6 +1269,43 @@ See Also
 - :doc:`core` - BaseModel ``fit()`` returns optimization results with fit statistics
 - :doc:`../user_guide/02_model_usage/fitting_strategies` - Fitting strategy guide
 
+
+Model Selection
+---------------
+
+build_fit_result
+~~~~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.utils.model_selection.build_fit_result
+
+Physics Checks
+--------------
+
+check_fit_physics
+~~~~~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.utils.physics_checks.check_fit_physics
+
+PhysicsViolation
+~~~~~~~~~~~~~~~~
+
+.. autoclass:: rheojax.utils.physics_checks.PhysicsViolation
+   :members:
+   :no-undoc-members:
+   :show-inheritance:
+
+Uncertainty Quantification
+--------------------------
+
+hessian_ci
+~~~~~~~~~~
+
+.. autofunction:: rheojax.utils.uncertainty.hessian_ci
+
+bootstrap_ci
+~~~~~~~~~~~~
+
+.. autofunction:: rheojax.utils.uncertainty.bootstrap_ci
 
 EPM Kernels
 -----------

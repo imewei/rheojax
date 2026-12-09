@@ -174,6 +174,11 @@ time-temperature superposition but in the shear rate domain.
    :undoc-members:
    :show-inheritance:
 
+compute_shear_band_coexistence
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. autofunction:: rheojax.transforms.srfs.compute_shear_band_coexistence
+
 SPP Decomposer
 ~~~~~~~~~~~~~~
 
@@ -186,11 +191,16 @@ and nonlinearity metrics using the Sequence of Physical Processes framework.
    :undoc-members:
    :show-inheritance:
 
+spp_analyze
+^^^^^^^^^^^
+
+.. autofunction:: rheojax.transforms.spp_decomposer.spp_analyze
+
 CoxMerz
 ~~~~~~~
 
 :class:`rheojax.transforms.cox_merz.CoxMerz` | Handbook: :doc:`/transforms/cox_merz`
-Validates the Cox-Merz rule by comparing complex viscosity |η*(ω)| from oscillation data
+Validates the Cox-Merz rule by comparing complex viscosity :math:`|\eta^*(\omega)|` from oscillation data
 with steady-shear viscosity η(γ̇) from flow curve data on a common grid.
 
 .. list-table:: Parameters

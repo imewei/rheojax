@@ -15,6 +15,7 @@ This page contains the complete API reference for all public modules, classes, a
    api/io
    api/utils
    api/logging
+   api/parallel
    api/visualization
 
 Quick Links
@@ -26,6 +27,7 @@ Quick Links
 - :doc:`api/io` - File readers and writers (TRIOS, CSV, Excel, HDF5)
 - :doc:`api/utils` - Utilities (optimization, Mittag-Leffler functions, compatibility checking)
 - :doc:`api/logging` - Comprehensive logging system with JAX-safe utilities
+- :doc:`api/parallel` - Process-level parallel execution
 - :doc:`api/visualization` - Plotting functions and templates
 
 **Phase 2 (Models and Transforms)**:
@@ -214,7 +216,7 @@ Transforms (11 total)
 - :class:`rheojax.transforms.SmoothDerivative` - Noise-robust differentiation
 - :class:`rheojax.transforms.SRFS` - Strain-rate frequency superposition
 - :class:`rheojax.transforms.SPPDecomposer` - Sequence of Physical Processes decomposition
-- :class:`rheojax.transforms.CoxMerz` - Cox-Merz rule validation (|η*| vs η)
+- :class:`rheojax.transforms.CoxMerz` - Cox-Merz rule validation (:math:`|\eta^*|` vs :math:`\eta`)
 - :class:`rheojax.transforms.PronyConversion` - Prony series time<->frequency conversion
 - :class:`rheojax.transforms.SpectrumInversion` - Relaxation spectrum H(τ) recovery
 - :class:`rheojax.transforms.LVEEnvelope` - Linear viscoelastic startup envelope

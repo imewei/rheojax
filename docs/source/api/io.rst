@@ -101,13 +101,11 @@ HDF5 Writer
    .. code-block:: text
 
        file.h5
-       |-- x_data (dataset)         # Independent variable
-       |-- y_data (dataset)         # Dependent variable
-       |-- attributes/
-       |   |-- x_units (attr)
-       |   |-- y_units (attr)
-       |   |-- domain (attr)
-       |   \-- ... (metadata)
+       |-- x (dataset)              # Independent variable; attr: units
+       |-- y (dataset)              # Dependent variable; attr: units
+       |-- metadata/ (group)        # RheoData.metadata
+       |-- domain (root attr)
+       \-- rheojax_version (root attr)
 
 Excel Writer
 ~~~~~~~~~~~~
@@ -120,13 +118,74 @@ Excel Writer
 .. autofunction:: rheojax.io.writers.excel_writer.save_excel
    :noindex:
 
-   Write RheoData to Excel file.
+   Write a results dictionary or a RheoData object to an Excel file.
 
-   **Excel Structure:**
+   **Excel Structure** (``Data`` sheet written for a RheoData object):
 
    - Column A: x values
    - Column B: y values (real part if complex)
-   - Column C: y values (imaginary part if complex)
+   - Column C: y values (imaginary part, only if complex)
+
+SPP Export
+----------
+
+export_spp_txt
+~~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.io.spp_export.export_spp_txt
+
+export_spp_hdf5
+~~~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.io.spp_export.export_spp_hdf5
+
+export_spp_csv
+~~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.io.spp_export.export_spp_csv
+
+to_matlab_dict
+~~~~~~~~~~~~~~
+
+.. autofunction:: rheojax.io.spp_export.to_matlab_dict
+
+Analysis Export
+---------------
+
+AnalysisExporter
+~~~~~~~~~~~~~~~~
+
+.. autoclass:: rheojax.io.analysis_exporter.AnalysisExporter
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+NumpyJSONEncoder
+~~~~~~~~~~~~~~~~
+
+.. autoclass:: rheojax.io.json_encoder.NumpyJSONEncoder
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+Exceptions and Warnings
+-----------------------
+
+RheoJaxFormatError
+~~~~~~~~~~~~~~~~~~
+
+.. autoexception:: rheojax.io._exceptions.RheoJaxFormatError
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+RheoJaxValidationWarning
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. autoexception:: rheojax.io._exceptions.RheoJaxValidationWarning
+   :members:
+   :undoc-members:
+   :show-inheritance:
 
 Examples
 --------
@@ -156,12 +215,8 @@ TRIOS Files
     # Read TRIOS file
     data = load_trios("stress_relaxation.txt")
 
-    # Specify columns
-    data = load_trios(
-        "custom.txt",
-        x_column="time",
-        y_column="modulus"
-    )
+    # Override the automatically chosen y column
+    data = load_trios("custom.txt", y_col="Stress")
 
 CSV Files
 ^^^^^^^^^
@@ -170,23 +225,11 @@ CSV Files
 
     from rheojax.io.readers import load_csv
 
-    # Simple CSV
-    data = load_csv("data.csv")
+    # x_col is required; give y_col (or y_cols=[G', G''])
+    data = load_csv("data.csv", x_col="Time (s)", y_col="Stress (Pa)")
 
-    # Specify columns by name
-    data = load_csv(
-        "experiment.csv",
-        x_column="Time (s)",
-        y_column="Stress (Pa)"
-    )
-
-    # Specify columns by index
-    data = load_csv(
-        "results.csv",
-        x_column=0,
-        y_column=2,
-        skiprows=5
-    )
+    # Specify columns by index, skipping a preamble
+    data = load_csv("results.csv", x_col=0, y_col=2, skiprows=5)
 
 Excel Files
 ^^^^^^^^^^^
@@ -196,20 +239,14 @@ Excel Files
     from rheojax.io.readers import load_excel
 
     # Read first sheet
-    data = load_excel("results.xlsx")
+    data = load_excel("results.xlsx", x_col="Time", y_col="Stress")
 
     # Specify sheet
     data = load_excel(
         "experiment.xlsx",
-        sheet_name="Frequency Sweep"
-    )
-
-    # Specify columns
-    data = load_excel(
-        "results.xlsx",
-        sheet_name="Data",
-        x_column="Frequency",
-        y_column="G'"
+        x_col="Frequency",
+        y_cols=["G'", "G''"],  # loaded as complex G' + iG''
+        sheet="Frequency Sweep"
     )
 
 Anton Paar Files
@@ -235,28 +272,18 @@ HDF5 Format
     # Write to HDF5
     save_hdf5(data, "results.h5")
 
-    # With custom dataset name
-    save_hdf5(data, "analysis.h5", dataset_name="relaxation_data")
-
-    # Append to existing file
-    save_hdf5(data, "results.h5", mode="a", dataset_name="test_2")
+    # One dataset per file (an existing file is overwritten);
+    # gzip compression is on by default
+    save_hdf5(data, "analysis.h5", compression_level=9)
 
 Reading HDF5 Back
 ^^^^^^^^^^^^^^^^^
 
 .. code-block:: python
 
-    import h5py
-    from rheojax.core import RheoData
+    from rheojax.io import load_hdf5
 
-    with h5py.File("results.h5", "r") as f:
-        x = f["x_data"][:]
-        y = f["y_data"][:]
-        x_units = f.attrs.get("x_units")
-        y_units = f.attrs.get("y_units")
-        domain = f.attrs.get("domain", "time")
-
-    data = RheoData(x=x, y=y, x_units=x_units, y_units=y_units, domain=domain)
+    data = load_hdf5("results.h5")
 
 Excel Format
 ^^^^^^^^^^^^
@@ -265,15 +292,18 @@ Excel Format
 
     from rheojax.io.writers import save_excel
 
-    # Write to Excel
+    # Write the data to a "Data" sheet (an existing file is overwritten)
     save_excel(data, "results.xlsx")
 
-    # Specify sheet name
-    save_excel(data, "analysis.xlsx", sheet_name="Stress Relaxation")
-
-    # Append to existing file
-    save_excel(data1, "results.xlsx", sheet_name="Test 1")
-    save_excel(data2, "results.xlsx", sheet_name="Test 2", mode="a")
+    # Or write a results dictionary, one sheet per key
+    save_excel(
+        {
+            "parameters": {"G0": 1.0e5, "eta": 1.0e3},
+            "fit_quality": {"R2": 0.999},
+            "data": {"x": data.x, "y": data.y},
+        },
+        "analysis.xlsx",
+    )
 
 Batch Processing
 ~~~~~~~~~~~~~~~~
@@ -298,37 +328,25 @@ Convert Multiple Files
         save_hdf5(data, output_file)
         print(f"Converted: {txt_file.name}")
 
-Merge Multiple Tests
-^^^^^^^^^^^^^^^^^^^^
-
-.. code-block:: python
-
-    from rheojax.io.readers import auto_load
-    from rheojax.io.writers import save_hdf5
-
-    files = ["test1.txt", "test2.txt", "test3.txt"]
-
-    for i, file in enumerate(files):
-        data = auto_load(file)
-        mode = "w" if i == 0 else "a"
-        save_hdf5(data, "combined.h5", dataset_name=f"test_{i+1}", mode=mode)
-
 Common Parameters
 -----------------
 
 Reader Parameters
 ~~~~~~~~~~~~~~~~~
 
-All readers support these common parameters:
+:func:`~rheojax.io.readers.csv_reader.load_csv` and
+:func:`~rheojax.io.readers.excel_reader.load_excel` take these parameters. The
+TRIOS and Anton Paar readers detect columns and units from the file; see their
+signatures above.
 
 :param filepath: Path to input file
 :type filepath: str | Path
-:param x_column: Column for x data (name or index)
-:type x_column: str | int | None
-:param y_column: Column for y data (name or index)
-:type y_column: str | int | None
-:param skiprows: Number of rows to skip at beginning
-:type skiprows: int
+:param x_col: Column for x data (name or index, required)
+:type x_col: str | int
+:param y_col: Column for y data (name or index)
+:type y_col: str | int | None
+:param y_cols: Two columns ``[G', G'']`` combined into complex data (instead of ``y_col``)
+:type y_cols: list[str | int] | None
 :param x_units: Override x-axis units
 :type x_units: str | None
 :param y_units: Override y-axis units
@@ -337,6 +355,10 @@ All readers support these common parameters:
 :type domain: str | None
 :param metadata: Additional metadata dictionary
 :type metadata: dict | None
+
+Extra keyword arguments (e.g. ``skiprows``) are forwarded to
+``pandas.read_csv`` / ``pandas.read_excel``. ``load_excel`` selects the sheet
+with ``sheet``.
 
 Writer Parameters
 ~~~~~~~~~~~~~~~~~
@@ -347,21 +369,20 @@ Writer Parameters
 :type data: RheoData
 :param filepath: Output file path
 :type filepath: str | Path
-:param dataset_name: Name for dataset in HDF5 file
-:type dataset_name: str
-:param mode: File mode ("w" for write, "a" for append)
-:type mode: str
+:param compression: Use gzip compression (default True)
+:type compression: bool
+:param compression_level: gzip level 0-9 (default 4)
+:type compression_level: int
 
 **Excel Writer:**
 
-:param data: RheoData object to write
-:type data: RheoData
-:param filepath: Output file path
+:param results: Results dictionary (keys ``parameters``, ``fit_quality``, ``data``,
+    ``predictions``, ``residuals``, ``plots``) or a RheoData object
+:type results: dict | RheoData
+:param filepath: Output file path (.xlsx)
 :type filepath: str | Path
-:param sheet_name: Excel sheet name
-:type sheet_name: str
-:param mode: File mode ("w" for write, "a" for append)
-:type mode: str
+:param include_plots: Embed the figures given under ``plots`` (default False)
+:type include_plots: bool
 
 File Format Notes
 -----------------

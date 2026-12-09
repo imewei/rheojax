@@ -26,7 +26,6 @@ BaseModel
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
    :special-members: __init__, __repr__
 
    Abstract base class for all rheological models. Provides a consistent interface
@@ -39,7 +38,6 @@ BaseTransform
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
    :special-members: __init__, __add__, __repr__
 
    Abstract base class for data transforms. Supports fit, transform, and
@@ -52,7 +50,6 @@ TransformPipeline
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
 
    Pipeline for composing multiple transforms that are applied sequentially.
 
@@ -64,10 +61,10 @@ Parameter
 
 .. autoclass:: rheojax.core.parameters.Parameter
    :members:
-   :undoc-members:
+   :no-undoc-members:
    :show-inheritance:
-   :noindex:
    :special-members: __init__
+   :exclude-members: value, bounds
 
    Single parameter with value, bounds, units, and constraints.
 
@@ -87,7 +84,6 @@ ParameterSet
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
    :special-members: __init__, __len__, __contains__, __iter__
 
    Collection of parameters for a model or transform.
@@ -99,7 +95,6 @@ ParameterConstraint
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
 
    Constraint on a parameter value.
 
@@ -119,7 +114,6 @@ SharedParameterSet
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
 
    Manages parameters shared across multiple models.
 
@@ -130,9 +124,35 @@ ParameterOptimizer
    :members:
    :undoc-members:
    :show-inheritance:
-   :noindex:
 
    Optimizer for parameter fitting with JAX gradient support.
+
+Fit Results
+-----------
+
+FitResult
+~~~~~~~~~
+
+.. autoclass:: rheojax.core.fit_result.FitResult
+   :members:
+   :no-undoc-members:
+   :show-inheritance:
+
+ModelInfo
+~~~~~~~~~
+
+.. autoclass:: rheojax.core.fit_result.ModelInfo
+   :members:
+   :no-undoc-members:
+   :show-inheritance:
+
+ModelComparison
+~~~~~~~~~~~~~~~
+
+.. autoclass:: rheojax.core.fit_result.ModelComparison
+   :members:
+   :no-undoc-members:
+   :show-inheritance:
 
 Test Modes
 ----------

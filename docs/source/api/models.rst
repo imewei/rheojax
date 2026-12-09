@@ -2124,8 +2124,9 @@ VLBNonlocal
 ~~~~~~~~~~~
 
 :class:`rheojax.models.vlb.nonlocal_model.VLBNonlocal` | Handbook: :doc:`/models/vlb/vlb_advanced`
-Nonlocal VLB model with spatial diffusion for shear banding and
-inhomogeneous deformation prediction.
+Nonlocal VLB model with spatial diffusion for inhomogeneous deformation.
+Its homogeneous flow curve is monotonic with Bell breakage, so it does not
+predict steady shear banding.
 
 .. autoclass:: rheojax.models.vlb.nonlocal_model.VLBNonlocal
    :members:
