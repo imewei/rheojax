@@ -46,6 +46,32 @@ R_HAT_THRESHOLD = 1.01
 # even if R-hat looks converged (see fit_bayesian docstring).
 ESS_THRESHOLD = 400
 
+# Protocol-specific kwargs of fit_bayesian: forwarded to model_function, never
+# to NUTS (also read by BaseModel.fit_bayesian for the fit check).
+PROTOCOL_KEYS = frozenset(
+    {
+        "strain",
+        "sigma_0",
+        "sigma_applied",
+        "gamma_0",
+        "gamma_dot",
+        "omega",
+        "n_cycles",
+        "gdot",
+        "t_wait",
+        # Structure/initial-state kwargs for thixotropic models (DMT, etc.)
+        "lam_init",
+        "lam_0",
+        "sigma_init",
+        # LAOS oscillation frequency (distinct from oscillation omega)
+        "omega_laos",
+        # Also accept non-underscore aliases
+        "gamma0",
+        "sigma0",
+        "stress_target",
+    }
+)
+
 
 def _import_numpyro():
     """Lazy-import NumPyro and its submodules.
@@ -1356,30 +1382,9 @@ class BayesianMixin:
         # Capture protocol-specific arguments from nuts_kwargs
         # These must NOT be passed to NUTS — they go to model_function instead
         protocol_kwargs = {}
-        protocol_keys_all = {
-            "strain",
-            "sigma_0",
-            "sigma_applied",
-            "gamma_0",
-            "gamma_dot",
-            "omega",
-            "n_cycles",
-            "gdot",
-            "t_wait",
-            # Structure/initial-state kwargs for thixotropic models (DMT, etc.)
-            "lam_init",
-            "lam_0",
-            "sigma_init",
-            # LAOS oscillation frequency (distinct from oscillation omega)
-            "omega_laos",
-            # Also accept non-underscore aliases
-            "gamma0",
-            "sigma0",
-            "stress_target",
-        }
 
         for key in list(nuts_kwargs):
-            if key in protocol_keys_all:
+            if key in PROTOCOL_KEYS:
                 protocol_kwargs[key] = nuts_kwargs.pop(key)
 
         # Likelihood space: "linear" (default, Normal residuals) or "log"

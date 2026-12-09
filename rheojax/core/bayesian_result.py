@@ -6,6 +6,8 @@ including ArviZ InferenceData conversion with fast-path xarray assembly.
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypedDict
 
@@ -17,6 +19,10 @@ logger = get_logger(__name__)
 
 if TYPE_CHECKING:
     from numpyro.infer import MCMC
+
+    from rheojax.core.fit_check import FitCheck
+
+TRANSPORT_VERSION = 1
 
 
 class DiagnosticsDict(TypedDict, total=False):
@@ -60,6 +66,10 @@ class BayesianResult:
             Required for ArviZ visualization with full diagnostics.
         model_comparison: Dictionary for model comparison metrics (WAIC, LOO).
             Currently a placeholder for future implementation.
+        fit_check: Verdict of the fit check (``FitCheck``) set by
+            ``BaseModel.fit_bayesian``; ``None`` when no check was run (a
+            result built elsewhere, or loaded from an older pickle). Results
+            compare equal only if their check statuses match.
         _inference_data: Cached ArviZ InferenceData object. Automatically
             created on first access via to_inference_data(). Do not set manually.
 
@@ -78,6 +88,7 @@ class BayesianResult:
     num_chains: int
     mcmc: MCMC | None = None
     model_comparison: dict[str, float] = field(default_factory=dict)
+    fit_check: FitCheck | None = None
     _inference_data: Any | None = field(default=None, repr=False)
     _inference_data_ll: Any | None = field(default=None, repr=False)
 
@@ -125,6 +136,54 @@ class BayesianResult:
             and self.num_samples == other.num_samples
             and self.num_chains == other.num_chains
             and self.model_comparison == other.model_comparison
+            and getattr(self.fit_check, "status", None)
+            == getattr(other.fit_check, "status", None)
+        )
+
+    def to_transport(self) -> dict:
+        """Plain-data copy of the result, safe to pickle and send between processes.
+
+        The live sampler (``mcmc``) and the cached ArviZ objects are left out
+        (``BayesianResult`` itself is not picklable because of them), so
+        ``from_transport`` gives a result with ``mcmc=None``.
+        """
+        return {
+            "version": TRANSPORT_VERSION,
+            "posterior_samples": {
+                k: np.array(v, copy=True) for k, v in self.posterior_samples.items()
+            },
+            "summary": copy.deepcopy(self.summary),
+            "diagnostics": copy.deepcopy(dict(self.diagnostics)),
+            "num_samples": int(self.num_samples),
+            "num_chains": int(self.num_chains),
+            "fit_check": (
+                None if self.fit_check is None else dataclasses.asdict(self.fit_check)
+            ),
+        }
+
+    @classmethod
+    def from_transport(cls, d: dict) -> BayesianResult:
+        """Rebuild a result (without sampler) from ``to_transport`` output."""
+        version = d.get("version")
+        if version != TRANSPORT_VERSION:
+            raise ValueError(
+                f"unsupported BayesianResult transport version {version!r}; "
+                f"expected {TRANSPORT_VERSION}"
+            )
+        check = d.get("fit_check")
+        if check is not None:
+            from rheojax.core.fit_check import FitCheck, InitProvenance
+
+            check = FitCheck(**{**check, "init": InitProvenance(**check["init"])})
+        return cls(
+            posterior_samples={
+                k: np.array(v, copy=True) for k, v in d["posterior_samples"].items()
+            },
+            summary=copy.deepcopy(d["summary"]),
+            diagnostics=copy.deepcopy(d["diagnostics"]),
+            num_samples=d["num_samples"],
+            num_chains=d["num_chains"],
+            fit_check=check,
         )
 
     @staticmethod
