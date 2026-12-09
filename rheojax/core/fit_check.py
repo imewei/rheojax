@@ -4,14 +4,53 @@ The prediction handling is the sampler's own (``observation_loc`` from
 ``rheojax.core.numpyro_model_builder``), so a draw is scored on exactly the
 quantity the likelihood compares with the data. Every draw is scored; draws
 are processed in chunks to bound memory, never subsampled.
+
+Rule (``RULE``, ``evaluate``), chosen by measurement on posteriors known
+exactly (``tests/core/fit_check_cases.py``; 500 draws per run, calibrated
+cases on seeds 0-199, failure cases on seeds 0-49). With ``m`` values, ``p``
+latent parameters and ``SSE`` the sum of squared errors over all parts, a
+draw is bad when its prediction is not finite or
+
+    (SSE_draw - SSE_ref) / (p * SSE_ref / (m - p))  >  F_{0.9999}(p, m - p),
+
+the likelihood excess over the reference with the noise read off the
+reference's residuals; the F quantile accounts for that noise being an
+estimate (for a linear-Gaussian model it is exact under the posterior with
+unknown noise). The result is suspect when more than 2% of draws are bad.
+
+Fraction of runs flagged suspect (calibrated cases are false alarms, the
+last three should be flagged; bad_reference_flow is the documented limit):
+
+    case                    draft A    B chi2(.999)    chosen
+    flow (4 pts, 1 par)      100%         100%          0%
+    7 linear-Gaussian        0-0.5%       0-17%         0-0.5% (worst 1/200)
+    cold_zener (50x)         100%         100%          100%
+    creep_missed_viscous       0%         100%          100%
+    bad_reference_flow         0%           0%          0%
+
+Draft A is error over 3 x max(reference error, 0.1% of data RMS); B is the
+same excess divided by the noise estimate alone, over chi-square(p). Both fail
+the flow case, whose residuals (RMS 0.024) are far below its noise (0.1);
+A also misses the creep case under its floor. The chosen rule's mean bad
+fraction on the flow case is 0.0000 and at most 0.0003 on any calibrated case.
+
+Limits: the smallest RMS-error ratio to the reference that the rule detects
+grows as ``m - p`` shrinks: 16 at 3 residual degrees of freedom (1 parameter),
+3.1 at 9 (3 parameters), 1.5 at 27 (3 parameters); the data-count gate is the
+caller's. The check is one-sided: a reference that fits worse than the draws
+lets them pass. ``reference_err`` is used as given (no floor): an exact
+reference makes every draw that misses the data bad. Per-part RMS errors are
+turned into sums of squares assuming every part has ``m / n_parts`` values.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Literal
 
 import numpy as np
+from scipy import stats
 
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.numpyro_model_builder import (
@@ -211,3 +250,107 @@ def full_draw_matrix(
                 "sampler's constant sites"
             )
     return np.column_stack(columns)
+
+
+@dataclass(frozen=True)
+class Rule:
+    """Statistic and cutoffs of the fit check (see the module docstring)."""
+
+    statistic: str
+    level: float  # F quantile a draw's statistic must exceed to be bad
+    bad_fraction: float  # suspect above this fraction of bad draws
+
+
+RULE = Rule(statistic="likelihood_excess_f", level=0.9999, bad_fraction=0.02)
+
+
+@dataclass(frozen=True)
+class InitProvenance:
+    """Whether a warm start was requested, attempted and applied."""
+
+    requested: bool = False
+    attempted: bool = False
+    applied: bool = False
+    note: str | None = None
+
+
+@dataclass(frozen=True)
+class FitCheck:
+    """Verdict of the fit check on a posterior."""
+
+    status: Literal["ok", "suspect", "not_checked", "off"]
+    reason: str | None = None
+    bad_fraction: float | None = None
+    draws_scored: int = 0
+    sample_error: dict[str, float] = field(default_factory=dict)  # median per part
+    reference_error: dict[str, float] = field(default_factory=dict)
+    reference_source: Literal["fitted", "caller_values", "copy_fit"] | None = None
+    init: InitProvenance = field(default_factory=InitProvenance)
+
+
+def evaluate(
+    scores: DrawScores,
+    reference_err: dict[str, float],
+    *,
+    n_values: int,
+    n_latent: int,
+    n_chains: int = 1,
+) -> FitCheck:
+    """Apply ``RULE`` to scored draws; returns ``ok`` or ``suspect``.
+
+    ``n_values`` counts the observed values (real and imaginary parts each
+    count), ``n_latent`` the sampled parameters that shape the prediction.
+    Draws must be ordered chain by chain (as ``get_samples()`` flattens them),
+    ``n_chains`` dividing their number; the standard error reported for a
+    borderline verdict is the larger of the binomial one and the spread of
+    per-chain bad fractions.
+    """
+    parts = scores.parts
+    if set(reference_err) != set(parts):
+        raise ValueError(
+            f"reference_err parts {sorted(reference_err)} differ from the "
+            f"scored parts {list(parts)}"
+        )
+    if n_latent < 1:
+        raise ValueError(f"n_latent must be at least 1, got {n_latent}")
+    n_draws = scores.err.shape[0]
+    if n_chains < 1 or n_draws % n_chains:
+        raise ValueError(f"n_chains={n_chains} does not divide {n_draws} draws")
+
+    per_part = n_values / len(parts)
+    ref = np.array([reference_err[p] for p in parts], dtype=np.float64)
+    sse_ref = per_part * np.sum(ref**2)
+    excess = per_part * np.sum(scores.err**2, axis=1) - sse_ref
+    dof = max(n_values - n_latent, 1)
+    cut = stats.f.ppf(RULE.level, n_latent, dof) * n_latent * sse_ref / dof
+    # NaN excess (non-finite error) is bad; with an exact reference (cut 0)
+    # any positive excess is bad.
+    bad = ~(excess <= cut) | scores.nonfinite
+    frac = float(bad.mean())
+    status: Literal["ok", "suspect"] = "suspect" if frac > RULE.bad_fraction else "ok"
+
+    reason = None
+    if status == "suspect":
+        reason = (
+            f"{frac:.1%} of {n_draws} posterior draws fit the data much worse "
+            f"than the reference (cutoff {RULE.bad_fraction:.0%})"
+        )
+    if RULE.bad_fraction / 2 <= frac <= RULE.bad_fraction * 2:
+        se = np.sqrt(frac * (1 - frac) / n_draws)
+        if n_chains > 1:
+            chain_frac = bad.reshape(n_chains, -1).mean(axis=1)
+            se = max(se, chain_frac.std(ddof=1) / np.sqrt(n_chains))
+        chains = f"{n_chains} chain" + ("s" if n_chains > 1 else "")
+        note = f"bad fraction {frac:.1%}, standard error {se:.1%} over {chains}"
+        reason = f"{reason}; borderline: {note}" if reason else f"borderline: {note}"
+
+    return FitCheck(
+        status=status,
+        reason=reason,
+        bad_fraction=frac,
+        draws_scored=n_draws,
+        sample_error={
+            p: float(np.median(scores.err[:, i])) for i, p in enumerate(parts)
+        },
+        reference_error={p: float(reference_err[p]) for p in parts},
+    )

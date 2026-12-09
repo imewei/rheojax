@@ -1,0 +1,198 @@
+"""Cases with known posteriors for calibrating the fit-check rule (no tests here).
+
+Every case is pure NumPy: data, a reference and posterior draws are built
+directly and scored as root-mean-square error per part, the quantity
+``rheojax.core.fit_check.score_draws`` returns. No MCMC runs.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from rheojax.core.fit_check import DrawScores
+
+N_DRAWS = 500
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    scores: DrawScores
+    reference_err: dict[str, float]
+    n_values: int
+    n_latent: int
+    data_rms: dict[str, float]  # per part, for the draft rule's 0.1% floor
+
+
+def _rms_parts(resid: np.ndarray, parts: tuple[str, ...]) -> np.ndarray:
+    """RMS of ``resid`` (..., n_values) per part; parts split the values evenly."""
+    chunks = np.split(resid, len(parts), axis=-1)
+    return np.stack([np.sqrt(np.mean(c**2, axis=-1)) for c in chunks], axis=-1)
+
+
+def _case(name, y, pred_ref, pred_draws, parts, n_latent) -> Case:
+    err = _rms_parts(pred_draws - y, parts)
+    ref = _rms_parts(pred_ref - y, parts)
+    scores = DrawScores(err, parts, ~np.isfinite(pred_draws).all(axis=-1))
+    y_rms = _rms_parts(y, parts)
+    return Case(
+        name,
+        scores,
+        dict(zip(parts, ref.tolist(), strict=True)),
+        y.size,
+        n_latent,
+        dict(zip(parts, y_rms.tolist(), strict=True)),
+    )
+
+
+def _linear_gaussian(name, X, y, sigma, parts, rng, n_draws=N_DRAWS) -> Case:
+    """Exact posterior of ``y = X @ beta + N(0, sigma**2)``, flat prior, known sigma.
+
+    The reference is the least-squares optimum (the posterior mean).
+    """
+    beta_hat, *_ = np.linalg.lstsq(X, y, rcond=None)
+    cov = sigma**2 * np.linalg.inv(X.T @ X)
+    draws = rng.multivariate_normal(beta_hat, cov, size=n_draws)
+    return _case(name, y, X @ beta_hat, draws @ X.T, parts, X.shape[1])
+
+
+def calibrated_flow(seed: int) -> Case:
+    """Maxwell flow, ``G0`` fixed: ``sigma = eta * rate``, noise 0.1.
+
+    Data are fixed; the seed only draws the exact conditional posterior
+    ``eta ~ Normal(1.00233, 0.1 / sqrt(30))``. The residuals of these four
+    points (RMS 0.024) are far below the noise, which is what made the
+    spec's draft rule flag 17% of draws.
+    """
+    rate = np.array([1.0, 2.0, 3.0, 4.0])
+    y = np.array([1.01, 1.96, 3.02, 4.02])
+    rng = np.random.default_rng(seed)
+    return _linear_gaussian("flow", rate[:, None], y, 0.1, ("real",), rng)
+
+
+def _family_case(name, X, mean, noise_frac, parts, rng) -> Case:
+    sigma = noise_frac * np.sqrt(np.mean(mean**2))
+    y = mean + rng.normal(0.0, sigma, mean.size)
+    return _linear_gaussian(name, X, y, sigma, parts, rng)
+
+
+def calibrated_family(seed: int) -> list[Case]:
+    """Seven linear-Gaussian cases with exact posteriors; data vary with the seed.
+
+    1 to 3 parameters, 12 to 60 values, noise 1% to 10% of the RMS signal,
+    real, log-space and complex (two-part) scoring.
+    """
+    rng = np.random.default_rng(10_000 + seed)
+    cases = []
+
+    x = np.linspace(0.5, 10.0, 12)
+    cases.append(
+        _family_case("prop_12_5pct", x[:, None], 3.0 * x, 0.05, ("real",), rng)
+    )
+
+    x = np.linspace(0.0, 5.0, 20)
+    X = np.column_stack([np.ones_like(x), x])
+    cases.append(_family_case("line_20_1pct", X, X @ [2.0, 0.7], 0.01, ("real",), rng))
+
+    x = np.linspace(0.0, 5.0, 12)
+    X = np.column_stack([np.ones_like(x), x])
+    cases.append(
+        _family_case("line_12_10pct", X, X @ [1.0, -0.3], 0.10, ("real",), rng)
+    )
+
+    x = np.linspace(-1.0, 1.0, 12)
+    X = np.column_stack([np.ones_like(x), x, x**2])
+    cases.append(
+        _family_case("quad_12_10pct", X, X @ [1.0, 0.5, -2.0], 0.10, ("real",), rng)
+    )
+
+    x = np.linspace(-1.0, 1.0, 60)
+    X = np.column_stack([np.ones_like(x), x, x**2])
+    cases.append(
+        _family_case("quad_60_2pct", X, X @ [0.2, 1.5, 0.8], 0.02, ("real",), rng)
+    )
+
+    # Power law y = K x^n scored in log space: exactly linear in (log K, n).
+    x = np.geomspace(0.01, 100.0, 30)
+    X = np.column_stack([np.ones_like(x), np.log(x)])
+    mean = X @ [np.log(4.0), 0.6]
+    sigma = 0.05  # 5% multiplicative noise
+    y = mean + rng.normal(0.0, sigma, mean.size)
+    cases.append(_linear_gaussian("powerlaw_log_30_5pct", X, y, sigma, ("log",), rng))
+
+    # Complex data, stacked [G', G'']: G' = a w^2, G'' = b w (24 frequencies).
+    w = np.geomspace(0.1, 1.0, 24)
+    zero = np.zeros_like(w)
+    X = np.vstack([np.column_stack([w**2, zero]), np.column_stack([zero, w])])
+    cases.append(
+        _family_case(
+            "complex_48_3pct", X, X @ [50.0, 20.0], 0.03, ("real", "imag"), rng
+        )
+    )
+    return cases
+
+
+def cold_zener(seed: int = 0) -> Case:
+    """Zener relaxation with draws 50 times further from the data than the reference.
+
+    ``G(t) = Ge + G1 exp(-t / tau)``, 30 points, 1% noise. The draws sit at a
+    cold-start point whose curves are about 50 times the reference error away
+    (the measured failure was 43 to 54 times).
+    """
+    rng = np.random.default_rng(seed)
+    t = np.geomspace(0.01, 100.0, 30)
+
+    def g(p):
+        p = np.atleast_2d(p)
+        return p[:, :1] + p[:, 1:2] * np.exp(-t / p[:, 2:3])
+
+    true = np.array([100.0, 1000.0, 1.0])
+    mean = g(true)[0]
+    sigma = 0.01 * np.sqrt(np.mean(mean**2))
+    y = mean + rng.normal(0.0, sigma, t.size)
+    # Ge offset d so that the offset curve's RMS error is exactly 50 times the
+    # reference's: mean((e + d)**2) = 2500 * mean(e**2), e = g(true) - y.
+    e = mean - y
+    d = -e.mean() + np.sqrt(e.mean() ** 2 + 2499.0 * np.mean(e**2))
+    draws = true + np.column_stack(
+        [
+            d * (1.0 + 0.02 * rng.standard_normal(N_DRAWS)),
+            1000.0 * 0.001 * rng.standard_normal(N_DRAWS),
+            0.001 * rng.standard_normal(N_DRAWS),
+        ]
+    )
+    return _case("cold_zener", y, g(true)[0], g(draws), ("real",), 3)
+
+
+def creep_missed_viscous(seed: int = 0) -> Case:
+    """Maxwell creep whose draws miss 99% of the viscous increase.
+
+    ``J(t) = 1/G0 + t/eta``, ``t = geomspace(1e-3, 1, 30)``, ``G0 = 1000``,
+    ``eta = 1e5``, absolute noise 1e-8. Draws at ``eta = 1e7``. The viscous
+    part (at most 1e-5) is below a 0.1%-of-RMS floor (1e-6) on most points.
+    """
+    rng = np.random.default_rng(seed)
+    t = np.geomspace(1e-3, 1.0, 30)
+    X = np.column_stack([np.ones_like(t), t])  # linear in (1/G0, 1/eta)
+    y = X @ [1e-3, 1e-5] + rng.normal(0.0, 1e-8, t.size)
+    coef, *_ = np.linalg.lstsq(X, y, rcond=None)
+    eta = 1e7 * (1.0 + 0.01 * rng.standard_normal(N_DRAWS))
+    draws = np.column_stack([np.full(N_DRAWS, 1.0 / 1000.0), 1.0 / eta])
+    return _case("creep_missed_viscous", y, X @ coef, draws @ X.T, ("real",), 2)
+
+
+def bad_reference_flow(seed: int = 0) -> Case:
+    """Maxwell flow on ``y = 5x`` with ``y[0] = 1e-5`` and a poor reference.
+
+    ``x = geomspace(0.01, 100, 24)``; reference ``eta = 0.06154`` (raw RMSE
+    about 136 Pa, far from the data); draws near ``eta = 1``, which are wrong
+    (the data say 5) but closer to the data than the reference.
+    """
+    rng = np.random.default_rng(seed)
+    x = np.geomspace(0.01, 100.0, 24)
+    y = 5.0 * x
+    y[0] = 1e-5
+    eta = 1.0 + 0.01 * rng.standard_normal(N_DRAWS)
+    return _case("bad_reference_flow", y, 0.06154 * x, eta[:, None] * x, ("real",), 1)
