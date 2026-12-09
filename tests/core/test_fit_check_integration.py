@@ -669,3 +669,73 @@ def test_fully_fixed_model_has_no_start_to_drop(monkeypatch):
     assert not [w for w in caught if "default start values" in str(w.message)]
     assert not result.fit_check.init.attempted
     assert result.fit_check.status == "not_checked"
+
+
+# ---------------------------------------------------------------------------
+# Fix round 4
+# ---------------------------------------------------------------------------
+
+
+def _boom_clone(monkeypatch, cls):
+    def boom(self):
+        raise RuntimeError("cannot copy")
+
+    monkeypatch.setattr(cls, "_fit_check_clone", boom)
+
+
+def test_setup_failure_keeps_the_zero_data_guard_reason(monkeypatch):
+    _boom_clone(monkeypatch, Zener)
+    x = np.logspace(-2.0, 2.0, 20)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = Zener().fit_bayesian(
+            x,
+            np.zeros_like(x),
+            test_mode="relaxation",
+            fit_check="warn",
+            warm_start=True,
+            num_warmup=50,
+            num_samples=50,
+            num_chains=1,
+            progress_bar=False,
+        )
+    assert result.fit_check.reason == "data are identically zero"
+    init = result.fit_check.init
+    assert init.attempted and not init.applied
+    assert "setup failed" in init.note and "cannot copy" in init.note
+    assert [w for w in caught if "warm start skipped" in str(w.message)]
+
+
+def test_setup_failure_keeps_the_hl_stale_axis_guard_reason(monkeypatch):
+    from rheojax.core.fit_check import prepare
+
+    _boom_clone(monkeypatch, HebraudLequeux)
+    model = HebraudLequeux()
+    model._fit_data_metadata = {"t_max": 200.0}
+    t = np.linspace(0.005, 0.1, 20)
+    prep = prepare(
+        model,
+        X=t,
+        y=np.exp(-t),
+        test_mode="relaxation",
+        protocol_kwargs={},
+        likelihood_space="linear",
+        units=None,
+        initial_values=None,
+        warm_start=True,
+        fit_check="warn",
+        sampler_options={"jit_model_args": True},
+    )
+    assert prep.skip_reason and "t_max" in prep.skip_reason
+    assert "setup failed" in (prep.init.note or "")
+    assert prep.warnings
+
+
+def test_guard_free_setup_failure_keeps_the_setup_reason(monkeypatch):
+    _boom_clone(monkeypatch, Zener)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = run(Zener(), "relaxation", fit_check="warn", warm_start=True)
+    assert result.fit_check.status == "not_checked"
+    assert result.fit_check.reason.startswith("fit check setup failed")
+    assert "cannot copy" in result.fit_check.reason

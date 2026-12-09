@@ -1305,6 +1305,7 @@ def prepare(
         and not getattr(model, "_warm_start_applied", False)
         and not all(p.fixed for p in model.parameters.values())
     )
+    guard = None  # kept as the check reason if a later setup step raises
     try:
         guard = _guard(model, X, y, test_mode, fit_check, sampler_options or {})
         if guard and not warm_start:
@@ -1335,9 +1336,10 @@ def prepare(
             error=str(exc),
             exc_info=True,
         )
-        reason = f"fit check setup failed: {type(exc).__name__}: {exc}"
+        failure = f"fit check setup failed: {type(exc).__name__}: {exc}"
+        reason = guard or failure
         if eligible:
-            note, message = _warm_start_skipped(True, reason)
+            note, message = _warm_start_skipped(True, failure)
         else:  # a preserved start is untouched; only the check is unavailable
             note = None
             if warm_start:
