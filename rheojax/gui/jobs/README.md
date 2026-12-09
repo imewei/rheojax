@@ -312,8 +312,7 @@ class RheoAnalysisWindow(QMainWindow):
     def on_bayesian_completed(self, result):
         """Handle Bayesian inference completion."""
         self.status_label.setText(
-            f"Bayesian completed: {result.num_chains} chains, "
-            f"{result.mcmc_time:.2f}s"
+            f"Bayesian completed: {result.num_chains} chains, {result.mcmc_time:.2f}s"
         )
 
         # Display diagnostics
