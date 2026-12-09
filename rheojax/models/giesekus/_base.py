@@ -426,18 +426,14 @@ class GiesekusBase(BaseModel):
         G_prime = np.asarray(G_prime)
         G_double_prime = np.asarray(G_double_prime)
 
-        # Find crossover (G' ≈ G'')
-        diff = np.abs(G_prime - G_double_prime)
-        crossover_idx = np.argmin(diff)
+        from rheojax.utils.initialization.auto_p0 import maxwell_mode_from_saos
 
-        omega_c = omega[crossover_idx]
-        G_c = (G_prime[crossover_idx] + G_double_prime[crossover_idx]) / 2
-
-        # At crossover: ω_c·λ = 1
-        lambda_est = 1.0 / omega_c
-
-        # At crossover: G_c ≈ G/2 = η_p/(2λ)
-        eta_p_est = 2.0 * G_c * lambda_est
+        mode = maxwell_mode_from_saos(omega, G_prime, G_double_prime)
+        if mode is None:
+            logger.warning("SAOS initialization skipped: no positive moduli")
+            return
+        lambda_est, G_est = mode
+        eta_p_est = G_est * lambda_est
 
         # Estimate solvent viscosity from high-frequency G''
         # G'' → η_s·ω as ω → ∞
@@ -445,7 +441,8 @@ class GiesekusBase(BaseModel):
             high_freq_idx = np.argmax(omega)
             eta_s_est = G_double_prime[high_freq_idx] / omega[high_freq_idx]
             eta_s_est = max(
-                0.0, eta_s_est - eta_p_est / (1 + omega[-1] ** 2 * lambda_est**2)
+                0.0,
+                eta_s_est - eta_p_est / (1 + omega[high_freq_idx] ** 2 * lambda_est**2),
             )
         else:
             eta_s_est = 0.0

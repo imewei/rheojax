@@ -127,6 +127,7 @@ from rheojax.utils.optimization import (
 jax, jnp = safe_import_jax()
 
 from rheojax.models.tnt._kernels import require_finite_fit
+from rheojax.utils.initialization.auto_p0 import set_within_bounds
 
 logger = logging.getLogger(__name__)
 
@@ -1123,7 +1124,7 @@ class TNTStickyRouse(TNTBase):
         # Distribute modulus across modes
         G_per_mode = G_plateau / self._n_modes
         for k in range(self._n_modes):
-            self.parameters.set_value(f"G_{k}", G_per_mode)
+            set_within_bounds(self, f"G_{k}", G_per_mode)
 
         # Estimate sticker lifetime from plateau frequency
         # (where G' starts to plateau)
@@ -1131,7 +1132,7 @@ class TNTStickyRouse(TNTBase):
         if plateau_idx > 0:
             omega_plateau = omega[plateau_idx]
             tau_s_est = 1.0 / omega_plateau
-            self.parameters.set_value("tau_s", np.clip(tau_s_est, 1e-6, 1e4))
+            set_within_bounds(self, "tau_s", np.clip(tau_s_est, 1e-6, 1e4))
 
         logger.debug(
             f"SAOS initialization: G_plateau={G_plateau:.3e} Pa, "

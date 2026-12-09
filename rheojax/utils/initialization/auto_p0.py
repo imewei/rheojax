@@ -252,6 +252,41 @@ def _estimate_crossover_frequency(
     return float(np.exp(log_cross))
 
 
+def maxwell_mode_from_saos(
+    omega: np.ndarray, G_prime: np.ndarray, G_double_prime: np.ndarray
+) -> tuple[float, float] | None:
+    """Estimate one Maxwell mode (tau, G) from SAOS data.
+
+    A single mode obeys G'/G'' = omega*tau and G = (G'^2 + G''^2)/G' at every
+    frequency, so the estimate holds even if the crossover lies outside the
+    data. The sample used is the one beside the lowest-frequency crossover,
+    else the one closest to a crossover in G'/G''. Comparing |G' - G''| instead
+    would pick the lowest frequency, where both moduli vanish.
+
+    Returns ``None`` if no frequency has positive omega, G' and G''.
+    """
+    omega, G_prime, G_double_prime = (
+        np.asarray(a, dtype=float) for a in (omega, G_prime, G_double_prime)
+    )
+    ok = (omega > 0) & (G_prime > 0) & (G_double_prime > 0)
+    if not ok.any():
+        return None
+    order = np.argsort(omega[ok])
+    w, gp, gpp = (a[ok][order] for a in (omega, G_prime, G_double_prime))
+
+    r = np.log(gp / gpp)
+    rising = np.flatnonzero((r[:-1] < 0) & (r[1:] >= 0))
+    if rising.size:
+        i = rising[0]
+        k = i if abs(r[i]) < abs(r[i + 1]) else i + 1
+    else:
+        k = int(np.argmin(np.abs(r)))
+
+    tau = gp[k] / (gpp[k] * w[k])
+    G = (gp[k] ** 2 + gpp[k] ** 2) / gp[k]
+    return float(tau), float(G)
+
+
 def _estimate_decay_time(t: np.ndarray, G_t: np.ndarray) -> float:
     """Find the 1/e decay time from relaxation modulus data.
 
@@ -899,6 +934,11 @@ def _clamp_to_bounds(value: float, name: str, model: BaseModel) -> float:
         return float(np.clip(value, lo, hi))
     except Exception:  # noqa: BLE001
         return value
+
+
+def set_within_bounds(model: BaseModel, name: str, value: float) -> None:
+    """Set a data-derived starting value without leaving the user's bounds."""
+    model.parameters.set_value(name, _clamp_to_bounds(value, name, model))
 
 
 def _bounds_midpoint(name: str, model: BaseModel) -> float:

@@ -34,6 +34,10 @@ import numpy as np
 
 from rheojax.core.base import BaseModel
 from rheojax.core.jax_config import safe_import_jax
+from rheojax.utils.initialization.auto_p0 import (
+    maxwell_mode_from_saos,
+    set_within_bounds,
+)
 
 jax, jnp = safe_import_jax()
 
@@ -257,25 +261,19 @@ class VLBBase(BaseModel):
         G_prime = np.asarray(G_prime)
         G_double_prime = np.asarray(G_double_prime)
 
-        # Find crossover (G' ~ G'')
-        diff = np.abs(G_prime - G_double_prime)
-        crossover_idx = np.argmin(diff)
-
-        omega_c = omega[crossover_idx]
-        G_c = (G_prime[crossover_idx] + G_double_prime[crossover_idx]) / 2
-
-        # At crossover: omega_c = k_d (for Maxwell)
-        k_d_est = omega_c
-
-        # At crossover: G_c ~ G0/2
-        G0_est = 2.0 * G_c
+        mode = maxwell_mode_from_saos(omega, G_prime, G_double_prime)
+        if mode is None:
+            logger.warning("SAOS initialization skipped: no positive moduli")
+            return
+        tau_est, G0_est = mode
+        k_d_est = 1.0 / tau_est
 
         # Estimate solvent viscosity from high-frequency G''
         if len(omega) > 1:
             high_freq_idx = np.argmax(omega)
             t_R = 1.0 / k_d_est
             eta_s_est = G_double_prime[high_freq_idx] / omega[high_freq_idx]
-            wt = omega[-1] * t_R
+            wt = omega[high_freq_idx] * t_R
             eta_s_est = max(0.0, eta_s_est - G0_est * t_R / (1 + wt * wt))
         else:
             eta_s_est = 0.0
@@ -283,12 +281,12 @@ class VLBBase(BaseModel):
         # Set parameters
         kd_name = self._resolve_param_name(self._KD_NAMES)
         if kd_name:
-            self.parameters.set_value(kd_name, np.clip(k_d_est, 1e-6, 1e6))
+            set_within_bounds(self, kd_name, np.clip(k_d_est, 1e-6, 1e6))
         G0_name = self._resolve_param_name(self._G0_NAMES)
         if G0_name:
-            self.parameters.set_value(G0_name, np.clip(G0_est, 1e0, 1e8))
+            set_within_bounds(self, G0_name, np.clip(G0_est, 1e0, 1e8))
         if "eta_s" in self.parameters.keys():
-            self.parameters.set_value("eta_s", np.clip(eta_s_est, 0.0, 1e4))
+            set_within_bounds(self, "eta_s", np.clip(eta_s_est, 0.0, 1e4))
 
         logger.debug(
             f"SAOS initialization: k_d={k_d_est:.3e} 1/s, "
@@ -327,10 +325,10 @@ class VLBBase(BaseModel):
 
         kd_name = self._resolve_param_name(self._KD_NAMES)
         if kd_name:
-            self.parameters.set_value(kd_name, np.clip(k_d_est, 1e-6, 1e6))
+            set_within_bounds(self, kd_name, np.clip(k_d_est, 1e-6, 1e6))
         G0_name = self._resolve_param_name(self._G0_NAMES)
         if G0_name:
-            self.parameters.set_value(G0_name, np.clip(G0_est, 1e0, 1e8))
+            set_within_bounds(self, G0_name, np.clip(G0_est, 1e0, 1e8))
 
         logger.debug(
             f"Flow curve initialization: k_d={k_d_est:.3e} 1/s, G0={G0_est:.3e} Pa"
@@ -365,10 +363,10 @@ class VLBBase(BaseModel):
 
         kd_name = self._resolve_param_name(self._KD_NAMES)
         if kd_name:
-            self.parameters.set_value(kd_name, np.clip(k_d_est, 1e-6, 1e6))
+            set_within_bounds(self, kd_name, np.clip(k_d_est, 1e-6, 1e6))
         G0_name = self._resolve_param_name(self._G0_NAMES)
         if G0_name:
-            self.parameters.set_value(G0_name, np.clip(G0_est, 1e0, 1e8))
+            set_within_bounds(self, G0_name, np.clip(G0_est, 1e0, 1e8))
 
         logger.debug(
             f"Relaxation initialization: G0={G0_est:.3e} Pa, k_d={k_d_est:.3e} 1/s"
@@ -412,10 +410,10 @@ class VLBBase(BaseModel):
 
         kd_name = self._resolve_param_name(self._KD_NAMES)
         if kd_name:
-            self.parameters.set_value(kd_name, np.clip(k_d_est, 1e-6, 1e6))
+            set_within_bounds(self, kd_name, np.clip(k_d_est, 1e-6, 1e6))
         G0_name = self._resolve_param_name(self._G0_NAMES)
         if G0_name:
-            self.parameters.set_value(G0_name, np.clip(G0_est, 1e0, 1e8))
+            set_within_bounds(self, G0_name, np.clip(G0_est, 1e0, 1e8))
 
         logger.debug(
             f"Startup initialization: G0={G0_est:.3e} Pa, k_d={k_d_est:.3e} 1/s"
@@ -455,10 +453,10 @@ class VLBBase(BaseModel):
 
         kd_name = self._resolve_param_name(self._KD_NAMES)
         if kd_name:
-            self.parameters.set_value(kd_name, np.clip(k_d_est, 1e-6, 1e6))
+            set_within_bounds(self, kd_name, np.clip(k_d_est, 1e-6, 1e6))
         G0_name = self._resolve_param_name(self._G0_NAMES)
         if G0_name:
-            self.parameters.set_value(G0_name, np.clip(G0_est, 1e0, 1e8))
+            set_within_bounds(self, G0_name, np.clip(G0_est, 1e0, 1e8))
 
         logger.debug(f"Creep initialization: G0={G0_est:.3e} Pa, k_d={k_d_est:.3e} 1/s")
 

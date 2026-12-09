@@ -35,6 +35,10 @@ import numpy as np
 
 from rheojax.core.base import BaseModel
 from rheojax.core.jax_config import safe_import_jax
+from rheojax.utils.initialization.auto_p0 import (
+    maxwell_mode_from_saos,
+    set_within_bounds,
+)
 
 jax, jnp = safe_import_jax()
 
@@ -220,18 +224,11 @@ class TNTBase(BaseModel):
         G_prime = np.asarray(G_prime)
         G_double_prime = np.asarray(G_double_prime)
 
-        # Find crossover (G' ≈ G'')
-        diff = np.abs(G_prime - G_double_prime)
-        crossover_idx = np.argmin(diff)
-
-        omega_c = omega[crossover_idx]
-        G_c = (G_prime[crossover_idx] + G_double_prime[crossover_idx]) / 2
-
-        # At crossover: ω_c·τ_b = 1
-        tau_b_est = 1.0 / omega_c
-
-        # At crossover: G_c ≈ G/2
-        G_est = 2.0 * G_c
+        mode = maxwell_mode_from_saos(omega, G_prime, G_double_prime)
+        if mode is None:
+            logger.warning("SAOS initialization skipped: no positive moduli")
+            return
+        tau_b_est, G_est = mode
 
         # Estimate solvent viscosity from high-frequency G''
         if len(omega) > 1:
@@ -245,11 +242,11 @@ class TNTBase(BaseModel):
 
         # Set parameters
         if "tau_b" in self.parameters.keys():
-            self.parameters.set_value("tau_b", np.clip(tau_b_est, 1e-6, 1e4))
+            set_within_bounds(self, "tau_b", np.clip(tau_b_est, 1e-6, 1e4))
         if "G" in self.parameters.keys():
-            self.parameters.set_value("G", np.clip(G_est, 1e0, 1e8))
+            set_within_bounds(self, "G", np.clip(G_est, 1e0, 1e8))
         if "eta_s" in self.parameters.keys():
-            self.parameters.set_value("eta_s", np.clip(eta_s_est, 0.0, 1e4))
+            set_within_bounds(self, "eta_s", np.clip(eta_s_est, 0.0, 1e4))
 
         logger.debug(
             f"SAOS initialization: τ_b={tau_b_est:.3e} s, "
@@ -294,9 +291,9 @@ class TNTBase(BaseModel):
         G_est = eta_0_est / tau_b_est
 
         if "tau_b" in self.parameters.keys():
-            self.parameters.set_value("tau_b", np.clip(tau_b_est, 1e-6, 1e4))
+            set_within_bounds(self, "tau_b", np.clip(tau_b_est, 1e-6, 1e4))
         if "G" in self.parameters.keys():
-            self.parameters.set_value("G", np.clip(G_est, 1e0, 1e8))
+            set_within_bounds(self, "G", np.clip(G_est, 1e0, 1e8))
 
         logger.debug(
             f"Flow curve initialization: τ_b={tau_b_est:.3e} s, G={G_est:.3e} Pa"
@@ -343,9 +340,9 @@ class TNTBase(BaseModel):
                 tau_b_est = float(t[-1] / 3.0)
 
         if "G" in self.parameters.keys():
-            self.parameters.set_value("G", np.clip(G_est, 1e0, 1e8))
+            set_within_bounds(self, "G", np.clip(G_est, 1e0, 1e8))
         if "tau_b" in self.parameters.keys():
-            self.parameters.set_value("tau_b", np.clip(tau_b_est, 1e-6, 1e4))
+            set_within_bounds(self, "tau_b", np.clip(tau_b_est, 1e-6, 1e4))
 
         logger.debug(
             f"Relaxation initialization: G={G_est:.3e} Pa, τ_b={tau_b_est:.3e} s"
@@ -401,9 +398,9 @@ class TNTBase(BaseModel):
             G_est = float(np.max(np.abs(sigma)))
 
         if "G" in self.parameters.keys():
-            self.parameters.set_value("G", np.clip(G_est, 1e0, 1e8))
+            set_within_bounds(self, "G", np.clip(G_est, 1e0, 1e8))
         if "tau_b" in self.parameters.keys():
-            self.parameters.set_value("tau_b", np.clip(tau_b_est, 1e-6, 1e4))
+            set_within_bounds(self, "tau_b", np.clip(tau_b_est, 1e-6, 1e4))
 
         logger.debug(
             f"Time-domain initialization: G={G_est:.3e} Pa, τ_b={tau_b_est:.3e} s"
