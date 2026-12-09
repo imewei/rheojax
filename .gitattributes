@@ -1,1 +1,2 @@
 examples/data/experimental/owchirp*.txt filter=lfs diff=lfs merge=lfs -text
+/repomix-output.xml filter=lfs diff=lfs merge=lfs -text
