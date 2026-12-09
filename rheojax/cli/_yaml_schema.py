@@ -124,6 +124,16 @@ class PipelineConfig:
 # ------------------------------------------------------------------
 
 
+def normalize_fit_check(mapping: Any) -> None:
+    """Read a plain YAML ``off`` (parsed as ``False``) as the string ``"off"``.
+
+    Only ``fit_check``: other booleans (``warm_start``) are left as they are,
+    and ``True`` stays invalid for ``fit_check``.
+    """
+    if isinstance(mapping, dict) and mapping.get("fit_check") is False:
+        mapping["fit_check"] = "off"
+
+
 def load_config(path: str | Path) -> PipelineConfig:
     """Load and validate a YAML pipeline config file.
 
@@ -177,6 +187,10 @@ def load_config(path: str | Path) -> PipelineConfig:
         defaults=dict(raw.get("defaults") or {}),
         steps=steps,
     )
+
+    normalize_fit_check(config.defaults)
+    for step in config.steps:
+        normalize_fit_check(step)
 
     errors = validate_config(config)
     if errors:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import warnings
 
 import numpy as np
@@ -185,14 +186,17 @@ def test_yaml_accepts_fit_check_key(in_tmp):
 
 
 def test_yaml_raise_runs_export_then_fails(in_tmp, cold_start, capsys):
-    path = _yaml(in_tmp, "raise", "bundle.xlsx")
+    path = _yaml(in_tmp, "raise", "bundle")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         code = run_pipeline(path)
     assert code == 1
-    assert (in_tmp / "bundle.xlsx").exists()
     captured = capsys.readouterr()
     assert "Pipeline execution failed: fit check" in captured.out + captured.err
+    # the draws of the suspect run are on disk, not only the summaries
+    with np.load(in_tmp / "bundle" / "results" / "posterior_samples.npz") as npz:
+        assert {"Ge", "Gm", "eta"} <= set(npz.files)
+        assert all(npz[name].size == 100 for name in ("Ge", "Gm", "eta"))
 
 
 def test_yaml_bad_fit_check_fails_before_running(in_tmp, capsys):
@@ -200,3 +204,107 @@ def test_yaml_bad_fit_check_fails_before_running(in_tmp, capsys):
     captured = capsys.readouterr()
     assert code == 1
     assert "fit_check must be 'warn', 'raise' or 'off'" in captured.out + captured.err
+
+
+def _text_cli(csv, *extra):
+    return [a for a in _cli(csv, *extra) if a != "--json"]
+
+
+def test_text_output_shows_suspect_verdict_details(relaxation_csv, tmp_path):
+    out = tmp_path / "out.txt"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        code = main(
+            _text_cli(
+                relaxation_csv,
+                "--fit-check",
+                "warn",
+                "--no-warm-start",
+                "--output",
+                str(out),
+            )
+        )
+    assert code == 0
+    text = out.read_text()
+    assert "Fit check: suspect" in text
+    assert "  Reason: " in text
+    assert re.search(r"Bad draw fraction: [\d.]+ \(100 draws scored\)", text)
+    assert re.search(r"Sample error \(median RMS\): real=[\d.e+-]+", text)
+    assert re.search(r"Reference error \(RMS\): real=[\d.e+-]+", text)
+    assert "Warm start: requested=" in text
+
+
+def test_text_output_shows_not_checked_reason(relaxation_csv, tmp_path, monkeypatch):
+    original = Zener.fit_bayesian
+
+    def unchecked(self, *a, **k):
+        result = original(self, *a, **k)
+        result.fit_check = FitCheck(
+            status="not_checked", reason="too few data for the check"
+        )
+        return result
+
+    monkeypatch.setattr(Zener, "fit_bayesian", unchecked)
+    out = tmp_path / "out.txt"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        assert main(_text_cli(relaxation_csv, "--output", str(out))) == 0
+    text = out.read_text()
+    assert "Fit check: not_checked" in text
+    assert "Reason: too few data for the check" in text
+
+
+# Hand-written YAML: PyYAML reads a plain `off` as the boolean False.
+PLAIN_OFF_STEP = """\
+version: "1"
+name: plain off
+steps:
+  - type: load
+    file: relax.csv
+  - type: fit
+    model: zener
+  - type: bayesian
+    fit_check: off
+    warm_start: false
+"""
+
+PLAIN_OFF_DEFAULTS = """\
+version: "1"
+name: plain off
+defaults:
+  fit_check: off
+steps:
+  - type: load
+    file: relax.csv
+  - type: fit
+    model: zener
+  - type: bayesian
+    warm_start: false
+"""
+
+
+def _bayesian_kwargs(text, tmp_path):
+    from rheojax.cli._yaml_runner import config_to_builder
+    from rheojax.cli._yaml_schema import load_config
+
+    path = tmp_path / "plain.yaml"
+    path.write_text(text)
+    return dict(
+        next(
+            k for t, k in config_to_builder(load_config(path)).steps if t == "bayesian"
+        )
+    )
+
+
+@pytest.mark.parametrize("text", [PLAIN_OFF_STEP, PLAIN_OFF_DEFAULTS])
+def test_yaml_plain_off_means_off(text, tmp_path):
+    kwargs = _bayesian_kwargs(text, tmp_path)
+    assert kwargs["fit_check"] == "off"
+    assert kwargs["warm_start"] is False  # other booleans are untouched
+
+
+def test_yaml_true_is_not_a_fit_check_mode(tmp_path):
+    with pytest.raises(ValueError, match="fit_check must be 'warn', 'raise' or 'off'"):
+        _bayesian_kwargs(
+            PLAIN_OFF_STEP.replace("fit_check: off", "fit_check: true"), tmp_path
+        )

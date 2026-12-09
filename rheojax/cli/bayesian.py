@@ -124,7 +124,8 @@ Examples:
         default="off",
         help="Check the posterior curves against the data: 'warn' reports a "
         "suspect fit, 'raise' also exits 1 after writing the output "
-        "(default: off)",
+        "(default: off). The raw draws are not part of that output; "
+        "use a YAML directory export to keep them",
     )
     from rheojax.cli._common import add_magnitude_arg
 
@@ -144,6 +145,37 @@ Examples:
     )
 
     return parser
+
+
+def _fit_check_lines(check: dict) -> list[str]:
+    """Text rendering of the verdict dict: every populated field."""
+    lines = [f"Fit check: {check['status']}"]
+    if check["status"] == "off":
+        return lines
+    if check.get("reason"):
+        lines.append(f"  Reason: {check['reason']}")
+    if check.get("bad_fraction") is not None:
+        lines.append(
+            f"  Bad draw fraction: {check['bad_fraction']:.4g} "
+            f"({check['draws_scored']} draws scored)"
+        )
+    for label, key in (
+        ("Sample error (median RMS)", "sample_error"),
+        ("Reference error (RMS)", "reference_error"),
+    ):
+        if check.get(key):
+            parts = ", ".join(f"{k}={v:.4g}" for k, v in check[key].items())
+            lines.append(f"  {label}: {parts}")
+    if check.get("reference_source"):
+        lines.append(f"  Reference source: {check['reference_source']}")
+    init = check.get("init") or {}
+    lines.append(
+        "  Warm start: "
+        + ", ".join(f"{k}={init[k]}" for k in ("requested", "attempted", "applied"))
+    )
+    if init.get("note"):
+        lines.append(f"  Warm start note: {init['note']}")
+    return lines
 
 
 def main(args: list[str] | None = None) -> int:
@@ -413,7 +445,7 @@ def main(args: list[str] | None = None) -> int:
             f"Time: {sampling_time:.3f}s",
             f"Divergences: {diagnostics.get('divergences', 0)}",
             f"Converged: {output['diagnostics']['converged']}",
-            f"Fit check: {output['fit_check']['status']}",
+            *_fit_check_lines(output["fit_check"]),
             "",
             "Posterior Summary:",
             f"{'Parameter':20s} {'Mean':>12s} {'Std':>12s} "

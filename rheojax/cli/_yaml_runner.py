@@ -17,7 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from rheojax.cli._output import create_progress, get_console, print_error, print_success
-from rheojax.cli._yaml_schema import PipelineConfig, load_config, validate_config
+from rheojax.cli._yaml_schema import (
+    PipelineConfig,
+    load_config,
+    normalize_fit_check,
+    validate_config,
+)
 from rheojax.core.fit_check import validate_options
 from rheojax.core.registry import ModelRegistry
 from rheojax.logging import get_logger
@@ -119,6 +124,7 @@ def config_to_builder(config: PipelineConfig) -> PipelineBuilder:
         }
         merged: dict[str, Any] = {**filtered_defaults, **step}
         merged.pop("type")  # Remove the "type" sentinel; already captured above
+        normalize_fit_check(merged)  # also covers command-line overrides
 
         logger.debug(
             "Translating step", step_type=step_type, kwargs=list(merged.keys())
