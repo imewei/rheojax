@@ -110,6 +110,77 @@ def prior_dict_to_dist(prior_spec: dict, dist_module) -> Any | None:
         return None
 
 
+def model_returns_2col(model, X, params, test_mode, protocol_kwargs) -> bool:
+    """Whether ``model.model_function`` returns a real (N, 2) array [G', G''].
+
+    ``X`` and ``params`` are traced abstractly (``jax.eval_shape``), so they
+    may be ``jax.ShapeDtypeStruct`` objects. A probe failure is logged and
+    reported as ``False``.
+    """
+    try:
+        probe_fn = functools.partial(
+            model.model_function, test_mode=test_mode, **protocol_kwargs
+        )
+        out_shape = jax.eval_shape(probe_fn, X, params)
+        return bool(
+            hasattr(out_shape, "ndim")
+            and out_shape.ndim == 2
+            and out_shape.shape[1] == 2
+            and out_shape.dtype != jnp.complex128
+            and out_shape.dtype != jnp.complex64
+        )
+    except Exception as exc:
+        logger.warning(
+            "model_function probe failed — defaulting _model_returns_2col=False",
+            error=str(exc),
+            test_mode=str(test_mode),
+        )
+        return False
+
+
+def observation_loc(
+    predictions_raw, *, model_returns_2col: bool, is_complex_data: bool
+):
+    """Map a raw model prediction to the likelihood location.
+
+    Complex data: a 2-column [G', G''] output becomes ``G' + iG''``. Real
+    data: a 2-column or complex output becomes its magnitude, with a ``1e-30``
+    floor inside the square root to keep the gradient finite at zero.
+    """
+    if model_returns_2col:
+        if is_complex_data:
+            predictions_raw = predictions_raw[:, 0] + 1j * predictions_raw[:, 1]
+        else:
+            predictions_raw = jnp.sqrt(
+                predictions_raw[:, 0] ** 2 + predictions_raw[:, 1] ** 2 + 1e-30
+            )
+
+    # Real observations of a complex-valued model (single-column |G*| data):
+    # compare the prediction magnitude, as the NLSQ residual does.
+    if not is_complex_data and jnp.iscomplexobj(predictions_raw):
+        predictions_raw = jnp.sqrt(
+            jnp.real(predictions_raw) ** 2 + jnp.imag(predictions_raw) ** 2 + 1e-30
+        )
+    return predictions_raw
+
+
+def observation_y(y, *, model_returns_2col: bool, is_complex_data: bool, n_real: int):
+    """Split or normalise the observed ``y`` as the likelihood sees it.
+
+    Returns ``(real, imag)``: complex data is the stacked ``[real, imag]``
+    vector, split at ``n_real``; real data is returned as ``(y, None)``, with
+    2-column ``y`` of a 2-column model reduced to a magnitude. ``y=None``
+    (prior predictive) gives ``(None, None)``.
+    """
+    if y is None:
+        return None, None
+    if is_complex_data:
+        return y[:n_real], y[n_real:]
+    if model_returns_2col and y.ndim == 2 and y.shape[1] == 2:
+        y = jnp.sqrt(y[:, 0] ** 2 + y[:, 1] ** 2 + 1e-30)
+    return y, None
+
+
 def build_numpyro_model(
     model_self: Any,
     param_names: list[str],
@@ -170,41 +241,22 @@ def build_numpyro_model(
     # Moved BEFORE cache key computation so scale_info is fully populated
     # when the key is built — prevents stale cache entries from key mismatch.
     if "model_returns_2col" not in scale_info:
-        _model_returns_2col = False
-        try:
-            # Use the real data length when known so the probe's synthetic
-            # call matches the actual invocation shape; only fall back to a
-            # dummy size when n_points is unknown/non-positive. A mismatched
-            # probe length can make an otherwise-fine model raise here for
-            # reasons unrelated to its true (N,2)-vs-complex output shape.
-            _n_known = scale_info.get("n_points", 0) or 0
-            _n_probe = _n_known if _n_known > 0 else 10
-            _test_X = jax.ShapeDtypeStruct((_n_probe,), jnp.float64)
-            _test_params = jax.ShapeDtypeStruct((len(param_names),), jnp.float64)
-            _probe_fn = functools.partial(
-                model_self.model_function,
-                test_mode=test_mode,
-                **protocol_kwargs,
+        # Use the real data length when known so the probe's synthetic
+        # call matches the actual invocation shape; only fall back to a
+        # dummy size when n_points is unknown/non-positive. A mismatched
+        # probe length can make an otherwise-fine model raise here for
+        # reasons unrelated to its true (N,2)-vs-complex output shape.
+        _n_known = scale_info.get("n_points", 0) or 0
+        _n_probe = _n_known if _n_known > 0 else 10
+        scale_info["model_returns_2col"] = int(
+            model_returns_2col(
+                model_self,
+                jax.ShapeDtypeStruct((_n_probe,), jnp.float64),
+                jax.ShapeDtypeStruct((len(param_names),), jnp.float64),
+                test_mode,
+                protocol_kwargs,
             )
-            _out_shape = jax.eval_shape(
-                _probe_fn,
-                _test_X,
-                _test_params,
-            )
-            _model_returns_2col = (
-                hasattr(_out_shape, "ndim")
-                and _out_shape.ndim == 2
-                and _out_shape.shape[1] == 2
-                and _out_shape.dtype != jnp.complex128
-                and _out_shape.dtype != jnp.complex64
-            )
-        except Exception as exc:
-            logger.warning(
-                "model_function probe failed — defaulting _model_returns_2col=False",
-                error=str(exc),
-                test_mode=str(test_mode),
-            )
-        scale_info["model_returns_2col"] = int(_model_returns_2col)
+        )
 
     # Likelihood space read from the model instance, encoded as a numeric flag
     # (1.0 = log, 0.0 = linear) so it participates in the float-valued closure
@@ -445,25 +497,19 @@ def build_numpyro_model(
             )
         predictions_raw = jnp.where(is_finite, predictions_raw, 0.0)
 
-        # Normalize oscillation predictions: some models return (N,2) real
-        # arrays [G', G''] instead of complex G' + 1j*G''
-        if _model_returns_2col:
-            if is_complex_data:
-                predictions_raw = predictions_raw[:, 0] + 1j * predictions_raw[:, 1]
-            else:
-                predictions_raw = jnp.sqrt(
-                    predictions_raw[:, 0] ** 2 + predictions_raw[:, 1] ** 2 + 1e-30
-                )
-                if y is not None and y.ndim == 2 and y.shape[1] == 2:
-                    y = jnp.sqrt(y[:, 0] ** 2 + y[:, 1] ** 2 + 1e-30)
-
-        # Real observations of a complex-valued model (single-column |G*| data):
-        # compare the prediction magnitude, as the NLSQ residual does. The
-        # epsilon keeps the gradient finite where |G*| would be exactly zero.
-        if not is_complex_data and jnp.iscomplexobj(predictions_raw):
-            predictions_raw = jnp.sqrt(
-                jnp.real(predictions_raw) ** 2 + jnp.imag(predictions_raw) ** 2 + 1e-30
-            )
+        # Normalize oscillation predictions (2-column [G', G''] -> complex or
+        # magnitude; complex -> magnitude for real data) and the observations.
+        predictions_raw = observation_loc(
+            predictions_raw,
+            model_returns_2col=_model_returns_2col,
+            is_complex_data=is_complex_data,
+        )
+        y_obs, y_imag_obs = observation_y(
+            y,
+            model_returns_2col=_model_returns_2col,
+            is_complex_data=is_complex_data,
+            n_real=scale_info["n_real"] if is_complex_data else 0,
+        )
 
         # Complex observations need a complex (or 2-column, normalized above)
         # prediction: jnp.imag of a real array is 0, so the imaginary site
@@ -483,8 +529,6 @@ def build_numpyro_model(
         if is_complex_data:
             pred_real = jnp.real(predictions_raw)
             pred_imag = jnp.imag(predictions_raw)
-            n = scale_info["n_real"]
-            y_real_obs, y_imag_obs = (None, None) if y is None else (y[:n], y[n:])
 
             # Let prior_factory override noise priors if it provides them
             sigma_real_dist = None
@@ -509,7 +553,7 @@ def build_numpyro_model(
             numpyro.sample(
                 "obs_real",
                 dist.Normal(loc=pred_real, scale=sigma_real),
-                obs=y_real_obs,
+                obs=y_obs,
             )
             numpyro.sample(
                 "obs_imag",
@@ -534,7 +578,7 @@ def build_numpyro_model(
             # zeros above would otherwise map to -inf).
             pred_pos = jnp.maximum(predictions_raw, 1e-30)
             numpyro.sample(
-                "obs", dist.LogNormal(loc=jnp.log(pred_pos), scale=sigma), obs=y
+                "obs", dist.LogNormal(loc=jnp.log(pred_pos), scale=sigma), obs=y_obs
             )
         else:
             # Let prior_factory override noise prior if it provides one
@@ -550,7 +594,9 @@ def build_numpyro_model(
                 sigma_dist = dist.Exponential(rate=1.0 / sigma_scale)
 
             sigma = numpyro.sample("sigma", sigma_dist)
-            numpyro.sample("obs", dist.Normal(loc=predictions_raw, scale=sigma), obs=y)
+            numpyro.sample(
+                "obs", dist.Normal(loc=predictions_raw, scale=sigma), obs=y_obs
+            )
 
     if cache_key is not None:
         model_self._closure_cache[cache_key] = numpyro_model
