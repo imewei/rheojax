@@ -144,6 +144,7 @@ class BayesianWorker(QRunnable):
         target_accept: float = 0.8,
         max_tree_depth: int | None = None,
         model_config: dict[str, Any] | None = None,
+        fit_reference: dict[str, Any] | None = None,
     ):
         """Initialize Bayesian worker.
 
@@ -167,7 +168,10 @@ class BayesianWorker(QRunnable):
             Random seed for reproducibility
         cancel_token : CancellationToken, optional
             Token for cancellation support
-
+        fit_reference : dict, optional
+            Fit-time snapshot (values, key, source, converged) from the NLSQ
+            step; the fit check reuses it when it matches (see
+            ``BayesianService.run_mcmc``).
         dataset_id : str, default=""
             Dataset identifier for result association
         """
@@ -194,6 +198,7 @@ class BayesianWorker(QRunnable):
         self._target_accept = target_accept
         self._max_tree_depth = max_tree_depth
         self._model_config = model_config
+        self._fit_reference = fit_reference
 
         # Track progress
         self._current_stage = "warmup"
@@ -354,6 +359,8 @@ class BayesianWorker(QRunnable):
                 mcmc_kwargs["max_tree_depth"] = self._max_tree_depth
             if self._model_config:
                 mcmc_kwargs["model_config"] = self._model_config
+            if self._fit_reference:
+                mcmc_kwargs["fit_reference"] = self._fit_reference
 
             # F-HL-005 fix: Pass fitted model state for stateful models
             if self._fitted_model_state:

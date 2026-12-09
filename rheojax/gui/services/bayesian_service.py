@@ -36,50 +36,35 @@ def _fit_check_dict(core_result: Any) -> dict[str, Any] | None:
     return dataclasses.asdict(check) if dataclasses.is_dataclass(check) else None
 
 
-def _attach_warm_start_reference(
-    model: Any, x: Any, y: Any, test_mode: Any, options: dict[str, Any]
-) -> None:
-    """Record the app's NLSQ start values as the fit-check reference.
+def _reference_from_payload(payload: Any) -> Any:
+    """``FitReference`` from the NLSQ step's fit-time snapshot, or None.
 
-    ``fit_bayesian`` then reuses them instead of fitting a second copy. Called
-    right before sampling so the key covers the final bounds, priors, protocol
-    state and test mode; it mirrors how ``fit_check.prepare`` keys the plan.
-    Without a full warm start (``_warm_start_applied``) nothing is attached,
-    and a failure only costs the reuse (the core then fits a copy).
+    ``payload`` is the plain dict the fit step exported (values, key, converged
+    flag as the core recorded them). The key is the fit's own and is compared by
+    the core against the sampler's resolved inputs; it is never recomputed here,
+    so values from another dataset, other bounds or another protocol stay
+    start values only and the core fits a copy for the reference. The source is
+    ``caller_values`` because the app writes these values onto the model as the
+    sampler's start. A missing or malformed payload gives None (core fits a copy).
     """
-    if not getattr(model, "_warm_start_applied", False):
-        return
+    if not payload:
+        return None
     try:
-        from rheojax.core.bayesian import PROTOCOL_KEYS
-        from rheojax.core.fit_check import FitReference, reference_key
+        from rheojax.core.fit_check import FitReference
 
-        space = options.get("likelihood_space", "linear")
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            _, _, mode = model._resolve_test_mode(x, test_mode)
-        probe = model._fit_check_clone()
-        probe._test_mode = mode
-        probe._bayes_likelihood_space = space
-        context = probe._fit_check_context(
-            {k: v for k, v in options.items() if k in PROTOCOL_KEYS}
-        )
-        mode_text = str(getattr(mode, "value", mode) or "").lower() or None
-        values = {n: model.parameters.get_value(n) for n in model.parameters}
-        if any(v is None for v in values.values()):
-            return
-        model._fit_reference = FitReference(
-            values={n: float(v) for n, v in values.items()},
-            key=reference_key(x, y, mode_text, context, space, model, units=None),
+        converged = payload["converged"]
+        return FitReference(
+            values={str(n): float(v) for n, v in payload["values"].items()},
+            key=str(payload["key"]),
             source="caller_values",
-            converged=None,  # run_mcmc is not given the NLSQ convergence flag
+            converged=None if converged is None else bool(converged),
         )
     except Exception:
         logger.warning(
-            "Could not record the warm start as the fit reference; "
-            "the fit check will fit a copy",
+            "Ignoring malformed fit reference; the fit check will fit a copy",
             exc_info=True,
         )
-        model._fit_reference = None
+        return None
 
 
 class BayesianService:
@@ -216,6 +201,8 @@ class BayesianService:
             # around line 748) so NUTS sees the same model construction NLSQ
             # did instead of silently falling back to constructor defaults.
             model_config = kwargs.pop("model_config", None)
+            # Fit-time snapshot from the NLSQ step (see _reference_from_payload).
+            fit_reference = kwargs.pop("fit_reference", None)
             if model_config:
                 model_kwargs = {**model_kwargs, **model_config}
             # Create model instance
@@ -360,17 +347,28 @@ class BayesianService:
             # The app reports the fit check but never stops on it ("raise"
             # would discard the draws); a caller cannot opt out of it here.
             kwargs["fit_check"] = "warn"
-            _attach_warm_start_reference(model, x, y, test_mode, kwargs)
+            # Only start values the app wrote onto the model can be the
+            # reference, and only with the snapshot of the fit that made them.
+            if getattr(model, "_warm_start_applied", False):
+                model._fit_reference = _reference_from_payload(fit_reference)
 
-            result = model.fit_bayesian(
-                x,
-                y,
-                test_mode=test_mode,
-                num_warmup=num_warmup,
-                num_samples=num_samples,
-                num_chains=num_chains,
-                **kwargs,
-            )
+            with warnings.catch_warnings():
+                # A suspect verdict warns after the draws exist; if the process
+                # promotes warnings to errors it must not discard the result.
+                # Scoped to the fit-check message; every other warning keeps
+                # whatever handling the process has.
+                warnings.filterwarnings(
+                    "always", message="fit check:", category=RuntimeWarning
+                )
+                result = model.fit_bayesian(
+                    x,
+                    y,
+                    test_mode=test_mode,
+                    num_warmup=num_warmup,
+                    num_samples=num_samples,
+                    num_chains=num_chains,
+                    **kwargs,
+                )
 
             if progress_callback:
                 progress_callback(

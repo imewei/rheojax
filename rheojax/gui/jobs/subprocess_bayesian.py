@@ -160,6 +160,7 @@ def _run_bayesian_body(
     model_config: dict[str, Any] | None = None,
     max_tree_depth: int | None = None,
     param_bounds: dict[str, tuple[float, float]] | None = None,
+    fit_reference: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run NUTS Bayesian sampling (in the calling process).
 
@@ -198,6 +199,9 @@ def _run_bayesian_body(
         Fitted model instance variables to transfer.
     dataset_id : str
         Identifier for the dataset being analysed.
+    fit_reference : dict or None
+        Fit-time snapshot (values, key, source, converged) from the NLSQ step,
+        for the fit check (see ``BayesianService.run_mcmc``).
     model_config : dict or None
         Constructor kwargs for the model (n_modes/variant/kinetics/...), same
         shape as ModelService.fit()'s model_config -- overrides the
@@ -275,6 +279,8 @@ def _run_bayesian_body(
         mcmc_kwargs["model_config"] = model_config
     if param_bounds:
         mcmc_kwargs["param_bounds"] = param_bounds
+    if fit_reference:
+        mcmc_kwargs["fit_reference"] = fit_reference
     if max_tree_depth is not None:
         mcmc_kwargs["max_tree_depth"] = max_tree_depth
 
@@ -431,6 +437,7 @@ def run_bayesian_isolated(
     model_config: dict[str, Any] | None = None,
     max_tree_depth: int | None = None,
     param_bounds: dict[str, tuple[float, float]] | None = None,
+    fit_reference: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run :func:`_run_bayesian_body` in a spawned child process.
 

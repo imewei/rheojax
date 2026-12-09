@@ -394,6 +394,13 @@ def _make_sample_fn(library, fit_state, active_jobs=None, status_bar=None):
                         if nlsq.get("param_bounds")
                         else {}
                     ),
+                    # Fit-time snapshot for the fit check; absent for projects
+                    # saved before the check existed (the core then fits a copy).
+                    **(
+                        {"fit_reference": nlsq["fit_reference"]}
+                        if nlsq.get("fit_reference")
+                        else {}
+                    ),
                 ),
                 progress_queue=progress_queue,
                 on_progress=_make_progress_reporter(active_jobs, job_id, status_bar),

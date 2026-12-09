@@ -1249,6 +1249,20 @@ class ModelService:
             if _fitted_model_state:
                 metadata["fitted_model_state"] = _fitted_model_state
 
+            # The core's fit-time snapshot (values, canonical key, convergence
+            # flag), as plain data. The Bayesian step hands it back so the fit
+            # check can reuse this fit as its reference instead of fitting a
+            # copy; the key is compared there, never recomputed from the
+            # sampling inputs.
+            _reference = getattr(model, "_fit_reference", None)
+            if _reference is not None:
+                metadata["fit_reference"] = {
+                    "values": dict(_reference.values),
+                    "key": _reference.key,
+                    "source": _reference.source,
+                    "converged": _reference.converged,
+                }
+
             # Extract pcov (parameter covariance) from NLSQ result for uncertainty bands
             pcov = None
             if nlsq_result is not None:
