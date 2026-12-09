@@ -124,7 +124,6 @@ def config_to_builder(config: PipelineConfig) -> PipelineBuilder:
         }
         merged: dict[str, Any] = {**filtered_defaults, **step}
         merged.pop("type")  # Remove the "type" sentinel; already captured above
-        normalize_fit_check(merged)  # also covers command-line overrides
 
         logger.debug(
             "Translating step", step_type=step_type, kwargs=list(merged.keys())
@@ -154,6 +153,7 @@ def config_to_builder(config: PipelineConfig) -> PipelineBuilder:
                 builder.add_fit_step(model_name, **merged)
 
         elif step_type == "bayesian":
+            normalize_fit_check(merged)  # also covers command-line overrides
             # Reject a bad value now rather than after the data has loaded.
             validate_options(merged.get("fit_check", "off"), True)
             builder.add_bayesian_step(**merged)

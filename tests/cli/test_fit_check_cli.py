@@ -308,3 +308,60 @@ def test_yaml_true_is_not_a_fit_check_mode(tmp_path):
         _bayesian_kwargs(
             PLAIN_OFF_STEP.replace("fit_check: off", "fit_check: true"), tmp_path
         )
+
+
+TRANSFORM_BOOL = """\
+version: "1"
+name: transform keeps its own flag
+steps:
+  - type: load
+    file: relax.csv
+  - type: transform
+    name: mastercurve
+    fit_check: false
+  - type: fit
+    model: zener
+  - type: bayesian
+    fit_check: off
+"""
+
+
+def _loaded(text, tmp_path):
+    from rheojax.cli._yaml_schema import load_config
+
+    path = tmp_path / "transform.yaml"
+    path.write_text(text)
+    return load_config(path)
+
+
+def _transform_kwargs(config):
+    from rheojax.cli._yaml_runner import config_to_builder
+
+    return next(k for t, k in config_to_builder(config).steps if t == "transform")
+
+
+def test_transform_boolean_passes_through_loader_and_runner(tmp_path):
+    config = _loaded(TRANSFORM_BOOL, tmp_path)
+    assert config.steps[1]["fit_check"] is False
+    assert _transform_kwargs(config)["fit_check"] is False
+    # the Bayesian step in the same file is still normalised
+    assert config.steps[3]["fit_check"] == "off"
+
+
+def test_override_of_transform_boolean_stays_boolean(tmp_path):
+    from rheojax.cli._yaml_runner import apply_overrides
+
+    config = apply_overrides(
+        _loaded(TRANSFORM_BOOL, tmp_path), ["steps.1.fit_check=false"]
+    )
+    assert _transform_kwargs(config)["fit_check"] is False
+
+
+def test_override_off_in_bayesian_step_is_off(tmp_path):
+    from rheojax.cli._yaml_runner import apply_overrides, config_to_builder
+
+    config = apply_overrides(
+        _loaded(TRANSFORM_BOOL, tmp_path), ["steps.3.fit_check=false"]
+    )
+    kwargs = next(k for t, k in config_to_builder(config).steps if t == "bayesian")
+    assert kwargs["fit_check"] == "off"
