@@ -984,3 +984,42 @@ def test_rheodata_units_reach_the_snapshot(data):
     assert plan(model, units=("s", "Pa"), **kw).use_snapshot is model._fit_reference
     assert plan(model, units=("ms", "Pa"), **kw).copy_fit_needed is True
     assert plan(model, **kw).copy_fit_needed is True
+
+
+def test_explicit_y_replacement_has_an_unknown_y_label(data):
+    from rheojax.core.data import RheoData
+
+    t, y = data
+    rheo = RheoData(
+        x=t, y=0.5 * y, x_units="s", y_units="Pa", domain="time",
+        metadata={"test_mode": "relaxation"},
+    )  # fmt: skip
+    model = Maxwell().fit(rheo, y)  # y replaces the RheoData's own
+    kw = dict(
+        X=t, y=y, test_mode=MODE, protocol={}, initial_values=None,
+        warm_start=False, fit_check="warn",
+    )  # fmt: skip
+    assert plan(model, units=("s", None), **kw).use_snapshot is model._fit_reference
+    assert plan(model, units=("s", "Pa"), **kw).copy_fit_needed is True
+
+
+def test_hz_data_is_keyed_on_source_labels_and_converted_arrays():
+    from rheojax.core.data import RheoData
+
+    f = np.logspace(-1, 1, 25)  # Hz
+    omega = 2.0 * np.pi * f
+    G = 5.0 * (1j * omega * 2.0) / (1.0 + 1j * omega * 2.0)
+    rheo = RheoData(
+        x=f, y=G, x_units="Hz", y_units="Pa", domain="frequency",
+        metadata={"test_mode": "oscillation"},
+    )  # fmt: skip
+    model = Maxwell().fit(rheo)
+    assert not np.allclose(model.X_data, f)  # the fit stored the converted axis
+    kw = dict(
+        test_mode=TestMode.OSCILLATION, protocol={}, initial_values=None,
+        warm_start=False, fit_check="warn",
+    )  # fmt: skip
+    same = plan(model, X=model.X_data, y=G, units=("Hz", "Pa"), **kw)
+    assert same.copy_fit_needed is False and same.use_snapshot is model._fit_reference
+    relabelled = plan(model, X=model.X_data, y=G, units=("rad/s", "Pa"), **kw)
+    assert relabelled.copy_fit_needed is True

@@ -641,7 +641,13 @@ class BaseModel(BayesianMixin, ABC):
         nlsq_before = self._nlsq_result
         from rheojax.core.data import RheoData
 
-        units = (X.x_units, X.y_units) if isinstance(X, RheoData) else None
+        # Source labels of the RheoData passed (before any frequency conversion);
+        # an explicit ``y`` replaces the RheoData's own, so its label is unknown.
+        units = (
+            (X.x_units, X.y_units if y is None else None)
+            if isinstance(X, RheoData)
+            else None
+        )
         try:
             fitted = FitOrchestrator().execute(
                 self,
