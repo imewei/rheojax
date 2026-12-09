@@ -344,8 +344,6 @@ class BayesianPipeline(Pipeline):
                     e.result, num_warmup, num_samples, num_chains, nuts_kwargs
                 )
                 raise
-            if "test_mode" in nuts_kwargs:
-                self._fit_test_mode = _mode_label(nuts_kwargs["test_mode"])
 
             # Add diagnostics to context
             _div = result.diagnostics.get("divergences")
@@ -376,21 +374,10 @@ class BayesianPipeline(Pipeline):
             result, num_warmup, num_samples, num_chains, nuts_kwargs
         )
 
-        # Add to history
-        _div_hist = result.diagnostics.get("divergences")
-        self.history.append(
-            (
-                "fit_bayesian",
-                num_samples,
-                num_warmup,
-                _div_hist if _div_hist is not None else 0,
-            )
-        )
-
         logger.info(
             "Bayesian inference completed",
             model=model_name,
-            divergences=_div_hist if _div_hist is not None else 0,
+            divergences=result.diagnostics.get("divergences") or 0,
             num_samples=num_samples,
             num_chains=num_chains,
         )
@@ -410,6 +397,12 @@ class BayesianPipeline(Pipeline):
             **{k: v for k, v in nuts_kwargs.items() if k in BAYESIAN_REPLAY_KEYS},
         }
         self.steps.append(("fit_bayesian", self._last_model))
+        if "test_mode" in nuts_kwargs:
+            self._fit_test_mode = _mode_label(nuts_kwargs["test_mode"])
+        _div = result.diagnostics.get("divergences")
+        self.history.append(
+            ("fit_bayesian", num_samples, num_warmup, _div if _div is not None else 0)
+        )
 
     def get_diagnostics(self) -> dict[str, Any]:
         """Get convergence diagnostics from Bayesian inference.

@@ -167,8 +167,11 @@ def test_batch_replays_named_only_template_and_strict_error_fails_file(
     paths = write_csvs(tmp_path, ["a", "b"])
     calls = []
 
+    fitted = []
+
     def fake(_self, _x, _y, **k):
         calls.append(k)
+        fitted.append(_self.fitted_)
         if len(calls) == 3:  # template, file a, file b
             raise error
         return object()
@@ -181,7 +184,9 @@ def test_batch_replays_named_only_template_and_strict_error_fails_file(
 
     assert len(calls) == 3
     assert [c["fit_check"] for c in calls] == ["raise"] * 3
-    assert [c["warm_start"] for c in calls[1:]] == [True, True]
+    # replayed on a model fitted by an implicit NLSQ replay, not on constructor values
+    assert fitted[1:] == [True, True]
+    assert all("warm_start" not in c for c in calls[1:])
     assert [p.name for p, _ in batch.errors] == ["b.csv"]
     assert [p.name for p, _, _ in batch.results] == ["a.csv"]
 
@@ -252,3 +257,103 @@ def test_bayesian_pipeline_publishes_strict_error_and_records_policy(
     assert pipeline.steps[-1] == ("fit_bayesian", model)
     assert model._last_bayesian_kwargs["fit_check"] == "raise"
     assert model._last_bayesian_kwargs["likelihood_space"] == "log"
+
+
+# --- fix round 2 -----------------------------------------------------------
+
+
+def test_named_only_replay_reports_the_nlsq_fit(tmp_path, monkeypatch):
+    paths = write_csvs(tmp_path, ["a"])
+    monkeypatch.setattr(Zener, "fit_bayesian", lambda *_a, **_k: object())
+    template = Pipeline(relaxation_data()).fit_bayesian(model="zener", **KW)
+    batch = replay(template, paths)
+
+    ((_, _, metrics),) = batch.results
+    assert metrics["bayesian_completed"] is True
+    assert metrics["model"] == "Zener"
+    # constructor values are Ge=1e4, Gm=1e5; the data were made with 100, 1000
+    assert metrics["parameters"]["Ge"] < 1e3
+    assert metrics["r_squared"] > 0.99
+
+
+def test_ordinary_fit_then_bayesian_replay_still_reports_metrics(tmp_path, monkeypatch):
+    paths = write_csvs(tmp_path, ["a"])
+    monkeypatch.setattr(Zener, "fit_bayesian", lambda *_a, **_k: object())
+    template = (
+        Pipeline(relaxation_data())
+        .fit("zener", test_mode="relaxation")
+        .fit_bayesian(**KW)
+    )
+    ((_, _, metrics),) = replay(template, paths).results
+    assert metrics["bayesian_completed"] is True
+    assert metrics["r_squared"] > 0.99
+
+
+def test_consecutive_bayesian_only_steps_both_start_from_the_fit(tmp_path, monkeypatch):
+    paths = write_csvs(tmp_path, ["a"])
+    seen = []
+
+    def fake(self, _x, _y, **_k):
+        seen.append((id(self), self.fitted_))
+        return object()
+
+    monkeypatch.setattr(Zener, "fit_bayesian", fake)
+    template = Pipeline(relaxation_data()).fit_bayesian(model="zener", **KW)
+    template.fit_bayesian(**KW)
+    seen.clear()
+    replay(template, paths)
+
+    assert [fitted for _, fitted in seen] == [True, True]
+    assert len({i for i, _ in seen}) == 1
+
+
+def test_named_only_replay_rejects_the_wrong_flow_observable(monkeypatch):
+    calls = []
+    from rheojax.models import PowerLaw
+
+    monkeypatch.setattr(PowerLaw, "fit_bayesian", lambda *_a, **k: calls.append(k))
+    rate = np.logspace(-2, 2, 20)
+
+    def flow(y, units, quantity):
+        return RheoData(
+            x=rate,
+            y=y,
+            x_units="1/s",
+            y_units=units,
+            domain="time",
+            metadata={"test_mode": "rotation", "y_quantity": quantity},
+            validate=False,
+        )
+
+    template = Pipeline(flow(2.0 * rate**-0.5, "Pa.s", "viscosity")).fit_bayesian(
+        model="power_law", **KW
+    )
+    calls.clear()
+    batch = BatchPipeline(template)
+    _, metrics = batch._process_file(
+        "x.csv", preloaded_data=flow(2.0 * rate**0.5, "Pa", "stress")
+    )
+    assert calls == []
+    assert metrics["bayesian_replay_failed"] is True
+
+
+def test_strict_bayesian_pipeline_publishes_protocol_and_history(
+    monkeypatch, strict_run
+):
+    from rheojax.pipeline import BayesianPipeline
+
+    _, error = strict_run
+
+    def fake(_self, _x, _y, **_k):
+        raise error
+
+    pipeline = BayesianPipeline(relaxation_data())
+    pipeline.fit_nlsq("zener", test_mode="relaxation")
+    monkeypatch.setattr(Zener, "fit_bayesian", fake)
+    with pytest.raises(FitCheckError):
+        pipeline.fit_bayesian(
+            test_mode="creep", fit_check="raise", num_warmup=7, num_samples=9
+        )
+    assert pipeline._fit_test_mode == "creep"
+    div = error.result.diagnostics.get("divergences")
+    assert pipeline.history[-1] == ("fit_bayesian", 9, 7, div if div is not None else 0)

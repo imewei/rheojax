@@ -458,49 +458,8 @@ class BatchPipeline:
                         filepath=str(path),
                     )
                     continue
-                model_cls = type(step_obj)
-                new_model = model_cls()
-                X = angular_frequency_x(pipeline.data)
-                y = np.asarray(pipeline.data.y)
-                _lfk = getattr(step_obj, "_last_fit_kwargs", None)
-                fit_kwargs_replay = dict(_lfk) if _lfk is not None else {}
-                reject_removed_options(fit_kwargs_replay)
-                # Strip internal tracking keys and protocol-specific kwargs
-                # that should not be replayed from the template to new datasets.
-                _batch_strip_keys = {
-                    # NOTE: "method" is intentionally NOT stripped — ODE models
-                    # that require method="scipy" must preserve this in replay.
-                    "gamma_dot",
-                    "sigma_init",
-                    "lam_init",
-                    "sigma_0",
-                    "lam_0",
-                    "gamma_0",
-                    "omega_laos",
-                    "n_cycles",
-                    "points_per_cycle",
-                }
-                for _k in _batch_strip_keys:
-                    fit_kwargs_replay.pop(_k, None)
-                # The new file's own protocol (not the template's) must drive
-                # the fit; otherwise creep/oscillation files fit as relaxation.
-                _tm_new = (getattr(pipeline.data, "metadata", None) or {}).get(
-                    "test_mode"
-                )
-                if _tm_new is not None:
-                    fit_kwargs_replay.setdefault("test_mode", _tm_new)
-                check_flow_quantity(
-                    new_model, pipeline.data, fit_kwargs_replay.get("test_mode")
-                )
-                new_model.fit(X, y, **fit_kwargs_replay)
-                pipeline._last_model = new_model
-                _fit_X = np.asarray(X)
-                _fit_y = np.asarray(y)
-                pipeline.steps.append((step_action, new_model))
-                logger.debug(
-                    "Replayed fit step",
-                    model=model_cls.__name__,
-                    filepath=str(path),
+                fit_kwargs_replay, _fit_X, _fit_y = self._replay_fit(
+                    pipeline, step_action, step_obj, path
                 )
             elif step_action == "transform":
                 # Re-apply the transform to the pipeline's current data.
@@ -585,21 +544,20 @@ class BatchPipeline:
                             if _bk in _template_bayes:
                                 _bayes_kwargs.setdefault(_bk, _template_bayes[_bk])
                     # Replay on the template's model class: reuse the replayed
-                    # fit's model when it is that class, otherwise (named-only
-                    # template, or an explicit model switch) build a fresh
-                    # unfitted one that warm-starts itself.
-                    if type(pipeline._last_model) is type(step_obj):
-                        _bayes_model = pipeline._last_model
-                    else:
-                        _bayes_model = type(step_obj)()
-                        _bayes_kwargs["warm_start"] = True
-                        if "test_mode" not in _bayes_kwargs:
-                            _tm = resolve_data_test_mode(pipeline.data, "batch replay")
-                            if _tm is not None:
-                                _bayes_kwargs["test_mode"] = _tm
+                    # fit's model when it is that class; otherwise (named-only
+                    # template, or an explicit model switch) replay an implicit
+                    # NLSQ fit of that class first, so NUTS starts from a fit.
+                    if type(pipeline._last_model) is not type(step_obj):
+                        fit_kwargs_replay, _fit_X, _fit_y = self._replay_fit(
+                            pipeline, "fit_nlsq", step_obj, path
+                        )
+                        if "test_mode" in fit_kwargs_replay:
+                            _bayes_kwargs["test_mode"] = fit_kwargs_replay["test_mode"]
+                        else:
+                            _bayes_kwargs.pop("test_mode", None)
+                    _bayes_model = pipeline._last_model
                     reject_removed_options(_bayes_kwargs)
                     bayes_result = _bayes_model.fit_bayesian(X, y, **_bayes_kwargs)
-                    pipeline._last_model = _bayes_model
                     pipeline._last_bayesian_result = bayes_result
                     pipeline.steps.append((step_action, _bayes_model))
                     metrics["bayesian_completed"] = True
@@ -726,6 +684,62 @@ class BatchPipeline:
                 ctx["rmse"] = metrics["rmse"]
 
         return result, metrics
+
+    def _replay_fit(
+        self,
+        pipeline: Pipeline,
+        step_action: str,
+        step_obj: Any,
+        path: Path,
+    ) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
+        """Fit a fresh model of ``step_obj``'s class on ``pipeline.data``.
+
+        Used for a template fit step and for the implicit fit a Bayesian-only
+        step needs. Sets ``pipeline._last_model`` and records the step; returns
+        the fit kwargs (protocol drives the later Bayesian step) and the fitted
+        arrays.
+        """
+        model_cls = type(step_obj)
+        new_model = model_cls()
+        X = angular_frequency_x(pipeline.data)
+        y = np.asarray(pipeline.data.y)
+        _lfk = getattr(step_obj, "_last_fit_kwargs", None)
+        fit_kwargs_replay = dict(_lfk) if _lfk is not None else {}
+        reject_removed_options(fit_kwargs_replay)
+        # Strip internal tracking keys and protocol-specific kwargs
+        # that should not be replayed from the template to new datasets.
+        _batch_strip_keys = {
+            # NOTE: "method" is intentionally NOT stripped — ODE models
+            # that require method="scipy" must preserve this in replay.
+            "gamma_dot",
+            "sigma_init",
+            "lam_init",
+            "sigma_0",
+            "lam_0",
+            "gamma_0",
+            "omega_laos",
+            "n_cycles",
+            "points_per_cycle",
+        }
+        for _k in _batch_strip_keys:
+            fit_kwargs_replay.pop(_k, None)
+        # The new file's own protocol (not the template's) must drive
+        # the fit; otherwise creep/oscillation files fit as relaxation.
+        _tm_new = (getattr(pipeline.data, "metadata", None) or {}).get("test_mode")
+        if _tm_new is not None:
+            fit_kwargs_replay.setdefault("test_mode", _tm_new)
+        check_flow_quantity(
+            new_model, pipeline.data, fit_kwargs_replay.get("test_mode")
+        )
+        new_model.fit(X, y, **fit_kwargs_replay)
+        pipeline._last_model = new_model
+        pipeline.steps.append((step_action, new_model))
+        logger.debug(
+            "Replayed fit step",
+            model=model_cls.__name__,
+            filepath=str(path),
+        )
+        return fit_kwargs_replay, np.asarray(X), np.asarray(y)
 
     def _clone_pipeline(self, pipeline: Pipeline) -> Pipeline:
         """Clone pipeline for independent execution.
