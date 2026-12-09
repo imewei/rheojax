@@ -11,12 +11,15 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 
 from rheojax.core.jax_config import safe_import_jax
-from rheojax.core.numpyro_model_builder import observation_loc
+from rheojax.core.numpyro_model_builder import (
+    observation_loc,
+    observation_log_loc,
+    prior_dict_to_dist,
+)
 
 jax, jnp = safe_import_jax()
 
@@ -44,7 +47,7 @@ def make_loc_fn(
     *,
     is_complex_data: bool,
     returns_2col: bool,
-) -> Callable[[Any], tuple[Any, Any]]:
+) -> Callable[[jax.Array], tuple[jax.Array, jax.Array]]:
     """Return ``params -> (loc, any_nonfinite)`` with the sampler's handling.
 
     ``params`` is a full parameter vector in ``list(model.parameters)`` order.
@@ -66,7 +69,7 @@ def make_loc_fn(
 
 
 def score_draws(
-    loc_fn: Callable[[Any], tuple[Any, Any]],
+    loc_fn: Callable[[jax.Array], tuple[jax.Array, jax.Array]],
     y: np.ndarray,
     draws: np.ndarray,
     *,
@@ -80,8 +83,18 @@ def score_draws(
     then imaginary, or a complex array) gives parts ``("real", "imag")``;
     otherwise ``("log",)`` for log space (RMS of differences of logarithms,
     prediction floored at ``1e-30``) or ``("real",)``.
+
+    ``y`` must be the observation as the sampler prepared it (what
+    ``observation_y`` returns, or the stacked complex vector of the public
+    ``fit_bayesian`` path), not raw data: a prediction whose shape differs
+    from its target raises ``ValueError`` instead of broadcasting.
     """
+    if isinstance(chunk, bool) or not isinstance(chunk, (int, np.integer)) or chunk < 1:
+        raise ValueError(f"chunk must be a positive int, got {chunk!r}")
+    if complex_data and log_space:
+        raise ValueError("log_space is not defined for complex data")
     y = np.asarray(y)
+    y = y.astype(np.complex128 if np.iscomplexobj(y) else np.float64)
     draws = np.asarray(draws, dtype=np.float64)
     if draws.ndim != 2 or draws.shape[0] == 0:
         raise ValueError(f"draws must be a non-empty 2-D array, got {draws.shape}")
@@ -108,9 +121,15 @@ def score_draws(
         if complex_data:
             comps = (jnp.real(loc), jnp.imag(loc))
         elif log_space:
-            comps = (jnp.log(jnp.maximum(loc, 1e-30)),)
+            comps = (observation_log_loc(loc),)
         else:
             comps = (loc,)
+        for c, t in zip(comps, targets_j, strict=True):
+            if c.shape != t.shape:
+                raise ValueError(
+                    f"prediction shape {c.shape} does not match observation "
+                    f"shape {t.shape}"
+                )
         err = jnp.stack(
             [
                 jnp.sqrt(jnp.mean((c - t) ** 2))
@@ -126,6 +145,25 @@ def score_draws(
         errs.append(np.asarray(err))
         flags.append(np.asarray(nonfinite, dtype=bool))
     return DrawScores(np.concatenate(errs), parts, np.concatenate(flags))
+
+
+def _has_explicit_prior(model, name: str, lower, upper) -> bool:
+    """Whether the sampler would draw ``name`` from a user-supplied prior.
+
+    Follows the builder's precedence: ``bayesian_prior_factory`` first, then a
+    valid ``Parameter.prior`` dict.
+    """
+    factory = getattr(model, "bayesian_prior_factory", None)
+    lo = -math.inf if lower is None else float(lower)
+    hi = math.inf if upper is None else float(upper)
+    if callable(factory) and factory(name, lo, hi) is not None:
+        return True
+    prior = getattr(model.parameters[name], "prior", None)
+    if isinstance(prior, dict):
+        import numpyro.distributions as dist
+
+        return prior_dict_to_dist(prior, dist) is not None
+    return False
 
 
 def full_draw_matrix(model, posterior_samples: dict[str, np.ndarray]) -> np.ndarray:
@@ -155,6 +193,11 @@ def full_draw_matrix(model, posterior_samples: dict[str, np.ndarray]) -> np.ndar
             value = float(param.value)
         else:
             lower, upper = param.bounds if param.bounds is not None else (None, None)
+            if _has_explicit_prior(model, name, lower, upper):
+                raise FitCheckUnavailable(
+                    f"parameter {name!r} has an explicit prior but is missing "
+                    "from the posterior"
+                )
             if (
                 lower is not None
                 and upper is not None

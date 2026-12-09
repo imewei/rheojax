@@ -140,7 +140,7 @@ def model_returns_2col(model, X, params, test_mode, protocol_kwargs) -> bool:
 
 def observation_loc(
     predictions_raw, *, model_returns_2col: bool, is_complex_data: bool
-):
+) -> jax.Array:
     """Map a raw model prediction to the likelihood location.
 
     Complex data: a 2-column [G', G''] output becomes ``G' + iG''``. Real
@@ -164,7 +164,17 @@ def observation_loc(
     return predictions_raw
 
 
-def observation_y(y, *, model_returns_2col: bool, is_complex_data: bool, n_real: int):
+def observation_log_loc(predictions) -> jax.Array:
+    """Log-space likelihood location: ``log(max(prediction, 1e-30))``.
+
+    The floor keeps ``log`` finite where a (NaN-guarded) prediction is zero.
+    """
+    return jnp.log(jnp.maximum(predictions, 1e-30))
+
+
+def observation_y(
+    y, *, model_returns_2col: bool, is_complex_data: bool, n_real: int
+) -> tuple[jax.Array, jax.Array | None]:
     """Split or normalise the observed ``y`` as the likelihood sees it.
 
     Returns ``(real, imag)``: complex data is the stacked ``[real, imag]``
@@ -504,13 +514,6 @@ def build_numpyro_model(
             model_returns_2col=_model_returns_2col,
             is_complex_data=is_complex_data,
         )
-        y_obs, y_imag_obs = observation_y(
-            y,
-            model_returns_2col=_model_returns_2col,
-            is_complex_data=is_complex_data,
-            n_real=scale_info["n_real"] if is_complex_data else 0,
-        )
-
         # Complex observations need a complex (or 2-column, normalized above)
         # prediction: jnp.imag of a real array is 0, so the imaginary site
         # would silently be fitted against a constant zero. dtype is static,
@@ -524,6 +527,13 @@ def build_numpyro_model(
                 "prediction is complex (e.g. 'oscillation'), or pass real "
                 "observations."
             )
+
+        y_obs, y_imag_obs = observation_y(
+            y,
+            model_returns_2col=_model_returns_2col,
+            is_complex_data=is_complex_data,
+            n_real=scale_info["n_real"] if is_complex_data else 0,
+        )
 
         # Handle complex vs real predictions
         if is_complex_data:
@@ -574,11 +584,12 @@ def build_numpyro_model(
                 sigma_dist = dist.Exponential(rate=1.0 / 0.5)
 
             sigma = numpyro.sample("sigma", sigma_dist)
-            # Floor predictions away from zero so log() is finite (NaN-guarded
-            # zeros above would otherwise map to -inf).
-            pred_pos = jnp.maximum(predictions_raw, 1e-30)
+            # Floored so log() is finite (NaN-guarded zeros above would
+            # otherwise map to -inf).
             numpyro.sample(
-                "obs", dist.LogNormal(loc=jnp.log(pred_pos), scale=sigma), obs=y_obs
+                "obs",
+                dist.LogNormal(loc=observation_log_loc(predictions_raw), scale=sigma),
+                obs=y_obs,
             )
         else:
             # Let prior_factory override noise prior if it provides one
