@@ -481,6 +481,7 @@ class HebraudLequeux(BaseModel):
         result = nlsq_optimize(
             residuals, work, max_iter=int(kwargs.get("max_iter") or 1000)
         )
+        self._fit_success = bool(result.success)
         if not result.success:
             logger.warning("HL flow-curve fit did not converge", message=result.message)
 
@@ -557,6 +558,7 @@ class HebraudLequeux(BaseModel):
             max_iter=kwargs.get("max_iter", 200),
         )
 
+        self._fit_success = bool(result.success)
         if not result.success:
             logger.warning(f"Optimization warning: {result.message}")
 
@@ -779,6 +781,7 @@ class HebraudLequeux(BaseModel):
             max_iter=kwargs.get("max_iter", 500),
         )
 
+        self._fit_success = bool(result.success)
         if not result.success:
             logger.warning(f"Optimization warning: {result.message}")
 
@@ -847,6 +850,7 @@ class HebraudLequeux(BaseModel):
             max_iter=kwargs.get("max_iter", 500),
         )
 
+        self._fit_success = bool(result.success)
         if not result.success:
             logger.warning(f"Optimization warning: {result.message}")
 

@@ -85,6 +85,9 @@ class BaseModel(BayesianMixin, ABC):
 
     # Values and key of the last successful fit(), for the Bayesian fit check.
     _fit_reference: FitReference | None = None
+    # Solver status a model publishes during fit() when it does not keep an
+    # OptimizationResult in ``_nlsq_result`` (None: not reported).
+    _fit_success: bool | None = None
 
     def __init__(self):
         """Initialize base model."""
@@ -633,6 +636,7 @@ class BaseModel(BayesianMixin, ABC):
         # advisory there so a fit reports the domain once.
         was_quiet, self._passive_quiet = self._passive_quiet, True
         nlsq_before = self._nlsq_result
+        self._fit_success = None
         try:
             fitted = FitOrchestrator().execute(
                 self,
@@ -670,8 +674,12 @@ class BaseModel(BayesianMixin, ABC):
         try:
             from rheojax.core.fit_check import snapshot_after_fit
 
-            result = self._nlsq_result
-            flag = None if result is nlsq_before else getattr(result, "success", None)
+            flag = self._fit_success  # published by the model during this fit
+            if flag is None:
+                done = getattr(fitted, "optimization_result", None)  # FitResult
+                flag = getattr(done, "success", None)
+            if flag is None and self._nlsq_result is not nlsq_before:
+                flag = getattr(self._nlsq_result, "success", None)
             self._fit_reference = snapshot_after_fit(
                 self, converged=None if flag is None else bool(flag)
             )

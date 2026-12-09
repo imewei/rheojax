@@ -6,15 +6,18 @@ latent-site count and the gate also on a 6-mode ``GeneralizedMaxwell``.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
+import pickle
 
 import numpy as np
+import numpyro.distributions as dist
 import pytest
 
 from rheojax.core import fit_check as fc
 from rheojax.core.fit_check import FitReference, data_gate, plan
 from rheojax.core.test_modes import TestMode
-from rheojax.models import GeneralizedMaxwell, Maxwell
+from rheojax.models import GeneralizedMaxwell, Maxwell, Zener
 
 MODE = TestMode.RELAXATION
 
@@ -122,15 +125,17 @@ def test_other_data_invalidates_snapshot(data):
     assert _plan(model, data).copy_fit_needed is True
 
 
-def test_protocol_private_entries_and_test_mode_do_not_change_the_key(data):
+def test_only_test_mode_and_none_values_are_left_out_of_the_key(data):
     t, y = data
     model = _fitted(data)
     a = fc.reference_key(t, y, "relaxation", {}, "linear", model)
     b = fc.reference_key(
-        t, y, "relaxation", {"test_mode": "relaxation", "_x": 1.0, "n": None},
-        "linear", model,
+        t, y, "relaxation", {"test_mode": "relaxation", "n": None}, "linear", model
     )  # fmt: skip
     assert a == b
+    # Underscore entries (Maxwell's _relaxation_offset) shape the forward model.
+    c = fc.reference_key(t, y, "relaxation", {"_x": 1.0}, "linear", model)
+    assert c != a
     model.parameters.fix("G0")
     assert fc.reference_key(t, y, "relaxation", {}, "linear", model) != a
 
@@ -235,7 +240,7 @@ def test_row_off_without_warm_start_changes_nothing(data, monkeypatch):
     def boom(*args, **kwargs):
         raise AssertionError("the sampler must not be built when the check is off")
 
-    monkeypatch.setattr(fc, "_sampler_sites", boom)
+    monkeypatch.setattr(fc, "sampler_support", boom)
     given = {"G0": 3.0}
     result = _plan(Maxwell(), data, check="off", initial_values=given)
     assert result == fc.Plan(False, None, given, fc.InitProvenance(), None)
@@ -366,17 +371,432 @@ def test_row_start_values_outside_the_support(data):
     assert result.init.applied is False
     assert "outside the sampler's support" in result.init.note
     assert "G0=1e+20" in result.init.note
-    assert result.init.note.startswith("initial_values given; ")
+    assert result.init.note.startswith("initial_values given; planned start")
+    assert "clamped" not in result.init.note  # the sanitizer has not run yet
     ok = _plan(Maxwell(), data, initial_values={"G0": 3.0}, warm_start=True)
     assert ok.init.note == "initial_values given"
-
-
-def test_support_violations():
-    bounds = {"a": (0.0, 1.0), "b": (None, 5.0), "c": (1.0, None)}
-    values = {"a": 1.5, "b": -1e9, "c": float("nan"), "d": 99.0}
-    assert fc.support_violations(values, bounds) == ["a=1.5", "c=nan"]
 
 
 def test_invalid_fit_check_value(data):
     with pytest.raises(ValueError, match="fit_check"):
         _plan(Maxwell(), data, check="sometimes")
+
+
+# ---------------------------------------------------------------------------
+# Fix round 1
+# ---------------------------------------------------------------------------
+
+
+class PriorFactoryMaxwell(Maxwell):
+    """The sampler draws G0 from Uniform(10, 20) through a prior factory.
+
+    The factory is code, so it is not part of the key: only the traced support
+    can tell that a G0 near 5 is out of reach.
+    """
+
+    @staticmethod
+    def bayesian_prior_factory(name, lower, upper):
+        return dist.Uniform(10.0, 20.0) if name == "G0" else None
+
+
+def _flow_forward_plan(model, data, protocol):
+    t, y = data
+    return plan(
+        model, X=t, y=y, test_mode=MODE, protocol=protocol, initial_values=None,
+        warm_start=False, fit_check="warn",
+    )  # fmt: skip
+
+
+# 1. reuse after the sampler's target changed
+
+
+def test_declared_prior_change_after_fit_is_not_reused(data):
+    model = _fitted(data)
+    assert _plan(model, data).use_snapshot is not None
+    model.parameters["G0"].prior = {"type": "uniform", "low": 10.0, "high": 20.0}
+    result = _plan(model, data)
+    assert result.use_snapshot is None
+    assert result.copy_fit_needed is True
+
+
+def test_reference_outside_the_traced_support_is_not_checked(data):
+    t, y = data
+    model = PriorFactoryMaxwell().fit(t, y, test_mode="relaxation")
+    assert model.parameters.get_value("G0") < 10.0
+    result = _plan(model, data)
+    assert result.skip_reason.startswith("reference outside the sampler's support")
+    assert "G0=" in result.skip_reason
+    assert result.copy_fit_needed is False and result.use_snapshot is None
+    # Nothing to withhold when the check is off.
+    assert _plan(model, data, check="off", warm_start=True).skip_reason is None
+
+
+def test_changed_relaxation_offset_is_not_reused(data):
+    model = _fitted(data)
+    model._last_fit_kwargs["_relaxation_offset"] = 0.1
+    model._fit_reference = fc.snapshot_after_fit(model, converged=True)
+    same = _flow_forward_plan(model, data, {"_relaxation_offset": 0.1})
+    assert same.use_snapshot is model._fit_reference
+    other = _flow_forward_plan(model, data, {"_relaxation_offset": 0.2})
+    assert other.use_snapshot is None and other.copy_fit_needed is True
+
+
+# 2. convergence status
+
+
+class StallingMaxwell(Maxwell):
+    """Commits finite values but reports an unsuccessful solve."""
+
+    def _fit(self, X, y, **kwargs):
+        super()._fit(X, y, **kwargs)
+        self._fit_success = False
+        return self
+
+
+class SilentMaxwell(Maxwell):
+    """Reports no solver status at all."""
+
+    def _fit(self, X, y, **kwargs):
+        super()._fit(X, y, **kwargs)
+        self._nlsq_result = None
+        return self
+
+
+def test_unsuccessful_finite_fit_is_recorded_as_not_converged(data):
+    t, y = data
+    model = StallingMaxwell().fit(t, y, test_mode="relaxation")
+    assert model.fitted_ is True
+    assert model._fit_reference.converged is False
+    assert _plan(model, data).skip_reason.startswith("reference")
+    # Unknown stays distinct from False, and a status does not leak to the next fit.
+    silent = SilentMaxwell().fit(t, y, test_mode="relaxation")
+    assert silent._fit_reference.converged is None
+    model._fit_success = None
+    assert (
+        StallingMaxwell.fit(
+            model, t, y, test_mode="relaxation"
+        )._fit_reference.converged
+        is False
+    )
+    assert Maxwell().fit(t, y, test_mode="relaxation")._fit_reference.converged is True
+
+
+def test_hebraud_lequeux_flow_fit_reports_its_solver_status(monkeypatch):
+    from rheojax.models import HebraudLequeux
+    from rheojax.utils import optimization
+
+    real = optimization.nlsq_optimize
+
+    def stalled(*args, **kwargs):
+        return dataclasses.replace(real(*args, **kwargs), success=False)
+
+    monkeypatch.setattr(optimization, "nlsq_optimize", stalled)
+    g = np.logspace(-2, 2, 15)
+    model = HebraudLequeux().fit(g, 1.0 + 0.8 * g**0.5, test_mode="flow_curve")
+    assert model.fitted_ is True
+    assert model._fit_reference.converged is False
+
+
+def test_return_result_uses_the_results_own_status(data):
+    t, y = data
+    result = Maxwell().fit(t, y, test_mode="relaxation", return_result=True)
+    assert result.success
+    model = result._fitted_model if result._fitted_model is not None else None
+    if model is not None:
+        assert model._fit_reference.converged is True
+
+
+# 3. snapshot immutability
+
+
+def test_snapshot_values_are_immutable_and_detached():
+    source = {"G0": 1.0, "eta": 2.0}
+    ref = FitReference(source, "k", "caller_values", None)
+    source["G0"] = 99.0  # constructor aliasing
+    assert ref.values["G0"] == 1.0
+    with pytest.raises(TypeError):
+        ref.values["G0"] = 5.0
+    with pytest.raises(TypeError):
+        del ref.values["G0"]
+    with pytest.raises(AttributeError):
+        ref.values = {}
+    copied = dict(ref.values)
+    copied["G0"] = 7.0
+    assert ref.values["G0"] == 1.0
+    assert ref.values == {"G0": 1.0, "eta": 2.0}
+    assert hash(ref) == hash(
+        FitReference({"G0": 1.0, "eta": 2.0}, "k", "caller_values", None)
+    )
+
+
+@pytest.mark.parametrize(
+    "roundtrip", [copy.deepcopy, lambda r: pickle.loads(pickle.dumps(r))]
+)
+def test_snapshot_survives_deepcopy_and_pickle(roundtrip):
+    ref = FitReference({"G0": 1.0, "eta": 2.0}, "k", "fitted", True)
+    clone = roundtrip(ref)
+    assert clone == ref and clone is not ref
+    assert list(clone.values) == ["G0", "eta"]
+    with pytest.raises(TypeError):
+        clone.values["G0"] = 5.0
+
+
+def test_model_with_a_snapshot_deepcopies_and_pickles(data):
+    model = _fitted(data)
+    assert copy.deepcopy(model)._fit_reference == model._fit_reference
+    assert pickle.loads(pickle.dumps(model._fit_reference)) == model._fit_reference
+
+
+# 4. no side effect on the caller's model
+
+
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+def test_planning_leaves_the_closure_cache_alone(data):
+    t, y = data
+    model = Zener().fit(t, y, test_mode="relaxation")
+    assert not model._closure_cache
+    cache = model._closure_cache
+    _plan(model, data)
+    fc.count_latent_sites(model, t, y, MODE, {})
+    assert model._closure_cache is cache and not cache
+    # An existing entry is neither replaced nor added to.
+    model._closure_cache["probe"] = object()
+    keys = list(cache)
+    _plan(model, data, check="warn", warm_start=True)
+    assert model._closure_cache is cache and list(cache) == keys
+
+
+# 5. start values against the traced support
+
+
+def test_start_values_are_checked_against_the_traced_support(data):
+    t, y = data
+    model = PriorFactoryMaxwell()
+    support = fc.sampler_support(model, t, y, MODE, {})
+    assert support.free == ("G0", "eta")
+    assert support.outside({"G0": 5.0, "eta": 1.0, "other": 3.0}) == ["G0=5.0"]
+    assert support.outside({"G0": 10.0, "eta": 1.0}) == []  # the closed edge is in
+    assert support.outside({"G0": float("nan")}) == ["G0=nan"]
+
+    explicit = _plan(model, data, initial_values={"G0": 5.0, "eta": 3.0})
+    assert "planned start values outside the sampler's support" in explicit.init.note
+    assert "G0=5.0" in explicit.init.note and "clamped" not in explicit.init.note
+    inside = _plan(model, data, initial_values={"G0": 15.0, "eta": 3.0})
+    assert inside.init.note is None
+
+    # An implicit start (the model's current value) counts as well.
+    model.parameters.set_value("G0", 5.0)
+    implicit = _plan(model, data)
+    assert "G0=5.0" in implicit.init.note
+    # A start that will come from the copy fit is checked once that fit has run.
+    assert _plan(model, data, warm_start=True).init.note is None
+
+
+def test_fixed_site_support_is_its_value(data):
+    t, y = data
+    model = Maxwell()
+    model.parameters.fix("G0")
+    support = fc.sampler_support(model, t, y, MODE, {})
+    value = model.parameters.get_value("G0")
+    assert support.free == ("eta",)
+    assert support.outside({"G0": value}) == []
+    assert support.outside({"G0": value * 2}) == [f"G0={value * 2!r}"]
+
+
+# 6. the app branch needs its marker
+
+
+def test_caller_values_snapshot_without_the_marker_is_a_plain_match(data):
+    model = Maxwell()
+    model.parameters.set_value("G0", 4.0)
+    model.parameters.set_value("eta", 8.0)
+    ref = _app_snapshot(model, data)
+    model._warm_start_applied = False
+    result = _plan(model, data, warm_start=True)
+    assert result.use_snapshot is ref and result.copy_fit_needed is False
+    assert result.init_values is None  # not the app's explicit values
+    assert "written onto the model" not in (result.init.note or "")
+
+
+# 7. canonical key
+
+
+def test_key_is_canonical(data):
+    t, y = data
+    model = _fitted(data)
+    key = lambda protocol=None, yy=None, tt=None: fc.reference_key(  # noqa: E731
+        t if tt is None else tt, y if yy is None else yy, "relaxation",
+        protocol or {}, "linear", model,
+    )  # fmt: skip
+    nested_a = {"a": {"x": 1, "y": 2.0}, "b": [1, 2]}
+    nested_b = {"b": [1, 2], "a": {"y": 2.0, "x": 1}}
+    assert key({"p": nested_a}) == key({"p": nested_b})
+    assert key({"p": {"x": 1}}) != key({"p": {"x": 2}})
+    # Complex protocol arrays are hashed by value, not by an elided repr.
+    big = np.zeros(5000, dtype=complex)
+    other = big.copy()
+    other[2500] = 1j
+    assert key({"c": big}) != key({"c": other})
+    # Signed zero and NaN payloads do not split keys; real differences do.
+    assert key({"v": 0.0}) == key({"v": -0.0})
+    assert key({"v": np.array([np.nan, 1.0])}) == key({"v": np.array([-np.nan, 1.0])})
+    assert key({"v": 1.0}) != key({"v": 1.0 + 2.0**-52})
+    # An interior observation differs.
+    y2 = y.copy()
+    y2[len(y) // 2] *= 1.0 + 2.0**-52
+    assert key(yy=y2) != key()
+    # Sampler-equivalent observation forms: two columns versus complex.
+    z = np.column_stack([y, 0.5 * y])
+    assert key(yy=z) == key(yy=y + 0.5j * y)
+    # Exact bounds, not text.
+    lo, hi = model.parameters["G0"].bounds
+    a = key()
+    model.parameters.set_bounds("G0", (lo, hi * (1.0 + 2.0**-52)))
+    assert key() != a
+
+
+def test_unsorted_data_fit_then_plan_reuses_the_snapshot(data):
+    t, y = data
+    order = np.random.default_rng(1).permutation(t.size)
+    model = Maxwell().fit(t[order], y[order], test_mode="relaxation")
+    result = plan(
+        model, X=t[order], y=y[order], test_mode=MODE, protocol={},
+        initial_values=None, warm_start=False, fit_check="warn",
+    )  # fmt: skip
+    assert result.copy_fit_needed is False and result.use_snapshot is not None
+    assert _plan(model, data).use_snapshot is not None  # sorted input as well
+
+
+# 8. gate masks and empties
+
+
+def test_data_gate_masks_nonfinite_abscissae_and_handles_empty_input():
+    x = np.array([3.0, 1.0, 1.0, 2.0, np.nan, 2.0])
+    y = np.ones(6)
+    # Distinct finite abscissae: 1, 2, 3 -> 3 < 4.
+    assert data_gate(x, y, complex_data=False, n_latent=1) is not None
+    x2 = np.array([4.0, 1.0, 1.0, 2.0, 3.0, np.nan])
+    assert data_gate(x2, y, complex_data=False, n_latent=1) is None  # 4 >= 4
+    assert data_gate(x2, y, complex_data=False, n_latent=2) is not None
+    reason = data_gate(np.array([]), np.array([]), complex_data=False, n_latent=1)
+    assert reason is not None and "0 independent" in reason
+    assert data_gate(np.empty((2, 0)), np.empty(0), complex_data=True, n_latent=1)
+    assert data_gate(np.array([]), np.array([]), complex_data=False, n_latent=0) is None
+
+
+# 9. reserved fields
+
+
+def test_test_mode_inside_the_protocol_is_resolved_once(data):
+    model = _fitted(data)
+    result = _flow_forward_plan(model, data, {"test_mode": "relaxation"})
+    assert result.use_snapshot is model._fit_reference
+    t, y = data
+    only = plan(
+        model, X=t, y=y, test_mode=None, protocol={"test_mode": "relaxation"},
+        initial_values=None, warm_start=False, fit_check="warn",
+    )  # fmt: skip
+    assert only.use_snapshot is model._fit_reference
+    with pytest.raises(ValueError, match="test_mode"):
+        _flow_forward_plan(model, data, {"test_mode": "creep"})
+    # Other names the builder owns never reach it as protocol entries.
+    assert _flow_forward_plan(model, data, {"param_names": ["x"]}).use_snapshot
+
+
+# coverage: overlaps of the first-match order
+
+
+def test_overlap_off_comes_before_no_free_parameter(data):
+    model = Maxwell()
+    model.parameters.fix("G0")
+    model.parameters.fix("eta")
+    off = _plan(model, data, check="off")
+    assert off.skip_reason is None
+    assert (
+        _plan(model, data, check="off", warm_start=True).skip_reason
+        == "no free parameter"
+    )
+    assert _plan(model, data).skip_reason == "no free parameter"
+
+
+def test_overlap_no_free_parameter_comes_before_a_matching_snapshot(data):
+    model = _fitted(data)
+    model.parameters.fix("G0")
+    model.parameters.fix("eta")
+    result = _plan(model, data)
+    assert result.skip_reason == "no free parameter" and result.use_snapshot is None
+
+
+def test_overlap_fitted_and_app_marked(data):
+    model = _fitted(data)
+    model._warm_start_applied = True  # a fitted-source snapshot is not the app's
+    result = _plan(model, data, warm_start=True)
+    assert result.use_snapshot is model._fit_reference
+    assert result.init_values is None
+    assert result.init.note == "warm start skipped: model is already fitted"
+    model._fit_reference = None  # marker without a snapshot: copy fit, app note
+    again = _plan(model, data, warm_start=True)
+    assert again.copy_fit_needed is True
+    assert "written onto the model" in again.init.note
+
+
+def test_overlap_partial_starts_with_other_rows(data):
+    given = {"G0": 3.0}
+    model = _fitted(data)
+    model._warm_start_applied = False
+    model._fit_reference = None
+    stale = _plan(model, data, initial_values=given, warm_start=True)
+    assert stale.copy_fit_needed is True and stale.init_values == given
+    app = Maxwell()
+    app.parameters.set_value("G0", 4.0)
+    app.parameters.set_value("eta", 8.0)
+    ref = _app_snapshot(app, data)
+    merged = _plan(app, data, initial_values=given)
+    assert merged.use_snapshot is ref
+    assert merged.init_values == {"G0": 3.0, "eta": 8.0}
+    cold = Maxwell()
+    cold.parameters.fix("G0")
+    cold.parameters.fix("eta")
+    assert _plan(cold, data, initial_values=given, warm_start=True).skip_reason
+
+
+def test_overlap_unsupported_reference_with_partial_start(data):
+    t, y = data
+    model = PriorFactoryMaxwell().fit(t, y, test_mode="relaxation")
+    result = _plan(model, data, initial_values={"eta": 3.0}, warm_start=True)
+    assert result.skip_reason.startswith("reference outside")
+    assert result.init_values == {"eta": 3.0}
+
+
+# coverage: the fit() hook
+
+
+def test_hook_stores_a_snapshot_for_return_result(data):
+    t, y = data
+    model = Maxwell()
+    result = model.fit(t, y, test_mode="relaxation", return_result=True)
+    assert result is not model
+    assert model._fit_reference is not None
+    assert model._fit_reference.values == {
+        n: model.parameters.get_value(n) for n in model.parameters
+    }
+
+
+class FailingMaxwell(Maxwell):
+    def _fit(self, X, y, **kwargs):
+        raise RuntimeError("no solution")
+
+
+def test_hook_skips_an_error_result_and_keeps_the_old_snapshot(data):
+    t, y = data
+    model = FailingMaxwell()
+    result = model.fit(t, y, test_mode="relaxation", return_result=True)
+    assert result.metadata["error"] == "no solution"
+    assert model._fit_reference is None
+    kept = FitReference({"G0": 1.0, "eta": 2.0}, "k", "fitted", True)
+    model._fit_reference = kept
+    model.fit(t, y, test_mode="relaxation", return_result=True)
+    assert model._fit_reference is kept
+    with pytest.raises(RuntimeError):
+        model.fit(t, y, test_mode="relaxation")
+    assert model._fit_reference is kept
