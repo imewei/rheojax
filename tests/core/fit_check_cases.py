@@ -87,11 +87,11 @@ def _family_case(name, X, mean, noise_frac, parts, rng) -> Case:
 
 
 def calibrated_family(seed: int) -> list[Case]:
-    """Eight linear-Gaussian cases with exact posteriors; data vary with the seed.
+    """Nine linear-Gaussian cases with exact posteriors; data vary with the seed.
 
     1 to 3 parameters, 12 to 60 values, noise 1% to 10% of the RMS signal,
-    real, log-space and complex (two-part) scoring, and complex channels with
-    noise scales 1e4 apart.
+    real, log-space and complex (two-part) scoring, complex channels with
+    noise scales 1e4 apart, and complex channels sharing their coefficients.
     """
     rng = np.random.default_rng(10_000 + seed)
     cases = []
@@ -141,6 +141,7 @@ def calibrated_family(seed: int) -> list[Case]:
         )
     )
     cases.append(calibrated_hetero_complex(seed))
+    cases.append(calibrated_shared_complex(seed))
     return cases
 
 
@@ -165,6 +166,23 @@ def calibrated_hetero_complex(seed: int) -> Case:
     return _linear_gaussian("complex_hetero_48", X, y, sigma, ("real", "imag"), rng)
 
 
+def calibrated_shared_complex(seed: int) -> Case:
+    """Complex data whose two coefficients both shape both channels.
+
+    ``G' = a w^2 + b w`` (noise 50), ``G'' = a w^3 + b w`` (noise 0.5), 24
+    frequencies, exact joint posterior (known noise, flat prior), reference
+    at the joint weighted least-squares optimum. The per-part F law is not
+    exact here (the joint optimum does not minimise each part on its own);
+    this case measures the rule's behaviour as a heuristic.
+    """
+    rng = np.random.default_rng(40_000 + seed)
+    w = np.geomspace(0.1, 10.0, 24)
+    X = np.vstack([np.column_stack([w**2, w]), np.column_stack([w**3, w])])
+    sigma = np.concatenate([np.full(24, 50.0), np.full(24, 0.5)])
+    y = X @ [30.0, 200.0] + rng.normal(0.0, sigma)
+    return _linear_gaussian("complex_shared_48", X, y, sigma, ("real", "imag"), rng)
+
+
 def precise_channel_miss(seed: int = 0) -> Case:
     """The heteroscedastic complex case with only the precise channel missed.
 
@@ -183,13 +201,15 @@ def precise_channel_miss(seed: int = 0) -> Case:
     )
 
 
-def k_worse(seed: int, dof: int, k: float) -> Case:
-    """Line ``y = a + b x`` (5% noise) whose posterior is at least k times worse.
+def shifted_centre(seed: int, dof: int, k: float) -> Case:
+    """Line ``y = a + b x`` (5% noise), posterior shifted so its centre is k times worse.
 
     ``dof + 2`` points. Exact posterior draws, each prediction shifted by a
     constant ``d`` with ``mean((r + d)**2) = k**2 * mean(r**2)`` (``r`` the
-    reference residuals, which average zero), so every draw's RMS error is at
-    least about ``k`` times the reference's.
+    reference residuals, which average zero): the posterior's centre has RMS
+    error exactly ``k`` times the reference's. Individual draws are not
+    bounded below by ``k``: a draw whose intercept deviation is near ``-d``
+    comes back close to the reference.
     """
     rng = np.random.default_rng(30_000 + 1000 * dof + seed)
     x = np.linspace(0.0, 5.0, dof + 2)
@@ -200,7 +220,9 @@ def k_worse(seed: int, dof: int, k: float) -> Case:
     beta_hat, draws = _posterior(X, y, sigma, rng)
     ref = np.sqrt(np.mean((X @ beta_hat - y) ** 2))
     d = ref * np.sqrt(k**2 - 1.0)
-    return _case(f"k_worse_{dof}_{k}", y, X @ beta_hat, draws @ X.T + d, ("real",), 2)
+    return _case(
+        f"shifted_centre_{dof}_{k}", y, X @ beta_hat, draws @ X.T + d, ("real",), 2
+    )
 
 
 def cold_zener(seed: int = 0) -> Case:
