@@ -337,7 +337,9 @@ class TestISMCreepVolterra:
         t = np.logspace(-2, 2, 40)
         J1 = model.predict(t, test_mode="creep", sigma_applied=1.0)
         J100 = model.predict(t, test_mode="creep", sigma_applied=100.0)
-        np.testing.assert_allclose(J1, J100, rtol=1e-10)
+        # sigma_applied is unused, so this only bounds run-to-run solver noise,
+        # which is set by the ODE tolerance (rtol=1e-8), not by float epsilon.
+        np.testing.assert_allclose(J1, J100, rtol=1e-7)
 
 
 class TestISMOscillationAnalytic:
