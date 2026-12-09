@@ -483,6 +483,7 @@ class TestPipelineFitBayesian:
         pipeline = Pipeline(data=sample_data)
         mock_model = MockModel()
         mock_model.fit_bayesian = MagicMock(return_value=MagicMock())
+        mock_model.fitted_ = True  # the fitted-model route forwards nothing
         pipeline._last_model = mock_model
 
         pipeline.fit_bayesian(warm_start=True, seed=42)

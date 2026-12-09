@@ -30,6 +30,7 @@ from rheojax.core.fit_check import FitCheckError
 from rheojax.io.writers.excel_writer import sanitize_excel_cell
 from rheojax.logging import get_logger, log_fit, log_pipeline_stage
 from rheojax.pipeline.base import (
+    BAYESIAN_REPLAY_KEYS,
     Pipeline,
     check_flow_quantity,
     resolve_data_test_mode,
@@ -561,13 +562,6 @@ class BatchPipeline:
                         filepath=str(path),
                     )
                     continue
-                # Replay Bayesian inference on the newly fitted model.
-                if pipeline._last_model is None:
-                    logger.warning(
-                        "Skipping fit_bayesian step — no prior fit available",
-                        filepath=str(path),
-                    )
-                    continue
                 _template_bayes = getattr(step_obj, "_last_bayesian_kwargs", None)
                 if _template_bayes is not None:
                     reject_removed_options(dict(_template_bayes))
@@ -587,26 +581,31 @@ class BatchPipeline:
                     # as _last_bayesian_kwargs (separate from _last_fit_kwargs
                     # which only holds protocol kwargs from NLSQ).
                     if _template_bayes is not None:
-                        for _bk in (
-                            "num_warmup",
-                            "num_samples",
-                            "num_chains",
-                            "seed",
-                            "target_accept_prob",
-                            "fit_check",
-                        ):
+                        for _bk in BAYESIAN_REPLAY_KEYS:
                             if _bk in _template_bayes:
                                 _bayes_kwargs.setdefault(_bk, _template_bayes[_bk])
+                    # Replay on the template's model class: reuse the replayed
+                    # fit's model when it is that class, otherwise (named-only
+                    # template, or an explicit model switch) build a fresh
+                    # unfitted one that warm-starts itself.
+                    if type(pipeline._last_model) is type(step_obj):
+                        _bayes_model = pipeline._last_model
+                    else:
+                        _bayes_model = type(step_obj)()
+                        _bayes_kwargs["warm_start"] = True
+                        if "test_mode" not in _bayes_kwargs:
+                            _tm = resolve_data_test_mode(pipeline.data, "batch replay")
+                            if _tm is not None:
+                                _bayes_kwargs["test_mode"] = _tm
                     reject_removed_options(_bayes_kwargs)
-                    bayes_result = pipeline._last_model.fit_bayesian(
-                        X, y, **_bayes_kwargs
-                    )
+                    bayes_result = _bayes_model.fit_bayesian(X, y, **_bayes_kwargs)
+                    pipeline._last_model = _bayes_model
                     pipeline._last_bayesian_result = bayes_result
-                    pipeline.steps.append((step_action, pipeline._last_model))
+                    pipeline.steps.append((step_action, _bayes_model))
                     metrics["bayesian_completed"] = True
                     logger.debug(
                         "Replayed fit_bayesian step",
-                        model=type(pipeline._last_model).__name__,
+                        model=type(_bayes_model).__name__,
                         filepath=str(path),
                     )
                 except FitCheckError as _fe:
@@ -619,7 +618,7 @@ class BatchPipeline:
                 except Exception as _be:
                     logger.error(
                         "Bayesian replay failed; skipping",
-                        model=type(pipeline._last_model).__name__,
+                        model=type(step_obj).__name__,
                         error=str(_be),
                     )
                     metrics["bayesian_replay_failed"] = True
