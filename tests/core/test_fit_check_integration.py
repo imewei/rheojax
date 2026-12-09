@@ -577,3 +577,95 @@ def test_hl_traced_axis_with_a_changed_time_range_is_not_checked():
     assert (
         model._fit_check_unavailable(t, "oscillation", {"jit_model_args": True}) is None
     )
+
+
+# ---------------------------------------------------------------------------
+# Fix round 3
+# ---------------------------------------------------------------------------
+
+
+def test_guard_plans_the_start_with_checking_off(monkeypatch):
+    # All-zero data cannot be checked: no reference-only copy for it, and the
+    # guard stays the check reason.
+    x, y = zener_data("relaxation")
+    model = Zener().fit(x, y, test_mode="relaxation")
+    fitted = values(model)
+    calls = []
+    original = Zener.fit
+
+    def counting(self, *a, **k):
+        calls.append(1)
+        return original(self, *a, **k)
+
+    monkeypatch.setattr(Zener, "fit", counting)
+    seen = _spy_start(monkeypatch)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = model.fit_bayesian(
+            x,
+            np.zeros_like(x),
+            test_mode="relaxation",
+            fit_check="warn",
+            warm_start=True,
+            num_warmup=50,
+            num_samples=50,
+            num_chains=1,
+            progress_bar=False,
+        )
+    assert calls == []
+    assert seen == [fitted]
+    assert result.fit_check.status == "not_checked"
+    assert result.fit_check.reason == "data are identically zero"
+
+
+def test_guard_reason_survives_a_failed_automatic_start(monkeypatch):
+    def broken(self, *a, **k):
+        raise RuntimeError("no fit today")
+
+    monkeypatch.setattr(Zener, "fit", broken)
+    x = np.logspace(-2.0, 2.0, 20)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = Zener().fit_bayesian(
+            x,
+            np.zeros_like(x),
+            test_mode="relaxation",
+            fit_check="warn",
+            warm_start=True,
+            num_warmup=50,
+            num_samples=50,
+            num_chains=1,
+            progress_bar=False,
+        )
+    assert result.fit_check.reason == "data are identically zero"
+    init = result.fit_check.init
+    assert init.attempted and not init.applied
+    assert "reference fit failed" in init.note
+    assert [w for w in caught if "warm start skipped" in str(w.message)]
+
+
+def test_binding_errors_propagate_before_protocol_state_changes():
+    epm = LatticeEPM(L=4)
+    x, y = np.array([0.0, 1.0]), np.array([1.0, 0.5])
+    with pytest.raises(TypeError):
+        epm.fit_bayesian(x, y, 2, num_warmup=2, fit_check="strict", gamma=0.7)
+    assert not hasattr(epm, "_cached_gamma")
+    with pytest.raises(ValueError, match="fit_check"):  # bindable: the option wins
+        epm.fit_bayesian(x, y, fit_check="strict", gamma=0.7)
+    assert not hasattr(epm, "_cached_gamma")
+
+
+def test_fully_fixed_model_has_no_start_to_drop(monkeypatch):
+    def boom(self):
+        raise RuntimeError("cannot copy")
+
+    monkeypatch.setattr(Zener, "_fit_check_clone", boom)
+    model = Zener()
+    for name in model.parameters:
+        model.parameters[name].fixed = True
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = run(model, "relaxation", fit_check="warn", warm_start=True)
+    assert not [w for w in caught if "default start values" in str(w.message)]
+    assert not result.fit_check.init.attempted
+    assert result.fit_check.status == "not_checked"
