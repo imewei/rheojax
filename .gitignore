@@ -184,13 +184,12 @@ rheojax_qa_report.md
 .serena
 
 # ----------------------------------------------------------------------------
-# Graphify Working State
+# Graphify (Knowledge Graph & Semantic Cache)
 # ----------------------------------------------------------------------------
-graphify-out/cache/
-graphify-out/.graphify_*.json
-graphify-out/.graphify_*.txt
-graphify-out/.obsidian/
-graphify-out/_COMMUNITY_*.md
+graphify-out/*
+!graphify-out/GRAPH_REPORT.md
+!graphify-out/graph.html
+!graphify-out/graph.json
 
 
 # ----------------------------------------------------------------------------
