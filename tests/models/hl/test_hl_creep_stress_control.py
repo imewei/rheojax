@@ -183,6 +183,13 @@ def test_model_function_is_jit_and_grad_safe(mode):
     assert np.all(np.isfinite(g))
 
 
+# Four warmup and four draws on one chain cannot yield R-hat or ESS, and the
+# run starts cold on purpose: the test checks that tracing succeeds.
+@pytest.mark.filterwarnings(
+    "ignore:Bayesian fit has questionable convergence:RuntimeWarning",
+    "ignore:NUTS is starting without an NLSQ warm start:RuntimeWarning",
+    "ignore:invalid value encountered in divide:RuntimeWarning",
+)
 def test_tiny_creep_nuts_run_completes():
     """A real NUTS creep run traces the model function with sampled
     parameters; the scan schedule must not need their concrete values."""
