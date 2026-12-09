@@ -85,8 +85,9 @@ class BaseModel(BayesianMixin, ABC):
 
     # Values and key of the last successful fit(), for the Bayesian fit check.
     _fit_reference: FitReference | None = None
-    # Solver status a model publishes during fit() when it does not keep an
-    # OptimizationResult in ``_nlsq_result`` (None: not reported).
+    # Solver status published by the fit that just ran (None: the model did not
+    # publish one); reset at the start of every fit(). The fit check trusts
+    # nothing else as evidence of convergence.
     _fit_success: bool | None = None
 
     def __init__(self):
@@ -319,6 +320,7 @@ class BaseModel(BayesianMixin, ABC):
                     )
 
             self._nlsq_result = result
+            self._fit_success = bool(result.success)
             self.fitted_ = True
 
             logger.debug(
@@ -635,7 +637,6 @@ class BaseModel(BayesianMixin, ABC):
         # The orchestrator calls predict() to build a FitResult; silence the
         # advisory there so a fit reports the domain once.
         was_quiet, self._passive_quiet = self._passive_quiet, True
-        nlsq_before = self._nlsq_result
         self._fit_success = None
         try:
             fitted = FitOrchestrator().execute(
@@ -656,12 +657,12 @@ class BaseModel(BayesianMixin, ABC):
             )
         finally:
             self._passive_quiet = was_quiet
-        self._store_fit_reference(fitted, nlsq_before)
+        self._store_fit_reference(fitted)
         if not check_physics:  # check_fit_physics reports the same domain
             self._warn_if_inadmissible()
         return fitted
 
-    def _store_fit_reference(self, fitted: Any, nlsq_before: Any) -> None:
+    def _store_fit_reference(self, fitted: Any) -> None:
         """Snapshot the fitted values for the Bayesian fit check.
 
         Runs after every ``fit()`` that returned (not after a failed one that
@@ -674,12 +675,10 @@ class BaseModel(BayesianMixin, ABC):
         try:
             from rheojax.core.fit_check import snapshot_after_fit
 
-            flag = self._fit_success  # published by the model during this fit
-            if flag is None:
-                done = getattr(fitted, "optimization_result", None)  # FitResult
-                flag = getattr(done, "success", None)
-            if flag is None and self._nlsq_result is not nlsq_before:
-                flag = getattr(self._nlsq_result, "success", None)
+            # Only a status the model published during this fit counts: a
+            # FitResult rebuilt from predict(), or an older _nlsq_result, says
+            # nothing about whether this solve converged.
+            flag = self._fit_success
             self._fit_reference = snapshot_after_fit(
                 self, converged=None if flag is None else bool(flag)
             )
