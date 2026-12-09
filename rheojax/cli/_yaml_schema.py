@@ -190,7 +190,8 @@ def load_config(path: str | Path) -> PipelineConfig:
 
     normalize_fit_check(config.defaults)
     for step in config.steps:
-        normalize_fit_check(step)
+        if isinstance(step, dict) and step.get("type") == "bayesian":
+            normalize_fit_check(step)
 
     errors = validate_config(config)
     if errors:
