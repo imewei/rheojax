@@ -29,8 +29,8 @@ from tests.core.fit_check_cases import (
     calibrated_flow,
     cold_zener,
     creep_missed_viscous,
-    k_worse,
     precise_channel_miss,
+    shifted_centre,
 )
 
 TUNING_SEEDS = range(200)  # used to choose the rule
@@ -107,7 +107,7 @@ def test_rejected_candidates_fail_where_measured():
 )
 def test_false_alarm_rate_on_calibrated_posteriors(seeds):
     runs = _calibrated_runs(seeds)
-    assert len(runs) >= 9
+    assert len(runs) >= 10
     for cases in runs.values():
         assert all(_run(c).status in ("ok", "suspect") for c in cases)
     counts = _suspect_counts(runs)
@@ -123,7 +123,7 @@ def test_false_alarm_rate_on_calibrated_posteriors(seeds):
 
 
 def test_reported_measurements_reproduce():
-    """The module docstring's false-alarm counts, exactly."""
+    """The module docstring's false-alarm counts and mean bad fractions, exactly."""
     zero = dict.fromkeys(_calibrated_runs(TUNING_SEEDS), 0)
     assert _suspect_counts(_calibrated_runs(TUNING_SEEDS)) == {
         **zero,
@@ -134,6 +134,12 @@ def test_reported_measurements_reproduce():
         **zero,
         "quad_12_10pct": 1,
     }
+    for seeds, worst in [(TUNING_SEEDS, 0.0003), (UNSEEN_SEEDS, 0.0002)]:
+        mean_bad = [
+            np.mean([_run(c).bad_fraction for c in cases])
+            for cases in _calibrated_runs(seeds).values()
+        ]
+        assert round(max(mean_bad), 4) == worst
 
 
 @pytest.mark.parametrize(
@@ -153,19 +159,28 @@ def test_precise_channel_miss_matches_reported_errors():
     assert result.sample_error["imag"] == pytest.approx(1.0, rel=0.05)
 
 
-@pytest.mark.parametrize(
-    ("dof", "k_below", "k_min"), [(3, 20, 24), (6, 4, 5), (12, 1.5, 2), (30, 1.1, 1.25)]
-)
-def test_power_table(dof, k_below, k_min):
-    """Smallest k on the grid detected in >= 95% of 200 seeds (docstring table)."""
+GRID = (1.1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32)
+# Suspect runs out of 200 per grid point, up to the smallest k with >= 190.
+POWER_COUNTS = {
+    3: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 76, 200),
+    6: (0, 0, 0, 0, 2, 8, 171, 200),
+    12: (1, 3, 33, 200),
+    30: (38, 200),
+}
 
-    def power(k):
-        return np.mean(
-            [_run(k_worse(s, dof, k)).status == "suspect" for s in range(200)]
-        )
 
-    assert power(k_min) >= 0.95
-    assert power(k_below) < 0.95
+@pytest.mark.parametrize("dof", sorted(POWER_COUNTS))
+def test_power_against_shifted_centre(dof):
+    """Power against a posterior whose centre is k times worse (docstring table).
+
+    Every grid point up to the reported smallest k with >= 95% detection.
+    """
+    counts = tuple(
+        sum(_run(shifted_centre(s, dof, k)).status == "suspect" for s in range(200))
+        for k in GRID[: len(POWER_COUNTS[dof])]
+    )
+    assert counts == POWER_COUNTS[dof]
+    assert counts[-1] >= 190 and max(counts[:-1]) < 190
 
 
 def test_bad_reference_is_a_documented_limit():
@@ -291,7 +306,7 @@ def test_standard_error_sees_serial_dependence_in_one_chain():
 
     Batch means: the adjacent mask has batch-mean variance
     (2 (1-0.02)^2 + 98 (0.02)^2) / 99 over 100 batches, SE 1.41 points;
-    the interleaved one has none and falls back to the binomial 0.14 points.
+    the interleaved one has none, and the binomial 0.14 points is the largest.
     """
     clustered = np.zeros(10_000, dtype=bool)
     clustered[5000:5200] = True
@@ -301,7 +316,7 @@ def test_standard_error_sees_serial_dependence_in_one_chain():
     se_i, _ = _se(interleaved)
     assert se_c == pytest.approx(1.41, abs=0.005)
     assert se_i == pytest.approx(0.14, abs=0.005)
-    assert "batch means, 100 batches of 100 per chain, 1 chain" in res_c.reason
+    assert "binomial, batch means (100 of 100 draws): batch means (100" in res_c.reason
 
 
 def test_standard_error_with_equal_chain_fractions():
@@ -315,12 +330,30 @@ def test_standard_error_with_equal_chain_fractions():
     assert se_c > 5 * se_i
 
 
+def test_standard_error_sees_chains_that_disagree():
+    """Chain 1 bad every 25th draw (4%), chain 2 never: between-chain SE 2.0 points."""
+    mask = np.zeros((2, 5000), dtype=bool)
+    mask[0, ::25] = True
+    se, result = _se(mask.ravel(), n_chains=2)
+    assert se == pytest.approx(2.0, abs=0.005)
+    assert ": between-chain; 2 chains" in result.reason
+
+
+@pytest.mark.parametrize(("n", "batched"), [(90, False), (100, True)])
+def test_batch_means_need_100_draws_per_chain(n, batched):
+    mask = np.zeros(n, dtype=bool)
+    mask[:2] = True
+    _, result = _se(mask)
+    assert ("batch means (" in result.reason) is batched
+    assert ("under 100 draws per chain, no batch means" in result.reason) is not batched
+
+
 def test_short_chains_fall_back_to_binomial():
     mask = np.zeros(500, dtype=bool)
-    mask[:10] = True
-    se, result = _se(mask, n_chains=10)  # 50 draws per chain: 7 batches of 7
+    mask[::50] = True  # one bad draw in each 50-draw chain: chains agree
+    se, result = _se(mask, n_chains=10)
     assert se == pytest.approx(100 * np.sqrt(0.02 * 0.98 / 500), abs=0.005)
-    assert "binomial, 10 chains too short for 10 batches" in result.reason
+    assert ": binomial; 10 chains, under 100 draws per chain" in result.reason
 
 
 def test_chains_must_divide_draws():
