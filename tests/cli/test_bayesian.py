@@ -55,16 +55,7 @@ class StubModel:
         return self
 
     def fit_bayesian(
-        self,
-        x,
-        y,
-        *,
-        test_mode,
-        num_warmup,
-        num_samples,
-        num_chains,
-        seed,
-        fit_check="off",
+        self, x, y, *, test_mode, num_warmup, num_samples, num_chains, seed
     ):
         self.bayesian_kwargs = {
             "test_mode": test_mode,
@@ -482,3 +473,48 @@ class TestInferenceAndOutput:
         )
         assert result == 1
         assert "Error writing to" in capsys.readouterr().err
+
+
+class _LegacyResult:
+    """An extension's result type from before the fit check (no such field)."""
+
+    def __init__(self):
+        r = _make_result()
+        for name in ("posterior_samples", "summary", "diagnostics"):
+            setattr(self, name, getattr(r, name))
+        self.num_samples, self.num_chains = r.num_samples, r.num_chains
+
+
+class TestLegacyExtensionInterface:
+    """Model extensions written against the CLI's previous fit_bayesian keywords
+    (no ``**kwargs``, no ``fit_check``) keep working on an unchanged command."""
+
+    @pytest.mark.unit
+    def test_default_command_keeps_the_previous_call_shape(
+        self, wired, data_file, tmp_path
+    ):
+        model = wired["model"]
+        model.fit_bayesian_result = _LegacyResult()
+        original = StubModel.fit_bayesian
+
+        def legacy(self, x, y, *, test_mode, num_warmup, num_samples, num_chains, seed):
+            original(
+                self,
+                x,
+                y,
+                test_mode=test_mode,
+                num_warmup=num_warmup,
+                num_samples=num_samples,
+                num_chains=num_chains,
+                seed=seed,
+            )
+            return self.fit_bayesian_result
+
+        model.fit_bayesian = legacy.__get__(model)
+        out = tmp_path / "out.json"
+        code = main(
+            [str(data_file), "--model", "maxwell", "--json", "--output", str(out)]
+        )
+        assert code == 0
+        assert model.bayesian_kwargs is not None
+        assert json.loads(out.read_text())["fit_check"] == {"status": "off"}

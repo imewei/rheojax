@@ -121,7 +121,9 @@ Examples:
     parser.add_argument(
         "--fit-check",
         choices=("warn", "raise", "off"),
-        default="off",
+        # None: not given, so fit_bayesian is called without it (models with
+        # the previous keyword set keep working); reported as off.
+        default=None,
         help="Check the posterior curves against the data: 'warn' reports a "
         "suspect fit, 'raise' also exits 1 after writing the output "
         "(default: off). The raw draws are not part of that output; "
@@ -328,6 +330,9 @@ def main(args: list[str] | None = None) -> int:
             file=sys.stderr,
         )
 
+        check_kwargs = (
+            {} if parsed.fit_check is None else {"fit_check": parsed.fit_check}
+        )
         result = model.fit_bayesian(
             data.x,
             data.y,
@@ -336,7 +341,7 @@ def main(args: list[str] | None = None) -> int:
             num_samples=parsed.samples,
             num_chains=parsed.chains,
             seed=parsed.seed,
-            fit_check=parsed.fit_check,
+            **check_kwargs,
         )
 
         sampling_time = time.perf_counter() - start_time
@@ -419,10 +424,10 @@ def main(args: list[str] | None = None) -> int:
         and (min_ess is None or min_ess >= ESS_THRESHOLD)
     )
     output["diagnostics"]["warm_start"] = bool(parsed.warm_start)
+    # Results of models outside the core may not carry the field.
+    check = getattr(result, "fit_check", None)
     output["fit_check"] = (
-        {"status": "off"}
-        if result.fit_check is None
-        else dataclasses.asdict(result.fit_check)
+        {"status": "off"} if check is None else dataclasses.asdict(check)
     )
     if not output["diagnostics"]["converged"]:
         print(
