@@ -489,6 +489,26 @@ _RESERVED = frozenset(
 )
 
 
+def _axis_counts(X, y) -> tuple[int, int]:
+    """(finite rows, distinct abscissae among them) of the observations.
+
+    A row is finite when its abscissa (a column, for a protocol-encoded ``X``
+    of shape ``(k, N)``) and its observation are both finite.
+    """
+    x = np.atleast_1d(np.asarray(X, dtype=np.float64))
+    obs = np.atleast_1d(np.asarray(y))
+    rows = int(np.prod(x.shape[:-1]))
+    cols = x.reshape(rows if x.ndim > 1 else 1, x.shape[-1])
+    if obs.shape[0] != cols.shape[1]:
+        raise ValueError(
+            f"X has {cols.shape[1]} rows but y has {obs.shape[0]}; they must match"
+        )
+    ok = np.isfinite(obs).reshape(obs.shape[0], int(np.prod(obs.shape[1:])))
+    finite = ok.all(axis=1) & np.isfinite(cols).all(axis=0)
+    distinct = np.unique(cols[:, finite].T, axis=0).shape[0] if finite.any() else 0
+    return int(finite.sum()), int(distinct)
+
+
 def data_gate(X, y, *, complex_data: bool, n_latent: int) -> str | None:
     """Reason the data cannot support the fit check, or ``None``.
 
@@ -522,17 +542,7 @@ def data_gate(X, y, *, complex_data: bool, n_latent: int) -> str | None:
     permissive for few-parameter models. ``n_latent = 0`` always passes (the
     caller handles it before).
     """
-    x = np.atleast_1d(np.asarray(X, dtype=np.float64))
-    obs = np.atleast_1d(np.asarray(y))
-    rows = int(np.prod(x.shape[:-1]))
-    cols = x.reshape(rows if x.ndim > 1 else 1, x.shape[-1])
-    if obs.shape[0] != cols.shape[1]:
-        raise ValueError(
-            f"X has {cols.shape[1]} rows but y has {obs.shape[0]}; they must match"
-        )
-    ok = np.isfinite(obs).reshape(obs.shape[0], int(np.prod(obs.shape[1:])))
-    finite = ok.all(axis=1) & np.isfinite(cols).all(axis=0)
-    distinct = np.unique(cols[:, finite].T, axis=0).shape[0] if finite.any() else 0
+    _, distinct = _axis_counts(X, y)
     n_effective = distinct * (2 if complex_data else 1)
     need = DATA_PER_LATENT * n_latent
     if n_effective >= need:
@@ -1573,10 +1583,15 @@ def check_posterior(
         p: float(e) for p, e in zip(ref_scores.parts, ref_scores.err[0], strict=True)
     }
     scores = score_draws(loc_fn, y_jax, draws, **kw)
+    # Rows repeating an abscissa add no residual degrees of freedom: counting
+    # them would tighten the cutoff on repeated information (exact duplicates
+    # leave both RMS errors unchanged). Data without repeats count as before.
+    finite_rows, distinct = _axis_counts(X, y)
+    repeated = (finite_rows - distinct) * (2 if complex_data else 1)
     check = evaluate(
         scores,
         ref_err,
-        n_values=int(y_jax.shape[0]),
+        n_values=int(y_jax.shape[0]) - repeated,
         n_latent=prep.n_latent,
         n_chains=result.num_chains,
         precision_floor=precision_floor(y_jax, **kw),

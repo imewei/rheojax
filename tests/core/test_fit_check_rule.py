@@ -417,3 +417,68 @@ def test_rule_is_the_measured_one():
     assert RULE.statistic == "likelihood_excess_f_per_part"
     assert RULE.level == 0.9999
     assert RULE.bad_fraction == 0.02
+
+
+# --- exact duplicate observations (final review) ---------------------------
+
+
+def _duplicate_case(repeat: int):
+    """One latent site, 4 distinct times, reference RMS 1, 100 draws at RMS 1.05.
+
+    Goes through ``check_posterior`` (the code that counts the values), with
+    every row repeated ``repeat`` times; repetition leaves both RMS values as
+    they are.
+    """
+    from types import SimpleNamespace
+
+    from scipy.optimize import brentq
+
+    from rheojax.core.fit_check import InitProvenance, Prepared, check_posterior
+    from rheojax.core.test_modes import TestMode
+    from rheojax.models import Maxwell
+
+    model = Maxwell()
+    model._bayes_protocol_kwargs = {}
+    model._bayes_likelihood_space = "linear"
+    t = np.array([0.1, 0.5, 1.0, 2.0])
+    eta = 1.0e3
+
+    def pred(g0):
+        return g0 * np.exp(-t * g0 / eta)
+
+    g_ref = 1.0e3
+    y = pred(g_ref) + np.array([1.0, -1.0, 1.0, -1.0])  # reference RMS exactly 1
+
+    def rms(g0):
+        return np.sqrt(np.mean((y - pred(g0)) ** 2))
+
+    g_draw = brentq(lambda g: rms(g) - 1.05, g_ref, 1.1 * g_ref)
+    result = SimpleNamespace(
+        posterior_samples={"G0": np.full(100, g_draw), "eta": np.full(100, eta)},
+        num_chains=1,
+        mcmc=None,
+    )
+    prep = Prepared(
+        None, {"G0": g_ref, "eta": eta}, "caller_values", 1, None, InitProvenance()
+    )
+    X, Y = np.repeat(t, repeat), np.repeat(y, repeat)
+    return check_posterior(
+        model,
+        result,
+        prep,
+        X=X,
+        y=Y,
+        test_mode=TestMode.RELAXATION,
+        init=InitProvenance(),
+    )
+
+
+def test_exact_duplicates_do_not_tighten_the_cutoff():
+    once = _duplicate_case(1)
+    assert once.status == "ok"
+    assert once.reference_error["real"] == pytest.approx(1.0)
+    assert once.sample_error["real"] == pytest.approx(1.05)
+    repeated = _duplicate_case(100)
+    assert repeated.sample_error == pytest.approx(once.sample_error)
+    assert repeated.status == "ok"
+    assert repeated.bad_fraction == once.bad_fraction
