@@ -900,30 +900,61 @@ class BaseModel(BayesianMixin, ABC):
                 to 'relaxation'. Overrides RheoData metadata if provided.
             seed: Random seed for reproducibility. If None, uses seed=0 for
                 deterministic results. Set to different values for independent runs.
-            fit_check: ``"off"`` (default) skips the check. ``"warn"`` scores
-                every posterior draw against a least-squares reference and
-                emits a ``FitCheckWarning`` (a ``RuntimeWarning``) when more than 2% of the draws fit
-                the data much worse than it; ``"raise"`` raises
-                ``FitCheckError`` instead (the finished result is first stored
-                on the model and carried by the error). The verdict is
-                ``result.fit_check``. The reference is the fitted values of a
-                model that was fitted (no extra fit), else one fit of a copy.
-                The check measures in-sample curve fit only. In linear space
-                it is an absolute-error check dominated by the large points,
-                like the likelihood; use ``likelihood_space="log"`` (positive
-                data) for a relative / tail check. It is ``not_checked`` when
-                the data cannot support it (fewer than 4 distinct abscissae per
-                free parameter, or all zero) or the reference fit fails, and
-                then neither warns nor raises. Any other value is a
-                ``ValueError`` before sampling.
+            fit_check: ``"off"`` (default), ``"warn"`` or ``"raise"``; any other
+                value is a ``ValueError`` before sampling. With ``"warn"`` or
+                ``"raise"`` every posterior draw is scored against a
+                least-squares reference, in sample, through the sampler's own
+                forward model (``likelihood_space`` included). The verdict is
+                ``result.fit_check.status``:
+
+                * ``"ok"``: at most 2% of the draws are bad.
+                * ``"suspect"``: more than 2% of the draws fit the data much
+                  worse than the reference (an F-test cut on the excess squared
+                  error, level 0.9999 jointly over the real and imaginary
+                  parts) or have a non-finite prediction. ``"warn"`` issues a
+                  ``FitCheckWarning`` (a ``RuntimeWarning``); ``"raise"``
+                  raises ``FitCheckError``. Strong priors that disagree with
+                  the data are reported as suspect too.
+                * ``"not_checked"``: no verdict, with the reason in
+                  ``result.fit_check.reason``: fewer than 4 distinct
+                  abscissae per free parameter (real and imaginary parts each
+                  count for complex data), all-zero data, no free parameter,
+                  a reference fit that failed, did not converge, changed the
+                  parameter set or lies outside the sampler's support, a
+                  model-specific guard, or an error inside the check. It
+                  neither warns nor raises, so ``"raise"`` fails on
+                  ``suspect`` only.
+                * ``"off"``: the check was not requested.
+
+                The reference is the model's own fit values when it was fitted
+                on the same data and protocol (``reference_source`` is
+                ``"fitted"``, or ``"caller_values"`` when the app wrote them),
+                with no extra fit; otherwise one ``fit()`` of a copy
+                (``"copy_fit"``), which costs one extra least-squares fit per
+                call, plus one forward evaluation per draw for scoring. The
+                check is one-sided (a poor reference lets a bad result pass;
+                it does not cause an alarm) and measures the curve fit
+                in sample only: not predictive adequacy, noise parameters,
+                identification or global exploration. In linear space it is
+                an absolute-error check dominated by the large points, like
+                the likelihood; use ``likelihood_space="log"`` (positive data)
+                for a relative check. The draws are never discarded: the
+                result is stored on the model first, and ``FitCheckError``
+                carries it as ``error.result`` (rebuilt from plain data, with
+                ``mcmc=None``).
             warm_start: If True, fit a copy of the model (same data, test mode
                 and protocol inputs) and start NUTS from its parameter values.
-                The model itself is left unchanged. Skipped, with the reason
+                The model itself is left unchanged, and the copy fit is shared
+                with the reference of ``fit_check``. Skipped, with the reason
                 in ``result.fit_check.init.note``, when the model is already
                 fitted, ``initial_values`` are given, or the app wrote start
-                values onto it. Like ``fit()`` followed by ``fit_bayesian()``,
-                it samples with the warm-start NUTS defaults
-                (``target_accept_prob=0.90``, ``max_tree_depth=8``).
+                values onto it. If the copy cannot be made or fitted, or its
+                fit changes the parameter set (``GeneralizedMaxwell`` drops
+                modes), sampling starts cold and a ``RuntimeWarning`` says so.
+                Like ``fit()`` followed by ``fit_bayesian()``, it samples with
+                the warm-start NUTS defaults (``target_accept_prob=0.90``,
+                ``max_tree_depth=8``). Whether it was applied is in
+                ``result.fit_check.init`` (also with ``fit_check="off"``).
             **nuts_kwargs: Additional arguments passed to NUTS sampler
                 (e.g., target_accept_prob, chain_method)
 
@@ -932,8 +963,11 @@ class BaseModel(BayesianMixin, ABC):
             and convergence diagnostics (R-hat, ESS, divergences)
 
         Raises:
-            FitCheckError: ``fit_check="raise"`` and the check is ``suspect``.
-                ``not_checked`` never raises.
+            FitCheckError: ``fit_check="raise"`` and the check is ``suspect``;
+                the finished result is ``error.result``. ``not_checked`` never
+                raises.
+            ValueError: ``fit_check`` is not ``"warn"``, ``"raise"`` or
+                ``"off"``, or ``warm_start`` is not a bool.
 
         Example:
             >>> model = Maxwell()
@@ -951,6 +985,14 @@ class BaseModel(BayesianMixin, ABC):
             ...     initial_values={'G0': 1e5, 'eta': 1e3},
             ...     test_mode='creep'
             ... )
+            >>>
+            >>> # Unfitted model: start from a least-squares fit of a copy and
+            >>> # compare the sampled curves with it
+            >>> result = Maxwell().fit_bayesian(
+            ...     t, G_data, test_mode='relaxation',
+            ...     warm_start=True, fit_check='warn',
+            ... )
+            >>> result.fit_check.status  # 'ok', 'suspect' or 'not_checked'
         """
         reject_removed_options(nuts_kwargs)
         from rheojax.core.fit_check import validate_options
