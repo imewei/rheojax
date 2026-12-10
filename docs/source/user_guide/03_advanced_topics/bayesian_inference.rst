@@ -746,11 +746,9 @@ Run it with ``rheojax run pipeline.yaml`` from the directory that holds
 **Batch replay.** ``BatchPipeline`` re-applies the template's ``fit_check`` and
 ``likelihood_space``. A ``FitCheckError`` marks that file as failed and stops
 the replay of that file (later steps, such as an export, do not run); the
-sampled result stays reachable as ``batch.errors[i][1].result``. The options
-of a Bayesian call are stored on the model, so if a template records two
-Bayesian calls on one model, both are replayed with the options of the later
-call, including when a later ``off`` replaces an earlier ``raise``. This is a
-known limit of this release.
+sampled result stays reachable as ``batch.errors[i][1].result``. Each
+recorded Bayesian step keeps its own options, so two Bayesian calls on one
+model replay with their own ``fit_check`` and ``warm_start``.
 
 **App.** The app always runs ``fit_check="warn"``; it does not stop on the
 verdict. When the status is ``suspect`` the Diagnostics tab shows one warning

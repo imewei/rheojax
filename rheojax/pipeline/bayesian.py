@@ -390,13 +390,15 @@ class BayesianPipeline(Pipeline):
         """Publish a result and record the options a batch replay re-applies."""
         self._bayesian_result = result
         self._diagnostics = result.diagnostics
-        self._last_model._last_bayesian_kwargs = {
+        options = {
             "num_warmup": num_warmup,
             "num_samples": num_samples,
             "num_chains": num_chains,
             **{k: v for k, v in nuts_kwargs.items() if k in BAYESIAN_REPLAY_KEYS},
         }
-        self.steps.append(("fit_bayesian", self._last_model))
+        self._last_model._last_bayesian_kwargs = dict(options)
+        # Per-step options: a later call on the same model cannot rewrite them.
+        self.steps.append(("fit_bayesian", self._last_model, options))
         if "test_mode" in nuts_kwargs:
             self._fit_test_mode = _mode_label(nuts_kwargs["test_mode"])
         _div = result.diagnostics.get("divergences")
