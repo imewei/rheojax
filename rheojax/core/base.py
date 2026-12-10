@@ -934,9 +934,13 @@ class BaseModel(BayesianMixin, ABC):
                 units, and each parameter's bounds, fixed flag, prior and
                 units) and the parameters still hold those values
                 (``reference_source`` is ``"fitted"``, or ``"caller_values"``
-                when the app wrote them); otherwise one ``fit()`` of a copy
-                (``"copy_fit"``), which costs one extra least-squares fit per
-                call, plus one forward evaluation per draw for scoring. Each
+                when the app wrote them). A matching snapshot that did not
+                converge, or a guard (no free parameter, all-zero data, a
+                model-specific guard), gives ``not_checked`` without a copy.
+                Otherwise, when the check is enabled and eligible, one
+                ``fit()`` of a copy supplies the reference (``"copy_fit"``),
+                which costs one extra least-squares fit per call, plus one
+                forward evaluation per draw for scoring. Each
                 part (real, imaginary, log) is judged against its own
                 reference error: for fixed draws a larger reference RMS in a
                 part raises that part's cutoff, so a poor reference lowers
@@ -947,10 +951,12 @@ class BaseModel(BayesianMixin, ABC):
                 identification or global exploration. In linear space it is
                 an absolute-error check dominated by the large points, like
                 the likelihood; use ``likelihood_space="log"`` (positive data)
-                for a relative check. The draws are never discarded: the
-                result is stored on the model first, and ``FitCheckError``
-                carries it as ``error.result`` (rebuilt from plain data, with
-                ``mcmc=None``).
+                for a relative check. The result is stored on the model
+                before the fit-check warning or error is issued, and
+                ``FitCheckError`` carries it as ``error.result`` (rebuilt from
+                plain data, with ``mcmc=None``). The sampler's own convergence
+                notices are issued earlier; a caller that turns them into
+                errors can stop before a result exists.
             warm_start: If True, fit a copy of the model (same data, test mode
                 and protocol inputs) and start NUTS from its parameter values.
                 The copy leaves the model's parameters and fitted flag
@@ -960,15 +966,20 @@ class BaseModel(BayesianMixin, ABC):
                 when the model is already fitted or the app wrote start values
                 onto it. A non-empty ``initial_values`` wins (the copy then
                 serves the reference only); an empty ``{}`` counts as not
-                given. If the copy cannot be made or fitted, does not
-                converge, has non-finite values or lies outside the sampler's
-                support, or its fit changes the parameter set
+                given (on an unfitted model the note reads ``initial_values
+                given``; on a fitted or app-started model the fitted or app
+                note is recorded). If the copy cannot be made or fitted, does
+                not converge, has non-finite values or lies outside the
+                sampler's support, or its fit changes the parameter set
                 (``GeneralizedMaxwell`` drops modes), sampling starts cold and
                 a ``RuntimeWarning`` says so, even if the status ends
-                ``not_checked``.
-                Like ``fit()`` followed by ``fit_bayesian()``, it samples with
-                the warm-start NUTS defaults (``target_accept_prob=0.90``,
-                ``max_tree_depth=8``). Whether it was applied is in
+                ``not_checked``. Like ``fit()`` followed by ``fit_bayesian()``,
+                it samples with the warm-start NUTS defaults
+                (``target_accept_prob=0.90``, ``max_tree_depth=8``) when the
+                sampler recognizes a start (non-empty ``initial_values``,
+                including the copy's values, or a fitted model) and you did
+                not set those options; a cold start after a failed copy is
+                not that case. Whether it was applied is in
                 ``result.fit_check.init`` (also with ``fit_check="off"``);
                 ``applied`` is ``False`` in the skipped cases above, when the
                 copy's values were moved into the sampler's safe interval

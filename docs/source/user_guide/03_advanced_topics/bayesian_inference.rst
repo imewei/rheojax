@@ -637,10 +637,12 @@ order), test mode, protocol inputs, likelihood space and unit labels, and
 each parameter's name, effective bounds, fixed flag, prior and units
 (``reference_source`` ``"fitted"``; ``"caller_values"`` when the app wrote
 them). A matching snapshot that did not converge, has non-finite values or
-lies outside the sampler's support gives ``not_checked`` without a copy fit.
-Otherwise one ``fit()`` of a copy supplies the reference (``"copy_fit"``),
-also for a fitted model whose snapshot no longer matches (other data, edited
-priors, bounds or values). Reference and draws are scored through the same
+lies outside the sampler's support gives ``not_checked`` without a copy fit,
+and so does a guard that rules the check out beforehand (no free parameter,
+all-zero data, the HebraudLequeux time-axis guard below). Otherwise, when the
+check is enabled and eligible, one ``fit()`` of a copy supplies the reference
+(``"copy_fit"``), also for a fitted model whose snapshot no longer matches
+(other data, edited priors, bounds or values). Reference and draws are scored through the same
 forward function the sampler used. The copy fit is shared with
 ``warm_start=True``, so a warm-started run pays it once.
 
@@ -655,13 +657,16 @@ state as any ``fit_bayesian`` call does (stored data, test mode, the Bayesian
 result).
 
 * A non-empty ``initial_values`` wins: the start is that mapping (a partial
-  mapping is completed by the sampler as usual), the copy serves the reference
-  only (when ``fit_check`` is on), and ``result.fit_check.init.note`` says
-  ``initial_values given``. An empty ``{}`` counts as not given.
+  mapping is completed by the sampler as usual) and the copy, if the check is
+  enabled and eligible, serves the reference only. On an unfitted model the
+  note in ``result.fit_check.init`` reads ``initial_values given``; on a
+  fitted or app-started model the fitted or app note below is the one
+  recorded, and the explicit values still win. An empty ``{}`` counts as not
+  given.
 * On a fitted model, or when the app wrote start values onto it, the request
   is skipped with a note in ``init.note`` and the start stays the model's
   values. A fitted model whose snapshot does not match still gets a copy fit
-  for the reference.
+  for the reference, if the check is enabled and eligible.
 * If the copy cannot be made or fitted, does not converge, changes the
   parameter set (``GeneralizedMaxwell`` can drop modes), has non-finite values
   or lies outside the sampler's support, sampling starts cold and a
@@ -674,7 +679,10 @@ result).
 The copy only provides starting values: anything else ``fit()`` learns is not
 transferred, so the result can differ slightly from calling ``fit()`` and then
 ``fit_bayesian()``. Like that sequence, it samples with the warm-start NUTS
-defaults (``target_accept_prob=0.90``, ``max_tree_depth=8``).
+defaults (``target_accept_prob=0.90``, ``max_tree_depth=8``) whenever the
+sampler recognizes a start (a non-empty ``initial_values``, which includes the
+copy's values, or a fitted model) and the caller did not set those options
+themselves. A cold start after a failed copy is not that case.
 
 In ``Pipeline.fit_bayesian`` the pipeline-level ``warm_start`` (default
 ``True``) is now also passed to an unfitted model, however it was resolved
@@ -701,8 +709,9 @@ An invalid value fails when the pipeline is built, before data are loaded.
 Under ``raise`` a ``suspect`` result does not stop the steps after it: each
 later step that succeeds runs, then the pipeline fails with
 ``Pipeline execution failed: <message>`` and exit code 1. A later step that
-fails itself stops the run with its own error, and a later ``fit`` or
-``bayesian`` step replaces the posterior the pipeline holds. To keep the
+fails itself stops the run with its own error. With several suspect
+``bayesian`` steps the last suspect error is the one re-raised. A later
+``fit`` or ``bayesian`` step replaces the posterior the pipeline holds. To keep the
 draws of a strict step, put the directory export directly after it. Raw draws
 persist only through a directory export (``posterior_samples.npz``); an Excel
 export holds summaries only. Paths in a YAML pipeline must be relative; they
@@ -806,7 +815,9 @@ default; that provisional choice is superseded. The cost criterion is not met:
 the classical (Maxwell and Zener) result is a median of 17.3%, with 15 of 20
 cold calls over 10%. Adding four GeneralizedMaxwell calls made on repeated
 data gives a mixed fresh/repeated-data pool with a median of 15.5% (16 of 24
-over 10%), and the multimode model is never checked on a cold call. The
+over 10%), and the multimode model was never checked on a cold call in the
+measured six-mode runs (the copy fit's default mode reduction changed the
+parameter set in all of them). The
 default therefore stays ``"off"``. Calling ``fit()`` first only moves the cost
 of the extra fit there; the calls that reused the fit snapshot cost 1 to 6% in
 the table.
@@ -829,7 +840,8 @@ Measurement conditions
   Giesekus startup at a shear rate of 10 (40 times). Few calls per row (1 to
   3).
 * **GeneralizedMaxwell detection.** 50 replicates per scenario with noise
-  seeds 0 to 49, 500 warm-up, 500 draws, 4 chains (reduced), 60 times, 2%
+  seeds 0 to 49, 500 warm-up steps (10 for the truncated warm-up scenario), 500
+  draws per chain, 4 chains in all four scenarios (reduced), 60 times, 2%
   noise, on the fitted path.
 * **Not measured.** Real experimental data, correlated or systematic noise,
   LatticeEPM at 2000 x 4, FluidityLocal (too slow), GeneralizedMaxwell,
@@ -893,7 +905,8 @@ Limits
   ``fit(optimization_factor=None)`` first to keep all modes and obtain a
   checked verdict (a default ``fit()`` reduces the model and is checked on the
   reduced model). Observed on that path, with 50 replicates per scenario (500
-  warm-up, 500 draws, 4 chains): 0 of 50 suspect on the baseline (0 of 10
+  warm-up steps except 10 for the truncated warm-up scenario; 500 draws per
+  chain and 4 chains in all): 0 of 50 suspect on the baseline (0 of 10
   among those whose relabelled R-hat was below 1.05; one-sided 95% upper bound
   5.8% for this 50-replicate design only), 44 of 50 with a truncated warm-up
   from a poor start, 4 of 50 with a narrow wrong prior on one ``tau``, 50 of
@@ -920,7 +933,8 @@ Limits
   this was not measured through the app.
 * **LatticeEPM.** Not measured at 2000 x 4; "hours per call" is an
   extrapolation from a 10-warm-up, 10-draw, 1-chain run. Separate
-  measurements: a copy fit of 5.6 s inside that cold run (8.9 s for a
+  measurements: a preparation phase of 5.6 s inside that cold run, which
+  includes the copy fit (8.9 s for a
   standalone ``fit()``), scoring 8000 draws in 31.6 s in a separate probe, and
   792 s of sampling for the 10/10/1 run.
 
