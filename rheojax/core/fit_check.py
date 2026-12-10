@@ -1470,7 +1470,9 @@ def _prepare(
         clone = model._fit_check_clone()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # the caller did not ask for this fit
-            clone.fit(X, y, **{**ctx, "test_mode": getattr(mode, "value", mode)})
+            fit_kwargs = {**ctx, **clone._fit_check_reference_fit_kwargs()}
+            fit_kwargs["test_mode"] = getattr(mode, "value", mode)
+            clone.fit(X, y, **fit_kwargs)
     except Exception as exc:
         logger.warning(
             "Fit check reference fit failed",

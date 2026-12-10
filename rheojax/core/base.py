@@ -721,6 +721,13 @@ class BaseModel(BayesianMixin, ABC):
         """
         return dict(protocol_kwargs)
 
+    def _fit_check_reference_fit_kwargs(self) -> dict:
+        """Extra ``fit`` options for the fit check's internal reference fit only.
+
+        Never passed to the public fit or to NUTS. Default: none.
+        """
+        return {}
+
     def _fit_check_identity(self) -> dict:
         """Constructor settings, outside the parameters, that shape the forward.
 
