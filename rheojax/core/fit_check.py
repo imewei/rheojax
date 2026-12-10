@@ -503,11 +503,15 @@ def data_gate(X, y, *, complex_data: bool, n_latent: int) -> str | None:
 
     The rule keeps at least ``3 * n_latent`` residual degrees of freedom per
     real part (``n_latent`` per part for complex data), so ``evaluate`` never
-    sees fewer than one. The multiplier 4 was kept after measurement: 0 false
-    alarms at 3 or more distinct values per latent site (0 of 145 runs at 3,
-    0 of 410 at 4 to 8), against 5 of 60 (Maxwell), 6 of 60 (Zener) and 1 of 25
-    (6-mode GeneralizedMaxwell) at 2. Power against a shifted posterior (Task 2: a centre ``k`` times worse than the
-    reference is flagged on 95% of runs) depends on the residual degrees of
+    sees fewer than one. The multiplier 4 was kept after measurement. With the
+    gate bypassed, 0 of 145 runs at 3 distinct values per latent site and 0 of
+    410 at 4 to 8 were suspect, against 5 of 60 (Maxwell), 6 of 60 (Zener) and
+    1 of 25 (6-mode GeneralizedMaxwell) at 2; the runs reuse noise and sampler
+    seeds across sizes, so these are descriptive counts. The latent sites are
+    the sampled model parameters (noise scales excluded); the gate does not
+    establish independence. Power against a shifted posterior (Task 2: a
+    centre ``k`` times worse than the reference is flagged on 95% of runs, on
+    that two-parameter line and grid) depends on the residual degrees of
     freedom:
 
         residual dof    3     6     12    30
@@ -1139,8 +1143,9 @@ def snapshot_after_fit(
 # data) for a relative / tail check. With a near-exact reference the exact F
 # threshold (400 observations in the part, 2 free parameters) is about 0.022%
 # of the data RMS, so misses well below that read ``ok``, and a uniform 0.03%
-# offset can still be flagged. The value was kept after measurement: the floor
-# is active only at about 0.1% relative noise or less, and the reference error
+# offset can still be flagged. The value was kept after measurement: on the
+# synthetic SAOS curves tried, the reference error crosses the floor near 0.1%
+# relative noise (one of 50 seeds of one loss part still under it at 0.3%) and
 # was never under it at 1%, 3% or 10% noise.
 REFERENCE_FLOOR = 1e-3
 
