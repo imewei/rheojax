@@ -60,7 +60,8 @@ def _cli(csv, *extra):
 
 
 def test_parser_default_and_rejects_bad_value(capsys):
-    assert create_parser().parse_args(["d.csv", "--model", "m"]).fit_check == "off"
+    # not given: not passed to fit_bayesian, reported as off
+    assert create_parser().parse_args(["d.csv", "--model", "m"]).fit_check is None
     with pytest.raises(SystemExit):
         create_parser().parse_args(["d.csv", "--model", "m", "--fit-check", "bogus"])
     assert "invalid choice" in capsys.readouterr().err
@@ -365,3 +366,33 @@ def test_override_off_in_bayesian_step_is_off(tmp_path):
     )
     kwargs = next(k for t, k in config_to_builder(config).steps if t == "bayesian")
     assert kwargs["fit_check"] == "off"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        PLAIN_OFF_STEP.replace("fit_check: off", "fit_check: bogus"),
+        PLAIN_OFF_DEFAULTS.replace("fit_check: off", "fit_check: bogus"),
+    ],
+    ids=["step", "defaults"],
+)
+def test_validate_and_dry_run_reject_a_bad_fit_check(text, tmp_path, capsys):
+    import argparse
+
+    from rheojax.cli._yaml_runner import run_pipeline
+    from rheojax.cli.cmd_pipeline import run_validate
+
+    path = tmp_path / "bad.yaml"
+    path.write_text(text)
+    assert run_validate(argparse.Namespace(config=path)) == 1
+    assert run_pipeline(path, dry_run=True) == 1
+    assert "fit_check must be 'warn', 'raise' or 'off'" in capsys.readouterr().err
+
+
+def test_override_to_a_bad_fit_check_is_rejected_before_the_run(tmp_path, capsys):
+    from rheojax.cli._yaml_runner import run_pipeline
+
+    path = tmp_path / "ok.yaml"
+    path.write_text(PLAIN_OFF_STEP)
+    assert run_pipeline(path, ["steps.2.fit_check=bogus"], dry_run=True) == 1
+    assert "fit_check must be" in capsys.readouterr().err

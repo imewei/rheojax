@@ -379,6 +379,15 @@ def validate_config(config: PipelineConfig) -> list[str]:
 
         # Validate Bayesian sampling parameter ranges to prevent OOM.
         if step_type == "bayesian":
+            # Same normalization and check as the runner (plain YAML `off` is
+            # False), so validate and --dry-run reject what a run would.
+            _fc = effective.get("fit_check", "off")
+            try:
+                from rheojax.core.fit_check import validate_options  # noqa: PLC0415
+
+                validate_options("off" if _fc is False else _fc, True)
+            except ValueError as exc:
+                errors.append(f"{step_label} (bayesian): {exc}")
             for key, (lo, hi) in BAYESIAN_PARAM_LIMITS.items():
                 val = effective.get(key)
                 if val is not None:
