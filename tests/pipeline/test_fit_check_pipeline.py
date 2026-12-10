@@ -254,7 +254,9 @@ def test_bayesian_pipeline_publishes_strict_error_and_records_policy(
             **{k: KW[k] for k in ("num_warmup", "num_samples", "num_chains")},
         )
     assert pipeline._bayesian_result.fit_check.status == "suspect"
-    assert pipeline.steps[-1] == ("fit_bayesian", model)
+    assert pipeline.steps[-1][:2] == ("fit_bayesian", model)
+    assert pipeline.steps[-1][2]["fit_check"] == "raise"
+    assert pipeline.steps[-1][2]["likelihood_space"] == "log"
     assert model._last_bayesian_kwargs["fit_check"] == "raise"
     assert model._last_bayesian_kwargs["likelihood_space"] == "log"
 
@@ -505,7 +507,9 @@ def test_replay_constructs_the_model_once(monkeypatch, route):
         [("fit", model)] if route == "explicit_fit" else [("fit_bayesian", model)],
         data,
     )
-    assert len(calls) == 1
+    # an explicit fit constructs once; a Bayesian-only step copies the
+    # configured template model instead of constructing a default one
+    assert len(calls) == (1 if route == "explicit_fit" else 0)
 
 
 def test_implicit_fit_survives_a_constructor_that_fails_second(monkeypatch):
@@ -520,20 +524,6 @@ def test_implicit_fit_survives_a_constructor_that_fails_second(monkeypatch):
     _, metrics = _run_template(monkeypatch, [("fit_bayesian", model)], data)
     assert metrics["bayesian_completed"] is True
     assert sampled == [1]
-
-
-def test_failed_first_construction_is_a_logged_skip(monkeypatch):
-    model = Zener()
-    model._last_bayesian_kwargs = {"num_samples": 10}
-    sampled = []
-    monkeypatch.setattr(
-        Zener, "fit_bayesian", lambda *_a, **_k: sampled.append(1) or object()
-    )
-    data = relaxation_data()
-    _counting_zener(monkeypatch, fail_on_call=1)
-    _, metrics = _run_template(monkeypatch, [("fit_bayesian", model)], data)
-    assert metrics["bayesian_replay_failed"] is True
-    assert sampled == []
 
 
 def test_strict_bayesian_pipeline_publishes_protocol_and_history(
@@ -556,3 +546,115 @@ def test_strict_bayesian_pipeline_publishes_protocol_and_history(
     assert pipeline._fit_test_mode == "creep"
     div = error.result.diagnostics.get("divergences")
     assert pipeline.history[-1] == ("fit_bayesian", 9, 7, div if div is not None else 0)
+
+
+# --- final review --------------------------------------------------------
+
+
+def _spy_bayes(monkeypatch, cls=Zener):
+    calls = []
+
+    def fake(self, _x, _y, **k):
+        calls.append((self, k))
+        return object()
+
+    monkeypatch.setattr(cls, "fit_bayesian", fake)
+    return calls
+
+
+@pytest.mark.parametrize("order", [("raise", "off"), ("off", "raise")])
+def test_replay_applies_each_steps_own_policy(tmp_path, monkeypatch, order):
+    paths = write_csvs(tmp_path, ["a"])
+    calls = _spy_bayes(monkeypatch)
+    template = Pipeline(relaxation_data()).fit("zener", test_mode="relaxation")
+    for policy in order:
+        template.fit_bayesian(fit_check=policy, **KW)
+    calls.clear()
+    replay(template, paths)
+    assert [k["fit_check"] for _, k in calls] == list(order)
+
+
+def test_replay_honours_recorded_warm_start_false(tmp_path, monkeypatch):
+    (path,) = write_csvs(tmp_path, ["a"])
+    calls = _spy_bayes(monkeypatch)
+    template = (
+        Pipeline(relaxation_data())
+        .fit("zener", test_mode="relaxation")
+        .fit_bayesian(warm_start=False, **KW)
+        .fit_bayesian(**KW)  # a later default step on the same model
+    )
+    calls.clear()
+    replay(template, [path])
+    replayed = [k.get("initial_values") for _, k in calls]
+
+    # what the pipeline itself supplies for the same file and model
+    calls.clear()
+    direct = Pipeline().load(path, format="csv", x_col="t", y_col="G")
+    direct.fit("zener", test_mode="relaxation").fit_bayesian(warm_start=False, **KW)
+    expected = calls[0][1]["initial_values"]
+
+    assert set(expected) == {"Ge", "Gm", "eta"}
+    assert replayed == [expected, None]
+
+
+def _epm_fit(monkeypatch):
+    from rheojax.models import LatticeEPM
+
+    def fit(self, _x, _y, **_k):
+        self.fitted_ = True
+        return self
+
+    monkeypatch.setattr(LatticeEPM, "fit", fit)
+    # the stubbed fit leaves nothing to simulate for the replay's metrics
+    monkeypatch.setattr(LatticeEPM, "predict", lambda _s, x, **_k: np.zeros(len(x)))
+    return LatticeEPM
+
+
+def test_bayesian_only_replay_samples_the_configured_model(monkeypatch):
+    LatticeEPM = _epm_fit(monkeypatch)
+    calls = _spy_bayes(monkeypatch, LatticeEPM)
+    model = LatticeEPM(L=8, dt=0.1)
+    model._last_fit_kwargs = {"test_mode": "relaxation"}
+    data = relaxation_data()
+    _, metrics = _run_template(
+        monkeypatch, [("fit_bayesian", model, {"num_samples": 10})], data
+    )
+    assert metrics["bayesian_completed"] is True
+    ((sampled, _),) = calls
+    assert sampled is not model
+    assert (sampled.L, sampled.dt) == (8, 0.1)
+
+
+def test_switch_to_a_differently_configured_instance_is_replayed(monkeypatch):
+    LatticeEPM = _epm_fit(monkeypatch)
+    calls = _spy_bayes(monkeypatch, LatticeEPM)
+    first, second = LatticeEPM(L=8), LatticeEPM(L=16)
+    for m in (first, second):
+        m._last_fit_kwargs = {"test_mode": "relaxation"}
+    data = relaxation_data()
+    _run_template(
+        monkeypatch,
+        [("fit", first), ("fit_bayesian", second, {"num_samples": 10})],
+        data,
+    )
+    ((sampled, _),) = calls
+    assert sampled.L == 16
+
+
+def test_uncopyable_bayesian_target_fails_the_file(monkeypatch):
+    from rheojax.core.fit_check import FitCheckUnavailable
+
+    calls = _spy_bayes(monkeypatch)
+    model = Zener()
+
+    def no_copy(_self):
+        raise FitCheckUnavailable("model cannot be copied")
+
+    monkeypatch.setattr(Zener, "_fit_check_clone", no_copy)
+    with pytest.raises(RuntimeError, match="cannot be reconstructed"):
+        _run_template(
+            monkeypatch,
+            [("fit_bayesian", model, {"num_samples": 10})],
+            relaxation_data(),
+        )
+    assert calls == []

@@ -18,6 +18,7 @@ Example:
 from __future__ import annotations
 
 import copy
+import math
 import uuid
 import warnings
 from pathlib import Path
@@ -80,6 +81,30 @@ BAYESIAN_REPLAY_KEYS = (
     "fit_check",
     "likelihood_space",
 )
+
+
+def apply_warm_start_policy(model: Any, use_warm_start: bool, kwargs: dict) -> None:
+    """Start options ``Pipeline.fit_bayesian`` passes for its ``warm_start``.
+
+    An unfitted model gets the model-level warm start (fit a copy, start NUTS
+    from it); a fitted one already carries its NLSQ values as the start.
+    ``warm_start=False`` starts from the bounds' midpoints (geometric for
+    positive bounds) unless ``initial_values`` are given.
+    """
+    if not getattr(model, "fitted_", False):
+        kwargs["warm_start"] = bool(use_warm_start)
+    if use_warm_start:
+        return
+    midpoint_values: dict[str, float] = {}
+    for name in model.parameters.keys():
+        lo, hi = model.parameters[name].bounds
+        if lo is not None and hi is not None and lo > 0 and hi > 0:
+            midpoint_values[name] = math.sqrt(lo * hi)
+        elif lo is not None and hi is not None:
+            midpoint_values[name] = (lo + hi) / 2.0
+        else:
+            midpoint_values[name] = 1.0
+    kwargs.setdefault("initial_values", midpoint_values)
 
 
 def _mode_label(mode: Any) -> str | None:
@@ -166,7 +191,7 @@ class _PipelineState:
 
     if TYPE_CHECKING:
         data: RheoData | None
-        steps: list[tuple[str, Any]]
+        steps: list[tuple[Any, ...]]
         history: list[tuple[Any, ...]]
         _last_model: BaseModel | None
         _fit_snapshot: tuple[np.ndarray, np.ndarray] | None
@@ -1104,7 +1129,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
 
     Attributes:
         data: Current RheoData state
-        steps: List of (operation, object) tuples for fitted models
+        steps: List of (operation, object) tuples for fitted models;
+            ``fit_bayesian`` steps add a third element, the step's options
         history: List of (operation, details) tuples tracking all operations
         _last_model: Last fitted model for convenience
 
@@ -1120,7 +1146,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
             data: Optional initial RheoData. If None, must call load() first.
         """
         self.data = data
-        self.steps: list[tuple[str, Any]] = []
+        self.steps: list[tuple[Any, ...]] = []
         self.history: list[tuple[Any, ...]] = []
         self._last_model: BaseModel | None = None
         self._fit_test_mode: str | None = None
@@ -1465,25 +1491,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         # We avoid model_obj.__class__() which crashes for models with required
         # constructor args (GeneralizedMaxwell(n_modes), STZ(variant), etc.).
         use_warm_start = bayesian_kwargs.pop("warm_start", True)
-        if not getattr(model_obj, "fitted_", False):
-            # Unfitted model, however it was resolved: the model-level warm start
-            # (fit a copy, start NUTS from it).  A fitted model already carries
-            # its NLSQ values as the start.
-            bayesian_kwargs["warm_start"] = bool(use_warm_start)
-        if not use_warm_start:
-            import math  # noqa: PLC0415
-
-            midpoint_values: dict[str, float] = {}
-            for name in model_obj.parameters.keys():
-                param = model_obj.parameters[name]
-                lo, hi = param.bounds
-                if lo is not None and hi is not None and lo > 0 and hi > 0:
-                    midpoint_values[name] = math.sqrt(lo * hi)
-                elif lo is not None and hi is not None:
-                    midpoint_values[name] = (lo + hi) / 2.0
-                else:
-                    midpoint_values[name] = 1.0
-            bayesian_kwargs.setdefault("initial_values", midpoint_values)
+        apply_warm_start_policy(model_obj, use_warm_start, bayesian_kwargs)
 
         # Auto-propagate metadata
         # Use explicit `is not None` guards — truthy check swallows falsy-but-valid
@@ -1512,12 +1520,16 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 # contains protocol kwargs from NLSQ — Bayesian sampling
                 # params (num_warmup, num_samples, num_chains, seed) are
                 # consumed by NumPyro and never stored there.
-                model_obj._last_bayesian_kwargs = {
+                options = {
                     k: v
                     for k, v in bayesian_kwargs.items()
                     if k in BAYESIAN_REPLAY_KEYS
                 }
-                self.steps.append(("fit_bayesian", model_obj))
+                options["warm_start"] = bool(use_warm_start)
+                model_obj._last_bayesian_kwargs = dict(options)
+                # The step carries its own options: a later call on the same
+                # model must not change how this step replays.
+                self.steps.append(("fit_bayesian", model_obj, options))
                 self.history.append(("fit_bayesian", model_obj.__class__.__name__))
                 ctx["num_samples"] = getattr(result, "num_samples", None)
                 ctx["num_chains"] = getattr(result, "num_chains", None)

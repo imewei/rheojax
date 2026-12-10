@@ -627,7 +627,7 @@ class TestBayesianPipelineStateIntegrity:
 
         assert pipeline._last_bayesian_result is pipeline._bayesian_result
         assert pipeline._last_bayesian_result is not None
-        assert [s for s, _ in pipeline.steps] == ["fit_nlsq", "fit_bayesian"]
+        assert [s[0] for s in pipeline.steps] == ["fit_nlsq", "fit_bayesian"]
         kw = pipeline._last_model._last_bayesian_kwargs
         assert kw["num_samples"] == 30 and kw["num_chains"] == 1
 
