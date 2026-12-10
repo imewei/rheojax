@@ -637,9 +637,12 @@ order), test mode, protocol inputs, likelihood space and unit labels, and
 each parameter's name, effective bounds, fixed flag, prior and units
 (``reference_source`` ``"fitted"``; ``"caller_values"`` when the app wrote
 them). A matching snapshot that did not converge, has non-finite values or
-lies outside the sampler's support gives ``not_checked`` without a copy fit,
-and so does a guard that rules the check out beforehand (no free parameter,
-all-zero data, the HebraudLequeux time-axis guard below). Otherwise, when the
+lies outside the sampler's support gives ``not_checked`` without a
+reference-only copy fit, and so does a guard that rules the check out
+beforehand (no free parameter, all-zero data, the HebraudLequeux time-axis
+guard below). In the guard case a requested, eligible warm start can still
+fit a copy for initialization; the guard reason is then still the one
+reported. Otherwise, when the
 check is enabled and eligible, one ``fit()`` of a copy supplies the reference
 (``"copy_fit"``), also for a fitted model whose snapshot no longer matches
 (other data, edited priors, bounds or values). Reference and draws are scored through the same
@@ -658,11 +661,12 @@ result).
 
 * A non-empty ``initial_values`` wins: the start is that mapping (a partial
   mapping is completed by the sampler as usual) and the copy, if the check is
-  enabled and eligible, serves the reference only. On an unfitted model the
-  note in ``result.fit_check.init`` reads ``initial_values given``; on a
-  fitted or app-started model the fitted or app note below is the one
-  recorded, and the explicit values still win. An empty ``{}`` counts as not
-  given.
+  enabled and eligible, serves the reference only. When planning reaches
+  that branch, the note in ``result.fit_check.init`` on an unfitted model
+  reads ``initial_values given``, and on a fitted or app-started model it is
+  the fitted or app note below; the explicit values win either way. After an
+  early return (no free parameter, a guard, an untrusted matching snapshot)
+  no such note is set. An empty ``{}`` counts as not given.
 * On a fitted model, or when the app wrote start values onto it, the request
   is skipped with a note in ``init.note`` and the start stays the model's
   values. A fitted model whose snapshot does not match still gets a copy fit
@@ -672,7 +676,7 @@ result).
   or lies outside the sampler's support, sampling starts cold and a
   ``RuntimeWarning`` ("warm start skipped (...)") says so, even when the final
   status is ``not_checked``.
-* ``init.applied`` is ``False`` whenever the requested start was not used as
+* ``init.applied`` is ``False`` when the requested start was not used as
   planned: the cases above, copy values moved into the sampler's safe interval
   (listed in the note), or a NumPyro fallback to uniform initialisation.
 
