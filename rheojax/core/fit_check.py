@@ -742,7 +742,11 @@ def _model_config(model, X, y, mode: TestMode | None) -> dict:
                 "units": getattr(p, "units", None),
             }
         )
-    return {"class": type(model).__qualname__, "parameters": params}
+    config = {"class": type(model).__qualname__, "parameters": params}
+    identity = getattr(model, "_fit_check_identity", dict)()
+    if identity:  # absent otherwise, so keys without settings are unchanged
+        config["settings"] = identity
+    return config
 
 
 def reference_key(
@@ -762,7 +766,9 @@ def reference_key(
     mode (axis), every protocol entry that reaches the forward model (all but
     ``test_mode`` and the builder's own argument names, and ``None`` values;
     private entries such as Maxwell's ``_relaxation_offset`` count), the
-    likelihood space, the model class and, for each parameter, its name,
+    likelihood space, the model class, its forward-shaping constructor
+    settings (``_fit_check_identity``, e.g. the EPM lattice size and time
+    step; omitted when empty) and, for each parameter, its name,
     effective bounds (``bayesian_parameter_bounds`` applied), fixed flag,
     declared prior and units (not its value). ``units`` are the (x, y) unit
     labels of the observations: the labels of the ``RheoData`` the caller

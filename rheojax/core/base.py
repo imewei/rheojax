@@ -721,6 +721,14 @@ class BaseModel(BayesianMixin, ABC):
         """
         return dict(protocol_kwargs)
 
+    def _fit_check_identity(self) -> dict:
+        """Constructor settings, outside the parameters, that shape the forward.
+
+        Part of the fit reference's key, so a snapshot of one configuration is
+        not taken as the reference for another. Default: none.
+        """
+        return {}
+
     def _fit_check_unavailable(
         self, X: Any, test_mode: Any, sampler_options: dict
     ) -> str | None:

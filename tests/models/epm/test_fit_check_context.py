@@ -100,3 +100,20 @@ def test_converged_epm_fit_publishes_success(monkeypatch):
     m = _tiny()
     m.fit(_GDOT, np.array([0.5, 1.0]), test_mode="flow_curve", max_iter=2)
     assert m._fit_reference.converged is True
+
+
+def _key(model):
+    from rheojax.core.fit_check import reference_key
+
+    t = np.linspace(0.5, 5.0, 4)
+    return reference_key(t, np.full(4, 0.5), "creep", {"stress": 0.5}, "linear", model)
+
+
+def test_reference_key_covers_the_forward_configuration():
+    from rheojax.models import TensorialEPM
+
+    assert _key(LatticeEPM(L=8, dt=0.1)) == _key(LatticeEPM(L=8, dt=0.1))
+    assert _key(LatticeEPM(L=8, dt=0.1)) != _key(LatticeEPM(L=16, dt=0.1))
+    assert _key(LatticeEPM(L=8, dt=0.1)) != _key(LatticeEPM(L=8, dt=0.05))
+    assert _key(LatticeEPM(L=8)) != _key(LatticeEPM(L=8, fluidity_form="power"))
+    assert _key(TensorialEPM(L=8)) != _key(TensorialEPM(L=8, yield_criterion="hill"))

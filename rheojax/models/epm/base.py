@@ -1565,6 +1565,15 @@ class EPMBase(BaseModel):
             kwargs.setdefault("forward_mode_differentiation", True)
         return super().fit_bayesian(*args, **kwargs)
 
+    def _fit_check_identity(self) -> dict:
+        """Lattice size, time step, step count and fluidity law of the forward."""
+        return {
+            "L": self.L,
+            "dt": self.dt,
+            "n_bayesian_steps": self.n_bayesian_steps,
+            "fluidity_form": self.fluidity_form,
+        }
+
     def _fit_check_context(self, protocol_kwargs: dict) -> dict:
         """Protocol inputs and forward seed exactly as ``model_function`` resolves.
 
