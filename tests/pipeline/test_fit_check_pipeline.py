@@ -658,3 +658,34 @@ def test_uncopyable_bayesian_target_fails_the_file(monkeypatch):
             relaxation_data(),
         )
     assert calls == []
+
+
+def test_batch_result_carries_the_verdict_of_an_abstained_strict_check(tmp_path):
+    """Too few observations: the strict check abstains, the file succeeds, and
+    its metrics say why it was not checked."""
+    data = relaxation_data()
+    small = RheoData(
+        x=data.x[::4],
+        y=data.y[::4],
+        domain="time",
+        initial_test_mode="relaxation",
+        validate=False,
+    )  # 8 distinct times for Zener's 3 sampled parameters (the gate needs 12)
+    path = tmp_path / "small.csv"
+    path.write_text(
+        "t,G\n"
+        + "\n".join(f"{a:.17g},{b:.17g}" for a, b in zip(small.x, small.y))
+        + "\n"
+    )
+    template = (
+        Pipeline(small)
+        .fit("zener", test_mode="relaxation")
+        .fit_bayesian(fit_check="raise", **KW)
+    )
+    batch = replay(template, [path])
+
+    assert not batch.errors
+    ((_, _, metrics),) = batch.results
+    assert metrics["bayesian_completed"] is True
+    assert metrics["fit_check_status"] == "not_checked"
+    assert "at least 12" in metrics["fit_check_reason"]
