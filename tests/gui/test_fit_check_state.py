@@ -690,3 +690,40 @@ def test_incomplete_parameter_map_with_a_false_flag_is_a_copy_fit(monkeypatch, v
     assert result.fit_check["status"] != "not_checked" or (
         result.fit_check["reason"] != "reference fit did not converge"
     )
+
+
+def test_epm_snapshot_from_another_lattice_is_not_reused():
+    """An L=8 fit-time snapshot is a reference for L=8 only: an L=16 sampler
+    fits a copy instead of accepting it."""
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    from rheojax.models import LatticeEPM
+
+    t = np.linspace(0.5, 5.0, 8)
+    y = np.full(8, 0.5)
+    fitted = LatticeEPM(L=8, dt=0.1)
+    fitted.fit(t, y, test_mode="creep", sigma_applied=0.5, max_iter=3)
+    ref = fitted._fit_reference
+    payload = {
+        "values": dict(ref.values),
+        "key": ref.key,
+        "source": ref.source,
+        "converged": ref.converged,
+    }
+
+    def sample(L):
+        return BayesianService().run_mcmc(
+            "lattice_epm",
+            RheoData(x=t, y=y, initial_test_mode="creep", metadata={}),
+            num_warmup=2,
+            num_samples=2,
+            num_chains=1,
+            warm_start=payload["values"],
+            test_mode="creep",
+            model_config={"L": L, "dt": 0.1},
+            fit_reference=payload,
+            sigma_applied=0.5,
+        )
+
+    assert sample(8).fit_check["reference_source"] == "caller_values"
+    assert sample(16).fit_check["reference_source"] == "copy_fit"
