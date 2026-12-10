@@ -594,6 +594,12 @@ class BatchPipeline:
                     pipeline._last_bayesian_result = bayes_result
                     pipeline.steps.append((step_action, _bayes_model))
                     metrics["bayesian_completed"] = True
+                    # The verdict, so an abstained check (not_checked) is
+                    # distinguishable from ok without an export.
+                    _check = getattr(bayes_result, "fit_check", None)
+                    if _check is not None:
+                        metrics["fit_check_status"] = _check.status
+                        metrics["fit_check_reason"] = _check.reason
                     logger.debug(
                         "Replayed fit_bayesian step",
                         model=type(_bayes_model).__name__,
@@ -732,7 +738,7 @@ class BatchPipeline:
 
         The caller constructs ``new_model`` once; it is used as given. The
         replaced model drops the previous posterior, so ``metrics``
-        loses ``bayesian_completed`` too.
+        loses ``bayesian_completed`` and the fit-check verdict too.
 
         Used for a template fit step and for the implicit fit a Bayesian-only
         step needs. Sets ``pipeline._last_model`` and records the step; returns
@@ -777,7 +783,8 @@ class BatchPipeline:
         new_model.fit(X, y, **fit_kwargs_replay)
         pipeline._last_model = new_model
         pipeline._last_bayesian_result = None
-        metrics.pop("bayesian_completed", None)
+        for _stale in ("bayesian_completed", "fit_check_status", "fit_check_reason"):
+            metrics.pop(_stale, None)
         pipeline.steps.append((step_action, new_model))
         logger.debug(
             "Replayed fit step",
