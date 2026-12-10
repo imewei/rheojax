@@ -936,7 +936,9 @@ class BaseModel(BayesianMixin, ABC):
                 (``reference_source`` is ``"fitted"``, or ``"caller_values"``
                 when the app wrote them). A matching snapshot that did not
                 converge, or a guard (no free parameter, all-zero data, a
-                model-specific guard), gives ``not_checked`` without a copy.
+                model-specific guard), gives ``not_checked`` without a
+                reference-only copy; a requested, eligible warm start can
+                still fit a copy for initialization in the guard case.
                 Otherwise, when the check is enabled and eligible, one
                 ``fit()`` of a copy supplies the reference (``"copy_fit"``),
                 which costs one extra least-squares fit per call, plus one
@@ -966,9 +968,11 @@ class BaseModel(BayesianMixin, ABC):
                 when the model is already fitted or the app wrote start values
                 onto it. A non-empty ``initial_values`` wins (the copy then
                 serves the reference only); an empty ``{}`` counts as not
-                given (on an unfitted model the note reads ``initial_values
-                given``; on a fitted or app-started model the fitted or app
-                note is recorded). If the copy cannot be made or fitted, does
+                given. When planning reaches that branch the note reads
+                ``initial_values given`` on an unfitted model and is the
+                fitted or app note on a fitted or app-started model; after an
+                early return (no free parameter, a guard) no such note is
+                set. If the copy cannot be made or fitted, does
                 not converge, has non-finite values or lies outside the
                 sampler's support, or its fit changes the parameter set
                 (``GeneralizedMaxwell`` drops modes), sampling starts cold and
