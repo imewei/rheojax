@@ -250,6 +250,10 @@ BayesianResult
    - ``inference_data``: ArviZ InferenceData object for advanced diagnostics
    - ``fit_check``: Fit-check verdict (``FitCheck``: ``status`` ``ok``/``suspect``/``not_checked``/``off``, ``reason``, ``bad_fraction``, per-part sample and reference error, ``reference_source``, warm-start ``init``) set by ``fit_bayesian``; see :doc:`/user_guide/03_advanced_topics/bayesian_inference`
 
+   **Methods:**
+
+   - ``to_transport()`` / ``from_transport(d)``: plain-data, picklable copy without the live sampler (``mcmc=None``); ``FitCheckError.result`` is built this way
+
 JAX Configuration
 -----------------
 

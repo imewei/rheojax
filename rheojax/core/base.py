@@ -914,26 +914,35 @@ class BaseModel(BayesianMixin, ABC):
                   parts) or have a non-finite prediction. ``"warn"`` issues a
                   ``FitCheckWarning`` (a ``RuntimeWarning``); ``"raise"``
                   raises ``FitCheckError``. Strong priors that disagree with
-                  the data are reported as suspect too.
+                  the data can trigger it when enough draws miss the
+                  reference.
                 * ``"not_checked"``: no verdict, with the reason in
                   ``result.fit_check.reason``: fewer than 4 distinct
                   abscissae per free parameter (real and imaginary parts each
                   count for complex data), all-zero data, no free parameter,
                   a reference fit that failed, did not converge, changed the
                   parameter set or lies outside the sampler's support, a
-                  model-specific guard, or an error inside the check. It
-                  neither warns nor raises, so ``"raise"`` fails on
-                  ``suspect`` only.
+                  matching fit snapshot that did not converge or lies outside
+                  the sampler's support, a model-specific guard, or an error
+                  inside the check. The status itself neither warns nor
+                  raises, so ``"raise"`` fails on ``suspect`` only.
                 * ``"off"``: the check was not requested.
 
-                The reference is the model's own fit values when it was fitted
-                on the same data and protocol (``reference_source`` is
-                ``"fitted"``, or ``"caller_values"`` when the app wrote them),
-                with no extra fit; otherwise one ``fit()`` of a copy
+                The reference is the model's own fit values, with no extra
+                fit, when the snapshot recorded by ``fit()`` matches this call
+                (same data, test mode, protocol inputs, likelihood space and
+                units, and each parameter's bounds, fixed flag, prior and
+                units) and the parameters still hold those values
+                (``reference_source`` is ``"fitted"``, or ``"caller_values"``
+                when the app wrote them); otherwise one ``fit()`` of a copy
                 (``"copy_fit"``), which costs one extra least-squares fit per
-                call, plus one forward evaluation per draw for scoring. The
-                check is one-sided (a poor reference lets a bad result pass;
-                it does not cause an alarm) and measures the curve fit
+                call, plus one forward evaluation per draw for scoring. Each
+                part (real, imaginary, log) is judged against its own
+                reference error: for fixed draws a larger reference RMS in a
+                part raises that part's cutoff, so a poor reference lowers
+                sensitivity within the part and does not create alarms there,
+                but a reference that is worse overall and better in one part
+                lowers that part's cutoff. The check measures the curve fit
                 in sample only: not predictive adequacy, noise parameters,
                 identification or global exploration. In linear space it is
                 an absolute-error check dominated by the large points, like
@@ -944,17 +953,26 @@ class BaseModel(BayesianMixin, ABC):
                 ``mcmc=None``).
             warm_start: If True, fit a copy of the model (same data, test mode
                 and protocol inputs) and start NUTS from its parameter values.
-                The model itself is left unchanged, and the copy fit is shared
-                with the reference of ``fit_check``. Skipped, with the reason
-                in ``result.fit_check.init.note``, when the model is already
-                fitted, ``initial_values`` are given, or the app wrote start
-                values onto it. If the copy cannot be made or fitted, or its
-                fit changes the parameter set (``GeneralizedMaxwell`` drops
-                modes), sampling starts cold and a ``RuntimeWarning`` says so.
+                The copy leaves the model's parameters and fitted flag
+                unchanged (the sampling call still updates its state as usual)
+                and its fit is shared with the reference of ``fit_check``.
+                Skipped, with the reason in ``result.fit_check.init.note``,
+                when the model is already fitted or the app wrote start values
+                onto it. A non-empty ``initial_values`` wins (the copy then
+                serves the reference only); an empty ``{}`` counts as not
+                given. If the copy cannot be made or fitted, does not
+                converge, has non-finite values or lies outside the sampler's
+                support, or its fit changes the parameter set
+                (``GeneralizedMaxwell`` drops modes), sampling starts cold and
+                a ``RuntimeWarning`` says so, even if the status ends
+                ``not_checked``.
                 Like ``fit()`` followed by ``fit_bayesian()``, it samples with
                 the warm-start NUTS defaults (``target_accept_prob=0.90``,
                 ``max_tree_depth=8``). Whether it was applied is in
-                ``result.fit_check.init`` (also with ``fit_check="off"``).
+                ``result.fit_check.init`` (also with ``fit_check="off"``);
+                ``applied`` is ``False`` in the skipped cases above, when the
+                copy's values were moved into the sampler's safe interval
+                and when NumPyro fell back to uniform initialisation.
             **nuts_kwargs: Additional arguments passed to NUTS sampler
                 (e.g., target_accept_prob, chain_method)
 
