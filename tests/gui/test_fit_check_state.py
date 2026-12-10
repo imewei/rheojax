@@ -589,3 +589,104 @@ def test_sample_fn_forwards_the_nlsq_snapshot(monkeypatch, with_reference):
     assert ("fit_reference" in seen) is with_reference
     if with_reference:
         assert seen["fit_reference"] == ref
+
+
+# -- round 3: payload truthiness at the hops, parameter coverage ---------------
+
+_ARRAY_PAYLOAD = np.array([1.0, 2.0])  # e.g. restored by the project codec
+
+
+def test_sample_fn_forwards_a_multi_element_array_untouched(monkeypatch):
+    from rheojax.gui.foundation.library import DatasetLibrary
+    from rheojax.gui.workspace.fit.fit_controller import _make_sample_fn
+
+    seen = {}
+    monkeypatch.setattr(
+        "rheojax.gui.workspace.fit.fit_controller.run_bayesian_isolated",
+        lambda *a, **k: seen.update(k) or {"posterior_samples": {}},
+    )
+    lib = DatasetLibrary()
+    lib.store_payload("d1", _relaxation())
+    st = FitState(
+        protocol="relaxation",
+        model_key="maxwell",
+        data_ref="d1",
+        nlsq_result={"params": {"G0": 1.0}, "fit_reference": _ARRAY_PAYLOAD},
+    )
+    _make_sample_fn(lib, st)({}, {"G0": 1.0}, {})  # no ValueError on truthiness
+    assert seen["fit_reference"] is _ARRAY_PAYLOAD
+
+
+def test_subprocess_body_forwards_a_multi_element_array_untouched(monkeypatch):
+    import queue
+
+    from rheojax.gui.jobs import subprocess_bayesian as sb
+
+    seen = {}
+
+    def fake_run_mcmc(self, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(BayesianService, "run_mcmc", fake_run_mcmc)
+    with pytest.raises(RuntimeError, match="stop"):
+        sb._run_bayesian_body(
+            "maxwell", _X, _Y, "relaxation", 1, 1, 1, None, {}, 0,
+            queue.Queue(), None, fit_reference=_ARRAY_PAYLOAD,
+        )  # fmt: skip
+    assert seen["fit_reference"] is _ARRAY_PAYLOAD
+
+
+def test_thread_worker_forwards_a_multi_element_array_untouched(monkeypatch):
+    from rheojax.gui.jobs.bayesian_worker import BayesianWorker
+
+    seen = {}
+
+    def fake_run_mcmc(self, *args, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(BayesianService, "run_mcmc", fake_run_mcmc)
+    worker = BayesianWorker(
+        model_name="maxwell",
+        data=_relaxation(),
+        num_warmup=1,
+        num_samples=1,
+        num_chains=1,
+        fit_reference=_ARRAY_PAYLOAD,
+    )
+    worker.run()  # the stop is reported through the error signal
+    assert seen["fit_reference"] is _ARRAY_PAYLOAD
+
+
+def test_array_payload_reaches_the_service_and_falls_back_to_a_copy_fit(monkeypatch):
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    calls = _count_fits(monkeypatch)
+    result = _sample(_ARRAY_PAYLOAD)
+    assert calls["fit"] == 1
+    assert result.fit_check["reference_source"] == "copy_fit"
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param({}, id="empty"),
+        pytest.param({"G0": 1.0e3}, id="subset"),
+        pytest.param({"G0": 1.0e3, "eta": 5.0e2, "extra": 1.0}, id="superset"),
+        pytest.param({"G0": 1.0e3, "tau": 5.0e2}, id="wrong-name"),
+    ],
+)
+def test_incomplete_parameter_map_with_a_false_flag_is_a_copy_fit(monkeypatch, values):
+    # The core reads the failure flag before comparing parameter names, so an
+    # unfiltered snapshot would read "not_checked" instead of fitting a copy.
+    if os.environ.get("RHEOJAX_SKIP_MCMC"):
+        pytest.skip("MCMC disabled via env")
+    calls = _count_fits(monkeypatch)
+    ref = {**_NLSQ["fit_reference"], "values": values, "converged": False}
+    result = _sample(ref)
+    assert calls["fit"] == 1
+    assert result.fit_check["reference_source"] == "copy_fit"
+    assert result.fit_check["status"] != "not_checked" or (
+        result.fit_check["reason"] != "reference fit did not converge"
+    )

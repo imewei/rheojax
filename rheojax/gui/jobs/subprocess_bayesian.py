@@ -279,7 +279,7 @@ def _run_bayesian_body(
         mcmc_kwargs["model_config"] = model_config
     if param_bounds:
         mcmc_kwargs["param_bounds"] = param_bounds
-    if fit_reference:
+    if fit_reference is not None:
         mcmc_kwargs["fit_reference"] = fit_reference
     if max_tree_depth is not None:
         mcmc_kwargs["max_tree_depth"] = max_tree_depth
