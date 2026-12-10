@@ -398,7 +398,7 @@ def _make_sample_fn(library, fit_state, active_jobs=None, status_bar=None):
                     # saved before the check existed (the core then fits a copy).
                     **(
                         {"fit_reference": nlsq["fit_reference"]}
-                        if nlsq.get("fit_reference")
+                        if nlsq.get("fit_reference") is not None
                         else {}
                     ),
                 ),

@@ -359,7 +359,7 @@ class BayesianWorker(QRunnable):
                 mcmc_kwargs["max_tree_depth"] = self._max_tree_depth
             if self._model_config:
                 mcmc_kwargs["model_config"] = self._model_config
-            if self._fit_reference:
+            if self._fit_reference is not None:
                 mcmc_kwargs["fit_reference"] = self._fit_reference
 
             # F-HL-005 fix: Pass fitted model state for stateful models

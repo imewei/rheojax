@@ -35,13 +35,16 @@ def _fit_check_dict(core_result: Any) -> dict[str, Any] | None:
     return dataclasses.asdict(check) if dataclasses.is_dataclass(check) else None
 
 
-def _valid_reference_payload(payload: Any) -> str | None:
+def _valid_reference_payload(payload: Any, names: Any) -> str | None:
     """Why ``payload`` is not a fit-time snapshot, or None when it is one.
 
     The shape ModelService exports: a mapping with a ``str`` key, ``values``
     mapping ``str`` to finite real numbers, and ``converged`` exactly a ``bool``
     or ``None`` (no coercion: ``"false"``, ``0`` or an array must not become a
-    trusted convergence flag).
+    trusted convergence flag). ``values`` must name exactly the model's
+    parameters (``names``): the core acts on a failure flag before it compares
+    names, so an incomplete map would read as ``not_checked`` instead of
+    leading to a copy fit.
     """
     if not isinstance(payload, Mapping):
         return "not a mapping"
@@ -58,6 +61,8 @@ def _valid_reference_payload(payload: Any) -> str | None:
             or not np.isfinite(value)
         ):
             return f"value for {name!r} is not a finite number"
+    if set(values) != set(names):
+        return "values do not name exactly the model's parameters"
     if "converged" not in payload:
         return "converged is missing"
     converged = payload["converged"]
@@ -66,7 +71,7 @@ def _valid_reference_payload(payload: Any) -> str | None:
     return None
 
 
-def _reference_from_payload(payload: Any) -> Any:
+def _reference_from_payload(payload: Any, names: Any) -> Any:
     """``FitReference`` from the NLSQ step's fit-time snapshot, or None.
 
     ``payload`` is the plain dict the fit step exported (values, key, converged
@@ -81,7 +86,7 @@ def _reference_from_payload(payload: Any) -> Any:
     if payload is None:
         return None
     try:
-        problem = _valid_reference_payload(payload)
+        problem = _valid_reference_payload(payload, names)
         if problem is not None:
             logger.warning(
                 "Ignoring malformed fit reference; the fit check will fit a copy",
@@ -387,7 +392,9 @@ class BayesianService:
             # Only start values the app wrote onto the model can be the
             # reference, and only with the snapshot of the fit that made them.
             if getattr(model, "_warm_start_applied", False):
-                model._fit_reference = _reference_from_payload(fit_reference)
+                model._fit_reference = _reference_from_payload(
+                    fit_reference, model.parameters
+                )
 
             from rheojax.core.fit_check import FitCheckWarning
 
