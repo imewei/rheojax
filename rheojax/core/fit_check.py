@@ -394,7 +394,8 @@ def evaluate(
     applies no floor (the calibrated rule above).
 
     ``n_values`` counts all observed values (real and imaginary parts each
-    count); each part holds ``n_values / n_parts`` of them. ``n_latent`` is
+    count; ``check_posterior`` leaves out rows repeating an abscissa); each
+    part holds ``n_values / n_parts`` of them. ``n_latent`` is
     the number of sampled parameters that shape the prediction, shared by all
     parts. Draws must be ordered chain by chain (as ``get_samples()``
     flattens them), ``n_chains`` dividing their number.
