@@ -46,6 +46,7 @@ def test_result_to_transport_round_trip():
         "diagnostics",
         "num_samples",
         "num_chains",
+        "model_comparison",
         "fit_check",
     }
     back = BayesianResult.from_transport(pickle.loads(pickle.dumps(payload)))
@@ -83,3 +84,29 @@ def test_bayesian_result_old_pickle_reads_none():
     old = BayesianResult.__new__(BayesianResult)  # built without the field
     assert "fit_check" not in vars(old)
     assert old.fit_check is None
+
+
+def test_transport_carries_model_comparison():
+    result = _result()
+    result.model_comparison = {"waic": 3.0}
+    back = BayesianResult.from_transport(result.to_transport())
+    assert back.model_comparison == {"waic": 3.0}
+    assert back == result
+    older = {k: v for k, v in result.to_transport().items() if k != "model_comparison"}
+    assert BayesianResult.from_transport(older).model_comparison == {}
+
+
+def test_legacy_pickle_equals_its_default_off_result():
+    """A result pickled before the field existed reads back as ``None`` and
+    compares equal to the same result with the default-off verdict."""
+    legacy = _result()
+    del legacy.__dict__["fit_check"]  # the state an older version pickled
+    back = pickle.loads(pickle.dumps(legacy))
+    assert "fit_check" not in vars(back)
+    assert back.fit_check is None
+    off = _result(FitCheck(status="off"))
+    assert back == off and off == back
+    assert back != _result(FitCheck(status="ok"))
+    # the same through a transport payload written before the field existed
+    payload = {k: v for k, v in off.to_transport().items() if k != "fit_check"}
+    assert BayesianResult.from_transport(payload) == off
