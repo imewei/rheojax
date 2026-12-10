@@ -672,7 +672,7 @@ result).
   values. A fitted model whose snapshot does not match still gets a copy fit
   for the reference, if the check is enabled and eligible.
 * If the copy cannot be made or fitted, does not converge, changes the
-  parameter set (``GeneralizedMaxwell`` can drop modes), has non-finite values
+  parameter set, has non-finite values
   or lies outside the sampler's support, sampling starts cold and a
   ``RuntimeWarning`` ("warm start skipped (...)") says so, even when the final
   status is ``not_checked``.
@@ -819,7 +819,8 @@ cold calls over 10%. Adding four GeneralizedMaxwell calls made on repeated
 data gives a mixed fresh/repeated-data pool with a median of 15.5% (16 of 24
 over 10%), and the multimode model was never checked on a cold call in the
 measured six-mode runs (the copy fit's default mode reduction changed the
-parameter set in all of them). The
+parameter set in all of them; the copy fit now keeps all modes, and those
+calls were not re-measured). The
 default therefore stays ``"off"``. Calling ``fit()`` first only moves the cost
 of the extra fit there; the calls that reused the fit snapshot cost 1 to 6% in
 the table.
@@ -900,13 +901,12 @@ Limits
   95% detection needed 12 residual degrees of freedom for a centre twice as
   far from the data as the reference and 30 for 1.25 times; that is the tested
   grid, not a minimum for other models.
-* **GeneralizedMaxwell.** On a cold call the copy fit uses ``fit()`` defaults,
-  whose mode reduction changes the parameter set: the call pays the copy fit,
-  ends ``not_checked`` (in every measured six-mode run), and
-  ``warm_start=True`` is dropped with a warning. Fit with
-  ``fit(optimization_factor=None)`` first to keep all modes and obtain a
-  checked verdict (a default ``fit()`` reduces the model and is checked on the
-  reduced model). Observed on that path, with 50 replicates per scenario (500
+* **GeneralizedMaxwell.** The check's own copy fit passes
+  ``optimization_factor=None``, so it keeps the sampler's modes and a cold
+  call gets a verdict (and the requested ``warm_start``); the public
+  ``fit()`` default, which reduces modes, is unchanged. A default ``fit()``
+  before sampling reduces the model, which is then checked on the reduced
+  model. Observed with ``fit(optimization_factor=None)`` first, with 50 replicates per scenario (500
   warm-up steps except 10 for the truncated warm-up scenario; 500 draws per
   chain and 4 chains in all): 0 of 50 suspect on the baseline (0 of 10
   among those whose relabelled R-hat was below 1.05; one-sided 95% upper bound

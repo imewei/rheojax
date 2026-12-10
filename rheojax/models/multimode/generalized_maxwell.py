@@ -236,6 +236,14 @@ class GeneralizedMaxwell(BaseModel):
 
         return dist.LogUniform(float(lower), float(upper))
 
+    def _fit_check_reference_fit_kwargs(self) -> dict:
+        """Keep every mode in the fit check's reference fit.
+
+        The public default reduces modes, which changes the parameter set the
+        sampler uses; the reference must be a fit of the sampled model.
+        """
+        return {"optimization_factor": None}
+
     def _fit(
         self,
         X: np.ndarray,

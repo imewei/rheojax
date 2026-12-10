@@ -739,3 +739,50 @@ def test_guard_free_setup_failure_keeps_the_setup_reason(monkeypatch):
     assert result.fit_check.status == "not_checked"
     assert result.fit_check.reason.startswith("fit check setup failed")
     assert "cannot copy" in result.fit_check.reason
+
+
+# --- GeneralizedMaxwell reference fit keeps the sampler's modes ------------
+
+
+def _single_mode_relaxation():
+    t = np.logspace(-2.0, 2.0, 40)
+    y = 10.0 + 1000.0 * np.exp(-t / 0.5)
+    return t, y * (1 + 0.005 * np.random.default_rng(1).standard_normal(t.size))
+
+
+def test_gmm_reference_fit_keeps_the_modes_the_public_fit_would_drop(monkeypatch):
+    from rheojax.models import GeneralizedMaxwell
+
+    t, y = _single_mode_relaxation()
+    public = GeneralizedMaxwell(n_modes=3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        public.fit(t, y, test_mode="relaxation")
+    assert public._n_modes < 3  # precondition: the default reduces modes here
+
+    seen = []
+    original = GeneralizedMaxwell._fit
+
+    def spy(self, *a, **k):
+        seen.append(k.get("optimization_factor", "default"))
+        return original(self, *a, **k)
+
+    monkeypatch.setattr(GeneralizedMaxwell, "_fit", spy)
+    model = GeneralizedMaxwell(n_modes=3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = model.fit_bayesian(
+            t,
+            y,
+            test_mode="relaxation",
+            fit_check="warn",
+            num_warmup=50,
+            num_samples=50,
+            num_chains=1,
+            progress_bar=False,
+        )
+    check = result.fit_check
+    assert check.status in ("ok", "suspect"), check.reason
+    assert check.reference_source == "copy_fit"
+    assert seen == [None]  # only the internal reference fit, never NUTS
+    assert model._n_modes == 3
