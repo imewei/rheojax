@@ -483,6 +483,318 @@ Indicates problematic posterior geometry:
 4. Verify model is appropriate for data
 5. Look at pair plot to identify problematic regions
 
+Fit Check and Warm Start
+========================
+
+R-hat and ESS compare chains with each other. They cannot see a result in
+which every chain agrees on a poor answer. A ``Zener`` model sampled without a
+prior ``fit()`` can do this: the sampled curves end up tens of times further
+from the data than a least-squares fit, with R-hat near 1 and no divergences.
+``fit_bayesian`` therefore has two options that address this case:
+
+``fit_check`` (``"off"`` by default, or ``"warn"``, ``"raise"``)
+   Scores every posterior draw against a least-squares reference and reports
+   whether the sampled curves are as close to the data as a plain fit can get.
+
+``warm_start`` (``False`` by default)
+   Fits a copy of the model on the same data and starts NUTS from the copy's
+   parameter values. The model itself is not changed.
+
+Example
+-------
+
+.. code-block:: python
+
+   import warnings
+
+   import numpy as np
+
+   from rheojax.core.fit_check import FitCheckWarning
+   from rheojax.models import Zener
+
+   # Synthetic Zener relaxation data, 1% noise
+   t = np.logspace(-2, 2, 30)
+   truth = Zener()
+   for name, value in {"Ge": 100.0, "Gm": 1000.0, "eta": 1000.0}.items():
+       truth.parameters.set_value(name, value)
+   rng = np.random.default_rng(0)
+   G = np.asarray(truth.predict(t, test_mode="relaxation"))
+   G = G * (1 + 0.01 * rng.standard_normal(t.size))
+
+   # Small run for speed; use the defaults (1000 / 2000 / 4) for real work
+   opts = dict(
+       test_mode="relaxation",
+       num_warmup=300,
+       num_samples=300,
+       num_chains=2,
+       seed=0,
+       progress_bar=False,
+   )
+
+   # Cold start, check on: a Zener started from its defaults can settle far
+   # from the data while R-hat stays near 1
+   with warnings.catch_warnings(record=True) as caught:
+       warnings.simplefilter("always")
+       result = Zener().fit_bayesian(t, G, fit_check="warn", **opts)
+   n_warned = sum(issubclass(w.category, FitCheckWarning) for w in caught)
+   print("cold:", result.fit_check.status, f"({n_warned} FitCheckWarning)")
+
+   # Same data, warm_start=True: NUTS starts from a least-squares fit of a copy
+   result = Zener().fit_bayesian(t, G, fit_check="warn", warm_start=True, **opts)
+   check = result.fit_check
+   print("warm:", check.status, "| reference:", check.reference_source)
+   print(f"bad draws: {check.bad_fraction:.1%} of {check.draws_scored}")
+   print("median RMS error, samples:", check.sample_error)
+   print("median RMS error, reference:", check.reference_error)
+   print("warm start applied:", check.init.applied)
+
+Output of this script (CPU, one run; the cold-start verdict depends on where
+the sampler lands, and the two chains of such a short run can also trigger the
+sampler's own convergence notice):
+
+.. code-block:: text
+
+   cold: suspect (1 FitCheckWarning)
+   warm: ok | reference: copy_fit
+   bad draws: 0.0% of 600
+   median RMS error, samples: {'real': 5.267178140075183}
+   median RMS error, reference: {'real': 5.464434085913763}
+   warm start applied: True
+
+What the Check Reports
+----------------------
+
+The verdict is ``result.fit_check`` (a ``FitCheck``). Its ``status`` is one of:
+
+``ok``
+   At most 2% of the posterior draws are bad.
+
+``suspect``
+   More than 2% of the draws are bad. A draw is bad when its error exceeds
+   what the reference's residuals allow (an F-test cut on the excess squared
+   error, level 0.9999 jointly over the real and imaginary parts) or its
+   prediction is not finite. Under ``"warn"`` a ``FitCheckWarning`` (a
+   ``RuntimeWarning`` subclass) is issued; under ``"raise"`` a
+   ``FitCheckError`` (a ``RuntimeError`` subclass) is raised. Strong priors
+   that disagree with the data are reported as ``suspect`` too.
+
+``not_checked``
+   There is no verdict; ``result.fit_check.reason`` says why (too little
+   data, all-zero data, no free parameter, a reference fit that failed, did
+   not converge or changed the parameter set, a model-specific guard, an error
+   inside the check). It neither warns nor raises: under ``"raise"`` only
+   ``suspect`` fails, and a ``not_checked`` run exits successfully.
+
+``off``
+   The check was not requested (the default).
+
+The draws are never lost. The result is stored on the model
+(``model._bayesian_result``) before any warning or error, and
+``FitCheckError.result`` carries it, rebuilt from plain data without the live
+sampler (``mcmc=None``), so it survives a process boundary. Besides ``status``
+and ``reason`` the verdict holds ``bad_fraction``, ``draws_scored``, the median
+RMS error of the samples and of the reference per part (``sample_error``,
+``reference_error``), ``reference_source`` and ``init`` (whether a warm start
+was requested, attempted and applied, with a ``note``).
+
+**Scope.** The check compares the sampled curves with a least-squares
+reference *in sample*. It does not judge the noise parameters, whether the
+parameters are identified, global exploration of the posterior, or predictive
+adequacy, and a wrong model that the fit and the sampler handle equally well
+passes. It is one-sided: a poor reference lets a bad result pass, it never
+causes an alarm. In linear space the error is absolute and dominated by the
+large points, as in the likelihood; use ``likelihood_space="log"`` (positive
+data) for a relative check.
+
+**Reference.** A model that was fitted on the same data and protocol supplies
+its own fit values (``reference_source`` ``"fitted"``; ``"caller_values"``
+when the app wrote them), at no extra fit. Otherwise one ``fit()`` of a copy
+supplies it (``"copy_fit"``). Reference and draws are scored through the same
+forward function the sampler used. The copy fit is shared with
+``warm_start=True``, so a warm-started run pays it once.
+
+Warm Start
+----------
+
+``warm_start=True`` is skipped, with the reason in
+``result.fit_check.init.note``, when the model is already fitted,
+``initial_values`` are given, or the app wrote start values onto the model. If
+the copy cannot be made or fitted, or its fit changes the parameter set
+(``GeneralizedMaxwell`` can drop modes), sampling starts cold and a
+``RuntimeWarning`` says so. It only provides starting values: anything else
+``fit()`` learns is not transferred, so the result can differ slightly from
+calling ``fit()`` and then ``fit_bayesian()``. Like that sequence, it samples
+with the warm-start NUTS defaults (``target_accept_prob=0.90``,
+``max_tree_depth=8``).
+
+In ``Pipeline.fit_bayesian`` the pipeline-level ``warm_start`` (default
+``True``) is now also passed to an unfitted model, however it was resolved
+(``model="<name>"``, an instance, or an unfitted last model): the model fits a
+copy and NUTS starts from it. Before, such a call started from the model's
+defaults. ``warm_start=False`` there still builds midpoint start values.
+
+Command Line, YAML and App
+--------------------------
+
+**Command line.** ``rheojax bayesian --fit-check {warn,raise,off}`` (default
+``off``). The verdict is in the output: the ``fit_check`` object of the JSON
+output and a ``Fit check:`` block in the text output. Under ``raise`` with a
+``suspect`` result the output is written as usual and the command then exits
+with code 1; ``not_checked`` exits with 0. The raw draws are not part of that
+output. By default the command runs an NLSQ fit first (``--warm-start``), so
+the model is fitted before sampling; with ``--no-warm-start`` a copy is fitted
+for the reference.
+
+**YAML pipelines.** ``fit_check`` is accepted on ``bayesian`` steps and in
+``defaults``. A plain ``off`` (which YAML reads as ``false``) means ``"off"``.
+An invalid value fails when the pipeline is built, before data are loaded.
+Under ``raise`` a ``suspect`` result does not stop the remaining steps: they
+run (an ``export`` step writes its file), then the pipeline fails with
+``Pipeline execution failed: <message>`` and exit code 1. Raw draws persist
+only through a directory export (``posterior_samples.npz``); an Excel export
+holds summaries only.
+
+.. code-block:: yaml
+
+   version: "1"
+   name: checked bayesian fit
+   steps:
+     - type: load
+       file: relaxation.csv
+     - type: fit
+       model: zener
+     - type: bayesian
+       fit_check: raise
+       num_samples: 1000
+     - type: export
+       output: results/
+
+Batch replay (``BatchPipeline``) re-applies the template's ``fit_check`` and
+``likelihood_space``; a ``FitCheckError`` marks that file as failed and keeps
+its result reachable as ``batch.errors[i][1].result``.
+
+**App.** The app always runs ``fit_check="warn"``; it does not stop on the
+verdict. When the status is ``suspect`` the Diagnostics tab shows one warning
+line, ``fit check: suspect`` followed by the reason. Other statuses show
+nothing.
+
+Cost and the Default
+--------------------
+
+The default is ``"off"``. A check costs the scoring pass (one forward
+evaluation per draw) plus, when there is no fit to reuse, one extra
+``fit()``. The table gives the extra time as a percentage of the same call's
+sampling time (1000 warm-up, 2000 draws, 4 chains, CPU, 2% noise, a shared and
+loaded host; one measurement campaign, not a benchmark).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 24 24 22
+
+   * - Model
+     - Cold call (copy fit)
+     - Fitted call (fit reused)
+     - Cold verdict
+   * - Maxwell, relaxation
+     - 15.7% (27.1% on the first call of a process)
+     - 5.9%
+     - ok
+   * - Zener, oscillation
+     - 7.9% (20.3% on the first call)
+     - 3.0%
+     - ok (1 of 10 calls suspect: one chain stuck)
+   * - Classical models pooled (Maxwell, Zener)
+     - median 17.3%; 15 of 20 calls over 10%
+     - -
+     -
+   * - GeneralizedMaxwell, 6 modes
+     - 6.1% (11.8% first warn call of a second process)
+     - 1.9%
+     - always ``not_checked``
+   * - HebraudLequeux, flow curve
+     - 1.9% (3.2%)
+     - 1.1%
+     - ok
+   * - GiesekusSingleMode, startup (ODE)
+     - 39% (50%)
+     - 20% (copy fit; see Limits)
+     - ok
+   * - LatticeEPM (L=8)
+     - not measured at 2000 x 4; see Limits
+     - -
+     - ok (10 warm-up, 10 draws, 1 chain)
+
+The Maxwell and Zener rows use new data on every call; the GeneralizedMaxwell,
+HebraudLequeux and Giesekus rows re-sample one data set, which lets compile
+caches hit and makes their cold figures lower than a user sampling new data
+would see. Scoring 8000 draws on 1000 data values grows the process by less
+than 8 MiB and takes 0.1 to 0.3 s.
+
+The criterion for switching the default to ``"warn"`` was a median extra cost
+on a cold call under 10% of sampling time for the classical and multimode
+models. It is not met: the pooled cold median is 17.3% for the classical
+models and 15.5% for classical plus multimode (16 of 24 calls over 10%), and
+the multimode model is never checked on a cold call. The default therefore
+stays ``"off"``. Calling ``fit()`` first only moves the cost of the extra fit
+there; a call that reuses the fit snapshot costs 1 to 6% in the table.
+
+Limits
+------
+
+* **HebraudLequeux.** The reference is the model's own ``fit()``, which fits
+  log stress. On the flow curve near yield (10 seeds) it was 1.00 to 1.94
+  times (median 1.12) as far from the data as the best curve the sampler's
+  likelihood admits. A looser reference lowers sensitivity: a posterior up to
+  about twice as far from the data as that optimum can pass. No false alarm
+  was seen (10 of 10 ``ok``). Creep near yield showed no gap (1.0001 on 15 of
+  15), but that window is elastic-dominated; relaxation, startup and LAOS were
+  not measured.
+* **HebraudLequeux, stale time axis.** With ``jit_model_args=True`` the
+  sampler's time grid follows the ``t_max`` stored by the last fit, not the
+  data. For a record whose end differs from the fit's, the check is
+  ``not_checked`` with that reason. With ``jit_model_args=False`` the same
+  data are checked. Measured for creep.
+* **Precision floor.** The variance term uses at least ``REFERENCE_FLOOR =
+  1e-3`` times the RMS of each part (an absolute 1e-3 in log space), so
+  noise-free data do not make every draw look bad. It is active only at about
+  0.1% relative noise or less; at 1%, 3% and 10% noise the reference error was
+  never under the floor (0 of 150 seeds per level). It is a pooled RMS-level
+  tolerance, not a per-point bound: in linear space a miss confined to small
+  points of a wide-range curve can pass (use ``likelihood_space="log"``).
+* **Small data.** The check needs at least ``DATA_PER_LATENT = 4`` distinct
+  abscissae per free parameter (real and imaginary parts each count), else
+  ``not_checked``. The gate is evaluated after sampling, so a data set that is
+  too small still pays for a copy fit. With 3 to 8 distinct points per
+  parameter no false alarm was seen (0 of 145 runs at 3, 0 of 410 at 4 to 8); with 2 per
+  parameter 5 of 60 (Maxwell) and 6 of 60 (Zener) runs were flagged, mostly
+  runs whose chains disagree. Power depends on the residual degrees of
+  freedom: 12 are needed to catch a centre twice as far from the data as the
+  reference, 30 for 1.25 times.
+* **GeneralizedMaxwell.** On a cold call the copy fit uses ``fit()`` defaults,
+  whose mode reduction changes the parameter set: the call pays the copy fit,
+  ends ``not_checked``, and ``warm_start=True`` is dropped with a warning. Fit
+  with ``fit(optimization_factor=None)`` first to keep all modes and obtain a
+  checked verdict (a default ``fit()`` reduces the model and is checked on the
+  reduced model). On that path 50 replicates of a 6-mode model (500 warm-up,
+  500 draws, 4 chains) gave 0 false alarms (95% upper bound 5.8%); runs broken by a truncated warm-up were
+  flagged in 44 of 50, and a prior on the wrong scale in 50 of 50. The worst
+  healthy run had 1.75% bad draws against the 2% cut, and 6 truncated runs
+  stayed ``ok`` at 1.35 to 1.8%, so the margin is thin. R-hat of this model is
+  2 to 8 on these data, so ``ok`` means "draws as good as the reference", not
+  "converged".
+* **ODE models.** When ``fit()`` does not record its protocol arguments (seen
+  with ``GiesekusSingleMode`` and ``gamma_dot``) the fit snapshot cannot be
+  matched, and every fit-then-sample call fits a copy (20% of sampling time in
+  the Giesekus row above). The verdict is unaffected. Other ODE models were
+  not surveyed.
+* **App.** The app's default NUTS priors (suggestions written as parameter
+  priors) are part of the reference key, so for 57 of 59 models the fit
+  snapshot is not reused and a copy is fitted; it starts from the NLSQ values
+  and costs less than a cold copy fit. Not measured through the app itself.
+* **LatticeEPM.** Not measured at 2000 x 4 (hours per call). Pieces: a copy fit
+  of 5.6 to 8.9 s and scoring 8000 draws in 31.6 s, against a sampler that
+  needed 792 s for a 10-warm-up, 10-draw, 1-chain run from defaults.
+
 Best Practices
 ==============
 

@@ -248,6 +248,7 @@ BayesianResult
    - ``waic``: WAIC model comparison metric (if computed)
    - ``loo``: LOO cross-validation metric (if computed)
    - ``inference_data``: ArviZ InferenceData object for advanced diagnostics
+   - ``fit_check``: Fit-check verdict (``FitCheck``: ``status`` ``ok``/``suspect``/``not_checked``/``off``, ``reason``, ``bad_fraction``, per-part sample and reference error, ``reference_source``, warm-start ``init``) set by ``fit_bayesian``; see :doc:`/user_guide/03_advanced_topics/bayesian_inference`
 
 JAX Configuration
 -----------------
