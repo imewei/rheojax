@@ -69,7 +69,8 @@ class BayesianResult:
         fit_check: Verdict of the fit check (``FitCheck``) set by
             ``BaseModel.fit_bayesian``; ``None`` when no check was run (a
             result built elsewhere, or loaded from an older pickle). Results
-            compare equal only if their check statuses match.
+            compare equal only if their check statuses match; ``None`` counts
+            as ``"off"``.
         _inference_data: Cached ArviZ InferenceData object. Automatically
             created on first access via to_inference_data(). Do not set manually.
 
@@ -136,8 +137,10 @@ class BayesianResult:
             and self.num_samples == other.num_samples
             and self.num_chains == other.num_chains
             and self.model_comparison == other.model_comparison
-            and getattr(self.fit_check, "status", None)
-            == getattr(other.fit_check, "status", None)
+            # No verdict (None: an older or externally built result) is the
+            # default-off verdict.
+            and getattr(self.fit_check, "status", "off")
+            == getattr(other.fit_check, "status", "off")
         )
 
     def to_transport(self) -> dict:
@@ -156,6 +159,7 @@ class BayesianResult:
             "diagnostics": copy.deepcopy(dict(self.diagnostics)),
             "num_samples": int(self.num_samples),
             "num_chains": int(self.num_chains),
+            "model_comparison": copy.deepcopy(dict(self.model_comparison)),
             "fit_check": (
                 None if self.fit_check is None else dataclasses.asdict(self.fit_check)
             ),
@@ -183,6 +187,8 @@ class BayesianResult:
             diagnostics=copy.deepcopy(d["diagnostics"]),
             num_samples=d["num_samples"],
             num_chains=d["num_chains"],
+            # absent from payloads written before it was transported
+            model_comparison=copy.deepcopy(dict(d.get("model_comparison") or {})),
             fit_check=check,
         )
 
