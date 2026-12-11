@@ -1319,3 +1319,63 @@ def test_optimizer_options_saved_on_the_template_reach_the_implicit_fits_optimiz
     assert seen["compute_diagnostics"] is True
     assert seen["compute_covariance"] is False
     assert "gamma_0" not in seen
+
+
+# --- final review, round 6 -----------------------------------------------------
+
+
+def _two_field_callable():
+    from typing import NamedTuple
+
+    class Hook(NamedTuple):  # a tuple subclass that cannot be rebuilt from one iterable
+        label: str
+        sink: list
+
+        def __call__(self, *_a, **_k):
+            self.sink.append(1)
+
+    return Hook("progress", [])
+
+
+def _self_containing_callable():
+    class Hook(list):
+        def __call__(self, *_a, **_k):
+            self.append(1)
+
+    hook = Hook()
+    hook.append(hook)  # contains itself
+    return hook
+
+
+@pytest.mark.parametrize(
+    "make", [_two_field_callable, _self_containing_callable], ids=["namedtuple", "self"]
+)
+def test_unusual_callables_still_reach_the_optimizer_through_pipeline_fit(
+    monkeypatch, make
+):
+    """Recording a step must not reject a kwarg the direct call accepts."""
+    seen = []
+    original = Zener.fit
+
+    def fit(self, x, y, **k):
+        seen.append(k.get("callback"))
+        k.pop("callback", None)
+        return original(self, x, y, **k)
+
+    monkeypatch.setattr(Zener, "fit", fit)
+    hook = make()
+    pipeline = Pipeline(relaxation_data()).fit(
+        "zener", test_mode="relaxation", callback=hook, extra=[hook]
+    )
+    assert seen == [hook]
+    assert pipeline.steps[-1][2]["callback"] is hook
+
+
+def test_snapshot_falls_back_per_value_and_survives_a_cycle():
+    from rheojax.pipeline.base import _snapshot
+
+    cyclic: list = []
+    cyclic.append(cyclic)  # not callable, contains itself
+    out = _snapshot({"a": np.arange(3), "cycle": cyclic, "hook": _two_field_callable()})
+    assert out["a"].tolist() == [0, 1, 2]
+    assert out["cycle"] is not None

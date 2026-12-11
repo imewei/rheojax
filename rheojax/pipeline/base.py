@@ -110,21 +110,24 @@ def apply_warm_start_policy(model: Any, use_warm_start: bool, kwargs: dict) -> N
     kwargs.setdefault("initial_values", midpoint_values)
 
 
-def _snapshot(value: Any) -> Any:
+def _snapshot(value: Any, _active: frozenset[int] = frozenset()) -> Any:
     """An independent copy of data-like ``value``; never raises.
 
-    Mappings, lists, tuples and arrays are copied element by element. A
-    callable (a progress callback holding a lock, say) or anything else that
-    cannot be copied is kept by reference, so recording a step cannot reject a
-    kwarg the direct call accepts.
+    Callables are kept by reference (checked first, so a callable container is
+    never rebuilt). Mappings, lists, tuples and arrays are copied element by
+    element; a container met again inside itself, or any value whose copy
+    raises (a lock, a tuple subclass with its own constructor, ...), is kept
+    by reference, so recording a step cannot reject a kwarg the direct call
+    accepts.
     """
-    if isinstance(value, dict):
-        return {k: _snapshot(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return type(value)(_snapshot(v) for v in value)
-    if callable(value):
-        return value
     try:
+        if callable(value) or id(value) in _active:
+            return value
+        inner = _active | {id(value)}
+        if isinstance(value, dict):
+            return {k: _snapshot(v, inner) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return type(value)(_snapshot(v, inner) for v in value)
         return copy.deepcopy(value)
     except Exception:  # noqa: BLE001 - not safely copyable: keep the reference
         return value
