@@ -1476,3 +1476,134 @@ def test_snapshot_never_raises_and_equals_the_deepcopy_when_one_exists(name):
         return a == b or type(a) is type(b)
 
     assert same(out, expected)
+
+
+# --- PR review fixes -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bad", [{"warm_start": "false"}, {"warm_start": 1}, {"fit_check": "bogus"}]
+)
+@pytest.mark.parametrize("cls_name", ["Pipeline", "BayesianPipeline"])
+def test_pipelines_reject_bad_options_before_any_state(cls_name, bad, monkeypatch):
+    from rheojax.pipeline import BayesianPipeline
+
+    cls = {"Pipeline": Pipeline, "BayesianPipeline": BayesianPipeline}[cls_name]
+    called = []
+    monkeypatch.setattr(Zener, "fit_bayesian", lambda *a, **k: called.append(k))
+    pipeline = cls(relaxation_data())
+    if cls is BayesianPipeline:
+        pipeline.fit_nlsq("zener")
+        n_steps = len(pipeline.steps)
+        with pytest.raises(ValueError, match="fit_check|warm_start"):
+            pipeline.fit_bayesian(**bad, **KW)
+    else:
+        n_steps = 0
+        with pytest.raises(ValueError, match="fit_check|warm_start"):
+            pipeline.fit_bayesian(model="zener", **bad, **KW)
+    assert called == []
+    assert len(pipeline.steps) == n_steps
+
+
+def test_yaml_bad_warm_start_is_rejected(in_tmp_yaml):
+    from rheojax.cli._yaml_schema import load_config, validate_config
+
+    with pytest.raises(ValueError, match="warm_start must be a bool"):
+        validate_config(load_config(in_tmp_yaml))
+
+
+@pytest.fixture
+def in_tmp_yaml(tmp_path):
+    import yaml
+
+    cfg = {
+        "version": "1",
+        "name": "bad warm start",
+        "steps": [
+            {"type": "load", "file": "relax.csv", "x_col": "t", "y_col": "G"},
+            {"type": "fit", "model": "zener"},
+            {"type": "bayesian", "warm_start": "false"},
+        ],
+    }
+    path = tmp_path / "pipeline.yaml"
+    path.write_text(yaml.safe_dump(cfg))
+    (tmp_path / "relax.csv").write_text("t,G\n1,1\n2,1\n")
+    return path
+
+
+def test_batch_failed_second_bayesian_step_leaves_no_stale_verdict(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    def fake(_self, _x, _y, **k):
+        if k.get("likelihood_space") == "bogus":
+            raise ValueError("bad likelihood_space")
+        return SimpleNamespace(
+            fit_check=SimpleNamespace(status="suspect", reason="far start")
+        )
+
+    monkeypatch.setattr(Zener, "fit_bayesian", fake)
+    model = Zener()
+    model._last_fit_kwargs = {"test_mode": "relaxation"}
+    template = Pipeline(relaxation_data())
+    template.steps = [
+        ("fit", model),
+        ("fit_bayesian", model, {"fit_check": "warn"}),
+        ("fit_bayesian", model, {"likelihood_space": "bogus"}),
+    ]
+    clones = []
+    clone = BatchPipeline._clone_pipeline
+    monkeypatch.setattr(
+        BatchPipeline,
+        "_clone_pipeline",
+        lambda self, p: clones.append(clone(self, p)) or clones[-1],
+    )
+    batch = replay(template, write_csvs(tmp_path, ["a"]))
+    ((_, _, metrics),) = batch.results
+    (pipeline,) = clones
+    assert metrics["bayesian_replay_failed"] is True
+    assert "bayesian_completed" not in metrics
+    assert "fit_check_status" not in metrics
+    assert pipeline._last_bayesian_result is None
+
+
+def _check_error(label):
+    return FitCheckError(label, object(), {})
+
+
+def test_builder_attaches_held_fit_check_error_to_a_later_failure(monkeypatch):
+    from rheojax.pipeline import PipelineBuilder
+
+    def raising_fit_bayesian(_self, **_k):
+        raise _check_error("first check failed")
+
+    def failing_export(_self, *_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Pipeline, "fit_bayesian", raising_fit_bayesian)
+    monkeypatch.setattr(Pipeline, "export", failing_export)
+    builder = PipelineBuilder()
+    builder.steps = [
+        ("bayesian", {"fit_check": "raise"}),
+        ("export", {"output_path": "x"}),
+    ]
+    with pytest.raises(OSError, match="disk full") as info:
+        builder._execute_steps(Pipeline())
+    assert any("first check failed" in n for n in info.value.__notes__)
+
+
+def test_builder_keeps_the_first_of_two_fit_check_errors(monkeypatch):
+    from rheojax.pipeline import PipelineBuilder
+
+    errors = iter([_check_error("first"), _check_error("second")])
+
+    def raising_fit_bayesian(_self, **_k):
+        raise next(errors)
+
+    monkeypatch.setattr(Pipeline, "fit_bayesian", raising_fit_bayesian)
+    builder = PipelineBuilder()
+    builder.steps = [("bayesian", {}), ("bayesian", {})]
+    with pytest.raises(FitCheckError, match="first") as info:
+        builder._execute_steps(Pipeline())
+    assert any("second" in n for n in info.value.__notes__)

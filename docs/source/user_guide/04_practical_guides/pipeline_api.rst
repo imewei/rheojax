@@ -485,6 +485,13 @@ template must itself be complete (a ``load`` followed by the steps to
 repeat); each file replaces its data. Each result is a tuple
 ``(path, RheoData, metrics)``.
 
+A ``fit_bayesian`` step replays only these options: the sampling counts
+(``num_warmup``, ``num_samples``, ``num_chains``), ``seed``,
+``target_accept_prob``, ``fit_check``, ``likelihood_space``, ``warm_start``,
+explicit ``initial_values``, ``test_mode`` and the experiment inputs. Other
+NUTS options (``max_tree_depth``, ``dense_mass``, ``chain_method``, ...) are
+not replayed; the replayed run uses their defaults.
+
 .. code-block:: python
 
    from rheojax.pipeline import BatchPipeline, Pipeline

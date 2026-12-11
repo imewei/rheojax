@@ -155,7 +155,9 @@ def config_to_builder(config: PipelineConfig) -> PipelineBuilder:
         elif step_type == "bayesian":
             normalize_fit_check(merged)  # also covers command-line overrides
             # Reject a bad value now rather than after the data has loaded.
-            validate_options(merged.get("fit_check", "off"), True)
+            validate_options(
+                merged.get("fit_check", "off"), merged.get("warm_start", True)
+            )
             builder.add_bayesian_step(**merged)
 
         elif step_type == "export":

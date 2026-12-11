@@ -162,10 +162,17 @@ class PipelineBuilder:
             num_samples: Number of posterior samples per chain
             num_chains: Number of MCMC chains
             seed: Random seed for reproducibility
-            warm_start: Whether to use NLSQ results as initial values
-            **kwargs: Additional arguments for fit_bayesian(), e.g.
-                ``fit_check="raise"``. A suspect fit check does not stop the
-                later steps; the ``FitCheckError`` is raised after the last.
+            warm_start: Default ``True``. On an unfitted model, fits a copy
+                first and starts NUTS from its values
+                (``apply_warm_start_policy``); a fitted model starts from its
+                fit values. ``False`` starts from the parameter bounds'
+                midpoints unless ``initial_values`` are given.
+            **kwargs: Passed to ``Pipeline.fit_bayesian`` and from there to
+                ``model.fit_bayesian`` (NUTS options, ``initial_values``,
+                ``test_mode``), e.g. ``fit_check="raise"``. A suspect fit check
+                does not stop the later steps; the ``FitCheckError`` is raised
+                after the last, with the failures of any later step attached
+                as notes.
                 Under ``raise`` the raw draws persist only through a directory
                 export (``results/posterior_samples.npz``); an Excel export
                 holds summaries only.
@@ -289,7 +296,28 @@ class PipelineBuilder:
             explicit ``magnitude`` declaration (a real single column holds
             |G*|); the key is consumed here and never forwarded to the model.
         """
-        check_error: FitCheckError | None = None
+        held: list[FitCheckError] = []
+        try:
+            self._run_steps(pipeline, held, on_step, step_guard)
+        except Exception as exc:
+            # A step failed after a fit check had already failed: keep that
+            # failure visible on the error that propagates.
+            for h in held:
+                exc.add_note(f"An earlier fit check failed: {h}")
+            raise
+        if held:
+            for later in held[1:]:
+                held[0].add_note(f"A later fit check also failed: {later}")
+            raise held[0]
+
+    def _run_steps(
+        self,
+        pipeline: Pipeline,
+        held: list[FitCheckError],
+        on_step: Callable[[int, str], None] | None,
+        step_guard: Callable[[str, Pipeline, dict[str, Any], bool], None] | None,
+    ) -> None:
+        """Run the steps; a ``FitCheckError`` is appended to ``held``, not raised."""
         for i, (step_type, step_kwargs) in enumerate(self.steps):
             if on_step is not None:
                 on_step(i, step_type)
@@ -320,7 +348,7 @@ class PipelineBuilder:
                 except FitCheckError as e:
                     # Keep going so later export steps still write the draws;
                     # the error is re-raised after the last step.
-                    check_error = e
+                    held.append(e)
             elif step_type == "export":
                 output_path = kwargs.pop("output_path")
                 pipeline.export(output_path, **kwargs)
@@ -328,8 +356,6 @@ class PipelineBuilder:
                 pipeline.plot(**kwargs)
             elif step_type == "save":
                 pipeline.save(**kwargs)
-        if check_error is not None:
-            raise check_error
 
     def _validate_pipeline(self):
         """Validate pipeline construction.

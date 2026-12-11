@@ -31,6 +31,7 @@ from rheojax.io.writers.excel_writer import sanitize_excel_cell
 from rheojax.logging import get_logger, log_fit, log_pipeline_stage
 from rheojax.pipeline.base import (
     BAYESIAN_REPLAY_KEYS,
+    BayesianStepOptions,
     Pipeline,
     _snapshot,
     apply_warm_start_policy,
@@ -635,13 +636,22 @@ class BatchPipeline:
                     continue
                 # The step's own recorded options; a 2-tuple step (recorded
                 # before per-step options) falls back to the model's copy.
-                _template_bayes = (
+                _template_bayes: BayesianStepOptions | None = (
                     _step[2]
                     if len(_step) > 2
                     else getattr(step_obj, "_last_bayesian_kwargs", None)
                 )
                 if _template_bayes is not None:
                     reject_removed_options(dict(_template_bayes))
+                # An earlier Bayesian step's result and verdict must not
+                # outlive this step if it fails.
+                for _stale in (
+                    "bayesian_completed",
+                    "fit_check_status",
+                    "fit_check_reason",
+                ):
+                    metrics.pop(_stale, None)
+                pipeline._last_bayesian_result = None
                 # No model replayed for this template model (named-only
                 # template, or an explicit switch to another instance): copy
                 # the configured template model and replay an implicit NLSQ fit

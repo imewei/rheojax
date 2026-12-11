@@ -385,7 +385,9 @@ def validate_config(config: PipelineConfig) -> list[str]:
             try:
                 from rheojax.core.fit_check import validate_options  # noqa: PLC0415
 
-                validate_options("off" if _fc is False else _fc, True)
+                validate_options(
+                    "off" if _fc is False else _fc, effective.get("warm_start", True)
+                )
             except ValueError as exc:
                 errors.append(f"{step_label} (bayesian): {exc}")
             for key, (lo, hi) in BAYESIAN_PARAM_LIMITS.items():

@@ -16,7 +16,7 @@ Example:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -25,19 +25,17 @@ from rheojax.core._validation import reject_removed_options
 from rheojax.core.arviz_utils import arviz_figure, arviz_plot_kwargs, import_arviz
 from rheojax.core.base import BaseModel
 from rheojax.core.data import angular_frequency_x
-from rheojax.core.fit_check import FitCheckError
+from rheojax.core.fit_check import FitCheckError, validate_options
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry
 from rheojax.core.test_modes import drop_unknown_test_mode
 from rheojax.logging import get_logger, log_bayesian, log_fit
 from rheojax.pipeline.base import (
-    BAYESIAN_REPLAY_KEYS,
     Pipeline,
+    _bayesian_replay_options,
     _fit_step_options,
     _is_jax_array,
     _mode_label,
-    _protocol_inputs,
-    _snapshot,
     check_flow_quantity,
     resolve_data_test_mode,
 )
@@ -232,6 +230,9 @@ class BayesianPipeline(Pipeline):
         num_samples: int = 2000,
         num_warmup: int = 1000,
         num_chains: int = 4,
+        *,
+        fit_check: Literal["off", "warn", "raise"] | None = None,
+        warm_start: bool = False,
         **nuts_kwargs,
     ) -> BayesianPipeline:
         """Perform Bayesian inference using NumPyro NUTS sampler.
@@ -252,14 +253,27 @@ class BayesianPipeline(Pipeline):
                 enable proper R-hat computation and parallel execution.
                 Chain method is auto-selected: 'parallel' on multi-GPU,
                 'vectorized' on single GPU/CPU.
-            **nuts_kwargs: Additional arguments passed to NUTS sampler
-                (e.g., target_accept_prob, chain_method)
+            fit_check: ``"off"``, ``"warn"`` or ``"raise"``; ``None`` (the
+                default) leaves the choice to ``model.fit_bayesian`` (off).
+            warm_start: Default ``False``, as in ``model.fit_bayesian``. On an
+                unfitted model, ``True`` fits a copy first and starts NUTS from
+                its values; a fitted model always starts from its NLSQ values.
+                Unlike ``Pipeline.fit_bayesian``, ``False`` does not switch to
+                midpoint starts.
+            **nuts_kwargs: Passed to ``model.fit_bayesian`` (NUTS options such
+                as ``target_accept_prob`` and ``chain_method``,
+                ``initial_values``, ``test_mode``).
 
         Returns:
             self for method chaining
 
         Raises:
-            ValueError: If no model has been fitted with fit_nlsq()
+            ValueError: If no model has been fitted with fit_nlsq(), or
+                ``fit_check`` is not ``"off"``, ``"warn"`` or ``"raise"``, or
+                ``warm_start`` is not a bool.
+            FitCheckError: ``fit_check="raise"`` and the check found the
+                result suspect. The result is recorded first, then the error
+                is re-raised.
 
         Example:
             >>> pipeline.fit_nlsq('maxwell').fit_bayesian(num_samples=2000)
@@ -271,6 +285,7 @@ class BayesianPipeline(Pipeline):
             ...     target_accept_prob=0.9
             ... )
         """
+        validate_options("off" if fit_check is None else fit_check, warm_start)
         drop_unknown_test_mode(nuts_kwargs)
         if self._last_model is None:
             logger.error("No model fitted before Bayesian inference")
@@ -284,6 +299,8 @@ class BayesianPipeline(Pipeline):
             raise ValueError("No data loaded. Call load() first.")
 
         reject_removed_options(nuts_kwargs)
+        if fit_check is not None:
+            nuts_kwargs["fit_check"] = fit_check
 
         if self.data.x is None:
             raise ValueError("No data loaded. Call load() first.")
@@ -339,6 +356,8 @@ class BayesianPipeline(Pipeline):
                 "num_chains": num_chains,
                 "initial_values": initial_values,
             }
+            if warm_start:  # the model's own default is False
+                _bay_kwargs["warm_start"] = True
             _bay_kwargs.update(nuts_kwargs)
             try:
                 result = self._last_model.fit_bayesian(X, y, **_bay_kwargs)
@@ -394,21 +413,12 @@ class BayesianPipeline(Pipeline):
         """Publish a result and record the options a batch replay re-applies."""
         self._bayesian_result = result
         self._diagnostics = result.diagnostics
-        options = {
-            "num_warmup": num_warmup,
-            "num_samples": num_samples,
-            "num_chains": num_chains,
-            **{k: v for k, v in nuts_kwargs.items() if k in BAYESIAN_REPLAY_KEYS},
-        }
-        if "initial_values" in nuts_kwargs:  # caller's, copied; None is kept
-            given = nuts_kwargs["initial_values"]
-            options["initial_values"] = (
-                None if given is None else _snapshot(dict(given))
-            )
-        if nuts_kwargs.get("test_mode") is not None:
-            options["test_mode"] = _mode_label(nuts_kwargs["test_mode"])
-        if inputs := _protocol_inputs(nuts_kwargs):  # the caller's own inputs
-            options["inputs"] = inputs
+        options = _bayesian_replay_options(
+            nuts_kwargs,
+            num_warmup=num_warmup,
+            num_samples=num_samples,
+            num_chains=num_chains,
+        )
         self._last_model._last_bayesian_kwargs = dict(options)
         # Per-step options: a later call on the same model cannot rewrite them.
         self.steps.append(("fit_bayesian", self._last_model, options))
