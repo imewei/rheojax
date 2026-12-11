@@ -34,6 +34,7 @@ from rheojax.logging import get_logger, log_bayesian, log_fit
 from rheojax.pipeline.base import (
     BAYESIAN_REPLAY_KEYS,
     Pipeline,
+    _fit_step_options,
     _is_jax_array,
     _mode_label,
     check_flow_quantity,
@@ -133,6 +134,7 @@ class BayesianPipeline(Pipeline):
             raise ValueError("No data loaded. Call load() first.")
 
         reject_removed_options(nlsq_kwargs)
+        step_options = _fit_step_options(nlsq_kwargs, method="nlsq")
 
         # Create model if string
         if isinstance(model, str):
@@ -210,7 +212,7 @@ class BayesianPipeline(Pipeline):
         # Store fitted model
         self._last_model = model_obj
         self._fit_snapshot = (np.array(X), np.array(y))
-        self.steps.append(("fit_nlsq", model_obj))
+        self.steps.append(("fit_nlsq", model_obj, step_options))
         self.history.append(("fit_nlsq", model_name, r_squared))
 
         # Store NLSQ result from model

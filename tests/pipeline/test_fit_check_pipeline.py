@@ -934,3 +934,81 @@ def test_uncopyable_explicit_fit_step_fails_the_file(monkeypatch):
     monkeypatch.setattr(Zener, "_fit_check_clone", no_copy)
     with pytest.raises(RuntimeError, match="cannot be reconstructed"):
         _run_template(monkeypatch, [("fit", model)], relaxation_data())
+
+
+# --- final review, round 4: replay inputs come from the step -------------------
+
+
+def _recording_fluidity(monkeypatch, stop_after=1):
+    """Stub FluidityNonlocal.fit: record kwargs; raise ``_Reached`` after the
+    first ``stop_after`` calls (the replay)."""
+    from rheojax.models import FluidityNonlocal
+
+    seen = []
+
+    def fit(self, _x, _y, **k):
+        seen.append((self.N_y, dict(k)))
+        if len(seen) > stop_after:
+            raise _Reached("replayed fit reached")
+        self.fitted_ = True
+        return self  # note: _last_fit_kwargs stays empty, as for a failed fit
+
+    monkeypatch.setattr(FluidityNonlocal, "fit", fit)
+    return seen
+
+
+def test_fit_step_records_its_own_fit_arguments():
+    model = Zener()
+    pipeline = Pipeline(relaxation_data()).fit(
+        model, test_mode="relaxation", max_iter=7
+    )
+    action, obj, options = pipeline.steps[-1]
+    assert (action, obj) == ("fit", model)
+    assert options == {"method": "auto", "test_mode": "relaxation", "max_iter": 7}
+    model._last_fit_kwargs = {"max_iter": 99}  # a later call cannot rewrite the step
+    assert pipeline.steps[-1][2]["max_iter"] == 7
+
+
+def test_nlsq_and_compare_steps_record_their_fit_arguments():
+    from rheojax.pipeline import BayesianPipeline
+
+    pipeline = BayesianPipeline(relaxation_data()).fit_nlsq(
+        "zener", test_mode="relaxation", max_iter=7
+    )
+    assert pipeline.steps[-1][2] == {
+        "method": "nlsq",
+        "test_mode": "relaxation",
+        "max_iter": 7,
+    }
+
+
+def test_explicit_fit_step_replays_the_arguments_it_recorded(monkeypatch):
+    """Public ``Pipeline.fit(..., gamma_0, omega)``: the step, not the model's
+    ``_last_fit_kwargs``, carries the inputs (the model here keeps none)."""
+    from rheojax.models import FluidityNonlocal
+
+    seen = _recording_fluidity(monkeypatch)
+    template = Pipeline(relaxation_data()).fit(
+        FluidityNonlocal(N_y=8), test_mode="laos", gamma_0=0.2, omega=3.0
+    )
+    with pytest.raises(_Reached):
+        # a file with no declared mode: the step's recorded mode fills the gap
+        _run_template(monkeypatch, template.steps, _ambiguous_time_data())
+    n_y, kwargs = seen[-1]
+    assert n_y == 8
+    assert (kwargs["test_mode"], kwargs["gamma_0"], kwargs["omega"]) == (
+        "laos",
+        0.2,
+        3.0,
+    )
+
+
+def test_two_item_fit_steps_still_replay(monkeypatch):
+    from rheojax.models import FluidityNonlocal
+
+    seen = _recording_fluidity(monkeypatch, stop_after=0)
+    model = FluidityNonlocal(N_y=8)
+    model._last_fit_kwargs = {"test_mode": "laos", "gamma_0": 0.2, "omega": 3.0}
+    with pytest.raises(_Reached):
+        _run_template(monkeypatch, [("fit", model)], relaxation_data())
+    assert seen[-1][1]["omega"] == 3.0
