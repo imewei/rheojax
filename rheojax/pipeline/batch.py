@@ -602,6 +602,14 @@ class BatchPipeline:
                             if _bk in _template_bayes:
                                 _bayes_kwargs.setdefault(_bk, _template_bayes[_bk])
                     _bayes_model = pipeline._last_model
+                    if (
+                        _template_bayes is not None
+                        and "initial_values" in _template_bayes
+                    ):
+                        # The step's explicit start values win over any default.
+                        _bayes_kwargs["initial_values"] = copy.deepcopy(
+                            dict(_template_bayes["initial_values"])
+                        )
                     if _template_bayes is not None and "warm_start" in _template_bayes:
                         # Pipeline.fit_bayesian's warm-start policy, resolved
                         # against this file's model (midpoint start if False).

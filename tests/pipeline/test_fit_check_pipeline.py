@@ -735,3 +735,30 @@ def test_replay_copy_does_not_inherit_the_templates_protocol(monkeypatch, fresh)
 
     with pytest.raises(ValueError, match="test_mode must be specified"):
         _run_template(monkeypatch, steps, _ambiguous_time_data())
+
+
+@pytest.mark.parametrize("given", [{"Ge": 7.0}, None], ids=["partial", "none"])
+def test_replay_keeps_explicit_initial_values(tmp_path, monkeypatch, given):
+    (path,) = write_csvs(tmp_path, ["a"])
+    calls = _spy_bayes(monkeypatch)
+    extra = {} if given is None else {"initial_values": given}
+
+    def run(pipeline):
+        return pipeline.fit("zener", test_mode="relaxation").fit_bayesian(
+            warm_start=False, **extra, **KW
+        )
+
+    template = run(Pipeline(relaxation_data()))
+    if given is not None:
+        given["Ge"] = -1.0  # the record is an independent copy
+    calls.clear()
+    replay(template, [path])
+    replayed = calls[0][1]["initial_values"]
+
+    calls.clear()
+    if given is not None:
+        given["Ge"] = 7.0
+    run(Pipeline().load(path, format="csv", x_col="t", y_col="G"))
+    assert replayed == calls[0][1]["initial_values"]
+    if given is not None:
+        assert replayed == {"Ge": 7.0}
