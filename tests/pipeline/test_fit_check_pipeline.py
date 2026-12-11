@@ -1074,3 +1074,50 @@ def test_explicit_bayesian_mode_after_a_fit_step_is_replayed(monkeypatch):
     calls.clear()
     _run_template(monkeypatch, pipeline.steps, relaxation_data())
     assert calls[-1][1]["test_mode"] == "creep"
+
+
+def _implicit_fit_kwargs(monkeypatch, cls, saved, data):
+    """Kwargs the implicit NLSQ fit of a Bayesian-only replay receives."""
+    seen = {}
+
+    def fit(self, _x, _y, **k):
+        seen.update(k)
+        raise _Reached("fit reached")
+
+    monkeypatch.setattr(cls, "fit", fit)
+    model = cls()
+    model._last_fit_kwargs = dict(saved)
+    with pytest.raises(_Reached):
+        _run_template(monkeypatch, [("fit_bayesian", model, {"num_samples": 5})], data)
+    return seen
+
+
+@pytest.mark.parametrize("alias", ["sigma0", "sigma_target", "stress", "sigma_applied"])
+def test_dmt_creep_alias_saved_on_the_template_does_not_reach_the_implicit_fit(
+    monkeypatch, alias
+):
+    from rheojax.models import DMTLocal
+
+    seen = _implicit_fit_kwargs(
+        monkeypatch, DMTLocal, {"test_mode": "creep", alias: 7.5}, _creep_data()
+    )
+    assert seen == {"test_mode": "creep"}  # the model falls back to its own default
+
+
+def test_implicit_fit_takes_solver_options_only_from_the_template(monkeypatch):
+    saved = {
+        "method": "nlsq",
+        "max_iter": 17,
+        "xtol": 1e-9,
+        "use_log_residuals": False,
+        "frobnicate": 1,  # unknown to the allowlist
+        "gamma_0": 0.3,
+    }
+    seen = _implicit_fit_kwargs(monkeypatch, Zener, saved, relaxation_data())
+    assert seen == {
+        "method": "nlsq",
+        "max_iter": 17,
+        "xtol": 1e-9,
+        "use_log_residuals": False,
+        "test_mode": "relaxation",
+    }
