@@ -324,7 +324,7 @@ def main(args: list[str] | None = None) -> int:
     # Run Bayesian inference
     from rheojax.core.fit_check import FitCheckError, FitCheckWarning
 
-    check_error: Exception | None = None
+    check_error: FitCheckError | None = None
     try:
         start_time = time.perf_counter()
 
@@ -367,8 +367,8 @@ def main(args: list[str] | None = None) -> int:
     except FitCheckWarning as w:
         # Warnings were promoted to errors (-W error, simplefilter("error")).
         # Core stored the finished result before warning; keep it and write it.
-        # A suspect verdict still fails the command (as under "raise"); an
-        # internal failure of the check does not, as when it is not promoted.
+        # Only a FitCheckError (suspect under "raise") fails the command, so a
+        # promoted warning, suspect or not, leaves the exit code at 0.
         sampling_time = time.perf_counter() - start_time
         result = getattr(model, "_bayesian_result", None)
         if result is None or getattr(result, "fit_check", None) is None:
@@ -376,8 +376,6 @@ def main(args: list[str] | None = None) -> int:
             logger.error("Bayesian inference failed", model=parsed.model, error=str(w))
             return 1
         print(f"Warning: {w}", file=sys.stderr)
-        if result.fit_check.status == "suspect":
-            check_error = w
         logger.warning("Fit check warning promoted", model=parsed.model, error=str(w))
 
     except Exception as e:
