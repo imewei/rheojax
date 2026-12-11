@@ -455,7 +455,9 @@ def test_internal_check_failure_keeps_the_result_and_exits_zero(
         assert "could not run" in capsys.readouterr().err
 
 
-def test_promoted_suspect_warning_keeps_the_result_and_fails(relaxation_csv, tmp_path):
+def test_promoted_suspect_warn_keeps_the_result_and_exits_zero(
+    relaxation_csv, tmp_path
+):
     from rheojax.core.fit_check import FitCheckWarning
 
     out = tmp_path / "out.json"
@@ -472,8 +474,25 @@ def test_promoted_suspect_warning_keeps_the_result_and_fails(relaxation_csv, tmp
                 str(out),
             )
         )
-    assert code == 1
+    # Only a FitCheckError (suspect under "raise") fails the command.
+    assert code == 0
     assert json.loads(out.read_text())["fit_check"]["status"] == "suspect"
+
+
+def test_promoted_warning_without_a_stored_result_writes_nothing_and_fails(
+    relaxation_csv, tmp_path, monkeypatch
+):
+    from rheojax.core.fit_check import FitCheckWarning
+
+    def warns(self, *a, **k):
+        self._bayesian_result = None
+        raise FitCheckWarning("fit check could not run")
+
+    monkeypatch.setattr(Zener, "fit_bayesian", warns)
+    out = tmp_path / "out.json"
+    code = main(_cli(relaxation_csv, "--fit-check", "warn", "--output", str(out)))
+    assert code == 1
+    assert not out.exists()
 
 
 def test_yaml_failure_after_a_held_fit_check_error_shows_both(
