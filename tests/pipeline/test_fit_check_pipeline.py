@@ -723,9 +723,25 @@ def _ambiguous_time_data():
     return RheoData(x=t, y=0.5 + 0.1 * t, domain="time", validate=False)
 
 
+@pytest.mark.parametrize(
+    "recorded", [False, True], ids=["no-kwargs-mode", "kwargs-mode"]
+)
 @pytest.mark.parametrize("fresh", [False, True], ids=["fitted-template", "fresh"])
-def test_replay_copy_does_not_inherit_the_templates_protocol(monkeypatch, fresh):
+def test_replay_copy_does_not_inherit_the_templates_protocol(
+    monkeypatch, fresh, recorded
+):
     model = _epm_template(monkeypatch, fresh)
+    if recorded:  # the template's last fit recorded its (previous file's) mode
+        model._last_fit_kwargs = {"test_mode": "creep"}
+    model.parameters.set_value("mu", 3.5)  # a fitted value: the replay's start
+    started = []
+    original = type(model).fit
+
+    def spy(self, *a, **k):
+        started.append(self.parameters.get_value("mu"))
+        return original(self, *a, **k)
+
+    monkeypatch.setattr(type(model), "fit", spy)
     steps = [("fit_bayesian", model, {"num_samples": 10})]
 
     tagged = _ambiguous_time_data()
@@ -735,6 +751,7 @@ def test_replay_copy_does_not_inherit_the_templates_protocol(monkeypatch, fresh)
 
     with pytest.raises(ValueError, match="test_mode must be specified"):
         _run_template(monkeypatch, steps, _ambiguous_time_data())
+    assert started == [3.5, 3.5]  # configuration and parameter values kept
 
 
 @pytest.mark.parametrize("given", [{"Ge": 7.0}, None], ids=["partial", "none"])

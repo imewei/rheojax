@@ -580,6 +580,7 @@ class BatchPipeline:
                         path,
                         metrics,
                         data_mode_first=True,
+                        recorded_mode=(_template_bayes or {}).get("test_mode"),
                     )
                     replayed[id(step_obj)] = pipeline._last_model
                 try:
@@ -760,6 +761,7 @@ class BatchPipeline:
         path: Path,
         metrics: dict[str, Any],
         data_mode_first: bool = False,
+        recorded_mode: str | None = None,
     ) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
         """Fit ``new_model`` (fresh, of ``step_obj``'s class) on ``pipeline.data``.
 
@@ -771,6 +773,11 @@ class BatchPipeline:
         step needs. Sets ``pipeline._last_model`` and records the step; returns
         the fit kwargs (protocol drives the later Bayesian step) and the fitted
         arrays.
+
+        ``data_mode_first`` (the implicit fit): the file's resolved mode, else
+        ``recorded_mode`` (a mode given explicitly to the Bayesian step); the
+        template's own fit mode is never used, so an ambiguous file fails as
+        it would for a freshly built model.
         """
         model_cls = type(step_obj)
         X = angular_frequency_x(pipeline.data)
@@ -800,8 +807,12 @@ class BatchPipeline:
         _tm_new = (getattr(pipeline.data, "metadata", None) or {}).get("test_mode")
         if data_mode_first:
             _tm_data = resolve_data_test_mode(pipeline.data, "batch replay")
+            if _tm_data is None:
+                _tm_data = recorded_mode
             if _tm_data is not None:
                 fit_kwargs_replay["test_mode"] = _tm_data
+            else:
+                fit_kwargs_replay.pop("test_mode", None)
         elif _tm_new is not None:
             fit_kwargs_replay.setdefault("test_mode", _tm_new)
         check_flow_quantity(
