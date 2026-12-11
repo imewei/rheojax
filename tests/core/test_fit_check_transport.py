@@ -34,6 +34,8 @@ CHECK = FitCheck(
     init=InitProvenance(requested=True, attempted=True, applied=True, note="n"),
 )
 
+OK = FitCheck(status="ok", bad_fraction=0.0, draws_scored=8)
+
 
 def test_result_to_transport_round_trip():
     result = _result(CHECK)
@@ -64,9 +66,11 @@ def test_transport_without_a_check_and_bad_version():
 
 
 def test_equality_sees_only_the_status():
-    other = FitCheck(status="suspect", reason="different text")
+    other = FitCheck(
+        status="suspect", reason="different text", bad_fraction=0.5, draws_scored=10
+    )
     assert _result(CHECK) == _result(other)
-    assert _result(CHECK) != _result(FitCheck(status="ok"))
+    assert _result(CHECK) != _result(OK)
 
 
 def test_fit_check_error_pickle_round_trip():
@@ -106,7 +110,7 @@ def test_legacy_pickle_equals_its_default_off_result():
     assert back.fit_check is None
     off = _result(FitCheck(status="off"))
     assert back == off and off == back
-    assert back != _result(FitCheck(status="ok"))
+    assert back != _result(OK)
     # the same through a transport payload written before the field existed
     payload = {k: v for k, v in off.to_transport().items() if k != "fit_check"}
     assert BayesianResult.from_transport(payload) == off

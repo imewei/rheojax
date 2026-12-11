@@ -737,11 +737,12 @@ class BaseModel(BayesianMixin, ABC):
 
         Part of the fit reference's key, so a snapshot of one configuration is
         not taken as the reference for another. Default: the values of
-        ``_fit_check_settings`` (none unless a model declares them).
+        ``_fit_check_settings`` (none unless a model declares them). A declared
+        name that is not an attribute raises ``AttributeError``, so a typo
+        shows up as a flagged check failure, not as a key built from ``None``.
         """
         return {
-            name.lstrip("_"): getattr(self, name, None)
-            for name in self._fit_check_settings
+            name.lstrip("_"): getattr(self, name) for name in self._fit_check_settings
         }
 
     def _fit_check_unavailable(
@@ -1133,6 +1134,7 @@ class BaseModel(BayesianMixin, ABC):
         from rheojax.core.fit_check import (
             FitCheckError,
             FitCheckWarning,
+            error_message,
             finish_check,
             prepare,
             suspect_message,
@@ -1241,6 +1243,12 @@ class BaseModel(BayesianMixin, ABC):
                         message, result.fit_check, result.to_transport()
                     )
                 warnings.warn(message, FitCheckWarning, stacklevel=2)
+            elif result.fit_check.error and fit_check != "off":
+                # An internal failure of the check: visible under "warn" and
+                # "raise" alike (only "suspect" raises), result already stored.
+                warnings.warn(
+                    error_message(result.fit_check), FitCheckWarning, stacklevel=2
+                )
 
             return result
 

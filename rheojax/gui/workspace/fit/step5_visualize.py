@@ -109,13 +109,19 @@ class VisualizeStep(QWidget):
         return "⚠ not-converged: " + "; ".join(verdict.get("reasons", []))
 
     def fit_check_line_text(self) -> str:
-        """One line for a suspect fit check; empty for ok/not_checked/off/absent.
+        """One line for a suspect fit check or one that failed internally.
 
-        ``nuts_result["fit_check"]`` is the core verdict as plain data (None for
-        a result without one, e.g. a project saved before the check existed).
+        Empty for ok, an ordinary not_checked (a deliberate abstention), off or
+        absent. ``nuts_result["fit_check"]`` is the core verdict as plain data
+        (None for a result without one, e.g. a project saved before the check
+        existed; a payload without ``error`` reads as False).
         """
         check = (self._state.nuts_result or {}).get("fit_check")
-        if not isinstance(check, dict) or check.get("status") != "suspect":
+        if not isinstance(check, dict):
+            return ""
+        if check.get("status") == "not_checked" and check.get("error"):
+            return f"⚠ fit check failed to run: {check.get('reason')}"
+        if check.get("status") != "suspect":
             return ""
         reason = (
             check.get("reason") or "samples fit the data worse than a least-squares fit"

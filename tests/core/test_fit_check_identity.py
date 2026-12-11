@@ -185,3 +185,37 @@ def test_structure_factor_update_changes_the_isotropic_itt_mct_key():
 def test_construction_only_settings_cannot_be_reassigned(name, attr):
     with pytest.raises(AttributeError, match="immutable"):
         setattr(getattr(models, name)(), attr, True)
+
+
+# --- every declared setting is a real attribute -------------------------------
+
+
+def _models_with_settings():
+    from rheojax.core.registry import ModelRegistry, Registry
+
+    models._ensure_all_registered()
+    found = {}
+    for name in ModelRegistry.list_models():
+        cls = Registry.get_instance().get(name, "model")
+        if getattr(cls, "_fit_check_settings", ()):
+            found[cls.__name__] = cls
+    return found
+
+
+_WITH_SETTINGS = _models_with_settings()
+
+
+def test_some_registered_models_declare_settings():
+    assert len(_WITH_SETTINGS) >= 10
+
+
+@pytest.mark.parametrize("name", sorted(_WITH_SETTINGS))
+def test_declared_settings_exist_and_do_not_collide(name):
+    cls = _WITH_SETTINGS[name]
+    declared = cls._fit_check_settings
+    keys = [n.lstrip("_") for n in declared]
+    assert len(set(keys)) == len(keys), f"{name}: {declared} collide after lstrip"
+    model = cls()
+    missing = [n for n in declared if not hasattr(model, n)]
+    assert not missing, f"{name} declares settings that are not attributes: {missing}"
+    assert set(model._fit_check_identity()) == set(keys)

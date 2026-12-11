@@ -38,18 +38,18 @@ def _fit_check_dict(core_result: Any) -> dict[str, Any] | None:
 def _valid_reference_payload(payload: Any, names: Any) -> str | None:
     """Why ``payload`` is not a fit-time snapshot, or None when it is one.
 
-    The shape ModelService exports: a mapping with a ``str`` key, ``values``
-    mapping ``str`` to finite real numbers, and ``converged`` exactly a ``bool``
-    or ``None`` (no coercion: ``"false"``, ``0`` or an array must not become a
-    trusted convergence flag). ``values`` must name exactly the model's
-    parameters (``names``): the core acts on a failure flag before it compares
-    names, so an incomplete map would read as ``not_checked`` instead of
-    leading to a copy fit.
+    The shape ModelService exports: a mapping with ``values`` mapping ``str`` to
+    finite real numbers and ``converged`` exactly a ``bool`` or ``None`` (no
+    coercion here, unlike ``FitReference``, which also accepts ``np.bool_``:
+    the payload crossed a process or file boundary, and ``"false"``, ``0`` or
+    an array must not become a trusted convergence flag). ``values`` must name
+    exactly the model's parameters (``names``): the core acts on a failure flag
+    before it compares names, so an incomplete map would read as
+    ``not_checked`` instead of leading to a copy fit. ``key`` is checked by
+    ``FitReference`` itself (a non-empty ``str``).
     """
     if not isinstance(payload, Mapping):
         return "not a mapping"
-    if not isinstance(payload.get("key"), str):
-        return "key is not a string"
     values = payload.get("values")
     if not isinstance(values, Mapping):
         return "values is not a mapping"

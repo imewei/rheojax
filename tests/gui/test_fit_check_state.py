@@ -31,7 +31,7 @@ _SUSPECT = FitCheck(
     sample_error={"real": 2.0},
     reference_error={"real": 0.1},
     reference_source="caller_values",
-    init=InitProvenance(requested=True, attempted=False, applied=True, note="n"),
+    init=InitProvenance(requested=True, attempted=True, applied=True, note="n"),
 )
 
 
@@ -536,7 +536,7 @@ def test_suspect_line_shown(qtbot):
     "fit_check",
     [
         None,
-        dataclasses.asdict(FitCheck(status="ok")),
+        dataclasses.asdict(FitCheck(status="ok", bad_fraction=0.0, draws_scored=10)),
         dataclasses.asdict(FitCheck(status="not_checked", reason="no free parameter")),
         dataclasses.asdict(FitCheck(status="off")),
     ],
@@ -546,6 +546,14 @@ def test_no_suspect_line_unless_suspect(qtbot, fit_check):
     step = _step_with(qtbot, fit_check)
     assert step.fit_check_line_text() == ""
     assert step._fit_check_label.isHidden()
+
+
+def test_internal_failure_line_shown(qtbot):
+    failed = FitCheck(status="not_checked", reason="setup blew up", error=True)
+    step = _step_with(qtbot, dataclasses.asdict(failed))
+    text = step.fit_check_line_text()
+    assert "failed to run" in text and "setup blew up" in text
+    assert not step._fit_check_label.isHidden()
 
 
 def test_suspect_line_hides_when_next_result_is_clean(qtbot):
