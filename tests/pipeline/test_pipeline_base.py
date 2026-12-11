@@ -475,22 +475,52 @@ class TestPipelineSaving:
 class TestPipelineFitBayesian:
     """Tests for Pipeline.fit_bayesian kwargs handling."""
 
-    @pytest.mark.smoke
-    def test_warm_start_stripped_before_model(self, sample_data):
-        """warm_start must not reach model.fit_bayesian (NUTS rejects it)."""
-        from unittest.mock import MagicMock, patch
+    @staticmethod
+    def _call(sample_data, *, fitted, **kwargs):
+        from unittest.mock import MagicMock
 
         pipeline = Pipeline(data=sample_data)
         mock_model = MockModel()
         mock_model.fit_bayesian = MagicMock(return_value=MagicMock())
-        mock_model.fitted_ = True  # the fitted-model route forwards nothing
+        mock_model.fitted_ = fitted
         pipeline._last_model = mock_model
-
-        pipeline.fit_bayesian(warm_start=True, seed=42)
-
+        pipeline.fit_bayesian(seed=42, **kwargs)
         mock_model.fit_bayesian.assert_called_once()
-        _, kwargs = mock_model.fit_bayesian.call_args
+        return mock_model.fit_bayesian.call_args[1]
+
+    @pytest.mark.smoke
+    def test_fitted_model_gets_no_warm_start_option(self, sample_data):
+        """A fitted model already carries its NLSQ values: the pipeline's
+        warm_start is not forwarded to model.fit_bayesian."""
+        kwargs = self._call(sample_data, fitted=True, warm_start=True)
         assert "warm_start" not in kwargs  # nosec B101
+        assert "initial_values" not in kwargs  # nosec B101
+
+    def test_unfitted_model_gets_the_model_level_warm_start(self, sample_data):
+        """An unfitted model is asked to fit a copy first (warm_start=True) and
+        keeps its own starts: no midpoint initial_values."""
+        kwargs = self._call(sample_data, fitted=False, warm_start=True)
+        assert kwargs["warm_start"] is True  # nosec B101
+        assert "initial_values" not in kwargs  # nosec B101
+
+    def test_warm_start_false_starts_from_bounds_midpoints(self, sample_data):
+        """warm_start=False is forwarded as False to an unfitted model and
+        supplies geometric-midpoint starts from the parameter bounds."""
+        kwargs = self._call(sample_data, fitted=False, warm_start=False)
+        assert kwargs["warm_start"] is False  # nosec B101
+        assert kwargs["initial_values"] == {"a": 5.0, "b": 5.0}  # nosec B101
+
+    def test_fitted_model_with_warm_start_false_gets_midpoints_only(self, sample_data):
+        kwargs = self._call(sample_data, fitted=True, warm_start=False)
+        assert "warm_start" not in kwargs  # nosec B101
+        assert set(kwargs["initial_values"]) == {"a", "b"}  # nosec B101
+
+    def test_explicit_initial_values_are_kept_with_warm_start_false(self, sample_data):
+        given = {"a": 2.0, "b": 3.0}
+        kwargs = self._call(
+            sample_data, fitted=True, warm_start=False, initial_values=given
+        )
+        assert kwargs["initial_values"] == given  # nosec B101
 
 
 # ---------------------------------------------------------------------------

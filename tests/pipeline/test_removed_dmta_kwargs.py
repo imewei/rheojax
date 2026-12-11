@@ -146,6 +146,26 @@ def test_pipeline_bayesian_preserves_sampling_and_test_mode(shear_data):
         )
 
 
+def test_pipeline_bayesian_on_an_unfitted_model_forwards_warm_start(shear_data):
+    _SpyModel.reset()
+    pipeline = Pipeline(data=shear_data)
+    pipeline._last_model = _SpyModel()  # unfitted: the model fits a copy first
+
+    pipeline.fit_bayesian(seed=7, num_samples=13)
+
+    if _SpyModel.bayesian_calls != [
+        {
+            "test_mode": "relaxation",
+            "seed": 7,
+            "num_samples": 13,
+            "warm_start": True,
+        }
+    ]:
+        raise AssertionError(
+            f"unexpected fit_bayesian kwargs: {_SpyModel.bayesian_calls}"
+        )
+
+
 @pytest.mark.parametrize(
     ("entrypoint", "removed_key", "value"),
     (

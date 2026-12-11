@@ -488,3 +488,100 @@ def test_duplicate_step_ids_rejected(qtbot):
             library=lib,
             stop_requested=threading.Event(),
         )
+
+
+_REF = {
+    "values": {"G": 1.5, "eta": 2.5},
+    "key": "snapshot-key",
+    "source": "fitted",
+    "converged": True,
+}
+
+
+def test_fit_step_forwards_the_nlsq_fit_reference_to_the_nuts_worker(
+    qtbot, monkeypatch
+):
+    from rheojax.gui.jobs import process_adapter
+    from rheojax.gui.workspace.pipeline.models import PhaseResult
+
+    captured: dict = {}
+    monkeypatch.setattr(
+        process_adapter, "make_bayesian_worker", lambda **kw: captured.update(kw)
+    )
+    phases = iter(
+        [
+            PhaseResult(
+                status="completed",
+                result={
+                    "parameters": {"G": 1.5},
+                    "fitted_model_state": {"state": 1},
+                    "fit_reference": _REF,
+                },
+            ),
+            PhaseResult(status="completed", result={}),
+        ]
+    )
+    monkeypatch.setattr(
+        PipelineExecutionService,
+        "_run_worker_phase",
+        staticmethod(lambda worker: next(phases)),
+    )
+    lib = DatasetLibrary()
+    lib.add(_ref("d1", "relaxation"))
+    data = RheoData(
+        x=[0.1, 1.0, 10.0], y=[100.0, 50.0, 10.0], initial_test_mode="relaxation"
+    )
+    lib.store_payload("d1", data)
+    steps = [
+        PipelineStepConfig(
+            id="s1",
+            step_type="fit",
+            config={
+                "model_name": "maxwell",
+                "model_config": {},
+                "run_nuts": True,
+                "nuts_config": {"num_warmup": 5, "num_samples": 5, "num_chains": 1},
+            },
+        )
+    ]
+    PipelineExecutionService().execute(
+        steps=steps,
+        initial_context={"data": data, "dataset_id": "d1"},
+        library=lib,
+        stop_requested=threading.Event(),
+    )
+    assert captured["fit_reference"] == _REF
+    assert captured["fitted_model_state"] == {"state": 1}
+
+
+@pytest.mark.parametrize("warm_start", [True, False])
+def test_bayesian_step_forwards_the_fit_reference_only_when_warm_started(warm_start):
+    from types import SimpleNamespace
+
+    captured: dict = {}
+
+    class _Service:
+        def run_mcmc(self, **kwargs):
+            captured.update(kwargs)
+            return "result"
+
+    svc = PipelineExecutionService()
+    svc._bayesian_service = _Service()
+    context = {
+        "data": RheoData(
+            x=[0.1, 1.0, 10.0], y=[100.0, 50.0, 10.0], initial_test_mode="relaxation"
+        ),
+        "model_name": "maxwell",
+        "fit_result": SimpleNamespace(
+            parameters={"G": 1.5},
+            metadata={"fitted_model_state": {"state": 1}, "fit_reference": _REF},
+        ),
+    }
+    svc._execute_bayesian({"warm_start": warm_start, "num_warmup": 5}, context)
+    if warm_start:
+        assert captured["fit_reference"] == _REF
+        assert captured["fitted_model_state"] == {"state": 1}
+    else:
+        assert "fit_reference" not in captured
+        assert "fitted_model_state" not in captured
+        assert captured["warm_start"] is None
