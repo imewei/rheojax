@@ -108,8 +108,6 @@ logger = get_logger(__name__)
 
 jax, jnp = safe_import_jax()
 
-PARTS = ("real", "imag", "log")
-
 
 class FitCheckUnavailable(RuntimeError):
     """The fit check cannot be computed for this model, data or posterior."""

@@ -778,6 +778,16 @@ _PROTOCOL_INPUT_KEYS = (
     *_STRESS_ALIASES,
 )
 _STEADY_MODES = (None, "flow_curve", "rotation", "steady_shear")
+# Protocol inputs and forward seed used when neither the call nor a previous
+# fit gave one; the fit caching, ``model_function`` and the fit check share them.
+_PROTOCOL_DEFAULTS = {
+    "gamma_dot": 0.1,
+    "gamma": 0.1,
+    "stress": 1.0,
+    "gamma0": 0.01,
+    "omega": 1.0,
+}
+_SEED_DEFAULT = 42
 
 
 def _resolve_stress(kwargs: dict, default=None):
@@ -832,6 +842,9 @@ class EPMBase(BaseModel):
             Reduced from simulation default (1000) to speed up JIT compilation.
             Default 200.
     """
+
+    # Lattice size, time step, step count and fluidity law shape the forward.
+    _fit_check_settings = ("L", "dt", "n_bayesian_steps", "fluidity_form")
 
     def __init__(
         self,
@@ -1366,12 +1379,14 @@ class EPMBase(BaseModel):
 
         # Cache metadata for model_function use
         self._test_mode = test_mode
-        self._cached_seed = kwargs.get("seed", 42)
-        self._cached_gamma_dot = kwargs.get("gamma_dot", 0.1)
-        self._cached_gamma = _resolve_strain(kwargs, 0.1)
-        self._cached_stress = _resolve_stress(kwargs, 1.0)
-        self._cached_gamma0 = kwargs.get("gamma0", 0.01)
-        self._cached_omega = kwargs.get("omega", 1.0)
+        self._cached_seed = kwargs.get("seed", _SEED_DEFAULT)
+        self._cached_gamma_dot = kwargs.get(
+            "gamma_dot", _PROTOCOL_DEFAULTS["gamma_dot"]
+        )
+        self._cached_gamma = _resolve_strain(kwargs, _PROTOCOL_DEFAULTS["gamma"])
+        self._cached_stress = _resolve_stress(kwargs, _PROTOCOL_DEFAULTS["stress"])
+        self._cached_gamma0 = kwargs.get("gamma0", _PROTOCOL_DEFAULTS["gamma0"])
+        self._cached_omega = kwargs.get("omega", _PROTOCOL_DEFAULTS["omega"])
 
         data_shape = (len(X),) if hasattr(X, "__len__") else None
 
@@ -1565,15 +1580,6 @@ class EPMBase(BaseModel):
             kwargs.setdefault("forward_mode_differentiation", True)
         return super().fit_bayesian(*args, **kwargs)
 
-    def _fit_check_identity(self) -> dict:
-        """Lattice size, time step, step count and fluidity law of the forward."""
-        return {
-            "L": self.L,
-            "dt": self.dt,
-            "n_bayesian_steps": self.n_bayesian_steps,
-            "fluidity_form": self.fluidity_form,
-        }
-
     def _fit_check_context(self, protocol_kwargs: dict) -> dict:
         """Protocol inputs and forward seed exactly as ``model_function`` resolves.
 
@@ -1586,16 +1592,11 @@ class EPMBase(BaseModel):
             for k, v in protocol_kwargs.items()
             if k not in _PROTOCOL_INPUT_KEYS and k != "seed"
         }
-        defaults = {
-            "gamma_dot": 0.1,
-            "gamma": 0.1,
-            "stress": 1.0,
-            "gamma0": 0.01,
-            "omega": 1.0,
-        }
-        for name, default in defaults.items():
+        for name, default in _PROTOCOL_DEFAULTS.items():
             ctx[name] = inputs.get(name, getattr(self, f"_cached_{name}", default))
-        ctx["seed"] = protocol_kwargs.get("seed", getattr(self, "_cached_seed", 42))
+        ctx["seed"] = protocol_kwargs.get(
+            "seed", getattr(self, "_cached_seed", _SEED_DEFAULT)
+        )
         return ctx
 
     def _is_scalar_epm(self) -> bool:
@@ -1641,20 +1642,25 @@ class EPMBase(BaseModel):
         # This ensures fit_bayesian(gamma_dot=X) uses X, not the stale default.
         resolved_kwargs = {
             "gamma_dot": protocol_kwargs.get(
-                "gamma_dot", getattr(self, "_cached_gamma_dot", 0.1)
+                "gamma_dot",
+                getattr(self, "_cached_gamma_dot", _PROTOCOL_DEFAULTS["gamma_dot"]),
             ),
             "gamma": _resolve_strain(
-                protocol_kwargs, getattr(self, "_cached_gamma", 0.1)
+                protocol_kwargs,
+                getattr(self, "_cached_gamma", _PROTOCOL_DEFAULTS["gamma"]),
             ),
             "stress": _resolve_stress(
-                protocol_kwargs, getattr(self, "_cached_stress", 1.0)
+                protocol_kwargs,
+                getattr(self, "_cached_stress", _PROTOCOL_DEFAULTS["stress"]),
             ),
             "gamma0": protocol_kwargs.get(
-                "gamma0", getattr(self, "_cached_gamma0", 0.01)
+                "gamma0", getattr(self, "_cached_gamma0", _PROTOCOL_DEFAULTS["gamma0"])
             ),
-            "omega": protocol_kwargs.get("omega", getattr(self, "_cached_omega", 1.0)),
+            "omega": protocol_kwargs.get(
+                "omega", getattr(self, "_cached_omega", _PROTOCOL_DEFAULTS["omega"])
+            ),
         }
-        seed = protocol_kwargs.get("seed", getattr(self, "_cached_seed", 42))
+        seed = protocol_kwargs.get("seed", getattr(self, "_cached_seed", _SEED_DEFAULT))
         key = jax.random.PRNGKey(seed)
 
         # Get scaled propagator (subclass must have _propagator_q_norm)
