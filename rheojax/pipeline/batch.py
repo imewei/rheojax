@@ -512,7 +512,14 @@ class BatchPipeline:
                         f"{type(step_obj).__name__} cannot be reconstructed: {_ce}"
                     ) from _ce
                 fit_kwargs_replay, _fit_X, _fit_y = self._replay_fit(
-                    pipeline, step_action, step_obj, _new_model, path, metrics
+                    pipeline,
+                    step_action,
+                    step_obj,
+                    _new_model,
+                    path,
+                    metrics,
+                    # a step recorded before per-step options has none
+                    step_options=_step[2] if len(_step) > 2 else None,
                 )
                 replayed[id(step_obj)] = pipeline._last_model
             elif step_action == "transform":
@@ -794,6 +801,7 @@ class BatchPipeline:
         metrics: dict[str, Any],
         data_mode_first: bool = False,
         recorded_mode: str | None = None,
+        step_options: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
         """Fit ``new_model`` (fresh, of ``step_obj``'s class) on ``pipeline.data``.
 
@@ -814,8 +822,15 @@ class BatchPipeline:
         model_cls = type(step_obj)
         X = angular_frequency_x(pipeline.data)
         y = np.asarray(pipeline.data.y)
-        _lfk = getattr(step_obj, "_last_fit_kwargs", None)
-        fit_kwargs_replay = dict(_lfk) if _lfk is not None else {}
+        if step_options is not None and not data_mode_first:
+            # An explicit fit step replays the arguments its caller passed,
+            # not what a later call left in the model's _last_fit_kwargs.
+            fit_kwargs_replay = copy.deepcopy(dict(step_options))
+            # the file's own protocol wins; the recorded mode only fills a gap
+            recorded_mode = fit_kwargs_replay.pop("test_mode", None)
+        else:
+            _lfk = getattr(step_obj, "_last_fit_kwargs", None)
+            fit_kwargs_replay = dict(_lfk) if _lfk is not None else {}
         reject_removed_options(fit_kwargs_replay)
         # Strip internal tracking keys and protocol-specific kwargs
         # that should not be replayed from the template to new datasets.
@@ -838,8 +853,9 @@ class BatchPipeline:
             _batch_strip_keys = _batch_strip_keys | _PROTOCOL_INPUT_KEYS
             for _k in [k for k in fit_kwargs_replay if k.startswith("_")]:
                 del fit_kwargs_replay[_k]  # state derived from the template's data
-        for _k in _batch_strip_keys:
-            fit_kwargs_replay.pop(_k, None)
+        if step_options is None or data_mode_first:
+            for _k in _batch_strip_keys:  # legacy record: no step-owned inputs
+                fit_kwargs_replay.pop(_k, None)
         # The new file's own protocol (not the template's) must drive
         # the fit; otherwise creep/oscillation files fit as relaxation.
         _tm_new = (getattr(pipeline.data, "metadata", None) or {}).get("test_mode")
@@ -853,6 +869,8 @@ class BatchPipeline:
                 fit_kwargs_replay.pop("test_mode", None)
         elif _tm_new is not None:
             fit_kwargs_replay.setdefault("test_mode", _tm_new)
+        elif recorded_mode is not None and "test_mode" not in fit_kwargs_replay:
+            fit_kwargs_replay["test_mode"] = recorded_mode
         check_flow_quantity(
             new_model, pipeline.data, fit_kwargs_replay.get("test_mode")
         )

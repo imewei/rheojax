@@ -110,6 +110,20 @@ def apply_warm_start_policy(model: Any, use_warm_start: bool, kwargs: dict) -> N
     kwargs.setdefault("initial_values", midpoint_values)
 
 
+def _fit_step_options(fit_kwargs: dict, **extra: Any) -> dict:
+    """The caller's explicit fit arguments, as a step's own independent record.
+
+    Taken before the pipeline adds anything of its own (the data's test mode),
+    so a replay applies what the caller passed, not what a later call left on
+    the model. ``extra`` are arguments the pipeline always forwards (``method``).
+    """
+    options = copy.deepcopy(dict(fit_kwargs))
+    options.update(extra)
+    if options.get("test_mode") is not None:
+        options["test_mode"] = _mode_label(options["test_mode"])
+    return options
+
+
 def _mode_label(mode: Any) -> str | None:
     """Plain string for a test mode given as str or TestModeEnum (None stays None)."""
     if mode is None:
@@ -1297,6 +1311,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
             raise ValueError("No data loaded. Call load() first.")
 
         reject_removed_options(fit_kwargs)
+        step_options = _fit_step_options(fit_kwargs, method=method)
 
         # Create model if string
         if isinstance(model, str):
@@ -1346,7 +1361,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 self._fit_snapshot = (np.array(X), np.array(y))
                 self._last_fit_result = None  # Lazily built by get_fit_result()
                 self._last_bayesian_result = None  # posterior belongs to old model
-                self.steps.append(("fit", model_obj))
+                self.steps.append(("fit", model_obj, step_options))
                 try:
                     score = model_obj.score(X, y)
                 except Exception:
@@ -1682,6 +1697,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
             raise ValueError("No data loaded. Call load() first.")
 
         reject_removed_options(fit_kwargs)
+        step_options = _fit_step_options(fit_kwargs)
 
         from rheojax.utils.model_selection import compare_models as _compare
 
@@ -1732,7 +1748,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
             fitted_model = getattr(best_fr, "_fitted_model", None) if best_fr else None
             if fitted_model is not None:
                 self._last_model = fitted_model
-                self.steps.append(("compare_models", fitted_model))
+                self.steps.append(("compare_models", fitted_model, step_options))
             else:
                 logger.warning(
                     "Best model FitResult has no attached fitted model",
