@@ -490,8 +490,12 @@ _RESERVED = frozenset(
 )
 
 
-def _axis_counts(X, y) -> tuple[int, int]:
-    """(finite rows, distinct abscissae among them) of the observations.
+def _axis_counts(X, y) -> tuple[int, int, bool]:
+    """(finite rows, distinct abscissae among them, equal multiplicities).
+
+    The last item is ``True`` when every distinct abscissa occurs equally often
+    among the finite rows (no repeats, or each repeated the same number of
+    times).
 
     A row is finite when its abscissa (a column, for a protocol-encoded ``X``
     of shape ``(k, N)``) and its observation are both finite.
@@ -506,8 +510,10 @@ def _axis_counts(X, y) -> tuple[int, int]:
         )
     ok = np.isfinite(obs).reshape(obs.shape[0], int(np.prod(obs.shape[1:])))
     finite = ok.all(axis=1) & np.isfinite(cols).all(axis=0)
-    distinct = np.unique(cols[:, finite].T, axis=0).shape[0] if finite.any() else 0
-    return int(finite.sum()), int(distinct)
+    if not finite.any():
+        return 0, 0, True
+    _, counts = np.unique(cols[:, finite].T, axis=0, return_counts=True)
+    return int(finite.sum()), int(counts.size), bool(np.all(counts == counts[0]))
 
 
 def data_gate(X, y, *, complex_data: bool, n_latent: int) -> str | None:
@@ -543,7 +549,7 @@ def data_gate(X, y, *, complex_data: bool, n_latent: int) -> str | None:
     permissive for few-parameter models. ``n_latent = 0`` always passes (the
     caller handles it before).
     """
-    _, distinct = _axis_counts(X, y)
+    _, distinct, _ = _axis_counts(X, y)
     n_effective = distinct * (2 if complex_data else 1)
     need = DATA_PER_LATENT * n_latent
     if n_effective >= need:
@@ -1549,6 +1555,14 @@ def check_posterior(
     gate = data_gate(X, y, complex_data=complex_data, n_latent=prep.n_latent)
     if gate is not None:
         return unchecked(gate)
+    finite_rows, distinct, uniform = _axis_counts(X, y)
+    if not uniform:
+        # Unequal repeats weight some abscissae more in the RMS errors; the
+        # rule is calibrated for independent, equally weighted rows.
+        return unchecked(
+            "abscissae are repeated unequally (some more often than others), "
+            "so the rows cannot be scored as independent observations"
+        )
 
     names = list(model.parameters)
     protocol = dict(getattr(model, "_bayes_protocol_kwargs", None) or {})
@@ -1588,8 +1602,8 @@ def check_posterior(
     scores = score_draws(loc_fn, y_jax, draws, **kw)
     # Rows repeating an abscissa add no residual degrees of freedom: counting
     # them would tighten the cutoff on repeated information (exact duplicates
-    # leave both RMS errors unchanged). Data without repeats count as before.
-    finite_rows, distinct = _axis_counts(X, y)
+    # leave both RMS errors unchanged; uneven repeats abstained above). Data
+    # without repeats count as before.
     repeated = (finite_rows - distinct) * (2 if complex_data else 1)
     check = evaluate(
         scores,

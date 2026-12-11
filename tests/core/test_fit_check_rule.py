@@ -422,7 +422,7 @@ def test_rule_is_the_measured_one():
 # --- exact duplicate observations (final review) ---------------------------
 
 
-def _duplicate_case(repeat: int):
+def _duplicate_case(repeat: int, extra=None):
     """One latent site, 4 distinct times, reference RMS 1, 100 draws at RMS 1.05.
 
     Goes through ``check_posterior`` (the code that counts the values), with
@@ -462,6 +462,10 @@ def _duplicate_case(repeat: int):
         None, {"G0": g_ref, "eta": eta}, "caller_values", 1, None, InitProvenance()
     )
     X, Y = np.repeat(t, repeat), np.repeat(y, repeat)
+    if extra is not None:  # rows added at some abscissae only: (rows, offsets)
+        rows, offsets = extra
+        X = np.concatenate([X, t[rows]])
+        Y = np.concatenate([Y, y[rows] + offsets])
     return check_posterior(
         model,
         result,
@@ -482,3 +486,20 @@ def test_exact_duplicates_do_not_tighten_the_cutoff():
     assert repeated.sample_error == pytest.approx(once.sample_error)
     assert repeated.status == "ok"
     assert repeated.bad_fraction == once.bad_fraction
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        (np.zeros(100, dtype=int), np.zeros(100)),  # first row copied 100 times
+        (np.zeros(100, dtype=int), np.repeat([-0.1, 0.1], 50)),  # spread at one
+    ],
+    ids=["copied-row", "replicates-at-one-abscissa"],
+)
+def test_uneven_repeats_abstain(extra):
+    """Unequal multiplicities reweight the RMS away from the independent-rows
+    calibration: the check abstains rather than flip a verdict."""
+    check = _duplicate_case(1, extra)
+    assert check.status == "not_checked"
+    assert "repeated unequally" in check.reason
+    assert check.bad_fraction is None
