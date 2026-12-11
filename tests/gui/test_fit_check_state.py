@@ -1,5 +1,5 @@
 """The app carries the core fit-check verdict through state, the sampling path,
-the project file and the diagnostics tab (Task 8 of the fit-check plan)."""
+the project file and the diagnostics tab."""
 
 from __future__ import annotations
 

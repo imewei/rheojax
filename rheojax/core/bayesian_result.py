@@ -67,10 +67,11 @@ class BayesianResult:
         model_comparison: Dictionary for model comparison metrics (WAIC, LOO).
             Currently a placeholder for future implementation.
         fit_check: Verdict of the fit check (``FitCheck``) set by
-            ``BaseModel.fit_bayesian``; ``None`` when no check was run (a
-            result built elsewhere, or loaded from an older pickle). Results
-            compare equal only if their check statuses match; ``None`` counts
-            as ``"off"``.
+            ``BaseModel.fit_bayesian``: ``FitCheck(status="off")`` when the
+            check was not requested. ``None`` only for a result not produced by
+            ``BaseModel.fit_bayesian`` (built elsewhere, or loaded from an
+            older pickle). Results compare equal only if their check statuses
+            match; ``None`` counts as ``"off"``.
         _inference_data: Cached ArviZ InferenceData object. Automatically
             created on first access via to_inference_data(). Do not set manually.
 

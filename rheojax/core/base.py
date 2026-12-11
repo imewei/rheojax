@@ -943,13 +943,18 @@ class BaseModel(BayesianMixin, ABC):
                 * ``"not_checked"``: no verdict, with the reason in
                   ``result.fit_check.reason``: fewer than 4 distinct
                   abscissae per free parameter (real and imaginary parts each
-                  count for complex data), all-zero data, no free parameter,
-                  a reference fit that failed, did not converge, changed the
-                  parameter set or lies outside the sampler's support, a
-                  matching fit snapshot that did not converge or lies outside
-                  the sampler's support, a model-specific guard, or an error
-                  inside the check. The status itself neither warns nor
-                  raises, so ``"raise"`` fails on ``suspect`` only.
+                  count for complex data), abscissae repeated unequally, all-zero
+                  data, no free parameter, a reference fit that failed, did not
+                  converge, changed the parameter set or lies outside the
+                  sampler's support, a matching fit snapshot that did not
+                  converge or lies outside the sampler's support, a
+                  model-specific guard, or an error inside the check. These
+                  abstentions neither warn nor raise, so ``"raise"`` fails on
+                  ``suspect`` only. An unexpected failure of the check itself
+                  is also ``not_checked``, with ``result.fit_check.error``
+                  ``True``; it issues a ``FitCheckWarning`` under ``"warn"``
+                  and ``"raise"`` (after the result is stored) and never
+                  raises.
                 * ``"off"``: the check was not requested.
 
                 The reference is the model's own fit values, with no extra
@@ -994,8 +999,11 @@ class BaseModel(BayesianMixin, ABC):
                 serves the reference only); an empty ``{}`` counts as not
                 given. When planning reaches that branch the note reads
                 ``initial_values given`` on an unfitted model and is the
-                fitted or app note on a fitted or app-started model; after an
-                early return (no free parameter, a guard) no such note is
+                fitted or app note on a fitted or app-started model. No such
+                note is set after an early return: a guard with
+                ``warm_start=False``, or a matching snapshot that lies outside
+                the sampler's support. With ``warm_start=True`` a guard still
+                lets planning run (with checking off) and the notes above are
                 set. If the copy cannot be made or fitted, does
                 not converge, has non-finite values or lies outside the
                 sampler's support, or its fit changes the parameter set
@@ -1022,7 +1030,7 @@ class BaseModel(BayesianMixin, ABC):
         Raises:
             FitCheckError: ``fit_check="raise"`` and the check is ``suspect``;
                 the finished result is ``error.result``. ``not_checked`` never
-                raises.
+                raises (an internal failure of the check only warns).
             ValueError: ``fit_check`` is not ``"warn"``, ``"raise"`` or
                 ``"off"``, or ``warm_start`` is not a bool.
 
