@@ -37,6 +37,7 @@ from rheojax.pipeline.base import (
     _fit_step_options,
     _is_jax_array,
     _mode_label,
+    _protocol_inputs,
     check_flow_quantity,
     resolve_data_test_mode,
 )
@@ -406,6 +407,8 @@ class BayesianPipeline(Pipeline):
             )
         if nuts_kwargs.get("test_mode") is not None:
             options["test_mode"] = _mode_label(nuts_kwargs["test_mode"])
+        if inputs := _protocol_inputs(nuts_kwargs):  # the caller's own inputs
+            options["inputs"] = inputs
         self._last_model._last_bayesian_kwargs = dict(options)
         # Per-step options: a later call on the same model cannot rewrite them.
         self.steps.append(("fit_bayesian", self._last_model, options))
