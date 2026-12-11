@@ -16,6 +16,7 @@ Example:
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 import numpy as np
@@ -396,6 +397,12 @@ class BayesianPipeline(Pipeline):
             "num_chains": num_chains,
             **{k: v for k, v in nuts_kwargs.items() if k in BAYESIAN_REPLAY_KEYS},
         }
+        if nuts_kwargs.get("initial_values") is not None:  # caller's, copied
+            options["initial_values"] = copy.deepcopy(
+                dict(nuts_kwargs["initial_values"])
+            )
+        if nuts_kwargs.get("test_mode") is not None:
+            options["test_mode"] = _mode_label(nuts_kwargs["test_mode"])
         self._last_model._last_bayesian_kwargs = dict(options)
         # Per-step options: a later call on the same model cannot rewrite them.
         self.steps.append(("fit_bayesian", self._last_model, options))

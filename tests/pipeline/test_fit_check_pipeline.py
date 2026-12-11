@@ -779,3 +779,24 @@ def test_replay_keeps_explicit_initial_values(tmp_path, monkeypatch, given):
     assert replayed == calls[0][1]["initial_values"]
     if given is not None:
         assert replayed == {"Ge": 7.0}
+
+
+def test_bayesian_pipeline_records_explicit_initial_values(monkeypatch, strict_run):
+    from rheojax.pipeline import BayesianPipeline
+
+    _, error = strict_run
+    pipeline = BayesianPipeline(relaxation_data())
+    pipeline.fit_nlsq("zener", test_mode="relaxation")
+
+    def fake(_self, _x, _y, **k):
+        raise error
+
+    monkeypatch.setattr(Zener, "fit_bayesian", fake)
+    given = {"Ge": 7.0}
+    with pytest.raises(FitCheckError):
+        pipeline.fit_bayesian(
+            initial_values=given,
+            **{k: KW[k] for k in ("num_warmup", "num_samples", "num_chains")},
+        )
+    given["Ge"] = -1.0
+    assert pipeline.steps[-1][2]["initial_values"] == {"Ge": 7.0}
