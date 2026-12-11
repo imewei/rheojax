@@ -507,9 +507,10 @@ def test_replay_constructs_the_model_once(monkeypatch, route):
         [("fit", model)] if route == "explicit_fit" else [("fit_bayesian", model)],
         data,
     )
-    # both routes copy the configured template model instead of constructing
-    # a default one
-    assert calls == []
+    # both routes copy the configured template model; the one default
+    # instance built is where the copy reads the constructor defaults of its
+    # fit-derived protocol state, and the replayed model is not constructed
+    assert len(calls) == 1
 
 
 def test_implicit_fit_survives_a_constructor_that_fails_second(monkeypatch):
@@ -1121,3 +1122,25 @@ def test_implicit_fit_takes_solver_options_only_from_the_template(monkeypatch):
         "use_log_residuals": False,
         "test_mode": "relaxation",
     }
+
+
+def test_file_metadata_stress_is_not_a_fit_input_for_a_fresh_fit_or_a_replay(
+    monkeypatch,
+):
+    """Ruling: ``Pipeline.fit`` hands the model arrays, not metadata, so a stress
+    a reader put in ``metadata["sigma_applied"]`` is ignored by a fresh fit; the
+    replay behaves the same (no metadata-to-stress feature was added)."""
+    from rheojax.models import FluidityNonlocal
+
+    message = "creep mode requires sigma_applied"
+    with pytest.raises(ValueError, match=message):
+        Pipeline(_creep_data(sigma_applied=12.0)).fit(
+            FluidityNonlocal(N_y=8), test_mode="creep"
+        )
+    model = FluidityNonlocal(N_y=8)
+    with pytest.raises(ValueError, match=message):
+        _run_template(
+            monkeypatch,
+            [("fit_bayesian", model, {"num_samples": 5})],
+            _creep_data(sigma_applied=12.0),
+        )

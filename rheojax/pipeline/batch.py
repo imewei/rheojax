@@ -52,7 +52,7 @@ _SOLVER_OPTION_KEYS = frozenset(
         "method", "max_iter", "xtol", "ftol", "gtol",
         "use_log_residuals", "use_jax", "smart_init",
         "use_multi_start", "n_starts", "perturb_factor",
-        "seed", "verbose", "fit_N_y", "n_particles", "use_pde",
+        "seed", "verbose", "yield_type", "fit_N_y", "n_particles", "use_pde",
         "use_local_approximation", "smooth", "skip_init",
         "compatibility_guard", "compatibility_confidence_threshold",
     }
@@ -70,18 +70,49 @@ _LEGACY_STRIP_KEYS = frozenset(
 )  # fmt: skip
 
 
+# Attributes a model's fit assigns from the experiment it was given (stress,
+# rate, amplitude, frequency, start states, the remembered oscillation law and
+# the like), surveyed over the fit bodies in rheojax.models. A copy that fits
+# another file starts them from their constructor defaults.
+_FIT_PROTOCOL_STATE = frozenset(
+    {
+        "_gamma_0", "_omega_laos", "_omega", "_sigma_0", "_sigma_applied",
+        "_gamma_dot_applied", "_gamma_step_applied", "_t_wait",
+        "_fit_gamma_0", "_fit_gamma_dot", "_fit_n_cycles", "_fit_sigma_0",
+        "_fit_sigma_applied", "_fit_data_metadata",
+        "_creep_lam_init", "_laos_lam_init", "_relax_lam_init",
+        "_relax_sigma_init", "_startup_lam_init", "_saos_lam_0",
+        "_laos_f_init", "_laos_gamma_0", "_laos_omega", "_laos_mc_cfg",
+        "_startup_gamma_dot", "_startup_is_stress", "_relaxation_sigma_0",
+        "_sigma_0_modes", "_oscillation_domain", "_last_protocol",
+        "_relaxation_offset", "_bayes_protocol_kwargs",
+    }
+)  # fmt: skip
+
+
 def _without_protocol(model: Any) -> Any:
-    """The configured copy minus the protocol its last fit cached.
+    """The configured copy minus the experiment its last fit saw.
 
     Parameter values (the replay fit's start) and configuration stay; the test
-    mode, recorded fit kwargs, fitted data and ``_cached_*`` protocol inputs
-    go, so the replay resolves its protocol from the file, as a freshly built
-    model would, instead of reusing the template's previous file.
-    shortcut: clears the BaseModel-level state and ``_cached_*`` attributes
-    only; a model caching protocol under another name needs adding here.
+    mode, recorded fit kwargs, fitted data, ``_cached_*`` inputs and the
+    fit-derived protocol attributes (``_FIT_PROTOCOL_STATE``) go back to what
+    a freshly built model has, so the replay resolves its protocol from the
+    file and the step, never from the template's previous file.
+    shortcut: the attribute list is a survey; a model assigning a new
+    fit-derived protocol attribute under another name needs adding there
+    (tests/pipeline guards the survey).
     """
     for name in [n for n in vars(model) if n.startswith("_cached_")]:
         delattr(model, name)
+    try:
+        fresh = vars(type(model)())
+    except Exception:  # noqa: BLE001 - no default construction: drop the state
+        fresh = {}
+    for name in _FIT_PROTOCOL_STATE & vars(model).keys():
+        if name in fresh:
+            setattr(model, name, copy.deepcopy(fresh[name]))
+        else:
+            delattr(model, name)
     model._test_mode = None
     model._last_fit_kwargs = {}
     model.X_data = model.y_data = None
