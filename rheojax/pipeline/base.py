@@ -1493,6 +1493,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         use_warm_start = bayesian_kwargs.pop("warm_start", True)
         # The caller's own start values, before any midpoint defaults.
         explicit_init = bayesian_kwargs.get("initial_values")
+        explicit_mode = bayesian_kwargs.get("test_mode")  # before data metadata
         apply_warm_start_policy(model_obj, use_warm_start, bayesian_kwargs)
 
         # Auto-propagate metadata
@@ -1530,6 +1531,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 options["warm_start"] = bool(use_warm_start)
                 if explicit_init is not None:  # independent of the caller's dict
                     options["initial_values"] = copy.deepcopy(dict(explicit_init))
+                if explicit_mode is not None:  # replays an ambiguous file's fit
+                    options["test_mode"] = _mode_label(explicit_mode)
                 model_obj._last_bayesian_kwargs = dict(options)
                 # The step carries its own options: a later call on the same
                 # model must not change how this step replays.
