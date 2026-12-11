@@ -75,6 +75,7 @@ class TensorialEPM(EPMBase):
     """
 
     flow_quantity = "stress"
+    _fit_check_settings = EPMBase._fit_check_settings + ("yield_criterion",)
 
     def __init__(
         self,
@@ -239,13 +240,6 @@ class TensorialEPM(EPMBase):
                 )
             self._propagator_nu_cache = nu
         return self._propagator_q_norm_cache
-
-    def _fit_check_identity(self) -> dict:
-        """The scalar EPM settings plus the yield criterion."""
-        return {
-            **super()._fit_check_identity(),
-            "yield_criterion": self.yield_criterion,
-        }
 
     def _init_stress(self, key: jax.Array) -> jax.Array:
         """Initialize tensorial stress field.

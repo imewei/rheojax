@@ -219,3 +219,19 @@ def test_declared_settings_exist_and_do_not_collide(name):
     missing = [n for n in declared if not hasattr(model, n)]
     assert not missing, f"{name} declares settings that are not attributes: {missing}"
     assert set(model._fit_check_identity()) == set(keys)
+
+
+def test_epm_identity_is_the_declared_settings():
+    assert models.LatticeEPM()._fit_check_identity() == {
+        "L": 64,
+        "dt": 0.01,
+        "n_bayesian_steps": 200,
+        "fluidity_form": "overstress",
+    }
+    assert models.TensorialEPM(L=8, yield_criterion="hill")._fit_check_identity() == {
+        "L": 8,
+        "dt": 0.01,
+        "n_bayesian_steps": 200,
+        "fluidity_form": "overstress",
+        "yield_criterion": "hill",
+    }
