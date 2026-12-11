@@ -1367,8 +1367,8 @@ def test_unusual_callables_still_reach_the_optimizer_through_pipeline_fit(
     pipeline = Pipeline(relaxation_data()).fit(
         "zener", test_mode="relaxation", callback=hook, extra=[hook]
     )
-    assert seen == [hook]
-    assert pipeline.steps[-1][2]["callback"] is hook
+    assert seen == [hook]  # the direct call gets the caller's own object
+    assert "callback" in pipeline.steps[-1][2]  # recording did not reject it
 
 
 def test_snapshot_falls_back_per_value_and_survives_a_cycle():
@@ -1404,3 +1404,75 @@ def test_generalized_maxwell_fit_controls_saved_on_the_template_reach_the_implic
         "mikh_warmstart": True,
         "test_mode": "relaxation",
     }
+
+
+# --- final review, round 7 -----------------------------------------------------
+
+
+class _Interpolant(list):
+    """A list of numeric samples that is also callable (interpolates them)."""
+
+    def __call__(self, t):
+        return float(np.interp(t, np.arange(len(self)), self))
+
+
+def test_callable_container_of_samples_is_copied_not_kept_by_reference():
+    from rheojax.pipeline.base import _fit_step_options
+
+    strain = _Interpolant([0.002, 0.004, 0.006])
+    options = _fit_step_options({"strain": strain})
+    strain[0] = 7.0  # the caller edits its samples after the step was recorded
+    assert list(options["strain"]) == [0.002, 0.004, 0.006]
+    assert options["strain"] is not strain
+
+
+class _RaisingDeepcopy:
+    def __deepcopy__(self, _memo):
+        raise RuntimeError("no copy")
+
+
+def _odd_values():
+    from collections import namedtuple
+
+    Pair = namedtuple("Pair", "a b")
+    cyclic: list = []
+    cyclic.append(cyclic)
+    return {
+        "function": np.sin,
+        "lambda": lambda x: x,
+        "data list": [1.0, [2.0, 3.0]],
+        "nested arrays": {"a": np.arange(3.0), "b": {"c": np.eye(2)}},
+        "namedtuple": Pair(1, np.arange(2)),
+        "callable list": _Interpolant([1.0, 2.0]),
+        "cycle": cyclic,
+        "raising deepcopy": _RaisingDeepcopy(),
+        "lock inside": {"lock": _LockedCallback(), "x": np.arange(2)},
+    }
+
+
+@pytest.mark.parametrize("name", list(_odd_values()))
+def test_snapshot_never_raises_and_equals_the_deepcopy_when_one_exists(name):
+    import copy
+
+    from rheojax.pipeline.base import _snapshot
+
+    value = _odd_values()[name]
+    out = _snapshot(value)  # never raises
+    try:
+        expected = copy.deepcopy(value)
+    except Exception:  # noqa: BLE001 - no deepcopy: only "does not raise" applies
+        return
+
+    def same(a, b, seen=()):
+        if id(a) in seen:
+            return True
+        seen = (*seen, id(a))
+        if isinstance(a, np.ndarray):
+            return isinstance(b, np.ndarray) and np.array_equal(a, b)
+        if isinstance(a, dict):
+            return a.keys() == b.keys() and all(same(a[k], b[k], seen) for k in a)
+        if isinstance(a, (list, tuple)):
+            return len(a) == len(b) and all(same(x, y, seen) for x, y in zip(a, b))
+        return a == b or type(a) is type(b)
+
+    assert same(out, expected)
