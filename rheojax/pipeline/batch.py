@@ -705,10 +705,9 @@ class BatchPipeline:
                         _bayes_kwargs["test_mode"] = _template_bayes["test_mode"]
                     if _template_bayes is not None and _template_bayes.get("inputs"):
                         _bayes_kwargs.update(_snapshot(_template_bayes["inputs"]))
-                    # Carry Bayesian sampling kwargs from the template model.
-                    # These are stored by Pipeline.fit_bayesian() on the model
-                    # as _last_bayesian_kwargs (separate from _last_fit_kwargs
-                    # which only holds protocol kwargs from NLSQ).
+                    # Carry the step's recorded sampling options (read from
+                    # _template_bayes above). The model's _last_bayesian_kwargs
+                    # is only the fallback for legacy 2-item steps.
                     if _template_bayes is not None:
                         for _bk in BAYESIAN_REPLAY_KEYS:
                             if _bk in _template_bayes:

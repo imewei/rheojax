@@ -37,9 +37,10 @@ not minimise each part, and the joint posterior is not each part's own); the
 rule is then a heuristic, measured on one shared-coefficient complex case
 below. Likewise for nonlinear or constrained models, informative priors,
 rank deficiency or non-Gaussian noise. The reference error serves both as
-the baseline and as the noise estimate, so a floor applied upstream (Task 3)
-raises both. The check is one-sided: a reference worse than the draws lets
-them pass.
+the baseline and as the noise estimate. A precision floor (``precision_floor``)
+raises the variance term only; the baseline keeps the reference's own error
+(see ``evaluate``). The check is one-sided: a reference worse than the draws
+lets them pass.
 
 Measured (observed, not guaranteed). 10 calibrated cases, 200 runs each:
 Maxwell flow with 4 points; 1-3 parameter real, log-space, complex,
@@ -76,7 +77,7 @@ smallest with >= 95% detection:
     30        38  200
 
 Smallest such ``k``: 24 at 3 residual degrees of freedom, 5 at 6, 2 at 12,
-1.25 at 30. The minimum residual dof is the caller's gate (Task 3). Case
+1.25 at 30. The minimum residual dof is the caller's gate (``data_gate``). Case
 ``bad_reference_flow`` (draws wrong by 5x but closer to the data than a
 stalled reference) passes: the documented limit.
 """
@@ -436,7 +437,7 @@ def evaluate(
     Inputs outside the rule's domain raise ``ValueError``: fewer than one
     residual degree of freedom per part, a negative or non-finite reference
     error, parts that differ from the scored ones. The caller's eligibility
-    gate (Task 3) turns those cases into ``not_checked`` before calling this.
+    gate (``data_gate``) turns those cases into ``not_checked`` before calling this.
     """
     parts = scores.parts
     if set(reference_err) != set(parts):
@@ -569,8 +570,8 @@ def data_gate(X, y, *, complex_data: bool, n_latent: int) -> str | None:
     1 of 25 (6-mode GeneralizedMaxwell) at 2; the runs reuse noise and sampler
     seeds across sizes, so these are descriptive counts. The latent sites are
     the sampled model parameters (noise scales excluded); the gate does not
-    establish independence. Power against a shifted posterior (Task 2: a
-    centre ``k`` times worse than the reference is flagged on 95% of runs, on
+    establish independence. Power against a shifted posterior (the power table in the
+    module docstring: a centre ``k`` times worse than the reference is flagged on 95% of runs, on
     that two-parameter line and grid) depends on the residual degrees of
     freedom:
 
@@ -1068,11 +1069,10 @@ def plan(
     clamp or NumPyro fallback it observed is added to ``note``, and ``applied``
     is ``False`` if the sampler did not start from the planned values.
 
-    ``protocol`` is the one resolved forward context (see Task 4): Task 5 must
-    key the snapshot and call ``plan`` on that same resolved protocol, and pass
-    ``units``: the source labels (x, y) of the ``RheoData`` it was given,
-    together with the arrays the sampler sees (converted ones), ``None`` for an
-    unknown label. A snapshot made on other labels is not reused.
+    ``protocol`` is the one resolved forward context (``_fit_check_context``).
+    ``units``: the source labels (x, y) of the ``RheoData`` the caller was
+    given, together with the arrays the sampler sees (converted ones), ``None``
+    for an unknown label. A snapshot made on other labels is not reused.
     """
     if fit_check not in ("warn", "raise", "off"):
         raise ValueError(
