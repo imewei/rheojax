@@ -397,9 +397,10 @@ class BayesianPipeline(Pipeline):
             "num_chains": num_chains,
             **{k: v for k, v in nuts_kwargs.items() if k in BAYESIAN_REPLAY_KEYS},
         }
-        if nuts_kwargs.get("initial_values") is not None:  # caller's, copied
-            options["initial_values"] = copy.deepcopy(
-                dict(nuts_kwargs["initial_values"])
+        if "initial_values" in nuts_kwargs:  # caller's, copied; None is kept
+            given = nuts_kwargs["initial_values"]
+            options["initial_values"] = (
+                None if given is None else copy.deepcopy(dict(given))
             )
         if nuts_kwargs.get("test_mode") is not None:
             options["test_mode"] = _mode_label(nuts_kwargs["test_mode"])

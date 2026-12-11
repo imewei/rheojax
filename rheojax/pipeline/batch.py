@@ -625,8 +625,9 @@ class BatchPipeline:
                         and "initial_values" in _template_bayes
                     ):
                         # The step's explicit start values win over any default.
-                        _bayes_kwargs["initial_values"] = copy.deepcopy(
-                            dict(_template_bayes["initial_values"])
+                        _iv = _template_bayes["initial_values"]
+                        _bayes_kwargs["initial_values"] = (
+                            None if _iv is None else copy.deepcopy(dict(_iv))
                         )
                     if _template_bayes is not None and "warm_start" in _template_bayes:
                         # Pipeline.fit_bayesian's warm-start policy, resolved
