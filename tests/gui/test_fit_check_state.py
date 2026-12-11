@@ -242,13 +242,25 @@ def test_malformed_fit_reference_is_ignored(monkeypatch):
     assert result.posterior_samples
 
 
+@pytest.fixture
+def forced_suspect(monkeypatch):
+    """The verdict of the next sampling calls is ``_SUSPECT``, whatever the draws.
+
+    A 10-draw NUTS run is not reliably suspect; these tests are about what the
+    service does with a suspect verdict, not about the check's statistics.
+    """
+    monkeypatch.setattr("rheojax.core.fit_check.finish_check", lambda *a, **k: _SUSPECT)
+
+
 def _fit_check_warning():
     from rheojax.core.fit_check import FitCheckWarning
 
     return FitCheckWarning
 
 
-def test_fit_check_warning_is_a_runtime_warning_and_is_what_core_emits():
+def test_fit_check_warning_is_a_runtime_warning_and_is_what_core_emits(
+    forced_suspect,
+):
     if os.environ.get("RHEOJAX_SKIP_MCMC"):
         pytest.skip("MCMC disabled via env")
     import warnings
@@ -259,15 +271,14 @@ def test_fit_check_warning_is_a_runtime_warning_and_is_what_core_emits():
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
         first = _sample(_NLSQ["fit_reference"])
-    if first.fit_check["status"] != "suspect":
-        pytest.skip("this tiny run did not come out suspect")
+    assert first.fit_check["status"] == "suspect"
     ours = [w for w in seen if "fit check" in str(w.message)]
     assert ours and all(type(w.message) is cls for w in ours)
     assert all(issubclass(w.category, RuntimeWarning) for w in ours)
 
 
 @pytest.mark.parametrize("blanket", [False, True], ids=["category", "blanket-error"])
-def test_suspect_warning_promoted_to_error_keeps_the_result(blanket):
+def test_suspect_warning_promoted_to_error_keeps_the_result(blanket, forced_suspect):
     if os.environ.get("RHEOJAX_SKIP_MCMC"):
         pytest.skip("MCMC disabled via env")
     import warnings
@@ -275,8 +286,7 @@ def test_suspect_warning_promoted_to_error_keeps_the_result(blanket):
     ref = _NLSQ["fit_reference"]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        if _sample(ref).fit_check["status"] != "suspect":
-            pytest.skip("this tiny run did not come out suspect")
+        assert _sample(ref).fit_check["status"] == "suspect"
     before = list(warnings.filters)
     with warnings.catch_warnings():
         if blanket:
@@ -296,7 +306,9 @@ def test_suspect_warning_promoted_to_error_keeps_the_result(blanket):
     assert again.posterior_samples
 
 
-def test_overlapping_calls_with_and_without_the_error_filter_both_return():
+def test_overlapping_calls_with_and_without_the_error_filter_both_return(
+    forced_suspect,
+):
     """Thread A holds a promoting filter open while thread B runs a whole call
     and A then runs its own; the service leaves the filters alone, so neither
     call loses its result and the filters end where they started. (The
@@ -309,8 +321,7 @@ def test_overlapping_calls_with_and_without_the_error_filter_both_return():
     ref = _NLSQ["fit_reference"]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        if _sample(ref).fit_check["status"] != "suspect":
-            pytest.skip("this tiny run did not come out suspect")
+        assert _sample(ref).fit_check["status"] == "suspect"
     entered, b_done = threading.Event(), threading.Event()
     out: dict = {}
 
