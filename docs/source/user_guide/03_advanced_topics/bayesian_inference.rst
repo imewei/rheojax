@@ -613,9 +613,12 @@ The verdict is ``result.fit_check`` (a ``FitCheck``). Its ``status`` is one of:
    ``warnings.simplefilter("error")``), the warning is raised from
    ``fit_bayesian`` with the result already stored on the model
    (``model._bayesian_result``); ``rheojax bayesian`` and the app recover that
-   stored result, so the command still exits 0 with the output written. A
-   promoted warning for a ``suspect`` verdict (``"warn"``) makes
-   ``rheojax bayesian`` write the result and exit 1.
+   stored result, so the command still exits 0 with the output written. The
+   same holds for a promoted warning for a ``suspect`` verdict under
+   ``"warn"``: the result is written and the exit code is 0. Only a
+   ``FitCheckError`` (``suspect`` under ``"raise"``) gives exit code 1; to
+   fail the command on suspect results, use ``--fit-check raise``. If no
+   result was stored, nothing is written and the exit code is 1.
 
 ``off``
    The check was not requested (the default).
@@ -684,8 +687,10 @@ result).
   not converge, has non-finite values or lies outside the sampler's support,
   an unsupported ``likelihood_space``, and a guard (all-zero data, a
   model-specific guard) with ``warm_start=False``. With ``warm_start=True`` a
-  guard does not stop planning: it runs with checking off and sets the notes
-  above. An empty ``{}`` counts as not given.
+  guard does not stop planning: it runs with checking off, and the same early
+  returns apply (a guarded run with no free parameter has no note either);
+  only a plan that gets past them sets the notes above. An empty ``{}``
+  counts as not given.
 * On a fitted model, or when the app wrote start values onto it, the request
   is skipped with a note in ``init.note`` and the start stays the model's
   values. A fitted model whose snapshot does not match still gets a copy fit
@@ -733,7 +738,8 @@ Under ``raise`` a ``suspect`` result does not stop the steps after it: each
 later step that succeeds runs, then the pipeline fails with
 ``Pipeline execution failed: <message>`` and exit code 1. A later step that
 fails itself stops the run with its own error. With several suspect
-``bayesian`` steps the last suspect error is the one re-raised. A later
+``bayesian`` steps the first suspect error is the one raised, and each later
+one is attached to it as a note, which the command prints. A later
 ``fit`` or ``bayesian`` step replaces the posterior the pipeline holds. To keep the
 draws of a strict step, put the directory export directly after it. Raw draws
 persist only through a directory export (``posterior_samples.npz``); an Excel
