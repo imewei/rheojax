@@ -488,8 +488,9 @@ def run_pipeline(
             )
             progress.update(task, description="Done", completed=num_steps)
         except Exception as exc:
-            print_error(f"Pipeline execution failed: {exc}")
-            logger.error("Pipeline execution failed", error=str(exc))
+            notes = "".join(f"\n{n}" for n in getattr(exc, "__notes__", ()))
+            print_error(f"Pipeline execution failed: {exc}{notes}")
+            logger.error("Pipeline execution failed", error=str(exc) + notes)
             logger.debug("Pipeline execution traceback", exc_info=True)
             return 1
 

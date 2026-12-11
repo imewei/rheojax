@@ -114,3 +114,15 @@ def test_legacy_pickle_equals_its_default_off_result():
     # the same through a transport payload written before the field existed
     payload = {k: v for k, v in off.to_transport().items() if k != "fit_check"}
     assert BayesianResult.from_transport(payload) == off
+
+
+def test_fit_check_error_keeps_its_notes_through_pickle():
+    from rheojax.core.fit_check import FitCheckError
+
+    error = FitCheckError("suspect", CHECK, {"version": 1})
+    plain = pickle.loads(pickle.dumps(error))
+    assert not hasattr(plain, "__notes__")
+    error.add_note("a later step failed")
+    back = pickle.loads(pickle.dumps(error))
+    assert str(back) == "suspect" and back.check == CHECK
+    assert back.__notes__ == ["a later step failed"]
