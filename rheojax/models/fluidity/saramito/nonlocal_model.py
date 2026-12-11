@@ -162,7 +162,7 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
     """
 
     # Constructor settings the forward reads; they key the fit reference.
-    _fit_check_settings = ("coupling", "N_y", "H")
+    _fit_check_settings = ("coupling", "N_y", "H", "dy")
 
     flow_quantity = "stress"
 

@@ -114,7 +114,13 @@ class DMTNonlocal(DMTBase):
     """
 
     # Constructor settings the forward reads; they key the fit reference.
-    _fit_check_settings = ("closure", "include_elasticity", "n_points", "gap_width")
+    _fit_check_settings = (
+        "closure",
+        "include_elasticity",
+        "n_points",
+        "gap_width",
+        "dy",
+    )
 
     flow_quantity = "stress"
 

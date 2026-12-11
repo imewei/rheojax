@@ -124,7 +124,7 @@ class FluidityNonlocal(FluidityBase):
     """
 
     # Constructor settings the forward reads; they key the fit reference.
-    _fit_check_settings = ("N_y", "gap_width")
+    _fit_check_settings = ("N_y", "gap_width", "dy")
 
     flow_quantity = "stress"
 
