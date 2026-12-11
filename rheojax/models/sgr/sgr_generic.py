@@ -143,6 +143,9 @@ class SGRGeneric(TransactionalFitMixin, BaseModel):
         - Reference: Fuereder & Ilg 2013 PRE 88, 042134
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("_dynamic_x",)
+
     flow_quantity = "stress"
 
     def __init__(self, dynamic_x: bool = False):

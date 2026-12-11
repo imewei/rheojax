@@ -123,6 +123,9 @@ class MLIKH(IKHBase):
         yield_mode: Yield formulation ('per_mode' or 'weighted_sum')
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("_yield_mode",)
+
     flow_quantity = "stress"
 
     def __init__(

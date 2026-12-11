@@ -199,6 +199,14 @@ class ITTMCTSchematic(ITTMCTBase):
     ... )
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = (
+        "n_prony_modes",
+        "_decorrelation_form",
+        "_memory_form",
+        "_stress_form",
+    )
+
     flow_quantity = "stress"
 
     def __init__(

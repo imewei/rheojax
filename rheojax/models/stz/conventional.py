@@ -91,6 +91,9 @@ class STZConventional(STZBase):
     - SAOS/LAOS: Diffrax ODE integration + FFT for harmonic analysis
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("variant",)
+
     flow_quantity = "stress"
 
     def __init__(self, variant: VariantType = "standard"):

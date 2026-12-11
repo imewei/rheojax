@@ -118,6 +118,9 @@ class HVMLocal(HVMBase):
     >>> result = model.simulate_startup(t, gamma_dot=1.0, return_full=True)
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("_kinetics", "_include_damage", "_include_dissociative")
+
     flow_quantity = "stress"
 
     def __init__(

@@ -728,13 +728,21 @@ class BaseModel(BayesianMixin, ABC):
         """
         return {}
 
+    # Attribute names of constructor settings, outside the parameters, that
+    # shape the forward (grid sizes, solver discretisation, variants).
+    _fit_check_settings: tuple[str, ...] = ()
+
     def _fit_check_identity(self) -> dict:
         """Constructor settings, outside the parameters, that shape the forward.
 
         Part of the fit reference's key, so a snapshot of one configuration is
-        not taken as the reference for another. Default: none.
+        not taken as the reference for another. Default: the values of
+        ``_fit_check_settings`` (none unless a model declares them).
         """
-        return {}
+        return {
+            name.lstrip("_"): getattr(self, name, None)
+            for name in self._fit_check_settings
+        }
 
     def _fit_check_unavailable(
         self, X: Any, test_mode: Any, sampler_options: dict

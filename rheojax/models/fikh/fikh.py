@@ -124,6 +124,9 @@ class FIKH(FIKHBase):
         >>> sigma_pred = model.predict_startup(t_new, gamma_dot=1.0)
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("include_thermal", "n_history", "stable_dt")
+
     flow_quantity = "stress"
 
     def __init__(

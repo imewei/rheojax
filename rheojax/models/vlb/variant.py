@@ -121,6 +121,9 @@ class VLBVariant(VLBBase):
         If True, enable Arrhenius temperature dependence
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("_breakage", "_stress_type", "_temperature")
+
     flow_quantity = "stress"
 
     def __init__(

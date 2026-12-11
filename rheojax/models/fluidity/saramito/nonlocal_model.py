@@ -161,6 +161,9 @@ class FluiditySaramitoNonlocal(FluiditySaramitoBase):
     >>> model.plot_fluidity_profile()  # Shows spatial variation
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("coupling", "N_y", "H")
+
     flow_quantity = "stress"
 
     def __init__(

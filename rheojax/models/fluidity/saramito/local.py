@@ -140,6 +140,9 @@ class FluiditySaramitoLocal(FluiditySaramitoBase):
     >>> intervals = model.get_credible_intervals(result.posterior_samples)
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("coupling",)
+
     flow_quantity = "stress"
 
     def __init__(

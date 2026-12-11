@@ -181,6 +181,9 @@ class TNTSingleMode(TNTBase):
     TNTCates : Living polymer (wormlike micelle) model
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("_breakage", "_stress_type", "_xi")
+
     flow_quantity = "stress"
 
     def __init__(

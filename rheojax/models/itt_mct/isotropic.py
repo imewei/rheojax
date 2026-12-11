@@ -119,6 +119,15 @@ class ITTMCTIsotropic(ITTMCTBase):
     ... )
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = (
+        "n_prony_modes",
+        "_sk_source",
+        "_n_k",
+        "_user_k_data",
+        "_user_sk_data",
+    )
+
     flow_quantity = "stress"
 
     def __init__(

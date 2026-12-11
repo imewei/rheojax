@@ -127,6 +127,15 @@ class HVNMLocal(HVNMBase):
     >>> model.parameters.set_value("phi", 0.0)
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = (
+        "_kinetics",
+        "_include_damage",
+        "_include_dissociative",
+        "_include_interfacial_damage",
+        "_include_diffusion",
+    )
+
     flow_quantity = "stress"
 
     def __init__(

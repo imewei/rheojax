@@ -93,6 +93,9 @@ class FMLIKH(FIKHBase):
         >>> G_values = [model.parameters.get_value(f'G_{i}') for i in range(3)]
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("include_thermal", "shared_alpha", "n_history", "stable_dt")
+
     flow_quantity = "stress"
 
     def __init__(
