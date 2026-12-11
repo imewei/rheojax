@@ -1216,3 +1216,56 @@ def test_recording_a_bayesian_step_never_blocks_the_direct_call(monkeypatch):
     )
     assert calls[-1][1]["progress_callback"] is callback
     assert list(pipeline.steps[-1][2]["inputs"]["gamma_0"]) == [0.1, 0.2]
+
+
+@pytest.mark.parametrize(
+    "alias", ["stress", "sigma", "stress_0", "sigma_applied", "stress_target"]
+)
+def test_epm_stress_alias_gives_the_replay_the_direct_calls_stress(monkeypatch, alias):
+    """EPM resolves the stress aliases itself, before core sees the kwargs; the
+    step must record them or the replay falls back to the 1.0 default."""
+    from types import SimpleNamespace
+
+    from rheojax.core.base import BaseModel
+    from rheojax.models import LatticeEPM
+
+    sampler = []  # (kwargs, stress EPM resolved) at the sampler boundary
+
+    def sample(self, _x, _y, **k):
+        sampler.append((dict(k), self._cached_stress))
+        return SimpleNamespace(diagnostics={})
+
+    monkeypatch.setattr(BaseModel, "fit_bayesian", sample)
+    pipeline = Pipeline(_creep_data()).fit_bayesian(
+        LatticeEPM(L=8, dt=0.1), test_mode="creep", **{alias: 7.5}, **KW
+    )
+    assert sampler[-1][1] == 7.5  # the direct call
+    sampler.clear()
+
+    # replay, sampler: the implicit fit succeeds (stubbed), EPM then resolves
+    monkeypatch.setattr(
+        LatticeEPM, "fit", lambda self, *_a, **_k: setattr(self, "fitted_", True)
+    )
+    monkeypatch.setattr(LatticeEPM, "predict", lambda _s, x, **_k: np.zeros(len(x)))
+    _run_template(monkeypatch, pipeline.steps, _creep_data())
+    assert sampler[-1][1] == 7.5
+
+    # replay, implicit fit: real input resolution up to the objective
+    monkeypatch.undo()
+    resolved = []
+    original = LatticeEPM.fit
+
+    def fit(self, *a, **k):
+        resolved.append(self)
+        return original(self, *a, **k)
+
+    def objective(*_a, **_k):
+        raise _Reached("objective reached")
+
+    monkeypatch.setattr(LatticeEPM, "fit", fit)
+    monkeypatch.setattr(
+        "rheojax.utils.optimization.create_least_squares_objective", objective
+    )
+    with pytest.raises(_Reached):
+        _run_template(monkeypatch, pipeline.steps, _creep_data())
+    assert resolved[-1]._cached_stress == 7.5

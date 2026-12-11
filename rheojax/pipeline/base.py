@@ -132,11 +132,13 @@ def _snapshot(value: Any) -> Any:
 
 def _protocol_inputs(kwargs: dict) -> dict:
     """The experiment inputs (stress, strain amplitude, frequency, ...) among a
-    ``fit_bayesian`` call's kwargs: the ones core forwards to the forward model.
+    ``fit_bayesian`` call's kwargs: the ones core forwards to the forward model
+    plus the aliases models resolve themselves (``MODEL_PROTOCOL_KEYS``).
     """
-    from rheojax.core.bayesian import PROTOCOL_KEYS
+    from rheojax.core.bayesian import MODEL_PROTOCOL_KEYS, PROTOCOL_KEYS
 
-    return {k: _snapshot(v) for k, v in kwargs.items() if k in PROTOCOL_KEYS}
+    keys = PROTOCOL_KEYS | MODEL_PROTOCOL_KEYS
+    return {k: _snapshot(v) for k, v in kwargs.items() if k in keys}
 
 
 def _fit_step_options(fit_kwargs: dict, **extra: Any) -> dict:
