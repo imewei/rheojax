@@ -1491,6 +1491,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         # We avoid model_obj.__class__() which crashes for models with required
         # constructor args (GeneralizedMaxwell(n_modes), STZ(variant), etc.).
         use_warm_start = bayesian_kwargs.pop("warm_start", True)
+        # The caller's own start values, before any midpoint defaults.
+        explicit_init = bayesian_kwargs.get("initial_values")
         apply_warm_start_policy(model_obj, use_warm_start, bayesian_kwargs)
 
         # Auto-propagate metadata
@@ -1526,6 +1528,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                     if k in BAYESIAN_REPLAY_KEYS
                 }
                 options["warm_start"] = bool(use_warm_start)
+                if explicit_init is not None:  # independent of the caller's dict
+                    options["initial_values"] = copy.deepcopy(dict(explicit_init))
                 model_obj._last_bayesian_kwargs = dict(options)
                 # The step carries its own options: a later call on the same
                 # model must not change how this step replays.
