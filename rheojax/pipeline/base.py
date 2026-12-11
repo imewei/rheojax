@@ -22,14 +22,14 @@ import math
 import uuid
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, TypedDict
 
 import numpy as np
 
 from rheojax.core._validation import reject_removed_options
 from rheojax.core.base import BaseModel, BaseTransform
 from rheojax.core.data import RheoData, angular_frequency_x, is_hz_unit
-from rheojax.core.fit_check import FitCheckError
+from rheojax.core.fit_check import FitCheckError, validate_options
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.registry import ModelRegistry, TransformRegistry
 from rheojax.core.test_modes import (
@@ -83,7 +83,20 @@ BAYESIAN_REPLAY_KEYS = (
 )
 
 
-_NOT_GIVEN: Any = object()  # keyword absent, as opposed to passed as None
+class BayesianStepOptions(TypedDict, total=False):
+    """Options a recorded ``fit_bayesian`` step carries for a batch replay."""
+
+    num_warmup: int
+    num_samples: int
+    num_chains: int
+    seed: int
+    target_accept_prob: float
+    fit_check: str
+    likelihood_space: str
+    warm_start: bool  # ``Pipeline.fit_bayesian`` only
+    initial_values: dict[str, float] | None  # the caller's own, never defaults
+    test_mode: str  # an explicit one only
+    inputs: dict[str, Any]  # the caller's experiment inputs
 
 
 def apply_warm_start_policy(model: Any, use_warm_start: bool, kwargs: dict) -> None:
@@ -95,7 +108,7 @@ def apply_warm_start_policy(model: Any, use_warm_start: bool, kwargs: dict) -> N
     positive bounds) unless ``initial_values`` are given.
     """
     if not getattr(model, "fitted_", False):
-        kwargs["warm_start"] = bool(use_warm_start)
+        kwargs["warm_start"] = use_warm_start
     if use_warm_start:
         return
     midpoint_values: dict[str, float] = {}
@@ -147,6 +160,29 @@ def _protocol_inputs(kwargs: dict) -> dict:
 
     keys = PROTOCOL_KEYS | MODEL_PROTOCOL_KEYS
     return {k: _snapshot(v) for k, v in kwargs.items() if k in keys}
+
+
+def _bayesian_replay_options(caller_kwargs: dict, **always: Any) -> BayesianStepOptions:
+    """The record of a ``fit_bayesian`` step, as a batch replay re-applies it.
+
+    ``caller_kwargs`` are the arguments the caller passed, before the pipeline
+    added defaults of its own (midpoint starts, the data's test mode), so the
+    replay applies what the caller asked for. ``always`` are options the step
+    records whether or not the caller passed them (sampling counts,
+    ``warm_start``). Every value is an independent copy.
+    """
+    options: dict[str, Any] = dict(always)
+    options.update(
+        (k, v) for k, v in caller_kwargs.items() if k in BAYESIAN_REPLAY_KEYS
+    )
+    if "initial_values" in caller_kwargs:  # an explicit None is kept
+        given = caller_kwargs["initial_values"]
+        options["initial_values"] = None if given is None else _snapshot(dict(given))
+    if caller_kwargs.get("test_mode") is not None:  # replays an ambiguous file
+        options["test_mode"] = _mode_label(caller_kwargs["test_mode"])
+    if inputs := _protocol_inputs(caller_kwargs):  # already independent copies
+        options["inputs"] = inputs
+    return options  # type: ignore[return-value]
 
 
 def _fit_step_options(fit_kwargs: dict, **extra: Any) -> dict:
@@ -1495,6 +1531,9 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         self,
         model: str | BaseModel | None = None,
         seed: int | None = None,
+        *,
+        fit_check: Literal["off", "warn", "raise"] | None = None,
+        warm_start: bool = True,
         **bayesian_kwargs,
     ) -> Pipeline:
         """Run Bayesian (NUTS) inference on current data.
@@ -1504,20 +1543,36 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         Args:
             model: Model name, instance, or None to reuse last fitted model.
             seed: Random seed for reproducibility (default: 0).
+            fit_check: ``"off"``, ``"warn"`` or ``"raise"``; ``None`` (the
+                default) leaves the choice to ``model.fit_bayesian`` (off).
+            warm_start: Default ``True``. On an unfitted model, fits a copy
+                first and starts NUTS from its values (``apply_warm_start_policy``);
+                a fitted model starts from its fit values. ``False`` starts from
+                the parameter bounds' midpoints unless ``initial_values`` are given.
             **bayesian_kwargs: Arguments forwarded to model.fit_bayesian()
                 (num_warmup, num_samples, num_chains, target_accept_prob, etc.)
 
         Returns:
             self for method chaining
 
+        Raises:
+            ValueError: ``fit_check`` is not ``"off"``, ``"warn"`` or
+                ``"raise"``, or ``warm_start`` is not a bool.
+            FitCheckError: ``fit_check="raise"`` and the check found the
+                result suspect. The result is published and recorded first,
+                then the error is re-raised.
+
         Example:
             >>> pipeline.fit('maxwell').fit_bayesian(seed=42, num_warmup=1000)
         """
+        validate_options("off" if fit_check is None else fit_check, warm_start)
         drop_unknown_test_mode(bayesian_kwargs)
         if self.data is None:
             raise ValueError("No data loaded. Call load() first.")
 
         reject_removed_options(bayesian_kwargs)
+        if fit_check is not None:
+            bayesian_kwargs["fit_check"] = fit_check
 
         # Resolve model
         if model is not None:
@@ -1539,20 +1594,14 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         if _is_jax_array(y):
             y = np.asarray(y)
 
-        # PIPE-WARM-001: strip pipeline-level `warm_start` kwarg — it must not
-        # be forwarded to model.fit_bayesian(), which passes **nuts_kwargs
-        # straight to NUTS().  Passing warm_start=True to NUTS causes TypeError.
-        #
-        # When warm_start is False, build initial_values from bounds midpoints
-        # so the sampler starts from prior-like values rather than NLSQ estimates.
-        # We avoid model_obj.__class__() which crashes for models with required
-        # constructor args (GeneralizedMaxwell(n_modes), STZ(variant), etc.).
-        use_warm_start = bayesian_kwargs.pop("warm_start", True)
-        # The caller's own start values, before any midpoint defaults.
-        explicit_init = bayesian_kwargs.get("initial_values", _NOT_GIVEN)
-        explicit_mode = bayesian_kwargs.get("test_mode")  # before data metadata
-        explicit_inputs = _protocol_inputs(bayesian_kwargs)
-        apply_warm_start_policy(model_obj, use_warm_start, bayesian_kwargs)
+        # `warm_start` is a pipeline option: apply_warm_start_policy decides
+        # what reaches model.fit_bayesian (warm_start for an unfitted model,
+        # midpoint initial_values when it is False).  The step records the
+        # caller's own arguments, before those defaults.
+        if seed is not None:
+            bayesian_kwargs["seed"] = seed
+        options = _bayesian_replay_options(bayesian_kwargs, warm_start=warm_start)
+        apply_warm_start_policy(model_obj, warm_start, bayesian_kwargs)
 
         # Auto-propagate metadata
         # Use explicit `is not None` guards — truthy check swallows falsy-but-valid
@@ -1561,9 +1610,6 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
             _tm = resolve_data_test_mode(self.data, "fit_bayesian")
             if _tm is not None:
                 bayesian_kwargs["test_mode"] = _tm
-
-        if seed is not None:
-            bayesian_kwargs["seed"] = seed
 
         with log_pipeline_stage(
             logger,
@@ -1576,27 +1622,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                 self._last_bayesian_result = result
                 self._last_model = model_obj
                 self._fit_test_mode = _mode_label(bayesian_kwargs.get("test_mode"))
-                # Store sampling kwargs on the model so BatchPipeline can
-                # replay with the same configuration.  _last_fit_kwargs only
-                # contains protocol kwargs from NLSQ — Bayesian sampling
-                # params (num_warmup, num_samples, num_chains, seed) are
-                # consumed by NumPyro and never stored there.
-                options = {
-                    k: v
-                    for k, v in bayesian_kwargs.items()
-                    if k in BAYESIAN_REPLAY_KEYS
-                }
-                options["warm_start"] = bool(use_warm_start)
-                if explicit_init is not _NOT_GIVEN:  # an explicit None is kept
-                    options["initial_values"] = (
-                        None
-                        if explicit_init is None
-                        else _snapshot(dict(explicit_init))
-                    )  # independent of the caller's dict
-                if explicit_mode is not None:  # replays an ambiguous file's fit
-                    options["test_mode"] = _mode_label(explicit_mode)
-                if explicit_inputs:  # the caller's own experiment inputs
-                    options["inputs"] = _snapshot(explicit_inputs)
+                # Store the step's options on the model so BatchPipeline can
+                # replay with the same configuration.
                 model_obj._last_bayesian_kwargs = dict(options)
                 # The step carries its own options: a later call on the same
                 # model must not change how this step replays.
