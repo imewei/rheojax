@@ -83,6 +83,9 @@ BAYESIAN_REPLAY_KEYS = (
 )
 
 
+_NOT_GIVEN: Any = object()  # keyword absent, as opposed to passed as None
+
+
 def apply_warm_start_policy(model: Any, use_warm_start: bool, kwargs: dict) -> None:
     """Start options ``Pipeline.fit_bayesian`` passes for its ``warm_start``.
 
@@ -1492,7 +1495,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         # constructor args (GeneralizedMaxwell(n_modes), STZ(variant), etc.).
         use_warm_start = bayesian_kwargs.pop("warm_start", True)
         # The caller's own start values, before any midpoint defaults.
-        explicit_init = bayesian_kwargs.get("initial_values")
+        explicit_init = bayesian_kwargs.get("initial_values", _NOT_GIVEN)
         explicit_mode = bayesian_kwargs.get("test_mode")  # before data metadata
         apply_warm_start_policy(model_obj, use_warm_start, bayesian_kwargs)
 
@@ -1529,8 +1532,12 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                     if k in BAYESIAN_REPLAY_KEYS
                 }
                 options["warm_start"] = bool(use_warm_start)
-                if explicit_init is not None:  # independent of the caller's dict
-                    options["initial_values"] = copy.deepcopy(dict(explicit_init))
+                if explicit_init is not _NOT_GIVEN:  # an explicit None is kept
+                    options["initial_values"] = (
+                        None
+                        if explicit_init is None
+                        else copy.deepcopy(dict(explicit_init))
+                    )  # independent of the caller's dict
                 if explicit_mode is not None:  # replays an ambiguous file's fit
                     options["test_mode"] = _mode_label(explicit_mode)
                 model_obj._last_bayesian_kwargs = dict(options)

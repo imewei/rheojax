@@ -754,11 +754,18 @@ def test_replay_copy_does_not_inherit_the_templates_protocol(
     assert started == [3.5, 3.5]  # configuration and parameter values kept
 
 
-@pytest.mark.parametrize("given", [{"Ge": 7.0}, None], ids=["partial", "none"])
+_ABSENT = object()  # the caller passed no initial_values at all
+
+
+@pytest.mark.parametrize(
+    "given",
+    [{"Ge": 7.0}, _ABSENT, None],
+    ids=["partial", "absent", "explicit-none"],
+)
 def test_replay_keeps_explicit_initial_values(tmp_path, monkeypatch, given):
     (path,) = write_csvs(tmp_path, ["a"])
     calls = _spy_bayes(monkeypatch)
-    extra = {} if given is None else {"initial_values": given}
+    extra = {} if given is _ABSENT else {"initial_values": given}
 
     def run(pipeline):
         return pipeline.fit("zener", test_mode="relaxation").fit_bayesian(
@@ -766,19 +773,44 @@ def test_replay_keeps_explicit_initial_values(tmp_path, monkeypatch, given):
         )
 
     template = run(Pipeline(relaxation_data()))
-    if given is not None:
+    if isinstance(given, dict):
         given["Ge"] = -1.0  # the record is an independent copy
     calls.clear()
     replay(template, [path])
     replayed = calls[0][1]["initial_values"]
 
     calls.clear()
-    if given is not None:
+    if isinstance(given, dict):
         given["Ge"] = 7.0
     run(Pipeline().load(path, format="csv", x_col="t", y_col="G"))
     assert replayed == calls[0][1]["initial_values"]
-    if given is not None:
+    if isinstance(given, dict):
         assert replayed == {"Ge": 7.0}
+    if given is None:  # an explicit None is not "absent": no midpoint start
+        assert replayed is None
+
+
+def test_bayesian_pipeline_replays_explicit_none_initial_values(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rheojax.pipeline import BayesianPipeline
+
+    (path,) = write_csvs(tmp_path, ["a"])
+    calls = []
+
+    def fake(self, _x, _y, **k):
+        calls.append((self, k))
+        return SimpleNamespace(diagnostics={})
+
+    monkeypatch.setattr(Zener, "fit_bayesian", fake)
+    pipeline = BayesianPipeline(relaxation_data()).fit_nlsq(
+        "zener", test_mode="relaxation"
+    )
+    pipeline.fit_bayesian(initial_values=None, **KW)
+    assert calls[0][1]["initial_values"] is None
+    calls.clear()
+    replay(pipeline, [path])
+    assert calls[0][1]["initial_values"] is None
 
 
 def test_bayesian_pipeline_records_explicit_initial_values(monkeypatch, strict_run):
