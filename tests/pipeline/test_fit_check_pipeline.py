@@ -800,3 +800,73 @@ def test_bayesian_pipeline_records_explicit_initial_values(monkeypatch, strict_r
         )
     given["Ge"] = -1.0
     assert pipeline.steps[-1][2]["initial_values"] == {"Ge": 7.0}
+
+
+# --- final review, round 3 ---------------------------------------------------
+
+
+def _creep_data(**metadata):
+    t = np.linspace(0.5, 5.0, 6)
+    data = RheoData(x=t, y=0.1 * t, domain="time", validate=False)
+    data.metadata["test_mode"] = "creep"
+    data.metadata.update(metadata)
+    return data
+
+
+def _fluidity_template(**fit_kwargs):
+    from rheojax.models import FluidityNonlocal
+
+    model = FluidityNonlocal(N_y=8)
+    model._last_fit_kwargs = {"test_mode": "creep", **fit_kwargs}
+    return model
+
+
+def test_implicit_replay_does_not_copy_the_templates_applied_stress(monkeypatch):
+    """A template fitted at 7.5 Pa must not give an unconfigured creep file its
+    stress: the file fails as a freshly built model does."""
+    model = _fluidity_template(sigma_applied=7.5)
+    steps = [("fit_bayesian", model, {"num_samples": 10})]
+    with pytest.raises(ValueError, match="creep mode requires sigma_applied"):
+        _run_template(monkeypatch, steps, _creep_data())
+    with pytest.raises(ValueError, match="creep mode requires sigma_applied"):
+        type(model)(N_y=8).fit(_creep_data().x, _creep_data().y, test_mode="creep")
+
+
+def test_implicit_replay_keeps_solver_options_and_drops_protocol_inputs(monkeypatch):
+    from rheojax.models import FluidityNonlocal
+
+    model = _fluidity_template(
+        sigma_applied=7.5,
+        gamma_dot=1.0,
+        omega=3.0,
+        max_iter=17,
+        use_log_residuals=False,
+    )
+    seen = {}
+
+    def fit(self, _x, _y, **k):
+        seen.update(k)
+        raise _Reached("fit reached")
+
+    monkeypatch.setattr(FluidityNonlocal, "fit", fit)
+    steps = [("fit_bayesian", model, {"num_samples": 10})]
+    with pytest.raises(_Reached):
+        _run_template(monkeypatch, steps, _creep_data())
+    assert seen == {"test_mode": "creep", "max_iter": 17, "use_log_residuals": False}
+
+
+def test_explicit_fit_step_keeps_the_stress_it_recorded(monkeypatch):
+    """An explicit fit step's own recorded inputs are what it replays."""
+    from rheojax.models import FluidityNonlocal
+
+    model = _fluidity_template(sigma_applied=7.5)
+    seen = {}
+
+    def fit(self, _x, _y, **k):
+        seen.update(k)
+        raise _Reached("fit reached")
+
+    monkeypatch.setattr(FluidityNonlocal, "fit", fit)
+    with pytest.raises(_Reached):
+        _run_template(monkeypatch, [("fit", model)], _creep_data())
+    assert seen["sigma_applied"] == 7.5
