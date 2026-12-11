@@ -40,19 +40,32 @@ from rheojax.pipeline.base import (
 logger = get_logger(__name__)
 
 
-# Physical inputs of a protocol (rates, stresses, amplitudes, frequencies, step
-# sizes, waiting times), as opposed to solver options (max_iter, tolerances,
-# method, use_log_residuals, seed, ...). Surveyed from the ``fit`` kwargs read
-# across rheojax.models and rheojax.core. The implicit replay does not copy
-# them from the template; a freshly built model would not have them either.
-_PROTOCOL_INPUT_KEYS = frozenset(
+# The only fit options an implicit replay copies from the template's saved fit
+# kwargs: solver and numerics settings, none of which describes an experiment
+# (surveyed from the ``fit`` kwargs read across rheojax.models and rheojax.core).
+# Everything else the template's fit was given (stress, rate, amplitude,
+# frequency and their aliases, fit-derived ``_*`` entries) belongs to the last
+# file it saw. The replay takes experiment inputs from the step's own record
+# and the new file instead, so a new alias cannot leak by being missing here.
+_SOLVER_OPTION_KEYS = frozenset(
     {
-        "gamma_dot", "gdot", "shear_rate",
-        "sigma_applied", "sigma_0", "sigma_init", "sigma", "stress", "stress_target",
-        "gamma_0", "gamma0", "gamma_step", "gamma_pre", "gamma", "strain",
-        "lam_init", "lam_0", "f_init", "T_init", "T",
-        "omega", "omega_laos", "frequency", "n_cycles", "points_per_cycle",
-        "t_wait", "is_stress",
+        "method", "max_iter", "xtol", "ftol", "gtol",
+        "use_log_residuals", "use_jax", "smart_init",
+        "use_multi_start", "n_starts", "perturb_factor",
+        "seed", "verbose", "fit_N_y", "n_particles", "use_pde",
+        "use_local_approximation", "smooth", "skip_init",
+        "compatibility_guard", "compatibility_confidence_threshold",
+    }
+)  # fmt: skip
+
+
+# Experiment inputs a two-item (pre-options) fit step never replayed.
+# NOTE: "method" is intentionally absent — ODE models that require
+# method="scipy" must keep it.
+_LEGACY_STRIP_KEYS = frozenset(
+    {
+        "gamma_dot", "sigma_init", "lam_init", "sigma_0", "lam_0",
+        "gamma_0", "omega_laos", "n_cycles", "points_per_cycle",
     }
 )  # fmt: skip
 
@@ -836,40 +849,26 @@ class BatchPipeline:
         model_cls = type(step_obj)
         X = angular_frequency_x(pipeline.data)
         y = np.asarray(pipeline.data.y)
-        if step_options is not None and not data_mode_first:
+        _lfk = getattr(step_obj, "_last_fit_kwargs", None) or {}
+        if data_mode_first:
+            # The copy fits a file the template never saw: only solver options
+            # carry over; experiment inputs come from the step and the file.
+            fit_kwargs_replay = {
+                k: v for k, v in _lfk.items() if k in _SOLVER_OPTION_KEYS
+            }
+        elif step_options is not None:
             # An explicit fit step replays the arguments its caller passed,
             # not what a later call left in the model's _last_fit_kwargs.
             fit_kwargs_replay = copy.deepcopy(dict(step_options))
             # the file's own protocol wins; the recorded mode only fills a gap
             recorded_mode = fit_kwargs_replay.pop("test_mode", None)
         else:
-            _lfk = getattr(step_obj, "_last_fit_kwargs", None)
-            fit_kwargs_replay = dict(_lfk) if _lfk is not None else {}
+            # A step recorded before per-step options: the model's saved kwargs,
+            # minus the experiment inputs the old replay already dropped.
+            fit_kwargs_replay = {
+                k: v for k, v in _lfk.items() if k not in _LEGACY_STRIP_KEYS
+            }
         reject_removed_options(fit_kwargs_replay)
-        # Strip internal tracking keys and protocol-specific kwargs
-        # that should not be replayed from the template to new datasets.
-        _batch_strip_keys = {
-            # NOTE: "method" is intentionally NOT stripped — ODE models
-            # that require method="scipy" must preserve this in replay.
-            "gamma_dot",
-            "sigma_init",
-            "lam_init",
-            "sigma_0",
-            "lam_0",
-            "gamma_0",
-            "omega_laos",
-            "n_cycles",
-            "points_per_cycle",
-        }
-        if data_mode_first:
-            # The copy fits a file the template never saw: nothing the
-            # template's fit was told about its own protocol carries over.
-            _batch_strip_keys = _batch_strip_keys | _PROTOCOL_INPUT_KEYS
-            for _k in [k for k in fit_kwargs_replay if k.startswith("_")]:
-                del fit_kwargs_replay[_k]  # state derived from the template's data
-        if step_options is None or data_mode_first:
-            for _k in _batch_strip_keys:  # legacy record: no step-owned inputs
-                fit_kwargs_replay.pop(_k, None)
         # The new file's own protocol (not the template's) must drive
         # the fit; otherwise creep/oscillation files fit as relaxation.
         _tm_new = (getattr(pipeline.data, "metadata", None) or {}).get("test_mode")
