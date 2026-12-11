@@ -40,6 +40,23 @@ from rheojax.pipeline.base import (
 logger = get_logger(__name__)
 
 
+# Physical inputs of a protocol (rates, stresses, amplitudes, frequencies, step
+# sizes, waiting times), as opposed to solver options (max_iter, tolerances,
+# method, use_log_residuals, seed, ...). Surveyed from the ``fit`` kwargs read
+# across rheojax.models and rheojax.core. The implicit replay does not copy
+# them from the template; a freshly built model would not have them either.
+_PROTOCOL_INPUT_KEYS = frozenset(
+    {
+        "gamma_dot", "gdot", "shear_rate",
+        "sigma_applied", "sigma_0", "sigma_init", "sigma", "stress", "stress_target",
+        "gamma_0", "gamma0", "gamma_step", "gamma_pre", "gamma", "strain",
+        "lam_init", "lam_0", "f_init", "T_init", "T",
+        "omega", "omega_laos", "frequency", "n_cycles", "points_per_cycle",
+        "t_wait", "is_stress",
+    }
+)  # fmt: skip
+
+
 def _without_protocol(model: Any) -> Any:
     """The configured copy minus the protocol its last fit cached.
 
@@ -800,6 +817,12 @@ class BatchPipeline:
             "n_cycles",
             "points_per_cycle",
         }
+        if data_mode_first:
+            # The copy fits a file the template never saw: nothing the
+            # template's fit was told about its own protocol carries over.
+            _batch_strip_keys = _batch_strip_keys | _PROTOCOL_INPUT_KEYS
+            for _k in [k for k in fit_kwargs_replay if k.startswith("_")]:
+                del fit_kwargs_replay[_k]  # state derived from the template's data
         for _k in _batch_strip_keys:
             fit_kwargs_replay.pop(_k, None)
         # The new file's own protocol (not the template's) must drive
