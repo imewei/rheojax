@@ -110,13 +110,33 @@ def apply_warm_start_policy(model: Any, use_warm_start: bool, kwargs: dict) -> N
     kwargs.setdefault("initial_values", midpoint_values)
 
 
+def _snapshot(value: Any) -> Any:
+    """An independent copy of data-like ``value``; never raises.
+
+    Mappings, lists, tuples and arrays are copied element by element. A
+    callable (a progress callback holding a lock, say) or anything else that
+    cannot be copied is kept by reference, so recording a step cannot reject a
+    kwarg the direct call accepts.
+    """
+    if isinstance(value, dict):
+        return {k: _snapshot(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_snapshot(v) for v in value)
+    if callable(value):
+        return value
+    try:
+        return copy.deepcopy(value)
+    except Exception:  # noqa: BLE001 - not safely copyable: keep the reference
+        return value
+
+
 def _protocol_inputs(kwargs: dict) -> dict:
     """The experiment inputs (stress, strain amplitude, frequency, ...) among a
     ``fit_bayesian`` call's kwargs: the ones core forwards to the forward model.
     """
     from rheojax.core.bayesian import PROTOCOL_KEYS
 
-    return {k: copy.deepcopy(v) for k, v in kwargs.items() if k in PROTOCOL_KEYS}
+    return {k: _snapshot(v) for k, v in kwargs.items() if k in PROTOCOL_KEYS}
 
 
 def _fit_step_options(fit_kwargs: dict, **extra: Any) -> dict:
@@ -126,7 +146,7 @@ def _fit_step_options(fit_kwargs: dict, **extra: Any) -> dict:
     so a replay applies what the caller passed, not what a later call left on
     the model. ``extra`` are arguments the pipeline always forwards (``method``).
     """
-    options = copy.deepcopy(dict(fit_kwargs))
+    options = _snapshot(dict(fit_kwargs))
     options.update(extra)
     if options.get("test_mode") is not None:
         options["test_mode"] = _mode_label(options["test_mode"])
@@ -1561,12 +1581,12 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                     options["initial_values"] = (
                         None
                         if explicit_init is None
-                        else copy.deepcopy(dict(explicit_init))
+                        else _snapshot(dict(explicit_init))
                     )  # independent of the caller's dict
                 if explicit_mode is not None:  # replays an ambiguous file's fit
                     options["test_mode"] = _mode_label(explicit_mode)
                 if explicit_inputs:  # the caller's own experiment inputs
-                    options["inputs"] = copy.deepcopy(explicit_inputs)
+                    options["inputs"] = _snapshot(explicit_inputs)
                 model_obj._last_bayesian_kwargs = dict(options)
                 # The step carries its own options: a later call on the same
                 # model must not change how this step replays.
