@@ -60,3 +60,69 @@ def test_models_without_settings_keep_their_key_input(name):
     model = getattr(models, name)()
     assert model._fit_check_identity() == {}
     assert "settings" not in _model_config(model, X, Y, None)
+
+
+# Every declared setting, set to a non-default value, appears in the identity.
+NON_DEFAULT = {
+    "FluidityNonlocal": {"N_y": 8, "gap_width": 2e-3},
+    "FluiditySaramitoLocal": {"coupling": "full"},
+    "FluiditySaramitoNonlocal": {"coupling": "full", "N_y": 11, "H": 2e-3},
+    "DMTLocal": {"closure": "herschel_bulkley", "include_elasticity": False},
+    "DMTNonlocal": {
+        "closure": "herschel_bulkley",
+        "include_elasticity": False,
+        "n_points": 11,
+        "gap_width": 2e-3,
+    },
+    "FIKH": {"include_thermal": False, "n_history": 50, "stable_dt": 0.02},
+    "FMLIKH": {
+        "include_thermal": False,
+        "shared_alpha": False,
+        "n_history": 50,
+        "stable_dt": 0.02,
+    },
+    "HVMLocal": {
+        "kinetics": "stretch",
+        "include_damage": True,
+        "include_dissociative": False,
+    },
+    "HVNMLocal": {
+        "kinetics": "stretch",
+        "include_damage": True,
+        "include_dissociative": False,
+        "include_interfacial_damage": True,
+        "include_diffusion": True,
+    },
+    "ITTMCTSchematic": {
+        "n_prony_modes": 5,
+        "decorrelation_form": "lorentzian",
+        "memory_form": "full",
+        "stress_form": "microscopic",
+        "phi_volume": 0.5,
+        "k_BT": 2.0,
+        "sigma_particle": 0.5,
+    },
+    "ITTMCTIsotropic": {"n_prony_modes": 5, "n_k": 50},
+    "MLIKH": {"yield_mode": "weighted_sum"},
+    "SGRConventional": {"dynamic_x": True},
+    "SGRGeneric": {"dynamic_x": True},
+    "STZConventional": {"variant": "full"},
+    "TNTSingleMode": {"breakage": "bell", "stress_type": "fene", "xi": 0.1},
+    "VLBNonlocal": {
+        "breakage": "bell",
+        "stress_type": "fene",
+        "n_points": 11,
+        "gap_width": 2e-3,
+    },
+    "VLBVariant": {"breakage": "bell", "stress_type": "fene", "temperature": True},
+}
+
+
+@pytest.mark.parametrize("name", sorted(NON_DEFAULT))
+def test_identity_carries_each_declared_setting(name):
+    kwargs = NON_DEFAULT[name]
+    identity = getattr(models, name)(**kwargs)._fit_check_identity()
+    for key, value in kwargs.items():
+        assert identity[key] == value, key
+    declared = {n.lstrip("_") for n in getattr(models, name)._fit_check_settings}
+    assert set(kwargs) <= declared
