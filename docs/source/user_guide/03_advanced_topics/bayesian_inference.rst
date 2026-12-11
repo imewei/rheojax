@@ -594,7 +594,8 @@ The verdict is ``result.fit_check`` (a ``FitCheck``). Its ``status`` is one of:
 
 ``not_checked``
    There is no verdict; ``result.fit_check.reason`` says why (too little
-   data, all-zero data, no free parameter, a reference fit that failed, did
+   data, all-zero data, abscissae repeated unequally, no free parameter, a
+   reference fit that failed, did
    not converge or changed the parameter set, a reference snapshot that did
    not converge or lies outside the sampler's support, a model-specific guard,
    an error inside the check). The status itself neither warns nor raises:
@@ -889,7 +890,10 @@ Limits
 * **Small data.** The gate counts distinct finite abscissae (real and
   imaginary parts each count) against the sampled model parameter sites
   (noise scales excluded) and needs ``DATA_PER_LATENT = 4`` per site, else
-  ``not_checked``. It does not establish independence and does not catch
+  ``not_checked``. Rows that repeat an abscissa add no residual degrees of
+  freedom; when some abscissae are repeated more often than others the check
+  is ``not_checked``, because the RMS errors would weight them unequally. It
+  does not establish independence and does not catch
   serially correlated records. It runs after sampling, so a data set that is
   too small still pays for a copy fit. With the gate bypassed, the number of
   ``suspect`` results observed was 0 of 145 runs at 3 distinct points per
