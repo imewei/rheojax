@@ -1607,3 +1607,52 @@ def test_builder_keeps_the_first_of_two_fit_check_errors(monkeypatch):
     with pytest.raises(FitCheckError, match="first") as info:
         builder._execute_steps(Pipeline())
     assert any("second" in n for n in info.value.__notes__)
+
+
+class _WarmDefaultTrue(Zener):
+    """A model whose own ``fit_bayesian`` default is ``warm_start=True``."""
+
+    seen: list = []
+
+    def fit_bayesian(self, X, y, warm_start=True, **kwargs):  # noqa: N803
+        from types import SimpleNamespace
+
+        type(self).seen.append(warm_start)
+        return SimpleNamespace(diagnostics={}, num_samples=1, num_chains=1)
+
+
+@pytest.mark.parametrize(
+    ("given", "reaches_model", "recorded"),
+    [
+        (None, True, None),  # not chosen: the model's own default applies
+        (True, True, True),
+        (False, False, False),  # explicit False must not be lost
+    ],
+)
+def test_bayesian_pipeline_warm_start_is_forwarded_as_given(
+    given, reaches_model, recorded
+):
+    from rheojax.pipeline import BayesianPipeline
+
+    _WarmDefaultTrue.seen = []
+    pipeline = BayesianPipeline(relaxation_data())
+    pipeline._last_model = _WarmDefaultTrue()
+    kwargs = {} if given is None else {"warm_start": given}
+    pipeline.fit_bayesian(num_samples=10, num_warmup=10, num_chains=1, **kwargs)
+    assert _WarmDefaultTrue.seen == [reaches_model]
+    options = pipeline.steps[-1][2]
+    assert options.get("model_warm_start") is recorded
+    assert "warm_start" not in options
+
+
+def test_batch_replays_an_explicit_bayesian_pipeline_warm_start(tmp_path):
+    _WarmDefaultTrue.seen = []
+    model = _WarmDefaultTrue()
+    model._last_fit_kwargs = {"test_mode": "relaxation"}
+    template = Pipeline(relaxation_data())
+    template.steps = [
+        ("fit", model),
+        ("fit_bayesian", model, {"model_warm_start": False}),
+    ]
+    replay(template, write_csvs(tmp_path, ["a"]))
+    assert _WarmDefaultTrue.seen == [False]

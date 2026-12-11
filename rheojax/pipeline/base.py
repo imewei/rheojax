@@ -93,7 +93,8 @@ class BayesianStepOptions(TypedDict, total=False):
     target_accept_prob: float
     fit_check: str
     likelihood_space: str
-    warm_start: bool  # ``Pipeline.fit_bayesian`` only
+    warm_start: bool  # ``Pipeline.fit_bayesian`` only (start-value policy)
+    model_warm_start: bool  # ``BayesianPipeline``: passed to the model as given
     initial_values: dict[str, float] | None  # the caller's own, never defaults
     test_mode: str  # an explicit one only
     inputs: dict[str, Any]  # the caller's experiment inputs
