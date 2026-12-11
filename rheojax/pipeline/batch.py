@@ -58,6 +58,7 @@ _SOLVER_OPTION_KEYS = frozenset(
         "compatibility_guard", "compatibility_confidence_threshold",
         "workflow", "auto_bounds", "stability", "fallback",
         "compute_diagnostics", "compute_covariance",
+        "optimization_factor", "use_diffrax", "mikh_warmstart",
     }
 )  # fmt: skip
 
