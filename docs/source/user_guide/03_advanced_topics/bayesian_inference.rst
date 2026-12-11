@@ -687,9 +687,11 @@ result).
   not converge, has non-finite values or lies outside the sampler's support,
   an unsupported ``likelihood_space``, and a guard (all-zero data, a
   model-specific guard) with ``warm_start=False``. With ``warm_start=True`` a
-  guard does not stop planning: it runs with checking off, and the same early
-  returns apply (a guarded run with no free parameter has no note either);
-  only a plan that gets past them sets the notes above. An empty ``{}``
+  guard does not stop planning: it runs with checking off, so the early returns
+  above apply except the outside-support one, which needs checking on (a
+  snapshot outside the support keeps its provenance note under a guard); a
+  guarded run with no free parameter has no note either. Only a plan that gets
+  past them sets the notes above. An empty ``{}``
   counts as not given.
 * On a fitted model, or when the app wrote start values onto it, the request
   is skipped with a note in ``init.note`` and the start stays the model's
