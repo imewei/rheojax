@@ -73,6 +73,13 @@ PROTOCOL_KEYS = frozenset(
 )
 
 
+# Experiment-input names a model's own ``fit_bayesian`` resolves before core
+# sees the kwargs (EPM's stress and strain aliases, Hebraud-Lequeux's
+# ``stress``). Core does not forward these, but they are still part of the
+# call's experiment, so a pipeline step records them with ``PROTOCOL_KEYS``.
+MODEL_PROTOCOL_KEYS = frozenset({"stress", "sigma", "stress_0", "gamma"})
+
+
 def _import_numpyro():
     """Lazy-import NumPyro and its submodules.
 

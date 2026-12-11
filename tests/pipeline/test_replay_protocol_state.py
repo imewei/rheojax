@@ -133,3 +133,21 @@ def test_mikh_template_fitted_in_time_domain_replays_magnitude_data_as_fresh(
             monkeypatch, [("fit_bayesian", template, {"num_samples": 5})], data
         )
     assert domains == [expected] == ["frequency"]
+
+
+def test_recorded_experiment_inputs_cover_every_alias_a_model_resolves_itself():
+    """One source of names: core's forwarded keys plus the aliases models take
+    in their own ``fit_bayesian``; never a solver option."""
+    from rheojax.core.bayesian import MODEL_PROTOCOL_KEYS, PROTOCOL_KEYS
+    from rheojax.models.epm.base import _PROTOCOL_INPUT_KEYS as epm_keys
+    from rheojax.models.hl.hebraud_lequeux import (
+        _GAMMA0_NAMES,
+        _GDOT_NAMES,
+        _STRESS_NAMES,
+    )
+    from rheojax.pipeline.batch import _SOLVER_OPTION_KEYS
+
+    recorded = PROTOCOL_KEYS | MODEL_PROTOCOL_KEYS
+    assert set(epm_keys) <= recorded
+    assert {*_STRESS_NAMES, *_GAMMA0_NAMES, *_GDOT_NAMES} <= recorded
+    assert not recorded & _SOLVER_OPTION_KEYS
