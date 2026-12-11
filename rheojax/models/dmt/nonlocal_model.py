@@ -113,6 +113,9 @@ class DMTNonlocal(DMTBase):
         yielding fluids." J. Rheol. 46, 573-589.
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("closure", "include_elasticity", "n_points", "gap_width")
+
     flow_quantity = "stress"
 
     def __init__(

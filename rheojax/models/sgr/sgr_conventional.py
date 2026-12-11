@@ -130,6 +130,9 @@ class SGRConventional(TransactionalFitMixin, BaseModel):
         - Float64 precision critical for numerical stability near x=1
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("dynamic_x",)
+
     # NOTE: SGRConventional's FLOW_CURVE/steady_shear protocol returns
     # viscosity eta(gamma_dot), not stress (see _predict_steady_shear_jit),
     # unlike SGRGeneric which returns stress sigma(gamma_dot) for the same

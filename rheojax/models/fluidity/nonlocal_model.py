@@ -123,6 +123,9 @@ class FluidityNonlocal(FluidityBase):
         gap_width: Physical gap width (m)
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("N_y", "gap_width")
+
     flow_quantity = "stress"
 
     def __init__(self, N_y: int = 64, gap_width: float = 1e-3):

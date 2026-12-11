@@ -168,6 +168,9 @@ class DMTLocal(DMTBase):
         Rheol. Acta 52, 673-694.
     """
 
+    # Constructor settings the forward reads; they key the fit reference.
+    _fit_check_settings = ("closure", "include_elasticity")
+
     flow_quantity = "stress"
 
     def __init__(
