@@ -497,8 +497,22 @@ class BatchPipeline:
                         filepath=str(path),
                     )
                     continue
+                # The configured template model (grid size, variant, ...) minus
+                # the protocol of its last file; the step's own recorded fit
+                # kwargs still apply. Not a default-constructed model.
+                try:
+                    _new_model = (
+                        _without_protocol(step_obj._fit_check_clone())
+                        if hasattr(step_obj, "_fit_check_clone")
+                        else type(step_obj)()  # duck-typed model, not a BaseModel
+                    )
+                except Exception as _ce:
+                    raise RuntimeError(
+                        f"Fit replay failed for {path}: the configured "
+                        f"{type(step_obj).__name__} cannot be reconstructed: {_ce}"
+                    ) from _ce
                 fit_kwargs_replay, _fit_X, _fit_y = self._replay_fit(
-                    pipeline, step_action, step_obj, type(step_obj)(), path, metrics
+                    pipeline, step_action, step_obj, _new_model, path, metrics
                 )
                 replayed[id(step_obj)] = pipeline._last_model
             elif step_action == "transform":

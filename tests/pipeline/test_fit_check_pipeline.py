@@ -507,9 +507,9 @@ def test_replay_constructs_the_model_once(monkeypatch, route):
         [("fit", model)] if route == "explicit_fit" else [("fit_bayesian", model)],
         data,
     )
-    # an explicit fit constructs once; a Bayesian-only step copies the
-    # configured template model instead of constructing a default one
-    assert len(calls) == (1 if route == "explicit_fit" else 0)
+    # both routes copy the configured template model instead of constructing
+    # a default one
+    assert calls == []
 
 
 def test_implicit_fit_survives_a_constructor_that_fails_second(monkeypatch):
@@ -902,3 +902,35 @@ def test_explicit_fit_step_keeps_the_stress_it_recorded(monkeypatch):
     with pytest.raises(_Reached):
         _run_template(monkeypatch, [("fit", model)], _creep_data())
     assert seen["sigma_applied"] == 7.5
+
+
+@pytest.mark.parametrize("step", ["fit", "fit_nlsq", "compare_models"])
+def test_explicit_fit_step_replays_the_configured_model(monkeypatch, step):
+    from rheojax.models import FluidityNonlocal
+
+    model = _fluidity_template(sigma_applied=7.5)
+    model._test_mode = "relaxation"  # the template's previous file's protocol
+    seen = []
+
+    def fit(self, _x, _y, **k):
+        seen.append((self.N_y, getattr(self, "_test_mode", None), k.get("test_mode")))
+        raise _Reached("fit reached")
+
+    monkeypatch.setattr(FluidityNonlocal, "fit", fit)
+    with pytest.raises(_Reached):
+        _run_template(monkeypatch, [(step, model)], _creep_data())
+    # constructor setting kept; the template's cached mode is not carried
+    assert seen == [(8, None, "creep")]
+
+
+def test_uncopyable_explicit_fit_step_fails_the_file(monkeypatch):
+    from rheojax.core.fit_check import FitCheckUnavailable
+
+    model = Zener()
+
+    def no_copy(_self):
+        raise FitCheckUnavailable("model cannot be copied")
+
+    monkeypatch.setattr(Zener, "_fit_check_clone", no_copy)
+    with pytest.raises(RuntimeError, match="cannot be reconstructed"):
+        _run_template(monkeypatch, [("fit", model)], relaxation_data())
