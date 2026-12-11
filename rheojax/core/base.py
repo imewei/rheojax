@@ -999,12 +999,14 @@ class BaseModel(BayesianMixin, ABC):
                 serves the reference only); an empty ``{}`` counts as not
                 given. When planning reaches that branch the note reads
                 ``initial_values given`` on an unfitted model and is the
-                fitted or app note on a fitted or app-started model. No such
-                note is set after an early return: a guard with
-                ``warm_start=False``, or a matching snapshot that lies outside
-                the sampler's support. With ``warm_start=True`` a guard still
-                lets planning run (with checking off) and the notes above are
-                set. If the copy cannot be made or fitted, does
+                fitted or app note on a fitted or app-started model. These
+                early returns set no note: no free parameter, a matching
+                snapshot that did not converge, has non-finite values or lies
+                outside the sampler's support, an unsupported
+                ``likelihood_space``, and a guard (all-zero data, a
+                model-specific guard) with ``warm_start=False``. With
+                ``warm_start=True`` a guard does not stop planning: it runs
+                with checking off and sets the notes above. If the copy cannot be made or fitted, does
                 not converge, has non-finite values or lies outside the
                 sampler's support, or its fit changes the parameter set
                 (``GeneralizedMaxwell`` drops modes), sampling starts cold and

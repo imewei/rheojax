@@ -170,9 +170,11 @@ class PipelineBuilder:
             **kwargs: Passed to ``Pipeline.fit_bayesian`` and from there to
                 ``model.fit_bayesian`` (NUTS options, ``initial_values``,
                 ``test_mode``), e.g. ``fit_check="raise"``. A suspect fit check
-                does not stop the later steps; the ``FitCheckError`` is raised
-                after the last, with the failures of any later step attached
-                as notes.
+                does not stop the later steps (an export still writes the
+                draws). After the last step the first ``FitCheckError`` is
+                raised, with any later one attached to it as a note. If a later
+                step itself fails, that step's exception is raised instead and
+                the held ``FitCheckError`` is attached to it as a note.
                 Under ``raise`` the raw draws persist only through a directory
                 export (``results/posterior_samples.npz``); an Excel export
                 holds summaries only.
@@ -295,6 +297,16 @@ class PipelineBuilder:
             raises ValueError to reject the step. ``magnitude`` is the step's
             explicit ``magnitude`` declaration (a real single column holds
             |G*|); the key is consumed here and never forwarded to the model.
+
+        Raises
+        ------
+        FitCheckError
+            After the last step, if a ``bayesian`` step was ``suspect`` under
+            ``fit_check="raise"``: the first such error, with later ones
+            attached as notes.
+        Exception
+            Any step's own failure, raised at once. Fit-check errors held from
+            earlier steps are attached to it as notes (``__notes__``).
         """
         held: list[FitCheckError] = []
         try:

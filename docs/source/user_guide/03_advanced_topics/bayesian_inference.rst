@@ -606,9 +606,16 @@ The verdict is ``result.fit_check`` (a ``FitCheck``). Its ``status`` is one of:
    scoring, not a deliberate abstention such as too little data or no free
    parameter): the verdict is ``not_checked`` with ``result.fit_check.error``
    ``True``, and a ``FitCheckWarning`` is issued under both ``"warn"`` and
-   ``"raise"`` (after the result is stored). It never raises, and ``rheojax
-   bayesian`` still exits 0; the JSON ``fit_check`` carries ``"error": true``
-   and the app shows a "fit check failed to run" line.
+   ``"raise"`` (after the result is stored). The check never raises for it,
+   and ``rheojax bayesian`` exits 0 and writes the result, with ``"error":
+   true`` in the JSON ``fit_check``; the app shows a "fit check failed to run"
+   line. If the caller promotes warnings to errors (``-W error``,
+   ``warnings.simplefilter("error")``), the warning is raised from
+   ``fit_bayesian`` with the result already stored on the model
+   (``model._bayesian_result``); ``rheojax bayesian`` and the app recover that
+   stored result, so the command still exits 0 with the output written. A
+   promoted warning for a ``suspect`` verdict (``"warn"``) makes
+   ``rheojax bayesian`` write the result and exit 1.
 
 ``off``
    The check was not requested (the default).
@@ -672,12 +679,13 @@ result).
   enabled and eligible, serves the reference only. When planning reaches
   that branch, the note in ``result.fit_check.init`` on an unfitted model
   reads ``initial_values given``, and on a fitted or app-started model it is
-  the fitted or app note below; the explicit values win either way. No such
-  note is set after an early return: a guard (no free parameter, all-zero
-  data, a model-specific guard) with ``warm_start=False``, or a matching
-  snapshot that lies outside the sampler's support. With ``warm_start=True`` a
-  guard still lets planning run, with checking off, and the notes above are
-  set. An empty ``{}`` counts as not given.
+  the fitted or app note below; the explicit values win either way. These
+  early returns set no note: no free parameter, a matching snapshot that did
+  not converge, has non-finite values or lies outside the sampler's support,
+  an unsupported ``likelihood_space``, and a guard (all-zero data, a
+  model-specific guard) with ``warm_start=False``. With ``warm_start=True`` a
+  guard does not stop planning: it runs with checking off and sets the notes
+  above. An empty ``{}`` counts as not given.
 * On a fitted model, or when the app wrote start values onto it, the request
   is skipped with a note in ``init.note`` and the start stays the model's
   values. A fitted model whose snapshot does not match still gets a copy fit
