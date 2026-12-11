@@ -40,6 +40,25 @@ from rheojax.pipeline.base import (
 logger = get_logger(__name__)
 
 
+def _without_protocol(model: Any) -> Any:
+    """The configured copy minus the protocol its last fit cached.
+
+    Parameter values (the replay fit's start) and configuration stay; the test
+    mode, recorded fit kwargs, fitted data and ``_cached_*`` protocol inputs
+    go, so the replay resolves its protocol from the file, as a freshly built
+    model would, instead of reusing the template's previous file.
+    shortcut: clears the BaseModel-level state and ``_cached_*`` attributes
+    only; a model caching protocol under another name needs adding here.
+    """
+    for name in [n for n in vars(model) if n.startswith("_cached_")]:
+        delattr(model, name)
+    model._test_mode = None
+    model._last_fit_kwargs = {}
+    model.X_data = model.y_data = None
+    model._nlsq_result = None
+    return model
+
+
 class BatchPipeline:
     """Apply pipeline to multiple datasets.
 
@@ -545,7 +564,7 @@ class BatchPipeline:
                     _target is None or _target is not pipeline._last_model
                 ) and pipeline.data.y is not None:
                     try:
-                        _new_model = step_obj._fit_check_clone()
+                        _new_model = _without_protocol(step_obj._fit_check_clone())
                     except Exception as _ce:
                         metrics["bayesian_replay_failed"] = True
                         raise RuntimeError(
