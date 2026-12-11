@@ -1285,3 +1285,37 @@ def test_reused_implicit_fit_keeps_the_files_mode_for_every_bayesian_step(
     ]
     _run_template(monkeypatch, steps, relaxation_data())
     assert [k["test_mode"] for _, k in calls] == ["relaxation", "relaxation"]
+
+
+def test_optimizer_options_saved_on_the_template_reach_the_implicit_fits_optimizer(
+    monkeypatch,
+):
+    """The shared NLSQ path's own options (workflow, fallback, ...) are solver
+    options, not experiment inputs: they survive; a stress does not."""
+    seen = {}
+
+    def optimizer(_objective, _parameters, **k):
+        seen.update(k)
+        raise _Reached("optimizer reached")
+
+    monkeypatch.setattr("rheojax.utils.optimization.nlsq_optimize", optimizer)
+    model = Zener()
+    model._last_fit_kwargs = {
+        "workflow": "auto_global",
+        "fallback": True,
+        "auto_bounds": True,
+        "stability": "check",
+        "compute_diagnostics": True,
+        "compute_covariance": False,
+        "gamma_0": 0.3,
+    }
+    steps = [("fit_bayesian", model, {"num_samples": 5})]
+    with pytest.raises(_Reached):
+        _run_template(monkeypatch, steps, relaxation_data())
+    assert seen["workflow"] == "auto_global"
+    assert seen["fallback"] is True
+    assert seen["auto_bounds"] is True
+    assert seen["stability"] == "check"
+    assert seen["compute_diagnostics"] is True
+    assert seen["compute_covariance"] is False
+    assert "gamma_0" not in seen

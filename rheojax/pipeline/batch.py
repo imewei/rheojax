@@ -56,6 +56,8 @@ _SOLVER_OPTION_KEYS = frozenset(
         "seed", "verbose", "yield_type", "fit_N_y", "n_particles", "use_pde",
         "use_local_approximation", "smooth", "skip_init",
         "compatibility_guard", "compatibility_confidence_threshold",
+        "workflow", "auto_bounds", "stability", "fallback",
+        "compute_diagnostics", "compute_covariance",
     }
 )  # fmt: skip
 
