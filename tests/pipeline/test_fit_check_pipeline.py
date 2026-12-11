@@ -1379,3 +1379,28 @@ def test_snapshot_falls_back_per_value_and_survives_a_cycle():
     out = _snapshot({"a": np.arange(3), "cycle": cyclic, "hook": _two_field_callable()})
     assert out["a"].tolist() == [0, 1, 2]
     assert out["cycle"] is not None
+
+
+def test_generalized_maxwell_fit_controls_saved_on_the_template_reach_the_implicit_fit(
+    monkeypatch,
+):
+    """``optimization_factor=None`` (keep every mode) is a solver control: dropping
+    it would re-enable mode reduction at the 1.5 default. Same for the ITT-MCT
+    ODE backend and the MLIKH warm-start switch; a stress still does not pass."""
+    from rheojax.models import GeneralizedMaxwell
+
+    saved = {
+        "optimization_factor": None,
+        "use_diffrax": False,
+        "mikh_warmstart": True,
+        "sigma_applied": 3.0,
+    }
+    seen = _implicit_fit_kwargs(
+        monkeypatch, GeneralizedMaxwell, saved, relaxation_data()
+    )
+    assert seen == {
+        "optimization_factor": None,
+        "use_diffrax": False,
+        "mikh_warmstart": True,
+        "test_mode": "relaxation",
+    }
