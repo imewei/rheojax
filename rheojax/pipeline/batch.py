@@ -527,6 +527,9 @@ class BatchPipeline:
         fit_kwargs_replay: dict[str, Any] = {}
         # Template model (by identity) -> the model replayed for it on this file.
         replayed: dict[int, Any] = {}
+        # Models the replay fitted implicitly (for a Bayesian-only step): they
+        # keep the file-first mode precedence however many steps reuse them.
+        implicit_models: set[int] = set()
         for _step in self.template_pipeline.steps:
             # Steps are (action, obj) tuples; tolerate extra trailing elements.
             step_action, step_obj = _step[0], _step[1]
@@ -642,7 +645,6 @@ class BatchPipeline:
                 # of it first, so NUTS starts from a fit.  It runs outside the
                 # sampler's catch, so a rejected or failing fit, or a model
                 # that cannot be copied, fails the file.
-                _implicit_fit = False  # an implicit NLSQ fit ran for this step
                 _target = replayed.get(id(step_obj))
                 if (
                     _target is None or _target is not pipeline._last_model
@@ -667,7 +669,7 @@ class BatchPipeline:
                         recorded_mode=(_template_bayes or {}).get("test_mode"),
                         inputs=(_template_bayes or {}).get("inputs"),
                     )
-                    _implicit_fit = True
+                    implicit_models.add(id(pipeline._last_model))
                     replayed[id(step_obj)] = pipeline._last_model
                 try:
                     X = angular_frequency_x(pipeline.data)
@@ -683,7 +685,7 @@ class BatchPipeline:
                     if "test_mode" in fit_kwargs_replay:
                         _bayes_kwargs["test_mode"] = fit_kwargs_replay["test_mode"]
                     if (
-                        not _implicit_fit
+                        id(pipeline._last_model) not in implicit_models
                         and _template_bayes is not None
                         and _template_bayes.get("test_mode") is not None
                     ):
