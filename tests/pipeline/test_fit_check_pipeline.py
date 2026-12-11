@@ -689,3 +689,49 @@ def test_batch_result_carries_the_verdict_of_an_abstained_strict_check(tmp_path)
     assert metrics["bayesian_completed"] is True
     assert metrics["fit_check_status"] == "not_checked"
     assert "at least 12" in metrics["fit_check_reason"]
+
+
+# --- final review, round 2 ---------------------------------------------------
+
+
+class _Reached(RuntimeError):
+    """Raised where the EPM fit builds its objective, after the mode is chosen."""
+
+
+def _epm_template(monkeypatch, fresh: bool):
+    from rheojax.models import LatticeEPM
+
+    def objective(*_a, **_k):
+        raise _Reached("objective reached")
+
+    monkeypatch.setattr(
+        "rheojax.utils.optimization.create_least_squares_objective", objective
+    )
+    if fresh:
+        model = LatticeEPM(L=8, dt=0.1)
+    else:
+        model = LatticeEPM(L=8, dt=0.1)
+        # protocol left on the template by its previous (creep) file
+        model._test_mode = "creep"
+        model._cached_stress = 0.7
+    model._last_fit_kwargs = {}  # no mode recorded for the step
+    return model
+
+
+def _ambiguous_time_data():
+    t = np.linspace(0.5, 5.0, 4)
+    return RheoData(x=t, y=0.5 + 0.1 * t, domain="time", validate=False)
+
+
+@pytest.mark.parametrize("fresh", [False, True], ids=["fitted-template", "fresh"])
+def test_replay_copy_does_not_inherit_the_templates_protocol(monkeypatch, fresh):
+    model = _epm_template(monkeypatch, fresh)
+    steps = [("fit_bayesian", model, {"num_samples": 10})]
+
+    tagged = _ambiguous_time_data()
+    tagged.metadata["test_mode"] = "creep"
+    with pytest.raises(_Reached):  # the file's own mode reaches the objective
+        _run_template(monkeypatch, steps, tagged)
+
+    with pytest.raises(ValueError, match="test_mode must be specified"):
+        _run_template(monkeypatch, steps, _ambiguous_time_data())
