@@ -1254,7 +1254,10 @@ class FitCheckError(RuntimeError):
         return BayesianResult.from_transport(self.transport)
 
     def __reduce__(self):
-        return (FitCheckError, (str(self), self.check, self.transport))
+        args = (str(self), self.check, self.transport)
+        notes = getattr(self, "__notes__", None)
+        # Notes (``add_note``) live outside ``args``; carry them as state.
+        return (FitCheckError, args, {"__notes__": list(notes)} if notes else None)
 
 
 def suspect_message(check: FitCheck) -> str:

@@ -411,3 +411,86 @@ def test_text_report_marks_an_internal_failure():
         "the check itself failed" in line
         for line in _fit_check_lines(dataclasses.asdict(plain))
     )
+
+
+def _lock_the_model(monkeypatch):
+    """Make the check's setup fail (a lock cannot be copied): an internal failure."""
+    import threading
+
+    original = Zener.fit_bayesian
+
+    def locked(self, *a, **k):
+        self._lock = threading.Lock()
+        return original(self, *a, **k)
+
+    monkeypatch.setattr(Zener, "fit_bayesian", locked)
+
+
+@pytest.mark.parametrize("promoted", [False, True], ids=["plain", "promoted"])
+def test_internal_check_failure_keeps_the_result_and_exits_zero(
+    relaxation_csv, tmp_path, monkeypatch, capsys, promoted
+):
+    from rheojax.core.fit_check import FitCheckWarning
+
+    _lock_the_model(monkeypatch)
+    out = tmp_path / "out.json"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if promoted:  # -W error::rheojax.core.fit_check.FitCheckWarning
+            warnings.simplefilter("error", FitCheckWarning)
+        code = main(
+            _cli(
+                relaxation_csv,
+                "--fit-check",
+                "raise",
+                "--no-warm-start",
+                "--output",
+                str(out),
+            )
+        )
+    assert code == 0
+    check = json.loads(out.read_text())["fit_check"]
+    assert check["status"] == "not_checked" and check["error"] is True
+    if promoted:
+        assert "could not run" in capsys.readouterr().err
+
+
+def test_promoted_suspect_warning_keeps_the_result_and_fails(relaxation_csv, tmp_path):
+    from rheojax.core.fit_check import FitCheckWarning
+
+    out = tmp_path / "out.json"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        warnings.simplefilter("error", FitCheckWarning)
+        code = main(
+            _cli(
+                relaxation_csv,
+                "--fit-check",
+                "warn",
+                "--no-warm-start",
+                "--output",
+                str(out),
+            )
+        )
+    assert code == 1
+    assert json.loads(out.read_text())["fit_check"]["status"] == "suspect"
+
+
+def test_yaml_failure_after_a_held_fit_check_error_shows_both(
+    in_tmp, cold_start, capsys, monkeypatch
+):
+    from rheojax.pipeline import Pipeline
+
+    def failing_export(_self, *_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Pipeline, "export", failing_export)
+    path = _yaml(in_tmp, "raise", "bundle")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        code = run_pipeline(path)
+    captured = capsys.readouterr()
+    shown = " ".join((captured.out + captured.err).split())
+    assert code == 1
+    assert "disk full" in shown
+    assert "An earlier fit check failed" in shown
