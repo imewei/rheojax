@@ -1560,8 +1560,10 @@ def check_posterior(
         # Unequal repeats weight some abscissae more in the RMS errors; the
         # rule is calibrated for independent, equally weighted rows.
         return unchecked(
-            "abscissae are repeated unequally (some more often than others), "
-            "so the rows cannot be scored as independent observations"
+            "abscissae are repeated unequally (some more often than others); "
+            "this can come from legitimate independent measurements, but the "
+            "inputs do not establish that the rows are independent, so they "
+            "are not scored"
         )
 
     names = list(model.parameters)

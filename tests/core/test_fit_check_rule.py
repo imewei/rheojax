@@ -502,4 +502,8 @@ def test_uneven_repeats_abstain(extra):
     check = _duplicate_case(1, extra)
     assert check.status == "not_checked"
     assert "repeated unequally" in check.reason
+    # unequal counts can be legitimate independent measurements; the reason
+    # says the inputs do not establish that, not that the data are faulty
+    assert "independent measurements" in check.reason
+    assert "do not establish" in check.reason
     assert check.bad_fraction is None

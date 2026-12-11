@@ -892,7 +892,9 @@ Limits
   (noise scales excluded) and needs ``DATA_PER_LATENT = 4`` per site, else
   ``not_checked``. Rows that repeat an abscissa add no residual degrees of
   freedom; when some abscissae are repeated more often than others the check
-  is ``not_checked``, because the RMS errors would weight them unequally. It
+  is ``not_checked``. Unequal counts can come from legitimate independent
+  measurements, but the inputs do not establish that the rows are
+  independent, and the RMS errors would weight the abscissae unequally. It
   does not establish independence and does not catch
   serially correlated records. It runs after sampling, so a data set that is
   too small still pays for a copy fit. With the gate bypassed, the number of
