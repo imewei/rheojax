@@ -722,6 +722,13 @@ class BatchPipeline:
                         _bayes_kwargs["initial_values"] = (
                             None if _iv is None else _snapshot(dict(_iv))
                         )
+                    if (
+                        _template_bayes is not None
+                        and "model_warm_start" in _template_bayes
+                    ):
+                        _bayes_kwargs["warm_start"] = _template_bayes[
+                            "model_warm_start"
+                        ]
                     if _template_bayes is not None and "warm_start" in _template_bayes:
                         # Pipeline.fit_bayesian's warm-start policy, resolved
                         # against this file's model (midpoint start if False).

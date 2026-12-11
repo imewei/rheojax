@@ -232,7 +232,7 @@ class BayesianPipeline(Pipeline):
         num_chains: int = 4,
         *,
         fit_check: Literal["off", "warn", "raise"] | None = None,
-        warm_start: bool = False,
+        warm_start: bool | None = None,
         **nuts_kwargs,
     ) -> BayesianPipeline:
         """Perform Bayesian inference using NumPyro NUTS sampler.
@@ -255,10 +255,13 @@ class BayesianPipeline(Pipeline):
                 'vectorized' on single GPU/CPU.
             fit_check: ``"off"``, ``"warn"`` or ``"raise"``; ``None`` (the
                 default) leaves the choice to ``model.fit_bayesian`` (off).
-            warm_start: Default ``False``, as in ``model.fit_bayesian``. On an
-                unfitted model, ``True`` fits a copy first and starts NUTS from
-                its values; a fitted model always starts from its NLSQ values.
-                Unlike ``Pipeline.fit_bayesian``, ``False`` does not switch to
+            warm_start: ``None`` (the default) leaves the choice to
+                ``model.fit_bayesian`` and its own default. An explicit
+                ``True`` or ``False`` is validated, passed to the model and
+                recorded for a batch replay. On an unfitted model, ``True``
+                fits a copy first and starts NUTS from its values; a fitted
+                model always starts from its NLSQ values. Unlike
+                ``Pipeline.fit_bayesian``, ``False`` does not switch to
                 midpoint starts.
             **nuts_kwargs: Passed to ``model.fit_bayesian`` (NUTS options such
                 as ``target_accept_prob`` and ``chain_method``,
@@ -285,7 +288,10 @@ class BayesianPipeline(Pipeline):
             ...     target_accept_prob=0.9
             ... )
         """
-        validate_options("off" if fit_check is None else fit_check, warm_start)
+        validate_options(
+            "off" if fit_check is None else fit_check,
+            False if warm_start is None else warm_start,
+        )
         drop_unknown_test_mode(nuts_kwargs)
         if self._last_model is None:
             logger.error("No model fitted before Bayesian inference")
@@ -356,15 +362,20 @@ class BayesianPipeline(Pipeline):
                 "num_chains": num_chains,
                 "initial_values": initial_values,
             }
-            if warm_start:  # the model's own default is False
-                _bay_kwargs["warm_start"] = True
+            if warm_start is not None:  # None: the model's own default applies
+                _bay_kwargs["warm_start"] = warm_start
             _bay_kwargs.update(nuts_kwargs)
             try:
                 result = self._last_model.fit_bayesian(X, y, **_bay_kwargs)
             except FitCheckError as e:
                 # Keep the sampled result reachable for diagnosis, then fail.
                 self._record_bayesian_step(
-                    e.result, num_warmup, num_samples, num_chains, nuts_kwargs
+                    e.result,
+                    num_warmup,
+                    num_samples,
+                    num_chains,
+                    nuts_kwargs,
+                    warm_start,
                 )
                 raise
 
@@ -394,7 +405,7 @@ class BayesianPipeline(Pipeline):
                     logger.warning("All ESS values are NaN — diagnostics invalid")
 
         self._record_bayesian_step(
-            result, num_warmup, num_samples, num_chains, nuts_kwargs
+            result, num_warmup, num_samples, num_chains, nuts_kwargs, warm_start
         )
 
         logger.info(
@@ -408,7 +419,7 @@ class BayesianPipeline(Pipeline):
         return self
 
     def _record_bayesian_step(
-        self, result, num_warmup, num_samples, num_chains, nuts_kwargs
+        self, result, num_warmup, num_samples, num_chains, nuts_kwargs, warm_start=None
     ) -> None:
         """Publish a result and record the options a batch replay re-applies."""
         self._bayesian_result = result
@@ -419,6 +430,8 @@ class BayesianPipeline(Pipeline):
             num_samples=num_samples,
             num_chains=num_chains,
         )
+        if warm_start is not None:  # an explicit choice replays; None does not
+            options["model_warm_start"] = warm_start
         self._last_model._last_bayesian_kwargs = dict(options)
         # Per-step options: a later call on the same model cannot rewrite them.
         self.steps.append(("fit_bayesian", self._last_model, options))
