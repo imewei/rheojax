@@ -396,3 +396,18 @@ def test_override_to_a_bad_fit_check_is_rejected_before_the_run(tmp_path, capsys
     path.write_text(PLAIN_OFF_STEP)
     assert run_pipeline(path, ["steps.2.fit_check=bogus"], dry_run=True) == 1
     assert "fit_check must be" in capsys.readouterr().err
+
+
+def test_text_report_marks_an_internal_failure():
+    import dataclasses
+
+    from rheojax.cli.bayesian import _fit_check_lines
+
+    failed = FitCheck(status="not_checked", reason="setup blew up", error=True)
+    lines = _fit_check_lines(dataclasses.asdict(failed))
+    assert any("the check itself failed" in line for line in lines)
+    plain = FitCheck(status="not_checked", reason="too few data")
+    assert not any(
+        "the check itself failed" in line
+        for line in _fit_check_lines(dataclasses.asdict(plain))
+    )

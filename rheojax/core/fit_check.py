@@ -321,6 +321,20 @@ class InitProvenance:
     applied: bool = False
     note: str | None = None
 
+    def __post_init__(self) -> None:
+        if (self.applied and not self.attempted) or (
+            self.attempted and not self.requested
+        ):
+            raise ValueError(
+                "InitProvenance: applied requires attempted, and attempted "
+                f"requires requested, got requested={self.requested}, "
+                f"attempted={self.attempted}, applied={self.applied}"
+            )
+
+
+_STATUSES = ("ok", "suspect", "not_checked", "off")
+_REFERENCE_SOURCES = ("fitted", "caller_values", "copy_fit")
+
 
 @dataclass(frozen=True)
 class FitCheck:
@@ -334,6 +348,27 @@ class FitCheck:
     reference_error: dict[str, float] = field(default_factory=dict)
     reference_source: Literal["fitted", "caller_values", "copy_fit"] | None = None
     init: InitProvenance = field(default_factory=InitProvenance)
+    # A ``not_checked`` caused by an unexpected failure in the check itself, as
+    # opposed to a deliberate abstention (data gate, no free parameter).
+    error: bool = False
+
+    def __post_init__(self) -> None:
+        if self.status not in _STATUSES:
+            raise ValueError(f"FitCheck status must be one of {_STATUSES}")
+        if self.status in ("ok", "suspect") and (
+            self.bad_fraction is None or self.draws_scored <= 0
+        ):
+            raise ValueError(
+                f"FitCheck {self.status!r} needs bad_fraction and draws_scored > 0"
+            )
+        if self.status in ("suspect", "not_checked") and not self.reason:
+            raise ValueError(f"FitCheck {self.status!r} needs a reason")
+        if self.error and self.status != "not_checked":
+            raise ValueError("FitCheck error=True only goes with 'not_checked'")
+        # Own copies: the caller's dicts stay independent (plain dicts, so
+        # asdict, pickle and JSON users keep working).
+        object.__setattr__(self, "sample_error", dict(self.sample_error))
+        object.__setattr__(self, "reference_error", dict(self.reference_error))
 
 
 def _bad_fraction_se(bad: np.ndarray, n_chains: int) -> tuple[float, str]:
@@ -610,6 +645,23 @@ class FitReference:
     converged: bool | None  # None: the fit did not report it
 
     def __post_init__(self) -> None:
+        if not isinstance(self.key, str) or not self.key:
+            raise ValueError(
+                f"FitReference key must be a non-empty str, got {self.key!r}"
+            )
+        if self.source not in _REFERENCE_SOURCES:
+            raise ValueError(
+                f"FitReference source must be one of {_REFERENCE_SOURCES}, "
+                f"got {self.source!r}"
+            )
+        converged = self.converged
+        if isinstance(converged, np.bool_):
+            converged = bool(converged)
+        if converged is not None and not isinstance(converged, bool):
+            raise ValueError(
+                f"FitReference converged must be True, False or None, got {converged!r}"
+            )
+        object.__setattr__(self, "converged", converged)
         object.__setattr__(self, "values", FrozenValues(self.values))
 
 
@@ -1224,6 +1276,14 @@ def suspect_message(check: FitCheck) -> str:
     )
 
 
+def error_message(check: FitCheck) -> str:
+    """Warning text for a check that failed internally (``check.error``)."""
+    return (
+        f"fit check could not run: {check.reason}. The result was not checked; "
+        "this is a failure of the check, not a verdict on the fit."
+    )
+
+
 def precision_floor(y_jax, *, complex_data: bool, log_space: bool) -> dict[str, float]:
     """Per-part precision floor, in RMS units of the part, for ``evaluate``.
 
@@ -1309,6 +1369,7 @@ class Prepared:
     init: InitProvenance
     warnings: tuple[str, ...] = ()  # to emit once the result is published
     start_handed: bool = False  # the copy fit's values went to the sampler
+    error: bool = False  # skip_reason is an unexpected failure, not an abstention
 
 
 def _join(*notes: str | None) -> str | None:
@@ -1393,7 +1454,9 @@ def prepare(
                 )
             message = ()
         init = InitProvenance(requested=warm_start, attempted=eligible, note=note)
-        return Prepared(given, None, None, 0, reason, init, message)
+        return Prepared(
+            given, None, None, 0, reason, init, message, error=guard is None
+        )
 
 
 def _guard(model, X, y, test_mode, fit_check: str, sampler_options: dict) -> str | None:
@@ -1549,6 +1612,8 @@ def check_posterior(
             status="not_checked", reason=reason, reference_source=prep.source, init=init
         )
 
+    if prep.reference is None:
+        return unchecked("no reference values to score the draws against")
     data = model._prepare_jax_data(X, y)
     complex_data = data["is_complex"]
     log_space = getattr(model, "_bayes_likelihood_space", "linear") == "log"
@@ -1634,7 +1699,12 @@ def finish_check(
     if fit_check == "off":
         return FitCheck(status="off", init=init)
     if prep.skip_reason:
-        check = FitCheck(status="not_checked", reason=prep.skip_reason, init=init)
+        check = FitCheck(
+            status="not_checked",
+            reason=prep.skip_reason,
+            init=init,
+            error=prep.error,
+        )
     else:
         try:
             check = check_posterior(
@@ -1649,6 +1719,7 @@ def finish_check(
                 reason=f"fit check failed: {type(exc).__name__}: {exc}",
                 reference_source=prep.source,
                 init=init,
+                error=True,
             )
     logger.info(
         "Fit check",

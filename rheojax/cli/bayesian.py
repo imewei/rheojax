@@ -156,6 +156,10 @@ def _fit_check_lines(check: dict) -> list[str]:
         return lines
     if check.get("reason"):
         lines.append(f"  Reason: {check['reason']}")
+    if check.get("error"):
+        lines.append(
+            "  Error: the check itself failed; this is not a verdict on the fit"
+        )
     if check.get("bad_fraction") is not None:
         lines.append(
             f"  Bad draw fraction: {check['bad_fraction']:.4g} "

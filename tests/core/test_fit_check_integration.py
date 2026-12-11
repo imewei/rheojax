@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from rheojax.core.bayesian import BayesianMixin
-from rheojax.core.fit_check import FitCheckError
+from rheojax.core.fit_check import FitCheckError, FitCheckWarning
 from rheojax.core.jax_config import safe_import_jax
 from rheojax.core.test_modes import TestMode
 from rheojax.models import HebraudLequeux, LatticeEPM, SPPYieldStress, Zener
@@ -478,6 +478,8 @@ def test_setup_failure_keeps_a_fitted_start_without_a_default_start_warning(
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # a default-start warning would abort
         warnings.filterwarnings("ignore", message="Bayesian fit has questionable")
+        # the check's own failure is announced (see test_fit_check_error_flag)
+        warnings.filterwarnings("ignore", category=FitCheckWarning)
         result = model.fit_bayesian(
             x, y, test_mode="relaxation", fit_check="warn", warm_start=True, **KW
         )
@@ -499,6 +501,8 @@ def test_setup_failure_keeps_a_caller_start_without_a_default_start_warning(
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         warnings.filterwarnings("ignore", message="Bayesian fit has questionable")
+        # the check's own failure is announced (see test_fit_check_error_flag)
+        warnings.filterwarnings("ignore", category=FitCheckWarning)
         result = run(
             Zener(),
             "relaxation",
@@ -786,3 +790,90 @@ def test_gmm_reference_fit_keeps_the_modes_the_public_fit_would_drop(monkeypatch
     assert check.reference_source == "copy_fit"
     assert seen == [None]  # only the internal reference fit, never NUTS
     assert model._n_modes == 3
+
+
+# ---------------------------------------------------------------------------
+# A failure of the check itself is visible; an abstention is not
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fit_check", ["warn", "raise"])
+def test_internal_failure_is_flagged_and_warns(fit_check):
+    import threading
+
+    model = Zener()
+    model._lock = threading.Lock()  # cannot be copied: the check's setup fails
+    x, y = zener_data("relaxation")
+    with pytest.warns(FitCheckWarning, match="could not run") as caught:
+        result = model.fit_bayesian(
+            x,
+            y,
+            test_mode="relaxation",
+            fit_check=fit_check,
+            warm_start=False,
+            initial_values=dict(zip(("Ge", "Gm", "eta"), TRUE)),
+            **KW,
+        )
+    assert sum(issubclass(w.category, FitCheckWarning) for w in caught) == 1
+    assert result.fit_check.status == "not_checked"
+    assert result.fit_check.error is True
+    assert model._bayesian_result is result  # stored before the warning
+
+
+def test_internal_failure_is_silent_when_off():
+    import threading
+
+    model = Zener()
+    model._lock = threading.Lock()
+    x, y = zener_data("relaxation")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FitCheckWarning)
+        result = model.fit_bayesian(
+            x,
+            y,
+            test_mode="relaxation",
+            fit_check="off",
+            initial_values=dict(zip(("Ge", "Gm", "eta"), TRUE)),
+            **KW,
+        )
+    assert result.fit_check.status == "off"
+    assert result.fit_check.error is False
+
+
+def test_deliberate_abstention_is_not_an_error_and_does_not_warn():
+    x = np.logspace(-2.0, 2.0, 20)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FitCheckWarning)
+        result = Zener().fit_bayesian(
+            x,
+            np.zeros_like(x),
+            test_mode="relaxation",
+            fit_check="warn",
+            num_warmup=50,
+            num_samples=50,
+            num_chains=1,
+            progress_bar=False,
+        )
+    assert result.fit_check.status == "not_checked"
+    assert result.fit_check.error is False
+
+
+def test_error_flag_survives_transport():
+    from rheojax.core.bayesian_result import BayesianResult
+    from rheojax.core.fit_check import FitCheck
+
+    result = Zener().fit_bayesian(
+        np.logspace(-2.0, 2.0, 12),
+        np.zeros(12),
+        test_mode="relaxation",
+        fit_check="warn",
+        num_warmup=20,
+        num_samples=20,
+        num_chains=1,
+        progress_bar=False,
+    )
+    result.fit_check = FitCheck(status="not_checked", reason="boom", error=True)
+    assert BayesianResult.from_transport(result.to_transport()).fit_check.error is True
+    payload = result.to_transport()
+    del payload["fit_check"]["error"]  # a payload written before the field
+    assert BayesianResult.from_transport(payload).fit_check.error is False
