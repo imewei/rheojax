@@ -205,6 +205,9 @@ class ITTMCTSchematic(ITTMCTBase):
         "_decorrelation_form",
         "_memory_form",
         "_stress_form",
+        "_phi_volume",  # with k_BT and sigma_particle: the microscopic prefactor
+        "_k_BT",
+        "_sigma_particle",
     )
 
     flow_quantity = "stress"
