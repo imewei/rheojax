@@ -1012,3 +1012,65 @@ def test_two_item_fit_steps_still_replay(monkeypatch):
     with pytest.raises(_Reached):
         _run_template(monkeypatch, [("fit", model)], relaxation_data())
     assert seen[-1][1]["omega"] == 3.0
+
+
+def _sampling_fluidity(monkeypatch):
+    """Record fit and fit_bayesian kwargs of FluidityNonlocal; fits never fail."""
+    from types import SimpleNamespace
+
+    from rheojax.models import FluidityNonlocal
+
+    fits, bayes = [], []
+
+    def fit(self, _x, _y, **k):
+        fits.append(dict(k))
+        self.fitted_ = True
+        return self
+
+    def fit_bayesian(self, _x, _y, **k):
+        bayes.append(dict(k))
+        return SimpleNamespace(diagnostics={})
+
+    monkeypatch.setattr(FluidityNonlocal, "fit", fit)
+    monkeypatch.setattr(FluidityNonlocal, "fit_bayesian", fit_bayesian)
+    monkeypatch.setattr(
+        FluidityNonlocal, "predict", lambda _s, x, **_k: np.zeros(len(x))
+    )
+    return fits, bayes
+
+
+@pytest.mark.parametrize("pipeline_cls", ["Pipeline", "BayesianPipeline"])
+def test_explicit_stress_given_to_fit_bayesian_is_replayed(monkeypatch, pipeline_cls):
+    """A caller's stress reaches both the implicit fit and the sampler on replay."""
+    from rheojax.models import FluidityNonlocal
+    from rheojax.pipeline import BayesianPipeline
+
+    fits, bayes = _sampling_fluidity(monkeypatch)
+    pipeline = {"Pipeline": Pipeline, "BayesianPipeline": BayesianPipeline}[
+        pipeline_cls
+    ](_creep_data())
+    model = FluidityNonlocal(N_y=8)
+    if pipeline_cls == "BayesianPipeline":
+        pipeline.fit_nlsq(model, test_mode="creep", sigma_applied=9.0)
+        pipeline.steps.pop(0)  # a Bayesian-only template: no recorded fit step
+        pipeline.fit_bayesian(sigma_applied=9.0, num_samples=5, num_warmup=5)
+    else:
+        pipeline.fit_bayesian(model, sigma_applied=9.0, **KW)
+    assert pipeline.steps[-1][2]["inputs"] == {"sigma_applied": 9.0}
+    assert bayes[-1]["sigma_applied"] == 9.0  # the direct call
+    fits.clear()
+    bayes.clear()
+
+    _run_template(monkeypatch, pipeline.steps, _creep_data())
+    assert fits[-1]["sigma_applied"] == 9.0  # the implicit fit
+    assert bayes[-1]["sigma_applied"] == 9.0  # and the replayed sampler
+
+
+def test_explicit_bayesian_mode_after_a_fit_step_is_replayed(monkeypatch):
+    calls = _spy_bayes(monkeypatch)
+    pipeline = Pipeline(relaxation_data()).fit("zener", test_mode="relaxation")
+    pipeline.fit_bayesian(test_mode="creep", **KW)
+    assert calls[-1][1]["test_mode"] == "creep"  # the direct call
+    calls.clear()
+    _run_template(monkeypatch, pipeline.steps, relaxation_data())
+    assert calls[-1][1]["test_mode"] == "creep"

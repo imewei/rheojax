@@ -597,6 +597,7 @@ class BatchPipeline:
                 # of it first, so NUTS starts from a fit.  It runs outside the
                 # sampler's catch, so a rejected or failing fit, or a model
                 # that cannot be copied, fails the file.
+                _implicit_fit = False  # an implicit NLSQ fit ran for this step
                 _target = replayed.get(id(step_obj))
                 if (
                     _target is None or _target is not pipeline._last_model
@@ -619,7 +620,9 @@ class BatchPipeline:
                         metrics,
                         data_mode_first=True,
                         recorded_mode=(_template_bayes or {}).get("test_mode"),
+                        inputs=(_template_bayes or {}).get("inputs"),
                     )
+                    _implicit_fit = True
                     replayed[id(step_obj)] = pipeline._last_model
                 try:
                     X = angular_frequency_x(pipeline.data)
@@ -629,9 +632,19 @@ class BatchPipeline:
                         )
                     y = np.asarray(pipeline.data.y)
                     _bayes_kwargs: dict[str, Any] = {}
-                    # Forward test_mode from fit replay
+                    # Forward test_mode from fit replay; after an explicit fit
+                    # step the Bayesian step's own recorded mode wins, as it did
+                    # in the direct call.
                     if "test_mode" in fit_kwargs_replay:
                         _bayes_kwargs["test_mode"] = fit_kwargs_replay["test_mode"]
+                    if (
+                        not _implicit_fit
+                        and _template_bayes is not None
+                        and _template_bayes.get("test_mode") is not None
+                    ):
+                        _bayes_kwargs["test_mode"] = _template_bayes["test_mode"]
+                    if _template_bayes is not None and _template_bayes.get("inputs"):
+                        _bayes_kwargs.update(copy.deepcopy(_template_bayes["inputs"]))
                     # Carry Bayesian sampling kwargs from the template model.
                     # These are stored by Pipeline.fit_bayesian() on the model
                     # as _last_bayesian_kwargs (separate from _last_fit_kwargs
@@ -802,6 +815,7 @@ class BatchPipeline:
         data_mode_first: bool = False,
         recorded_mode: str | None = None,
         step_options: dict[str, Any] | None = None,
+        inputs: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
         """Fit ``new_model`` (fresh, of ``step_obj``'s class) on ``pipeline.data``.
 
@@ -871,6 +885,8 @@ class BatchPipeline:
             fit_kwargs_replay.setdefault("test_mode", _tm_new)
         elif recorded_mode is not None and "test_mode" not in fit_kwargs_replay:
             fit_kwargs_replay["test_mode"] = recorded_mode
+        if inputs:  # the Bayesian step's own explicit experiment inputs
+            fit_kwargs_replay.update(copy.deepcopy(inputs))
         check_flow_quantity(
             new_model, pipeline.data, fit_kwargs_replay.get("test_mode")
         )

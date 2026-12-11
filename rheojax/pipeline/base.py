@@ -110,6 +110,15 @@ def apply_warm_start_policy(model: Any, use_warm_start: bool, kwargs: dict) -> N
     kwargs.setdefault("initial_values", midpoint_values)
 
 
+def _protocol_inputs(kwargs: dict) -> dict:
+    """The experiment inputs (stress, strain amplitude, frequency, ...) among a
+    ``fit_bayesian`` call's kwargs: the ones core forwards to the forward model.
+    """
+    from rheojax.core.bayesian import PROTOCOL_KEYS
+
+    return {k: copy.deepcopy(v) for k, v in kwargs.items() if k in PROTOCOL_KEYS}
+
+
 def _fit_step_options(fit_kwargs: dict, **extra: Any) -> dict:
     """The caller's explicit fit arguments, as a step's own independent record.
 
@@ -1512,6 +1521,7 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
         # The caller's own start values, before any midpoint defaults.
         explicit_init = bayesian_kwargs.get("initial_values", _NOT_GIVEN)
         explicit_mode = bayesian_kwargs.get("test_mode")  # before data metadata
+        explicit_inputs = _protocol_inputs(bayesian_kwargs)
         apply_warm_start_policy(model_obj, use_warm_start, bayesian_kwargs)
 
         # Auto-propagate metadata
@@ -1555,6 +1565,8 @@ class Pipeline(_PipelineIO, _PipelinePlotting):
                     )  # independent of the caller's dict
                 if explicit_mode is not None:  # replays an ambiguous file's fit
                     options["test_mode"] = _mode_label(explicit_mode)
+                if explicit_inputs:  # the caller's own experiment inputs
+                    options["inputs"] = copy.deepcopy(explicit_inputs)
                 model_obj._last_bayesian_kwargs = dict(options)
                 # The step carries its own options: a later call on the same
                 # model must not change how this step replays.
