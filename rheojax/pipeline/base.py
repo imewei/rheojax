@@ -111,26 +111,31 @@ def apply_warm_start_policy(model: Any, use_warm_start: bool, kwargs: dict) -> N
 
 
 def _snapshot(value: Any, _active: frozenset[int] = frozenset()) -> Any:
-    """An independent copy of data-like ``value``; never raises.
+    """An independent copy of ``value``; never raises.
 
-    Callables are kept by reference (checked first, so a callable container is
-    never rebuilt). Mappings, lists, tuples and arrays are copied element by
-    element; a container met again inside itself, or any value whose copy
-    raises (a lock, a tuple subclass with its own constructor, ...), is kept
-    by reference, so recording a step cannot reject a kwarg the direct call
-    accepts.
+    Copy first, whatever the value is (a container of samples that also defines
+    ``__call__`` is data, not a callback). Only when the copy raises (a lock, a
+    ``__deepcopy__`` that fails, a tuple subclass that cannot be rebuilt, too
+    deep a nesting) are dicts, lists and tuples copied element by element, and
+    a value that still cannot be copied is kept by reference. A container met
+    again inside itself is kept by reference, so recording a step cannot
+    reject a kwarg the direct call accepts.
     """
+    if id(value) in _active:
+        return value
     try:
-        if callable(value) or id(value) in _active:
-            return value
+        return copy.deepcopy(value)
+    except Exception:  # noqa: BLE001 - fall back to copying element by element
+        pass
+    try:
         inner = _active | {id(value)}
         if isinstance(value, dict):
             return {k: _snapshot(v, inner) for k, v in value.items()}
         if isinstance(value, (list, tuple)):
             return type(value)(_snapshot(v, inner) for v in value)
-        return copy.deepcopy(value)
     except Exception:  # noqa: BLE001 - not safely copyable: keep the reference
-        return value
+        pass
+    return value
 
 
 def _protocol_inputs(kwargs: dict) -> dict:
