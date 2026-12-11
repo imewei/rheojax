@@ -1006,9 +1006,11 @@ class BaseModel(BayesianMixin, ABC):
                 ``likelihood_space``, and a guard (all-zero data, a
                 model-specific guard) with ``warm_start=False``. With
                 ``warm_start=True`` a guard does not stop planning: it runs
-                with checking off, and the same early returns apply (a
-                guarded run with no free parameter has no note either);
-                only a plan that gets past them sets the notes above. If
+                with checking off, so the early returns above apply except
+                the outside-support one, which needs checking on (a snapshot
+                outside the support keeps its provenance note under a guard);
+                a guarded run with no free parameter has no note either.
+                Only a plan that gets past them sets the notes above. If
                 the copy cannot be made or fitted, does
                 not converge, has non-finite values or lies outside the
                 sampler's support, or its fit changes the parameter set
