@@ -126,3 +126,62 @@ def test_identity_carries_each_declared_setting(name):
         assert identity[key] == value, key
     declared = {n.lstrip("_") for n in getattr(models, name)._fit_check_settings}
     assert set(kwargs) <= declared
+
+
+# --- attributes assigned after construction -----------------------------------
+
+# (class, constructor kwargs, grid attribute, a value to assign afterwards)
+GRID_MODELS = [
+    ("FluidityNonlocal", {"N_y": 8}, "N_y", 16),
+    ("FluiditySaramitoNonlocal", {"N_y": 11}, "N_y", 21),
+    ("DMTNonlocal", {"n_points": 11}, "n_points", 21),
+    ("VLBNonlocal", {"n_points": 11}, "n_points", 21),
+]
+
+
+@pytest.mark.parametrize(
+    "name, base, attr, value", GRID_MODELS, ids=[c[0] for c in GRID_MODELS]
+)
+def test_identity_reads_the_live_attribute_and_the_clone_carries_it(
+    name, base, attr, value
+):
+    model = getattr(models, name)(**base)
+    setattr(model, attr, value)  # direct assignment after __init__
+    assert model._fit_check_identity()[attr] == value
+    clone = model._fit_check_clone()
+    assert clone._fit_check_identity() == model._fit_check_identity()
+    assert reference_key(X, Y, "relaxation", {}, "linear", clone) == reference_key(
+        X, Y, "relaxation", {}, "linear", model
+    )
+
+
+@pytest.mark.parametrize(
+    "name, base, attr, value", GRID_MODELS, ids=[c[0] for c in GRID_MODELS]
+)
+def test_a_reassigned_grid_is_not_the_reference_of_a_built_one(name, base, attr, value):
+    """Assigning the point count leaves the spacing the forward reads (``dy``,
+    fixed at construction) behind: that model is not the one built with it."""
+    built = getattr(models, name)(**{**base, attr: value})
+    reassigned = getattr(models, name)(**base)
+    setattr(reassigned, attr, value)
+    assert reassigned.dy != built.dy
+    key = lambda m: reference_key(X, Y, "relaxation", {}, "linear", m)  # noqa: E731
+    assert key(built) != key(reassigned)
+
+
+def test_structure_factor_update_changes_the_isotropic_itt_mct_key():
+    model = models.ITTMCTIsotropic(n_k=20)
+    before = reference_key(X, Y, "relaxation", {}, "linear", model)
+    k = np.linspace(0.5, 20.0, 15)
+    model.update_structure_factor(k_data=k, sk_data=1.0 + 0.1 * np.sin(k))
+    assert model._fit_check_identity()["sk_source"] == "user_provided"
+    assert reference_key(X, Y, "relaxation", {}, "linear", model) != before
+
+
+@pytest.mark.parametrize(
+    "name, attr",
+    [("HVMLocal", "include_damage"), ("HVNMLocal", "include_diffusion")],
+)
+def test_construction_only_settings_cannot_be_reassigned(name, attr):
+    with pytest.raises(AttributeError, match="immutable"):
+        setattr(getattr(models, name)(), attr, True)

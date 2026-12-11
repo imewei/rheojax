@@ -114,7 +114,13 @@ class VLBNonlocal(VLBBase):
     """
 
     # Constructor settings the forward reads; they key the fit reference.
-    _fit_check_settings = ("_breakage", "_stress_type", "n_points", "gap_width")
+    _fit_check_settings = (
+        "_breakage",
+        "_stress_type",
+        "n_points",
+        "gap_width",
+        "dy",
+    )
 
     flow_quantity = "stress"
 
