@@ -1269,3 +1269,19 @@ def test_epm_stress_alias_gives_the_replay_the_direct_calls_stress(monkeypatch, 
     with pytest.raises(_Reached):
         _run_template(monkeypatch, pipeline.steps, _creep_data())
     assert resolved[-1]._cached_stress == 7.5
+
+
+def test_reused_implicit_fit_keeps_the_files_mode_for_every_bayesian_step(
+    monkeypatch,
+):
+    """Two Bayesian-only steps on one model, each recorded as creep, on a
+    relaxation file: the second reuses the first's implicit fit and must not
+    switch to the recorded mode that the first one gave way to."""
+    calls = _spy_bayes(monkeypatch)
+    model = Zener()
+    steps = [
+        ("fit_bayesian", model, {"num_samples": 5, "test_mode": "creep"}),
+        ("fit_bayesian", model, {"num_samples": 5, "test_mode": "creep"}),
+    ]
+    _run_template(monkeypatch, steps, relaxation_data())
+    assert [k["test_mode"] for _, k in calls] == ["relaxation", "relaxation"]
