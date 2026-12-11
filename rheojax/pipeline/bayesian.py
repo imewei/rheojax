@@ -16,7 +16,6 @@ Example:
 
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 import numpy as np
@@ -38,6 +37,7 @@ from rheojax.pipeline.base import (
     _is_jax_array,
     _mode_label,
     _protocol_inputs,
+    _snapshot,
     check_flow_quantity,
     resolve_data_test_mode,
 )
@@ -403,7 +403,7 @@ class BayesianPipeline(Pipeline):
         if "initial_values" in nuts_kwargs:  # caller's, copied; None is kept
             given = nuts_kwargs["initial_values"]
             options["initial_values"] = (
-                None if given is None else copy.deepcopy(dict(given))
+                None if given is None else _snapshot(dict(given))
             )
         if nuts_kwargs.get("test_mode") is not None:
             options["test_mode"] = _mode_label(nuts_kwargs["test_mode"])

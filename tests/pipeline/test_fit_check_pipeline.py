@@ -1144,3 +1144,75 @@ def test_file_metadata_stress_is_not_a_fit_input_for_a_fresh_fit_or_a_replay(
             [("fit_bayesian", model, {"num_samples": 5})],
             _creep_data(sigma_applied=12.0),
         )
+
+
+# --- final review, round 5 -----------------------------------------------------
+
+
+class _LockedCallback:
+    """A valid callback that cannot be deep-copied."""
+
+    def __init__(self):
+        import threading
+
+        self.lock = threading.Lock()
+        self.calls = 0
+
+    def __call__(self, *_a, **_k):
+        with self.lock:
+            self.calls += 1
+
+
+@pytest.mark.parametrize("route", ["fit", "fit_nlsq", "compare_models"])
+def test_recording_a_fit_step_never_blocks_the_direct_call(monkeypatch, route):
+    from rheojax.pipeline import BayesianPipeline
+
+    seen = []
+    original = Zener.fit
+
+    def fit(self, x, y, **k):
+        seen.append(k.get("callback"))
+        k.pop("callback", None)  # the model here does not call it
+        return original(self, x, y, **k)
+
+    monkeypatch.setattr(Zener, "fit", fit)
+    callback = _LockedCallback()
+    weights = np.ones(30)
+    if route == "fit_nlsq":
+        pipeline = BayesianPipeline(relaxation_data()).fit_nlsq(
+            "zener", test_mode="relaxation", callback=callback, weights=weights
+        )
+    elif route == "fit":
+        pipeline = Pipeline(relaxation_data()).fit(
+            "zener", test_mode="relaxation", callback=callback, weights=weights
+        )
+    else:
+        monkeypatch.setattr(
+            "rheojax.utils.model_selection.compare_models",
+            lambda *_a, **k: (
+                seen.append(k["callback"])
+                or (_ for _ in ()).throw(_Reached("compare reached"))
+            ),
+        )
+        with pytest.raises(_Reached):
+            Pipeline(relaxation_data()).compare_models(
+                ["zener"], test_mode="relaxation", callback=callback
+            )
+        assert seen == [callback]
+        return
+    assert seen == [callback]  # the direct call got the caller's own object
+    options = pipeline.steps[-1][2]
+    assert options["callback"] is callback  # by reference, not copied
+    weights[:] = 0.0  # data-like options are independent snapshots
+    assert options["weights"].sum() == 30.0
+
+
+def test_recording_a_bayesian_step_never_blocks_the_direct_call(monkeypatch):
+    calls = _spy_bayes(monkeypatch)
+    callback = _LockedCallback()
+    pipeline = Pipeline(relaxation_data()).fit("zener", test_mode="relaxation")
+    pipeline.fit_bayesian(
+        gamma_0=np.array([0.1, 0.2]), progress_callback=callback, **KW
+    )
+    assert calls[-1][1]["progress_callback"] is callback
+    assert list(pipeline.steps[-1][2]["inputs"]["gamma_0"]) == [0.1, 0.2]

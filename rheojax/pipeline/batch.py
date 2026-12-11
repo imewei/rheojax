@@ -32,6 +32,7 @@ from rheojax.logging import get_logger, log_fit, log_pipeline_stage
 from rheojax.pipeline.base import (
     BAYESIAN_REPLAY_KEYS,
     Pipeline,
+    _snapshot,
     apply_warm_start_policy,
     check_flow_quantity,
     resolve_data_test_mode,
@@ -688,7 +689,7 @@ class BatchPipeline:
                     ):
                         _bayes_kwargs["test_mode"] = _template_bayes["test_mode"]
                     if _template_bayes is not None and _template_bayes.get("inputs"):
-                        _bayes_kwargs.update(copy.deepcopy(_template_bayes["inputs"]))
+                        _bayes_kwargs.update(_snapshot(_template_bayes["inputs"]))
                     # Carry Bayesian sampling kwargs from the template model.
                     # These are stored by Pipeline.fit_bayesian() on the model
                     # as _last_bayesian_kwargs (separate from _last_fit_kwargs
@@ -705,7 +706,7 @@ class BatchPipeline:
                         # The step's explicit start values win over any default.
                         _iv = _template_bayes["initial_values"]
                         _bayes_kwargs["initial_values"] = (
-                            None if _iv is None else copy.deepcopy(dict(_iv))
+                            None if _iv is None else _snapshot(dict(_iv))
                         )
                     if _template_bayes is not None and "warm_start" in _template_bayes:
                         # Pipeline.fit_bayesian's warm-start policy, resolved
@@ -890,7 +891,7 @@ class BatchPipeline:
         elif step_options is not None:
             # An explicit fit step replays the arguments its caller passed,
             # not what a later call left in the model's _last_fit_kwargs.
-            fit_kwargs_replay = copy.deepcopy(dict(step_options))
+            fit_kwargs_replay = _snapshot(dict(step_options))
             # the file's own protocol wins; the recorded mode only fills a gap
             recorded_mode = fit_kwargs_replay.pop("test_mode", None)
         else:
@@ -916,7 +917,7 @@ class BatchPipeline:
         elif recorded_mode is not None and "test_mode" not in fit_kwargs_replay:
             fit_kwargs_replay["test_mode"] = recorded_mode
         if inputs:  # the Bayesian step's own explicit experiment inputs
-            fit_kwargs_replay.update(copy.deepcopy(inputs))
+            fit_kwargs_replay.update(_snapshot(inputs))
         check_flow_quantity(
             new_model, pipeline.data, fit_kwargs_replay.get("test_mode")
         )
