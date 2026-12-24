@@ -413,7 +413,7 @@ For advanced users:
 Version Information
 -------------------
 
-This documentation covers rheojax version 0.7.1.
+This documentation covers rheojax version 0.7.2.
 
 **Phase 1** (v0.1.0): Core infrastructure, test mode detection, I/O, visualization
 

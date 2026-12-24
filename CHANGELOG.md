@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-24
+
 ### Added
 
 - `ParameterSet.fix(name, value=None)` and `unfix(name)` hold a parameter in `fit` and `fit_bayesian`. Data-driven initialisers cannot overwrite a fixed value, and fixed parameters do not count in AIC/BIC. `GeneralizedMaxwell` and the HebraudLequeux relaxation and oscillation fits refuse fixed parameters. `fit_with_nlsq` takes a `fixed` mask.
@@ -1055,6 +1057,7 @@ Refactored the smart initialization system to use the Template Method design pat
 
 Previous releases documented in git history.
 
+[0.7.2]: https://github.com/imewei/rheojax/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/imewei/rheojax/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/imewei/rheojax/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/imewei/rheojax/compare/v0.6.0...v0.6.1

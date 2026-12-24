@@ -184,5 +184,5 @@ open docs/build/html/index.html   # macOS; xdg-open on Linux
 
 ---
 
-**Documentation Version:** 0.7.1
+**Documentation Version:** 0.7.2
 **Build Status:** Clean (0 errors, 0 warnings)
