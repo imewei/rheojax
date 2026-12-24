@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+# The generated graph report lists identifiers such as "...Keys, TestFoo",
+# which generic-api-key mistakes for secrets. All other rules still apply.
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+paths = ['''^graphify-out/GRAPH_REPORT\.md$''']
