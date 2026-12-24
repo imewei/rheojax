@@ -124,7 +124,7 @@ Install with: `make install-jax-gpu` (auto-detects CUDA version) or `uv sync --e
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| **sphinx** | 9.1.0 | Documentation generator |
+| **sphinx** | >=9.1.0 | Documentation generator (Python 3.13+ only) |
 | **furo** | 2025.12.19 | Sphinx theme |
 | **sphinx-autodoc-typehints** | | Auto type annotation docs |
 | **sphinx-copybutton** | | Code block copy buttons |

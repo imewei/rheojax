@@ -187,11 +187,11 @@ jobs:
       with:
         enable-cache: true
 
-    - name: Set up Python 3.12
-      run: uv python install 3.12
+    - name: Set up Python 3.13
+      run: uv python install 3.13
 
     - name: Install dependencies
-      run: uv sync --frozen
+      run: uv sync --frozen --python 3.13
 
     - name: Build documentation
       run: uv run sphinx-build -b html docs/source docs/build
