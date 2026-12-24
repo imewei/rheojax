@@ -262,11 +262,14 @@ jobs:
     - name: Check scanner starts
       run: uvx --from "pip-audit==2.9.0" pip-audit --version
 
+    # CVE-2026-137940: Pillow ImageMath crash. RheoJAX does not use ImageMath and
+    # no release has the fix; drop the exclusion once Pillow 13.1.0 is locked.
     - name: Audit dependencies
       run: |
         set +e
         uvx --from "pip-audit==2.9.0" pip-audit \
           --requirement requirements-audit.txt --require-hashes --disable-pip \
+          --ignore-vuln CVE-2026-137940 \
           --progress-spinner off --format json --output audit.json
         rc=$?
         set -e
