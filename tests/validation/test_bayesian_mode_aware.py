@@ -818,10 +818,11 @@ class TestBayesianModeSwitch:
                 max_iter=10000,
             )
 
-            # Then fit Bayesian in creep mode
+            # Then fit Bayesian in creep mode (without test_mode the last fit's mode is reused)
             result = model.fit_bayesian(
                 creep_maxwell_data.x,
                 creep_maxwell_data.y,
+                test_mode="creep",
                 num_warmup=2000,
                 num_samples=1000,
                 dense_mass=True,
@@ -835,6 +836,12 @@ class TestBayesianModeSwitch:
         assert check_ess(result.diagnostics, threshold=200), (
             "Mode switch relaxation→creep: Low ESS"
         )
+
+        # G0 is weakly identified here (1/G0 << t/eta), so check eta only
+        eta_true = creep_maxwell_data.metadata["true_params"]["eta"]
+        assert check_posterior_accuracy(
+            result.summary["eta"]["mean"], eta_true, tolerance=0.05
+        ), "Mode switch relaxation→creep posterior error"
 
     def test_mode_switch_oscillation_to_relaxation(
         self, oscillation_maxwell_data, relaxation_maxwell_data
