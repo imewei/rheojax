@@ -254,6 +254,23 @@ BayesianResult
 
    - ``to_transport()`` / ``from_transport(d)``: plain-data, picklable copy without the live sampler (``mcmc=None``); ``FitCheckError.result`` is built this way
 
+Fit Check
+~~~~~~~~~
+
+.. autoclass:: rheojax.core.fit_check.FitCheck
+   :members:
+   :noindex:
+
+.. autoclass:: rheojax.core.fit_check.InitProvenance
+   :members:
+   :noindex:
+
+.. autoexception:: rheojax.core.fit_check.FitCheckWarning
+   :noindex:
+
+.. autoexception:: rheojax.core.fit_check.FitCheckError
+   :noindex:
+
 JAX Configuration
 -----------------
 

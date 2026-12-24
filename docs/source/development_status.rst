@@ -7,8 +7,8 @@ This page tracks the development history of RheoJAX across 11 completed phases
 and provides performance benchmarks.
 
 .. note::
-   As of 2026-07-10, the test suite has grown to 6,417 tests (2,051 smoke tests)
-   through a dedicated coverage sprint (Phase 11), and the GUI/test infrastructure
+   As of 2026-12-24 (v0.7.2), the test suite has 10,496 tests (2,358 smoke tests).
+   The coverage sprint (Phase 11) brought it to 6,417 tests on 2026-07-10, and the GUI/test infrastructure
    has been hardened against FreeType rendering crashes and pytest-xdist hangs.
 
 Development Phases
@@ -137,7 +137,7 @@ Technology Stack
    - JAX >=0.8.3 for acceleration and automatic differentiation
    - NLSQ >=0.6.10 for GPU-accelerated optimization (workflow system, prediction intervals)
    - NumPyro for Bayesian inference (MCMC NUTS sampling, multi-chain parallelization)
-   - ArviZ >=0.23.4 for Bayesian visualization and diagnostics
+   - ArviZ >=1.2.0,<2.0.0 for Bayesian visualization and diagnostics
    - NumPy, SciPy for numerical operations
    - Matplotlib for visualization
    - h5py, pandas, openpyxl for I/O

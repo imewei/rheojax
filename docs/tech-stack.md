@@ -38,7 +38,7 @@
 | Package | Version | Purpose |
 |---------|---------|---------|
 | **numpyro** | >=0.20.0, <1.0.0 | Probabilistic programming (NUTS/HMC sampler) |
-| **arviz** | >=0.23.4, <1.0.0 | Bayesian diagnostics (R-hat, ESS, BFMI) |
+| **arviz** | >=1.2.0, <2.0.0 | Bayesian diagnostics (R-hat, ESS, BFMI) |
 | **arviz-base** | (via arviz) | Core ArviZ data structures |
 | **arviz-stats** | (via arviz) | Statistical computations |
 | **arviz-plots** | (via arviz) | Posterior visualization |
@@ -148,12 +148,12 @@ Install with: `make install-jax-gpu` (auto-detects CUDA version) or `uv sync --e
 | `make install` | `uv sync` | Editable install |
 | `make install-dev` | `uv sync --all-extras` | + development deps |
 | `make install-jax-gpu` | Auto-detect CUDA | GPU JAX backend |
-| `make test` | `pytest` | Full test suite (~6825 tests) |
-| `make test-smoke` | `pytest -m smoke` | Critical tests (~2037, CI gate) |
+| `make test` | `pytest` | Full test suite (~10,500 tests) |
+| `make test-smoke` | `pytest -m smoke` | Critical tests (~2360, CI gate) |
 | `make test-fast` | `pytest -m "not slow"` | Exclude slow Bayesian (~6527) |
 | `make test-parallel` | `pytest -n $XDIST_WORKERS` | Parallel (default 4 workers) |
 | `make test-ci` | `pytest -m smoke` | CI gate (matches GitHub Actions) |
-| `make test-ci-full` | `pytest -m "not slow and not validation and not benchmark and not notebook_comprehensive"` | Extended CI (~6490 tests) |
+| `make test-ci-full` | `pytest -m "not slow and not validation and not benchmark and not notebook_comprehensive"` | Extended CI (~10,160 tests) |
 | `make test-coverage` | `pytest --cov-report=html` | Coverage with HTML report |
 | `make format` | `ruff format && ruff check --fix` | Auto-format + lint fix |
 | `make quick` | `ruff format + ruff check + smoke` | Fast quality check |
@@ -176,7 +176,7 @@ addopts = [
 ```
 
 **Test Markers:**
-- **Tiers:** `smoke` (~2051 tests, <6 min), `unit`, `integration`, `validation`, `benchmark`
+- **Tiers:** `smoke` (~2360 tests, ~8 min), `unit`, `integration`, `validation`, `benchmark`
 - **Execution:** `slow` (>30s), `gpu`, `macos_only`, `crash_test`
 - **Content:** `notebook_smoke`, `notebook_comprehensive`, `io`, `visual`, `sgr`, `spp`, `gui`
 
@@ -213,7 +213,7 @@ Overrides: `rheojax.models.*` (relaxed name-defined/any-return), `rheojax.gui.*`
   - `release.yml` — tag-triggered PyPI publish with build provenance attestation, SBOM, GitHub Release (reuses CI via `workflow_call`)
   - `security.yml` — CodeQL, Semgrep SAST, Gitleaks, Trivy (push/PR + weekly schedule)
   - `dependabot-auto-merge.yml` — auto-squash-merge minor/patch dependency updates
-- **CI gate:** Smoke tests (~2051 tests) on 3 OS × 2 Python versions
+- **CI gate:** Smoke tests (~2360 tests) on 3 OS × 3 Python versions
 - **Local CI:** `make quick` (format + lint + smoke)
 
 ---

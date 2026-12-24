@@ -22,8 +22,19 @@ full Bayesian uncertainty quantification.
 Most models expose Bayesian inference. Check the model handbook for protocol and solver support. The ITT-MCT models (Schematic and Isotropic) support deterministic fitting only.
 
 **v0.4.0 Enhancement**: Mode-aware Bayesian inference ensures correct posteriors for all test modes (relaxation, creep, oscillation).
-Previously, test_mode was captured as class state, causing all Bayesian fits to use the last-fitted mode.
-Now, test_mode is captured as a closure parameter, guaranteeing physically correct posteriors regardless of prior `.fit()` calls.
+The mode is fixed when ``fit_bayesian`` starts, so a later ``.fit()`` call cannot change it.
+
+.. warning::
+   Pass ``test_mode`` whenever the data come from a different protocol than the last ``.fit()``.
+   For plain arrays without ``test_mode``, ``fit_bayesian`` silently reuses the mode of the last fit,
+   and the posterior then describes the wrong equation:
+
+   .. code-block:: python
+
+      model.fit(t, G_t, test_mode="relaxation")
+      model.fit_bayesian(t, J_t, test_mode="creep")  # required: the last fit was relaxation
+
+   ``RheoData`` with ``metadata={"test_mode": ...}`` carries its own mode.
 
 When to Use Bayesian Inference
 ==============================
@@ -1268,6 +1279,13 @@ Issue 1: R-hat > 1.01 (Not Converged)
 
    # Check rank plot: Is histogram uniform?
    pipeline.plot_rank()  # Non-uniform -> not converged
+
+.. note::
+   In ``GeneralizedMaxwell`` with several modes, the :math:`(G_i, \tau_i)` pairs are interchangeable:
+   swapping two modes gives the same prediction. Chains can settle on different orderings, so R-hat
+   stays high for the individual :math:`G_i` and :math:`\tau_i`, and more samples may not help. Do not
+   interpret those marginals when R-hat is high. Use fewer modes, or judge the fit on the predicted
+   curve instead.
 
 Issue 2: ESS < 400 (Poor Sampling Efficiency)
 ---------------------------------------------

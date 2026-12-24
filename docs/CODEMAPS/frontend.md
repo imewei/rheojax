@@ -1,4 +1,4 @@
-<!-- Generated: 2026-08-16 | Refreshed against graphify-out/GRAPH_REPORT.md | Files scanned: 98
+<!-- Generated: 2026-12-24 | Refreshed against graphify-out/GRAPH_REPORT.md | Files scanned: 100
      (rheojax/gui) | Token estimate: ~700 -->
 
 # GUI (PySide6 desktop app, `rheojax-gui`)
@@ -29,7 +29,7 @@ Built by `fit_controller.build_fit_controller(AppState)` /
 
 ## State (`gui/foundation/state.py`, dataclass tree — no `gui/state/` package)
 
-`AppState` (174 edges) holds `library: DatasetLibrary` (193 edges) + `fit: FitState` +
+`AppState` (245 edges) holds `library: DatasetLibrary` (183 edges) + `fit: FitState` +
 `transform: TransformState` + `jobs` + `project`, one instance per `WorkspaceWindow`. Controllers
 hold direct references to these dataclasses and pass them by reference to child widgets — there
 is no separate store/action/reducer layer and no per-domain Qt signal bus. Cross-state
@@ -60,7 +60,7 @@ matplotlib-backed diagnostic plots (separate from the interactive canvas).
 ## Key Files
 
 - `gui/main.py` — entry point, JAX status probe (deferred via QTimer as of PR #90)
-- `gui/workspace/window.py` — shell, menus, mode/job/theme management (1517 lines, `WorkspaceWindow`, 176 edges)
+- `gui/workspace/window.py` — shell, menus, mode/job/theme management (1652 lines, `WorkspaceWindow`, 197 edges)
 - `gui/workspace/fit/fit_controller.py`, `transform/transform_controller.py` — wizard assembly
 - `gui/foundation/state.py` — dataclass state tree
 - `gui/foundation/project_codec.py` — project save/load (v2 schema)

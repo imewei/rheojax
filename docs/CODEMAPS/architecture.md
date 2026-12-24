@@ -1,4 +1,4 @@
-<!-- Generated: 2026-08-16 | Refreshed against graphify-out/GRAPH_REPORT.md (24531 nodes, 47741
+<!-- Generated: 2026-12-24 | Refreshed against graphify-out/GRAPH_REPORT.md (31770 nodes, 71037
      edges, 0 import cycles) + direct `find rheojax -name '*.py'` counts | Token estimate: ~650 -->
 
 # RheoJAX Architecture
@@ -10,22 +10,22 @@ transforms, NLSQ+Bayesian(NumPyro) dual-track fitting, scikit-learn-style API + 
 
 ```
 rheojax/
-├── core/          (16 src) BaseModel/BaseTransform, RheoData, Registry, FitOrchestrator, NumPyro builder
-├── models/        (105 src) 53 models / 22 families, lazy __getattr__ registration
-├── transforms/    (12 src) FFT, mastercurve/TTS-SRFS, SPP decomposition, Prony — eager-imported
+├── core/          (18 src) BaseModel/BaseTransform, RheoData, Registry, FitOrchestrator, NumPyro builder
+├── models/        (109 src) 53 models / 22 families, lazy __getattr__ registration
+├── transforms/    (13 src) FFT, mastercurve/TTS-SRFS, SPP decomposition, Prony — eager-imported
 ├── io/            (27 src) TRIOS/Anton Paar/CSV/Excel/HDF5 readers+writers, format auto-detect
 ├── pipeline/      (6 src)  Pipeline/BayesianPipeline fluent API, PipelineBuilder, BatchPipeline
-├── cli/           (18 src) `rheojax`/`rj` entry point: fit/bayesian/spp/pipeline/batch/info
-├── gui/           (98 src) PySide6 desktop app (`rheojax-gui`) — see frontend.md
-├── utils/         (38 src) Mittag-Leffler, Prony series, NLSQ helpers, uncertainty, init heuristics
+├── cli/           (19 src) `rheojax`/`rj` entry point: fit/bayesian/spp/pipeline/batch/info
+├── gui/           (100 src) PySide6 desktop app (`rheojax-gui`) — see frontend.md
+├── utils/         (39 src) Mittag-Leffler, Prony series, NLSQ helpers, uncertainty, init heuristics
 ├── visualization/ (7 src)  Matplotlib static plotting, consumed only by pipeline/base.py
 ├── parallel/      (4 src)  Process-pool fit/bayesian/batch parallelism
 └── logging/       (6 src)  Structured logging shared by core/cli/gui
 ```
 
-God nodes (per GRAPH_REPORT.md, by edge count): `RheoData` (1440), `ModelRegistry` (585),
-`ParameterSet` (459), `BaseModel` (295), `safe_import_jax()` (196), `DatasetLibrary` (193),
-`Maxwell` (191), `WorkspaceWindow` (176), `nlsq_optimize()` (175), `AppState` (174).
+God nodes (per GRAPH_REPORT.md, by edge count): `RheoData` (1582), `ParameterSet` (397),
+`safe_import_jax()` (356), `ModelRegistry` (296), `Maxwell` (270), `Pipeline` (266),
+`AppState` (245), `BaseModel` (210), `WorkspaceWindow` (197), `get_logger()` (192).
 
 Dependency direction: everything → `core`. `models`/`transforms` register into `core.Registry` via
 decorators. `pipeline` and `cli` orchestrate `core` + `models`/`transforms`. `gui` calls `core`/
@@ -51,7 +51,7 @@ fit path; `pipeline.Pipeline`/`BayesianPipeline` chain transform → fit steps d
   (CLI, GUI model-selection step, tests).
 - **NLSQ → NUTS handoff** is the standard Bayesian path (`core/fit_orchestrator.py`).
 - **Single GUI shell**: `WorkspaceWindow` (`gui/workspace/window.py`) is the only entry point;
-  legacy `RheoJAXMainWindow`/`--legacy` CLI flag removed (BREAKING, see CHANGELOG `[Unreleased]`).
+  legacy `RheoJAXMainWindow`/`--legacy` CLI flag removed (BREAKING, see CHANGELOG `[0.7.0]`).
 
 ## Entry Points
 

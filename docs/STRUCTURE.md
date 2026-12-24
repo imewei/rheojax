@@ -1,7 +1,7 @@
 # RheoJAX Documentation Structure
 
-**Last Updated:** 2026-08-16 (refreshed against `graphify-out/GRAPH_REPORT.md` — 24531 nodes,
-47741 edges, 0 import cycles — and a direct `find docs` sweep)
+**Last Updated:** 2026-12-24 (refreshed against `graphify-out/GRAPH_REPORT.md` — 31770 nodes,
+71037 edges, 0 import cycles — and a direct `find docs` sweep)
 
 ## Production Documentation
 

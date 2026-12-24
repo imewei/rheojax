@@ -1201,10 +1201,10 @@ uv sync
 # Install pre-commit hooks
 pre-commit install
 
-# Run smoke tests (CI gate, ~2037 tests)
+# Run smoke tests (CI gate, ~2360 tests)
 uv run pytest -n 4 -m "smoke"
 
-# Run full test suite (~6825 tests)
+# Run full test suite (~10,500 tests)
 uv run pytest -n 4
 
 # Format and lint

@@ -44,7 +44,7 @@ GUI model-picker tooltips.
 
 - `core/base.py` — `BaseModel`/`BaseTransform` abstract contracts
 - `core/data.py` — `RheoData` container (see data.md)
-- `core/registry.py` — plugin registry (722+ lines)
+- `core/registry.py` — plugin registry (1020 lines)
 - `core/fit_orchestrator.py` — NLSQ↔Bayesian orchestration
 - `core/numpyro_model_builder.py` — NumPyro model construction
 - `core/arviz_utils.py` — ArviZ 1.x compat shim

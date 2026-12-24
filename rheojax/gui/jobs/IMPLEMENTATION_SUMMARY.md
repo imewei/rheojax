@@ -215,7 +215,7 @@ jax, jnp = safe_import_jax()  # Enforces float64
 ```python
 def run(self):
     # Import inside run() to avoid JAX issues
-    from rheojax.models import ModelRegistry
+    from rheojax.core.registry import ModelRegistry
 
     model = ModelRegistry.get(self._model_name)()
 ```
