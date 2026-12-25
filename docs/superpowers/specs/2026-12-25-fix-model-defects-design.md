@@ -62,6 +62,9 @@ Law, the one SAOS already uses:
 - Applies to startup, relaxation, creep and LAOS, in the simulate, predict, fit
   and `model_function` paths, for both closures.
 - The steady flow curve is unchanged. Startup gains an immediate `eta_inf*gdot`.
+  With the Herschel-Bulkley closure the two agree only above about 1e-5 1/s:
+  the transients regularize the yield stress there and the flow curve does not.
+  That difference exists today and stays. **[call]**
 - `eta - eta_inf` can reach 0 (`lam = 0`); `sigma_M` must then go to 0, with
   finite values and gradients.
 - Relaxation: `sigma_init` is the stress just after flow stops, i.e.
