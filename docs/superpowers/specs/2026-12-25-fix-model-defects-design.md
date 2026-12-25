@@ -315,7 +315,7 @@ and at 10.04 when it is 0.15 (flow curve 10.05).
 - The scheme must hold this state at zero drive. The tail beyond `sigma_c` is
   thinner than a cell when `alpha` is near 0.5, so the diffusive flux at and
   beyond `sigma_c` uses the exact exponential shape of the tail. Activity
-  stays within 2% over 200 `tau` for `alpha` from 0.501. Slow-flow stress also
+  stays within 2% over 200 `tau` for `alpha` from 0.501 at the target spacing. Slow-flow stress also
   improves. **[call]**
 - Consequence: the starting state jumps at `alpha = 0.5`, so transient fits that
   cross it see a kink. The docs say so. Reference data in `tests/models/hl` are
