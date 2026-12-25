@@ -107,10 +107,10 @@ def test_laos_harmonics_without_a_frequency_raise():
         VLBLocal().extract_laos_harmonics(result)
 ```
 
-  Add the same two tests for `VLBVariant(breakage="constant", stress_type="linear")`, reading `I3_I1` and the first entry of `harmonics`.
+  Test the extraction alone as well: a hand-built dictionary with `omega = 7.3`, 200 samples per 2.7 s and `stress = 3*sin(wt) + 0.5*cos(3wt)` returns 3 and 0.5 within 1e-9. Add the same tests for `VLBVariant(breakage="constant", stress_type="linear")`, reading `I3_I1` and the first entry of `harmonics`.
 
 - [ ] **Step 2: Run** `uv run pytest tests/models/vlb -k laos_harmonics -v`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Take `omega` from `result["omega"]`, then `self._omega_laos`, otherwise raise `ValueError("... no omega ...")` naming the key to add. Use `dt = t[1] - t[0]` and analyse the last whole number of cycles. Obtain amplitudes from a least-squares fit of `sin(n*omega*t)` and `cos(n*omega*t)`, so a grid that does not divide the period leaves no leakage. Include a constant term, and even harmonics for `N1`.
+- [ ] **Step 3: Implement.** Take `omega` from `result["omega"]`, then `self._omega_laos`, otherwise raise `ValueError("... no omega ...")` naming the key to add. Use `dt = t[1] - t[0]` and analyse a window ending at the last sample: two cycles for `VLBLocal`, one for `VLBVariant`, as today. A longer window would include the start-up transient. Obtain amplitudes from a least-squares fit of `sin(n*omega*t)` and `cos(n*omega*t)`, so a grid that does not divide the period leaves no leakage. Include a constant term, and even harmonics for `N1`.
 - [ ] **Step 4: Run the same command.** Expected: PASS.
 - [ ] **Step 5: Close the task.** Pattern: `extract_laos_harmonics|period of 1|omega = 1`. Tests: `tests/models/vlb`. Subject: `fix(vlb): use the true period in laos harmonics`.
 
@@ -185,10 +185,12 @@ def test_fene_extension_tends_to_gaussian_for_large_l_max():
     )
 ```
 
+  Test compression too: at rates -1e-3, -1, -10 and -1e3 the stress is finite and negative, both conformation components are positive and the trace is below `L_max**2 + 3`; at -1e-3 the stress is `3*G0*rate/k_d_0` within 1%. A prototype at `L_max = 3` gave stable roots from -1e3 to 1e3.
+
   Also pin the `linear` output: record `predict_uniaxial_extension(np.logspace(-3, -0.5, 6))` on `dfd0297a` and assert equality at `rtol=1e-10`. If Bell breakage makes the true stress non-monotone at the default `nu`, confirm it with an independent long-time integration, restrict the monotone assertion to `constant`, and state this in the docs.
 
 - [ ] **Step 2: Run** `uv run pytest tests/models/vlb/test_vlb_variant.py -k extension -v`. Expected: FAIL.
-- [ ] **Step 3: Implement.** For FENE, solve the steady state in one unknown. For a given `f` and `k_d`, `mu_11 = k_d/(k_d*f - 2*rate)` and `mu_22 = k_d/(k_d*f + rate)`. Bracket `tr(mu)` in `(0, L_max^2 + 3)` and use a fixed-count bisection (200 steps, `vmap` over rates) on the residual `tr(mu) - (mu_11 + 2*mu_22)`, with `f` and `k_d` evaluated from the trial trace. Points with `k_d*f <= 2*rate` lie below the root. Check that the final relative residual is below 1e-8, otherwise log a warning and return NaN.
+- [ ] **Step 3: Implement.** For FENE, solve the steady state in one unknown. For a given `f` and `k_d`, `mu_11 = k_d/(k_d*f - 2*rate)` and `mu_22 = k_d/(k_d*f + rate)`. Bracket `tr(mu)` in `(0, L_max^2 + 3)` and use a fixed-count bisection (200 steps, `vmap` over rates) on the residual `tr(mu) - (mu_11 + 2*mu_22)`, with `f` and `k_d` evaluated from the trial trace. A trial is below the root when either denominator is not positive: `k_d*f <= 2*rate` for extension, `k_d*f <= -rate` for compression. Signed rates are accepted today and must keep working. Check that both components are positive, the trace is below `L_max**2 + 3` and the final relative residual is below 1e-6, otherwise log a warning and return NaN.
 - [ ] **Step 4: Add** a test that compares one rate per breakage type with a diffrax integration of the same two equations to steady state, `rtol=1e-4`. Run the Step 2 command. Expected: PASS.
 - [ ] **Step 5: Close the task.** Pattern: `uniaxial|extension`. Tests: `tests/models/vlb`. Subject: `fix(vlb): use fene relaxation in extension`.
 
@@ -203,7 +205,7 @@ def test_fene_extension_tends_to_gaussian_for_large_l_max():
 
 **Interfaces:**
 - Produces: `_maxwell_exact_step(sigma_m, gamma_dot, G, eta_m, dt)`, where `eta_m = eta - eta_inf` and `theta_1 = eta_m/G`; callers add `eta_inf*gamma_dot` to the returned `sigma_m`.
-- Produces: `_jeffreys_creep_step(sigma_m, sigma_0, G, eta_m, eta_inf, dt) -> (sigma_m_next, d_gamma)`, used by all three creep paths.
+- Produces: `_jeffreys_creep_step(sigma_m, sigma_0, G, eta_m, eta_inf, dt) -> (sigma_m_next, d_gamma, k, rate_ss, rate_0)` and `_mean_rate_power(k, rate_ss, rate_0, c, dt) -> float`, used by all three creep paths.
 
 - [ ] **Step 1: Write the failing tests**, for `closure` in `("exponential", "herschel_bulkley")` where the closure allows it
 
@@ -240,7 +242,7 @@ def test_creep_elastic_window(solvent_dmt):
     assert (gamma[-1] - t[-1] / eta) * 100.0 == pytest.approx(1.0, rel=5e-3)
 ```
 
-  Read the actual LAOS dictionary keys first. The window test follows a prototype: at `eta_inf/G << t << eta/G`, `J*G` minus the viscous part was 0.99999 for `eta_inf = 1e-3`; without the subtraction it is 1.011. Also add: creep at long time gives a rate of `sigma_0/eta(lam_ss)` within 1%; `eta_inf = eta_0` (so `eta_m = 0`) gives finite startup values and a finite `jax.grad` of a `model_function` sum.
+  Read the actual LAOS dictionary keys first. The window test follows a prototype: at `eta_inf/G << t << eta/G`, `J*G` minus the viscous part was 0.99999 for `eta_inf = 1e-3`; without the subtraction it is 1.011. Also add: creep at long time gives a rate of `sigma_0/eta(lam_ss)` within 1%; with `c = 1.5` and `eta_inf = 1e-4`, `lam` after 1 s at 1 Pa agrees within 1e-4 between 100 and 10000 steps (the prototype gave 0.99342 for both, against 0.99990 and 0.99901 with the average rate), and `1 - lam` grows as `eta_inf` falls; `eta_inf = eta_0` (so `eta_m = 0`) gives finite startup values and a finite `jax.grad` of a `model_function` sum.
 
 - [ ] **Step 2: Run** `uv run pytest tests/models/dmt/test_dmt.py -v`. Expected: the new tests FAIL.
 - [ ] **Step 3: Implement.** Floor `eta_m` at a tiny positive value inside `jnp.where`, so that `sigma_m` tends to 0 with finite gradients. The creep step freezes the coefficients over `dt` and is exact:
@@ -254,7 +256,15 @@ rate_ss = sigma_0 / (eta_m + eta_inf)
 d_gamma = rate_ss * dt + ((sigma_0 - sigma_m) / eta_inf - rate_ss) * E / k
 ```
 
-  Structure advances with `structure_exact_step` at the rate `d_gamma/dt`. The initial strain is 0. `sigma_init` in relaxation is `sigma_m(0+)`, so relaxation adds no solvent term. For the Herschel-Bulkley closure, which needs a rate to evaluate `eta`, use the rate of the previous step, starting from `sigma_0/eta_inf`.
+  Within the step the rate is `rate(s) = rate_ss + (rate_0 - rate_ss)*exp(-k*s)`, with `rate_0 = (sigma_0 - sigma_m)/eta_inf`. Structure must see the integral of `|rate|**c`, not the step-average rate, or the initial breakdown is lost for `c > 1` when `dt` exceeds the retardation time. With `z = exp(-k*s)` the singular part separates, and 16 Gauss-Legendre nodes on `[exp(-k*dt), 1]` are enough:
+
+```python
+integral = abs(rate_ss) ** c * dt + (1 / k) * quad(
+    (abs(rate_ss + (rate_0 - rate_ss) * z) ** c - abs(rate_ss) ** c) / z
+)
+```
+
+  Pass `(integral/dt)**(1/c)` as the rate to `structure_exact_step`. The first interval has zero width; use a safe `dt` inside `jnp.where` and keep the state there. The initial strain is 0. `sigma_init` in relaxation is `sigma_m(0+)`, so relaxation adds no solvent term. For the Herschel-Bulkley closure, which needs a rate to evaluate `eta`, use the rate of the previous step, starting from `sigma_0/eta_inf`.
 
 - [ ] **Step 4: Update the pinned tests.** `test_creep_maxwell_initial_elastic_jump` and `test_creep_viscous_vs_maxwell_initial_strain` (403-461) assert an instant jump. Replace `gamma[0]` with the strain just after the retardation time `eta_inf/G`; keep the elastic value `sigma_0/G0` as the target. Run `uv run pytest tests/models/dmt`. Expected: PASS.
 - [ ] **Step 5: Compare paths.** Add a test that `predict`, `simulate_*` and `model_function` agree within 1e-8 for startup, creep and LAOS on one grid. Run. Expected: PASS.
@@ -265,12 +275,12 @@ d_gamma = rate_ss * dt + ((sigma_0 - sigma_m) / eta_inf - rate_ss) * E / k
 ### Task 6: MIKH and MLIKH `mu_p` (spec item 2)
 
 **Files:**
-- Modify: `rheojax/models/ikh/_kernels.py:786,832,984,1071,1170,1231,1303`, `mikh.py:54,225-287`, `ml_ikh.py` (flow-curve fit near 404)
+- Modify: `rheojax/models/ikh/_kernels.py:786,832,984,1071,1170,1231,1303`, `mikh.py:54,225-287`, `ml_ikh.py:404` (flow-curve fit) and `ml_ikh.py:946` (return-map fit, which filters `mu_p` out)
 - Test: `tests/models/ikh/test_ikh.py`, `test_ml_ikh.py`, `test_oscillation_domain.py`
 - Docs: `docs/source/models/ikh/mikh.rst`, `ml_ikh.rst`
 
 **Interfaces:**
-- Produces: `_af_return_map(sigma_trial, alpha_n, sigma_y, G, C, gamma_dyn, m, visc=0.0)`, where `visc = mu_p/dt`. The quadratic becomes `(G + visc)*g*dp**2 + (G + visc + C - a - g*F)*dp - F = 0`, keeping the present sign convention for the `a` term; the stress update stays `sigma_trial - G*dp`.
+- Produces: `_af_return_map(sigma_trial, alpha_n, sigma_y, G, C, gamma_dyn, m, visc=0.0)`, where `visc = mu_p/dt`. The quadratic becomes `(G + visc)*g*dp**2 + (G + visc + C - g*a - g*F)*dp - F = 0`, with `a = sign_xi*alpha_n` as today; the stress update stays `sigma_trial - G*dp`.
 - Produces: `_NOT_IN_RETURN_MAPPING = ("eta",)`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -300,10 +310,10 @@ def test_first_sample_with_zero_dt_is_finite():
     assert jnp.isfinite(f(p0)) and jnp.all(jnp.isfinite(jax.grad(f)(p0)))
 ```
 
-  A prototype gave 563.4333 Pa for the ODE, the mapping and the flow curve at `mu_p = 20`, with curves within 0.17%. Add: a one-mode `MLIKH` in each `yield_mode` equals `MIKH` at `eta = 1e12` in the flow curve and startup (`rtol=1e-3`; match the parameters that both have, including `m = 1`); the default flow curve minus the `dfd0297a` values equals `mu_p*rate` (`atol=1e-9`); a flow-curve fit leaves `mu_p` unchanged and logs a message containing `mu_p`; a startup fit recovers `mu_p = 20` from synthetic data within 5%.
+  A prototype gave 563.4333 Pa for the ODE, the mapping and the flow curve at `mu_p = 20`, with curves within 0.17%. Add: a one-mode `MLIKH` in each `yield_mode` equals `MIKH` at `eta = 1e12` in the flow curve and startup (`rtol=1e-3`; match the parameters that both have, including `m = 1`); the default flow curve minus the `dfd0297a` values equals `mu_p*rate` (`atol=1e-9`); a flow-curve fit leaves `mu_p` unchanged and logs a message containing `mu_p`; with the other parameters fixed, startup and LAOS fits recover `mu_p = 20` within 5%, for `MIKH` and for `MLIKH` in both yield modes. Test `_af_return_map` directly with `visc > 0`, `alpha_n` of both signs, `gamma_dyn` in {0.5, 5} and `m` in {1, 2}, loading and reversed: the consistency residual `abs(sigma_next - alpha_next) - sigma_y - visc*dp` is below 1e-9 times `sigma_y`.
 
 - [ ] **Step 2: Run** `uv run pytest tests/models/ikh -k "mu_p or zero_dt" -v`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Use `visc = mu_p/jnp.maximum(dt, 1e-12)`. The first sample has `d_gamma = 0`, so it is elastic, but guard the inactive branch so that its gradient is finite. Per-mode MLIKH passes `mu_p` into every mode, so its flow curve gains `n_modes*mu_p*|rate|`; the weighted-sum form applies it once. Hold `mu_p` during a flow-curve fit through `_nlsq_subset`, unless the user has already fixed it.
+- [ ] **Step 3: Implement.** Use `visc = mu_p/jnp.maximum(dt, 1e-12)`. The first sample has `d_gamma = 0`, so it is elastic, but guard the inactive branch so that its gradient is finite. Per-mode MLIKH passes `mu_p` into every mode, so its flow curve gains `n_modes*mu_p*|rate|`; the weighted-sum form applies it once. Remove the `mu_p` filter from the MLIKH return-map fit, which startup, LAOS and time-domain oscillation share. Hold `mu_p` during a flow-curve fit through `_nlsq_subset`, unless the user has already fixed it.
 - [ ] **Step 4: Update the pinned test.** `test_time_domain_fit_leaves_eta_mu_p_untouched` becomes `..._leaves_eta_untouched`: the time-domain path uses the return mapping, so `mu_p` is now estimated. Add its reason to the docstring. Run `uv run pytest tests/models/ikh tests/models/fikh`. Expected: PASS.
 - [ ] **Step 5: Close the task.** Correct the docstrings that call the difference intentional; state that `eta` still differs, and that Bayesian flow-curve fits determine only the sum, with `model.parameters.fix("mu_p")` as the remedy. For per-mode MLIKH the sum is `n_modes*mu_p + eta_inf`. Pattern: `mu_p`. Tests: `tests/models/ikh`. Subject: `fix(ikh): apply mu_p in every protocol`.
 
@@ -348,10 +358,10 @@ def test_viscous_response_has_nan_cage_modulus(caplog):
     assert np.isnan(r["G_cage"]) and "G_cage" in caplog.text
 ```
 
-  `decompose` is a local helper that builds the `RheoData` input the way existing tests in that file do and returns the results dictionary. `linear_result(gp, gpp, noise=0.0, seed=0)` builds the signal of the first test, adds Gaussian noise of `noise` times the peak stress, and calls `decompose`. Run each limit in both the Fourier and the numerical (`use_numerical_method=True`) paths.
+  `decompose` is a local helper that builds the `RheoData` input the way existing tests in that file do and returns the results dictionary. `linear_result(gp, gpp, noise=0.0, seed=0)` builds the signal of the first test, adds Gaussian noise of `noise` times the peak stress, and calls `decompose`. Add an asymmetric waveform: the linear signal plus `0.2*g0*gp*cos(2*omega*t)`. Compute the two half-cycle peaks and slopes on a dense grid in the test, assert that they differ by more than 5%, and require their averages within 0.5%. Run each limit in both the Fourier and the numerical (`use_numerical_method=True`) paths.
 
 - [ ] **Step 2: Run** `uv run pytest tests/transforms/test_spp_decomposer.py -k "linear_response or biased or viscous_response" -v`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Read the peak from the harmonic reconstruction that the decomposer already computes. Evaluate `G_cage` as `(d stress/dt)/(d strain/dt)` at the interpolated zero crossings of the stress, then average over the crossings. Return NaN and log a warning when `|strain rate|` there is below `1e-6*omega*gamma_0`. The CLI prints the number, `_cage_modulus_mean` is deleted, and the field name stays. The plotter falls back to `G_apparent`.
+- [ ] **Step 3: Implement.** Use the harmonic reconstruction that the decomposer already computes. Split it at flow reversals (rate = 0) into half cycles, let `q = sign(rate)*stress` in each, and average over half cycles: the peak is `max(q)`, and `G_cage` is `(d stress/dt)/(d strain/dt)` at the first crossing of `q` from negative to positive. A half cycle without such a crossing gives no slope. Return NaN and log a warning when `|strain rate|` there is below `1e-6*omega*gamma_0`. The CLI prints the number, `_cage_modulus_mean` is deleted, and the field name stays. The plotter falls back to `G_apparent`.
 - [ ] **Step 4: Move the model estimate.** In `SPPYieldStress._fit_oscillation`, set `G_cage` from low-amplitude `sigma_dy/gamma_0` in a dynamic fit only. A static-only fit keeps the value and logs it. In `workflows.py`, set the model's `G_cage` from the dynamic values whichever array is fitted. Add one test for each: a dynamic fit of `sigma = 80*gamma_0` gives 80; a static fit leaves the default and logs; the amplitude sweep of a linear material with `G' = 100`, `G'' = 40` ends with `G_cage` within 2% of 100.
 - [ ] **Step 5: Run** `uv run pytest tests/utils/test_spp_kernels.py tests/transforms/test_spp_decomposer.py tests/cli/test_spp.py tests/models/spp tests/pipeline/test_spp_pipeline_defaults.py tests/integration/test_spp_integration.py tests/integration/test_spp_integration_spp_yield.py tests/validation/test_protocol_validation.py`. Recompute pinned values that follow from the new definitions. Expected: PASS.
 - [ ] **Step 6: Close the task.** Re-execute only notebook cells whose output changes, and leave all others untouched. Explain the two meanings of `G_cage`, and the difference from `yield_from_displacement_stress`. Pattern: `G_cage|sigma_sy|sigma_dy`. Subject: `fix(spp)!: redefine yield stresses and g_cage`. The changelog marks it as breaking: `G_cage` changes from an array to a number.
@@ -403,6 +413,8 @@ def test_startup_has_no_nan(chi_inf, t_end, variant):
   - `hl_spacing(velocity, shift, alpha, tau, sigma_c, dt, n_bins)`, traceable, returns `ds`
   - `hl_schedule(t_max, velocity, shift, alpha, tau, sigma_c, max_steps, margin=1.0) -> (dt, n_steps, n_bins)`, host floats only
   - `resting_density(sigma, ds, alpha, sigma_c, shift=0.0)`
+  - `_transient_scan(..., half_width=None) -> (time, stress, edge_fraction, ds)`, shared by the three kernels, which return only the first two. `half_width` overrides the rule and exists for the truncation test.
+- Changes `_physics_step`: the yield rate `1/tau` becomes `k_eff = -expm1(-dt_sub/tau)/dt_sub` in the sink, the reinjection and `Gamma`. `HLState` gains the cumulative masses `yielded` and `edge_loss`.
 - `velocity` is `modulus*|gdot|`, or `modulus*|gamma0*omega|` for LAOS and SAOS. `shift` is `modulus*|gamma0|` for relaxation and 0 otherwise.
 - `startup_kernel`, `relaxation_kernel` and `laos_kernel` keep their signatures, except that `sigma_max` becomes an optional lower bound on the half-width, default 0.
 
@@ -432,27 +444,37 @@ def test_off_schedule_trial_points_stay_finite(alpha, tau, sigma_c):
     dt, n, nb = hl_schedule(10.0, 5.0, 0.0, 0.3, 1.0, 1.0, max_steps=2000, margin=1.5)
     _, s = startup_kernel(n, 5.0, alpha, tau, sigma_c, dt, 0.0, nb)
     assert jnp.all(jnp.isfinite(s)) and jnp.max(jnp.abs(s)) < 100 * sigma_c
+
+
+@pytest.mark.parametrize("tau", [1e-6, 1e-3, 1.0])
+def test_density_stays_positive_and_normalized(tau):
+    # 200 outer steps at gdot = 1, alpha = 0.7, sigma_c = 1
+    P, ds = evolve(tau=tau, dt=0.05, n_steps=200)
+    assert float(P.min()) >= 0 and float(P.sum() * ds) == pytest.approx(1.0, abs=1e-9)
+    assert max_renormalization_error(tau=tau, dt=0.05, n_steps=200) < 1e-9
 ```
 
-  `make_hl` is a local helper that sets the three parameters. Add: `resting_density` with `alpha` in {0.55, 0.7, 0.9} satisfies `alpha*(fraction with |s| > 1) = r**2` within 1%, and after 200 steps at zero rate the density changes by less than 1% in L1; the `alpha <= 0.5` density equals the old Gaussian `exp(-(s/sigma_c)**2/0.05)` for `sigma_c` in {1, 50}; `n_bins` is always odd; `predict` equals `model_function` for startup, relaxation and LAOS (`rtol=1e-6`) after a fit; a startup fit from `(alpha, tau)` = (0.3, 10) to synthetic data at (0.7, 1) recovers the flow-curve stress within 3%, and the grid it stores has `ds <= 0.1*sigma_c`.
+  `make_hl` is a local helper that sets the three parameters. `evolve` steps `step_hl` on the grid of `hl_spacing`; `max_renormalization_error` calls `_physics_step` and compares `sum(P_new)*ds` before the final normalization with 1, which needs that value exposed (return it in `HLState`). Add: `resting_density` with `alpha` in {0.55, 0.7, 0.9} satisfies `alpha*(fraction with |s| > 1) = r**2` within 1%, and after 200 steps at zero rate the density changes by less than 1% in L1; the `alpha <= 0.5` density equals the old Gaussian `exp(-(s/sigma_c)**2/0.05)` for `sigma_c` in {1, 50}; `n_bins` is always odd; `predict` equals `model_function` for startup, relaxation and LAOS (`rtol=1e-6`) after a fit; a startup fit from `(alpha, tau)` = (0.3, 10) to synthetic data at (0.7, 1) recovers the flow-curve stress within 3%, and the grid it stores has `ds <= 0.1*sigma_c`.
 
 - [ ] **Step 2: Run** `uv run pytest tests/models/hl/test_transient_grid.py -v`. Expected: FAIL.
 - [ ] **Step 3: Implement the grid rule.** The kernel computes `ds` as the largest of three values, so a trial point can be coarse but never unstable or truncated:
 
 ```python
 d = dt / N_SUB_FIXED
-D = alpha * sigma_c**2 / tau
+D = alpha * sigma_c**2 * -jnp.expm1(-d / tau) / d
 C = 0.9  # bound on Courant + 2*D*d/ds**2; prototypes blew up at 1.10
 stable = (velocity * d + jnp.sqrt((velocity * d) ** 2 + 8 * C * D * d)) / (2 * C)
 width = 2 * (shift + hl_half_width(velocity * tau / sigma_c, alpha, sigma_c)) / (n_bins - 1)
 ds = jnp.maximum(jnp.maximum(sigma_c / 20.5, width), stable)
 ```
 
+  The transport bound does not cover the explicit yield sink: at `dt_sub/tau = 2000` it would remove 2000 times the mass present. With `k_eff` each sub-step removes at most the mass present, so the density stays positive and conserves mass for any `tau`. A prototype stayed within 0.5% in resolved cases, and bounded with `ds` at most `1.25*sigma_c` at `tau = 1e-6`, `t_max = 100` and 2000 steps, where the result is coarse and Step 6 warns.
+
   `hl_schedule` inverts this at `ds = sigma_c/20.5`: `n_bins = 2*ceil(margin*half_width/ds) + 1`, capped at 20001; `dt = 25*C/(velocity/ds + 2*D/ds**2)/margin`, also at most `t_max/200`; `n_steps` capped at `max_steps`. When a cap binds, `dt` grows and the kernel coarsens `ds`. Prototype errors were at most 0.55% for `alpha` 0.3-0.95 and `w` 0.1-300.
 
 - [ ] **Step 4: Implement the resting state** in every initial density, including `run_relaxation`'s value at `t = 0` and `_creep_scan`. With `r = (sqrt(4*alpha - 1) - 1)/2`, use the spec formula for `alpha > 0.5` and the present Gaussian otherwise. Guard the square root and `r` so that the unused branch has finite gradients.
 - [ ] **Step 5: Use one schedule in the model class.** `_predict`, the four fits and `model_function` call `hl_schedule` with host values of the current parameters. Fits use `margin=1.5` and `max_steps=2000` (relaxation keeps its 500 cap); `predict` uses `_max_scan_steps`. Relaxation keeps its `sigma/G0` units; its grid now scales with the normalized `sigma_c` instead of the fixed half-width 5, for example 339-481 bins at `gamma0 = 0.01`. SAOS computes one schedule per frequency. Creep keeps its own width and `dt` rule and changes only its resting state. Remove `_get_grid_params`, `_cfl_dt`, `_cfl_dt_steps` and `cfl_outer_dt` where nothing uses them; `_fit_grid` stores and returns `(dt, n_steps, n_bins)` per protocol, and state saved by an older version is ignored in favour of a new schedule.
-- [ ] **Step 6: Report resolution.** After a fit, rebuild the schedule at the fitted values. If the grid used had `ds > 0.1*sigma_c`, refit once from there, then warn. `predict` warns when `ds > 0.1*max(sigma_c, nu*sigma_c)` or when more than 1e-3 of the probability lies in the outermost cells. Test the warning with `tau = 1e-6` and `t_max = 100`.
+- [ ] **Step 6: Report resolution.** After a fit, rebuild the schedule at the fitted values. If the grid used had `ds > 0.1*sigma_c`, refit once from there, then warn. `predict` warns when `ds > 0.1*max(sigma_c, nu*sigma_c)` or when `edge_fraction = edge_loss/(edge_loss + yielded)` exceeds 1e-3 (0 when both are 0). Accumulate `edge_loss` before the outer cells are cleared: the returned density always has zero edge mass. Tests: `tau = 1e-6` with `t_max = 100` warns about resolution; `_transient_scan` with `half_width = 2*sigma_c` at `w = 10` gives `edge_fraction > 1e-3`, and the normal rule gives less than 1e-3 for every case of Step 1.
 - [ ] **Step 7: Measure fit cost.** Time one startup fit at `t_max/tau` = 10 and 100, before and after. The prototype Jacobian took 0.36 s against 1.12 s, and 11.2 s against 5.1 s without the 2000-step cap. If a fit takes more than three times as long as before, lower the fit cap and record the resulting error in the docs.
 - [ ] **Step 8: Run** `uv run pytest tests/models/hl tests/utils/test_hl_kernels.py`. `test_transient_kernels_compile_once_across_parameter_values` must pass unchanged. Regenerate `tests/models/hl/data` only for protocols that the new grid or resting state changes, and list them in the commit body. Expected: PASS.
 - [ ] **Step 9: Close the task.** Document the resting state, its jump at `alpha = 0.5` and the grid rule. Pattern: `half-width|sigma_max|grid|quiescent|relaxed state`. Subject: `fix(hl): resolve transient grids and rest state`.
@@ -607,18 +629,19 @@ def test_creep_at_the_stress_maximum_raises():
   Add:
   - **Linear limit**: at 1e-3 of the static yield, `J` agrees within 1% with the linear Volterra solution, which moves into the test as its reference.
   - **Independent stress check**: interpolate the solved strain, then evaluate the stress integral with SciPy `quad` on `G(s)` directly at 6 times. Result: `sigma_0` within 1%. Do not call `memory_stress`.
-  - **Fit rejection**: the maximum depends on the fitted parameters, for example `gamma_c`. A creep fit completes when a trial `gamma_c` puts the maximum below `sigma_applied`. A starting point in that state raises.
+  - **Signs and zero**: `J` at `-sigma_0` equals `J` at `sigma_0` exactly, below and above yield; `-1.001*s_max` raises; `sigma_applied = 0` returns the linear compliance, equal to `J` at 1e-6 of the static yield within 1e-3.
+  - **Fit rejection**: the maximum depends on the fitted parameters, for example `gamma_c`. Start a fit so that a trial `gamma_c` puts the maximum below `sigma_applied` (record the trials with `monkeypatch` and assert that one did). The fitted point must be feasible, have a lower cost than the start and recover the synthetic `gamma_c` within 2%. A starting point in that state raises.
   - **Step cap**: with `max_steps` forced to 50, the solver raises `RuntimeError` instead of returning a flat tail.
 
 - [ ] **Step 2: Run** `uv run pytest tests/models/itt_mct/test_isotropic.py -k creep -v`. Expected: FAIL.
-- [ ] **Step 3: Implement the solver.** Start at the elastic jump `gamma_0 = gamma_c*erfinv(sigma_0/(G(0)*c))`, `c = gamma_c*sqrt(pi)/2`. At each step find the new strain `x` with `scipy.optimize.brentq` on the `memory_stress` balance:
+- [ ] **Step 3: Implement the solver** for `sigma_0 > 0`; `_predict_creep` passes `abs(sigma_applied)`, and compliance is even in stress. For zero stress it solves at 1e-6 of `G(0)*c`, inside the linear range. Start at the elastic jump `gamma_0 = gamma_c*erfinv(sigma_0/(G(0)*c))`, `c = gamma_c*sqrt(pi)/2`. At each step find the new strain `x` with `scipy.optimize.brentq` on the `memory_stress` balance:
   - bracket `[gamma_n, gamma_n + 0.05*gamma_c]`; if the balance has no sign change there, halve `dt`; if it is already met at `gamma_n`, keep the strain
   - first `dt = 0.01*min(tau)`; after a step that moved less than half the bracket, multiply `dt` by 1.5, up to 5% of the current time
   - once the strain has moved more than `10*gamma_c` and the rate over the last `5*gamma_c` is constant within 1e-4, the flow is steady: continue at that rate to `t_end`
   - stop with `RuntimeError` at the step cap, 6000
 
   The strain cap matters. A scheme with fixed log-spaced times jumped to a wrong root or found none just above yield. The prototype took 380-540 steps (0.2-0.5 s) from 0.6 to 370 times the static yield, and its final rate matched the flow curve within 0.02%.
-- [ ] **Step 4: Wire it in.** `_predict_creep` raises `StressLimitError` at or above the maximum, stating both the applied stress and the limit in Pa. In `_base.py`, `residual_func` catches only `StressLimitError` and returns NaN residuals, which SciPy's trust-region solver treats as a rejected step. The initial point is evaluated outside that handler, so it raises.
+- [ ] **Step 4: Wire it in.** `_predict_creep` raises `StressLimitError` at or above the maximum, stating both the applied stress and the limit in Pa. In `_base.py`, `residual_func` catches only `StressLimitError` and returns NaN residuals. The SciPy wrapper (`rheojax/utils/optimization.py:464`) turns those into a `1e10` penalty, so the trust region rejects the step. The wrapper would also hide a bad starting point, so call `_predict_creep` once at the initial values before the fit and once at the result after it, both outside the handler: either raises if infeasible. Leave the wrapper unchanged.
 - [ ] **Step 5: Update the pinned tests.** `test_creep_monotone_and_instantaneous`, `test_creep_glass_plateau` and `test_kramers_kronig_static_consistency` use the default 1 Pa, and assert linear results. Give them `sigma_applied` of 1e-3 of the static yield; for the fluid test use 1e-3 of the maximum. Run `uv run pytest tests/models/itt_mct`. Expected: PASS.
 - [ ] **Step 6: Close the task.** Document the yield, the maximum and the error. Pattern: `creep`. Subject: `feat(itt-mct)!: solve nonlinear isotropic creep`. The changelog marks it as breaking: the default `sigma_applied = 1.0` Pa is above yield at default parameters.
 
