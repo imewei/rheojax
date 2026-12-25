@@ -5,7 +5,8 @@ Date: 2026-12-25. Base commit: `dfd0297a`. Status: approved 2026-12-25.
 ## Intent
 
 The third docs pass compared the model pages with the code and found eleven
-defects. The pages now describe the wrong behaviour faithfully. This work
+defects. Two more, found while reviewing the plan, were added on request (items
+13 and 14). The pages now describe the wrong behaviour faithfully. This work
 corrects the code and then the pages, so that each model follows one set of
 equations in every protocol.
 
@@ -25,7 +26,8 @@ equations in every protocol.
   above, which is a property of that model.
 - Bayesian inference for ITT-MCT, which stays unsupported.
 - MIKH `eta` in the return mapping and flow curve (see item 2).
-- Changes to shared Bayesian code in `rheojax/core`.
+- Changes to shared Bayesian code in `rheojax/core`. Item 14 changes `fit()` there.
+- The schematic ITT-MCT creep rate law, which does not scale with `Gamma` above 1.
 - New parameters, new dependencies or unrelated refactoring.
 
 ## Anti-goals
@@ -336,12 +338,20 @@ Cause: the solver works with stress in Pa (about 1e6) next to an STZ density as
 small as `exp(-1/chi)`, and reaches its step limit. With `chi_inf = 0.05` and
 times up to 1000 s, `predict` returns 2000 NaN; up to 10 s it returns none.
 Raising the limit, a tighter root solve and rescaling stress alone did not clear
-every case. Solving for `(stress/sigma_y, chi, ln Lambda)` gave no failure for
-`chi_inf` from 0.01 to 0.3 and times up to 1e4 s, in at most 984 steps.
+every case. Solving for `(stress/sigma_y, chi, ln Lambda)` gave no failure in the
+minimal and standard variants for `chi_inf` from 0.01 to 1.0 and times up to
+1e4 s. The full variant also loses digits in `tanh(stress/sigma_y) - m`, and its
+LAOS is NaN today at `chi_inf` of 0.2 and 0.3.
 
 - Use that state in every solve of `stz_ode_rhs`: startup, relaxation, creep,
   LAOS and the Bayesian path. Public outputs keep their units. Variants without
   a density state scale stress only.
+- In the full variant, solve for `stress/sigma_y - atanh(m)` instead of the
+  stress, which keeps those digits. **[call]**
+- In the full variant the bias `m` follows the direction of the plastic flow,
+  not the sign of the stress. Today it cannot change sign after a reversal, so
+  steady reverse flow ends with a positive stress, against the documented
+  steady state. LAOS and flow-reversal results change. **[call]**
 - When the solver fails, log a warning naming the protocol and the reason. The
   values stay NaN so that fits can reject the point.
 
@@ -349,7 +359,7 @@ Acceptance: no NaN through `predict` for `chi_inf` in {0.01, 0.02, 0.05, 0.1,
 0.3} and end times of 1, 100 and 1e4 s; results that worked before agree within
 0.1%; gradients are finite.
 
-### 12. ITT-MCT isotropic: nonlinear creep (last task)
+### 12. ITT-MCT isotropic: nonlinear creep
 
 File: `rheojax/models/itt_mct/isotropic.py`. Depends on items 8 and 9.
 
@@ -377,6 +387,32 @@ the strain levels off at the value given by `G_inf`; above yield the long-time
 rate matches the inverted flow curve within 2%; inserting the solution into the
 stress integral returns `sigma_0` within 1%.
 
+### 13. ITT-MCT schematic: time units
+
+Cause: the memory modes and several time grids are fixed in seconds, while the
+equations hold time only as `Gamma*t`. SAOS is right only near `Gamma = 1`: at
+`Gamma = 1000` the storage modulus is up to 50 times too large at low frequency.
+The modes are shared, so relaxation and the flow curve are wrong too.
+
+- Compute the modes and grids in units of `1/Gamma`. Results at `Gamma = 1` do
+  not move. Fixing the shared modes changes relaxation, startup, the flow curve
+  and LAOS as well as SAOS. **[call]**
+
+Acceptance: SAOS, flow curve, startup and relaxation depend on `omega/Gamma`,
+`rate/Gamma` and `Gamma*t` only, for `Gamma` from 1e-3 to 1e5.
+
+### 14. Failed refits
+
+Cause: `fit()` stores the new data, protocol and starting values before it runs,
+so a refit that fails leaves them next to the old results, in every model.
+
+- A fit that raises, or returns an unsuccessful result because the solve failed,
+  leaves the model as it was before the call. A failed first fit leaves it
+  unfitted. **[call]**
+
+Acceptance: for every registered model, a forced failure changes no attribute
+and no parameter.
+
 ## Docs and changelog
 
 | Item | Pages under `docs/source/` |
@@ -388,13 +424,15 @@ stress integral returns `sigma_0` within 1%.
 | 8, 9, 12 | `models/itt_mct/` (schematic, isotropic, protocols) |
 | 10 | `models/hl/hebraud_lequeux.rst` |
 | 11 | `models/stz/stz_conventional.rst` |
+| 13 | `models/itt_mct/itt_mct_schematic.rst` |
+| 14 | `user_guide/04_practical_guides/modular_api.rst` |
 
 Search all of `docs/source` and the docstrings for each old statement; this
 table is a starting point. Sphinx must build without new warnings.
 
 ## Order and verification
 
-- Order: 6, 5, 4, 3, 1, 2, 7, 11, 10, 8, 9, 12.
+- Order: 6, 5, 4, 3, 1, 2, 7, 11, 10, 8, 9, 12, 13, 14.
 - For each item, list the existing tests that pin the old behaviour. Change one
   only when the new equation explains the new value, and say so in the commit.
 - After each item, run that family's tests, `ruff` and `mypy`. At the end, run
