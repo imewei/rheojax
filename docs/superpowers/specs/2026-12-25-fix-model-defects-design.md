@@ -283,7 +283,8 @@ and at 10.04 when it is 0.15 (flow curve 10.05).
   prototype runs with `C + 2N` of 1.10 and 1.22 blew up. **[call]**
 - Yield sink: apply transport first, then yielding as a separate stage that
   removes the exact fraction `1 - exp(-dt_sub/tau)` and reinjects it. The
-  activity uses the same fraction. The explicit form is unstable for
+  activity uses a matching factor, chosen so that the split step keeps the
+  resting state. The explicit form is unstable for
   `dt_sub > tau`, whatever the grid. **[call]**
 - Resolution: target `ds = sigma_c/20.5` with an odd bin count, so that a cell
   face lies at `sigma_c`. `ds = 0.1*sigma_c` misses the 1% target (up to 2.7%
@@ -306,9 +307,11 @@ and at 10.04 when it is 0.15 (flow curve 10.05).
     `r = (sqrt(4*alpha - 1) - 1)/2` and `d = r^2`, the density is proportional
     to `r + 1 - |s|` for `|s| <= 1` and to `r*exp(-(|s| - 1)/r)` beyond.
   - `alpha <= 0.5`: the present narrow, frozen state.
-- Known limit: the grid does not hold the resting state for `alpha` just above
-  0.5; activity decays when the drive is zero or slow. `predict` warns for
-  `0.5 < alpha < 0.65`, and the docs say so. Unresolved. **[call]**
+- The scheme must hold this state at zero drive. The tail beyond `sigma_c` is
+  thinner than a cell when `alpha` is near 0.5, so the diffusive flux at and
+  beyond `sigma_c` uses the exact exponential shape of the tail. Activity
+  stays within 2% over 200 `tau` for `alpha` from 0.501. Slow-flow stress also
+  improves. **[call]**
 - Consequence: the starting state jumps at `alpha = 0.5`, so transient fits that
   cross it see a kink. The docs say so. Reference data in `tests/models/hl` are
   regenerated only where this change explains the difference.
