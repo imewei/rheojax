@@ -62,7 +62,7 @@ Model Variants
    * - :class:`~rheojax.models.vlb.VLBMultiNetwork`
      - M transient + optional permanent network + solvent viscosity (:math:`2M+1` or :math:`2M+2` params).
    * - :class:`~rheojax.models.vlb.VLBVariant`
-     - Bell breakage + FENE-P + temperature flags (2-6 params). Shear thinning, bounded extension.
+     - Bell breakage + FENE-P + temperature flags (3-7 params). Shear thinning; bounded extension with both flags.
    * - :class:`~rheojax.models.vlb.VLBNonlocal`
      - Spatially-resolved PDE with tensor diffusion (4-6 params). Includes a banding diagnostic.
 
@@ -125,8 +125,8 @@ When to Use Which Model
    * - Bounded extension
      - No
      - No
-     - Yes (FENE)
-     - Yes (FENE)
+     - Yes (Bell + FENE)
+     - No
    * - Shear banding
      - No
      - No
@@ -145,7 +145,7 @@ When to Use Which Model
    * - Fewest parameters
      - 2 params
      - :math:`2N+1` or :math:`2N+2`
-     - 2-6 params
+     - 3-7 params
      - 4-6 params
 
 
@@ -237,7 +237,7 @@ tensorial variables and derivation:
      - VLB
      - TNT
    * - State variable
-     - Distribution tensor :math:`\boldsymbol{\mu} = \langle \mathbf{r r} \rangle / \langle r_0^2 \rangle`
+     - Distribution tensor :math:`\boldsymbol{\mu} = 3 \langle \mathbf{r r} \rangle / \langle r_0^2 \rangle`
      - Conformation tensor :math:`\mathbf{S} = \langle \mathbf{Q Q} \rangle`
    * - Derivation
      - Statistical distribution :math:`\varphi(\mathbf{r},t)`

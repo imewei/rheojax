@@ -7,6 +7,13 @@ This document provides a comprehensive reference for the protocol-specific
 equations used in ITT-MCT (Integration Through Transients Mode-Coupling Theory)
 rheological modeling. Each protocol has distinct kinematics and stress formulas.
 
+.. important::
+
+   The equations below are the theory. Neither RheoJAX model gives a stress overshoot or a
+   viscosity bifurcation in creep. ``ITTMCTIsotropic`` has a yield stress, a low-frequency plateau
+   and a residual stress in the glass state. ``ITTMCTSchematic`` has none of these, because its
+   correlator decays to zero; see the limits listed in :ref:`model-itt-mct-schematic`.
+
 Quick Reference
 ---------------
 
@@ -22,13 +29,13 @@ Quick Reference
      - Steady stress :math:`\sigma(\dot{\gamma})`, yield stress :math:`\sigma_y`
    * - :ref:`Startup <protocol-startup>`
      - Step from rest to :math:`\dot{\gamma}`
-     - :math:`\sigma(t)` with overshoot
+     - :math:`\sigma(t)`; overshoot in theory, monotonic in RheoJAX
    * - :ref:`Cessation <protocol-cessation>`
      - Stop shear at :math:`t=0`
      - Relaxing :math:`\sigma(t)`, residual stress
    * - :ref:`Creep <protocol-creep>`
      - Constant :math:`\sigma_0`
-     - :math:`\gamma(t)`, :math:`J(t)`, viscosity bifurcation
+     - :math:`\gamma(t)`, :math:`J(t)`; viscosity bifurcation in theory only
    * - :ref:`SAOS <protocol-saos>`
      - Small :math:`\gamma_0 \sin(\omega t)`
      - :math:`G'(\omega)`, :math:`G''(\omega)`
@@ -224,7 +231,7 @@ The stress overshoot is a signature of cage breaking:
    * - :math:`\gamma \ll \gamma_c`
      - Linear elastic: :math:`\sigma \approx G_\infty \gamma`
    * - :math:`\gamma \sim \gamma_c`
-     - Stress overshoot (cages begin to break)
+     - Stress overshoot in theory (cages begin to break)
    * - :math:`\gamma \gg \gamma_c`
      - Approach to steady state
 
@@ -460,6 +467,12 @@ The stress involves the **full oscillatory history**:
 where :math:`G(t,t')` depends on the time-dependent accumulated strain through
 advected wavevectors and the strain decorrelation function.
 
+.. warning::
+
+   ``ITTMCTSchematic`` evaluates :math:`h` at the strain :math:`\gamma(t')` instead of the
+   difference :math:`\gamma(t) - \gamma(t')`. At large amplitude its LAOS stress differs from
+   this equation.
+
 Harmonic Decomposition
 ~~~~~~~~~~~~~~~~~~~~~~
 
@@ -518,7 +531,8 @@ Scalar Correlator Equation
    m(t,s,t_0) = h[\gamma(t,t_0)] \cdot h[\gamma(t,s)] \cdot
    \left(v_1\Phi(t,s) + v_2\Phi(t,s)^2\right)
 
-with the strain decorrelation function:
+(the code applies one factor :math:`h(\dot{\gamma}\tau_i)` per Prony mode in the full form and none
+in the simplified form), with the strain decorrelation function:
 
 .. math::
 

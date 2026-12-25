@@ -327,7 +327,7 @@ Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 :math:`\alpha` **(Noise Coupling Parameter)**
-   *   **Definition**: Ratio of mechanical noise strength to plastic activity (:math:`\alpha = D/\Gamma`).
+   *   **Definition**: Ratio of mechanical noise strength to plastic activity (:math:`\alpha = D/(\sigma_c^2 \Gamma)`).
    *   **For Graduate Students**: :math:`\alpha` is the control parameter for the dynamical phase transition. It measures the "fragility" of the structure. High :math:`\alpha` means a single yield event triggers many others (avalanches), fluidizing the material.
    *   **For Practitioners**: Determines if the material has a yield stress.
        - :math:`\alpha < 0.5`: Paste/Gel (Yield Stress exists).
@@ -398,7 +398,7 @@ Scaling Predictions
      - :math:`\Sigma = \Sigma_y + A \dot{\gamma}^{0.5}` (Herschel-Bulkley :math:`n = 0.5`)
    * -
      - Fluid (:math:`\alpha \to 0.5`)
-     - :math:`\Sigma \sim \dot{\gamma}^{1/2}` (Critical scaling)
+     - :math:`\Sigma \sim \dot{\gamma}^{1/5}` (Critical scaling)
    * -
      - Fluid (:math:`\alpha > 0.5`)
      - :math:`\Sigma \sim \dot{\gamma}` (Newtonian at low rates)
@@ -426,7 +426,7 @@ Spatial Extensions (Non-local HL)
 The mean-field approximation can be relaxed by introducing spatial coupling. Instead of a global :math:`\Gamma(t)`, one defines a local :math:`\Gamma(x, t)` and allows stress diffusion to occur spatially:
 
 .. math::
-   D(x, t) = \alpha \Gamma(x, t) + l_{corr}^2 \nabla^2 \Gamma
+   D(x, t) = \alpha \sigma_c^2 \Gamma(x, t) + l_{corr}^2 \nabla^2 \Gamma
 
 This "Spatial HL" or "Kinetic Elasto-Plastic Model" connects HL to modern EPMs.
 
@@ -480,7 +480,7 @@ Glassy State Example
 
    # Predict Creep
    time = np.linspace(0, 100, 1000)
-   gamma_creep = model.predict(time, test_mode='creep', sigma_applied=12.0)
+   J_creep = model.predict(time, test_mode='creep', sigma_applied=12.0)  # compliance (1/Pa)
 
 Bayesian Inference
 ~~~~~~~~~~~~~~~~~~
@@ -774,7 +774,7 @@ Parameter Bounds
      - Typical Range
      - Physical Constraint
    * - ``alpha``
-     - 0.1-1.5
+     - 0.1-0.9 (bounds: 0.0001-0.9999)
      - :math:`\alpha < 0.5` (glass), :math:`\alpha \geq 0.5` (fluid)
    * - ``sigma_c``
      - :math:`0.5\text{--}2 \times \Sigma_y`
@@ -804,7 +804,7 @@ Common Fitting Issues
 **Issue: Relaxation doesn't plateau (continues decaying)**
 
 *Cause*: Data may be in the fluid phase (:math:`\alpha` > 0.5), or the decay timescale exceeds observation.
-*Solution*: Check phase state. Glass phase shows incomplete relaxation; fluid phase shows full decay.
+*Solution*: Check phase state. Glass phase shows incomplete relaxation; fluid phase shows full decay. RheoJAX starts transients from a narrow stress distribution, so after a step strain below yield (and in SAOS) no element yields and the predicted stress stays constant in both phases. Use a step strain near or above yield.
 
 **Issue: Numerical oscillations in predictions**
 
@@ -851,7 +851,7 @@ The RheoJAX implementation uses an explicit **Finite Volume Method (FVM)** solve
 
 *   **Advection**: Second-order TVD (minmod-limited) upwind scheme.
 *   **Diffusion**: Central difference scheme.
-*   **Time-stepping**: Adaptive RK2 or Operator Splitting with Forward Euler.
+*   **Time-stepping**: Forward Euler.
 *   **JIT Compilation**: The entire solver is JIT-compiled for GPU acceleration (100x speedup).
 
 **Numerical Parameters** (transient protocols only):
@@ -878,8 +878,8 @@ The probability density is stored as cell-centered values :math:`P_i \approx P(\
 
    \left.\frac{\partial P}{\partial t}\right|_{adv} = -v \frac{P_i - P_{i-1}}{\Delta\sigma} \quad \text{for } v > 0
 
-where :math:`v = G_0 \dot{\gamma}`. This first-order upwind scheme is unconditionally stable for
-advection-dominated transport.
+where :math:`v = G_0 \dot{\gamma}`. This is the first-order form; the code adds a minmod-limited
+second-order correction. Both are stable only under the CFL condition below.
 
 **Diffusion (Central Difference)**:
 
@@ -917,11 +917,10 @@ The explicit Euler scheme has stability constraints:
 1. **Advection CFL**: :math:`\Delta t < \Delta\sigma / |v|`
 2. **Diffusion CFL**: :math:`\Delta t < (\Delta\sigma)^2 / (2D)`
 
-The solver automatically sub-steps to satisfy these conditions.
-
-For highly dynamic situations (rapid flow startup), the solver may take
-many sub-steps per user-specified :math:`\Delta t`. This is handled transparently
-via JAX's ``lax.fori_loop``.
+Each step is divided into a fixed number of 25 sub-steps, which is sufficient for typical
+parameters. The number is not adapted, and only creep limits the diffusion term. For rapid startup
+or large :math:`\sigma_c` and :math:`\alpha`, use a smaller :math:`\Delta t` and check that the
+result does not change.
 
 **Accuracy considerations**:
 
@@ -1194,7 +1193,7 @@ Glossary
       The source term :math:`\Gamma \delta(\sigma)` returning yielded blocks to zero stress.
 
    Self-Consistency
-      The closure relation :math:`D = \alpha \Gamma` linking noise to activity.
+      The closure relation :math:`D = \alpha \sigma_c^2 \Gamma` linking noise to activity.
 
    Simple Aging
       Aging where relaxation times scale linearly with waiting time (:math:`\mu = 1`).

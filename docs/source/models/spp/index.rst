@@ -59,13 +59,16 @@ The SPP method analyzes stress response :math:`\sigma(t)` to sinusoidal strain
 
 .. math::
 
-   G'_t = \frac{d\sigma}{d\gamma}\bigg|_t
+   G'_t = \frac{\partial\sigma}{\partial\gamma}\bigg|_t
 
 **Instantaneous viscous modulus:**
 
 .. math::
 
-   G''_t = \frac{d\sigma}{d\dot{\gamma}}\bigg|_t \cdot \omega
+   G''_t = \frac{\partial\sigma}{\partial\dot{\gamma}}\bigg|_t \cdot \omega
+
+Both are partial derivatives on the osculating plane of the trajectory
+:math:`(\gamma, \dot{\gamma}/\omega, \sigma)`, not total derivatives along it.
 
 **Cole-Cole representation:**
 

@@ -109,15 +109,16 @@ means the material is being deformed faster than it can relax.
 **Pressure (normal force data):**
 
 In incompressible materials the pressure :math:`p` is a Lagrange multiplier
-determined by boundary conditions.  For confined geometries (parallel plates,
-cone-and-plate), the thrust force :math:`F_N` is related to the first normal
-stress difference:
+determined by boundary conditions.  In cone-and-plate geometry the thrust force :math:`F_N` is related to the first
+normal stress difference:
 
 .. math::
 
    F_N = \frac{\pi R^2}{2} N_1 = \frac{\pi R^2}{2} G_0(\mu_{xx} - \mu_{yy})
 
-where :math:`R` is the plate radius.  If normal force data is available, this
+where :math:`R` is the plate radius.  For parallel plates with
+:math:`N_1 \propto \dot{\gamma}^2` and :math:`N_2 = 0`, the relation is
+:math:`F_N = \pi R^2 N_1(R)/4`.  If normal force data is available, this
 provides an independent check on :math:`G_0` and the steady-state
 Weissenberg number.
 
@@ -132,10 +133,11 @@ Single-Exponential Relaxation
 
 **If deviation:**
 
-- **Upward curvature** (slower-than-exponential at long times):
-  residual permanent network (:math:`G_e > 0`), use VLBMultiNetwork
-- **Downward curvature** (faster-than-exponential):
-  multiple relaxation times, use VLBMultiNetwork with M > 1
+- **Upward curvature** (slower-than-exponential): multiple relaxation times, use
+  VLBMultiNetwork with M > 1; if :math:`G(t)` levels off, a residual permanent network
+  (:math:`G_e > 0`)
+- **Downward curvature** (faster-than-exponential): not possible for a sum of positive
+  relaxation modes; check for nonlinearity, force-enhanced breakage or damage
 - **Power-law tail**: not Maxwell-like; consider fractional models (FMG, FZSS)
 
 Newtonian Flow Curve
@@ -312,7 +314,7 @@ A robust characterization uses multiple protocols to validate the model:
 
    \eta_{SAOS} = \lim_{\omega \to 0} \frac{G''}{\omega} \stackrel{?}{=}
    \eta_{flow} = \frac{\sigma}{\dot{\gamma}} \stackrel{?}{=}
-   \eta_{creep} = \frac{1}{G_0 \cdot dJ/dt}
+   \eta_{creep} = \frac{1}{dJ/dt}
 
 If all three agree, the constant-:math:`k_d` VLB model is appropriate.
 Discrepancies indicate rate-dependent structure or non-Maxwell behavior.

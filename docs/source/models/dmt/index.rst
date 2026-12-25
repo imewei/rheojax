@@ -43,7 +43,7 @@ Model Hierarchy
    │
    └── DMTNonlocal (Spatial)
        └── Structure diffusion for shear banding
-       └── Couette/channel flow profiles
+       └── Planar Couette flow profiles
 
 
 When to Use Which Model
@@ -64,10 +64,10 @@ When to Use Which Model
      - ✓ Use this
    * - Stress overshoot
      - ✓ (with elasticity)
-     - ✓ (with elasticity)
+     - ✗ (no elasticity)
    * - Delayed yielding
      - ✓ Use this
-     - ✓ Use this
+     - ✗ (no creep protocol)
    * - Few parameters
      - ✓ Use this
      - More params
@@ -108,13 +108,12 @@ Key Features
 - Stress relaxation after cessation (arrested by structure recovery)
 - Creep with delayed yielding and avalanche effect
 - Small amplitude oscillatory shear (SAOS) with Maxwell moduli
-- Large amplitude oscillatory shear (LAOS) with Fourier/Chebyshev analysis
+- Large amplitude oscillatory shear (LAOS) with Fourier analysis
 
-*DMTNonlocal* (3 protocols):
+*DMTNonlocal* (1 protocol):
 
-- Flow curve (steady state)
-- Startup shear
-- Creep
+- Flow curve (steady state). ``simulate_steady_shear`` also returns the time evolution of
+  the velocity and structure profiles at a fixed average shear rate.
 
 
 Quick Start

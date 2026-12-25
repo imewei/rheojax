@@ -65,7 +65,7 @@ The Carreau and Cross models are related:
 - **Carreau**: :math:`\eta = \eta_{\infty} + (\eta_0 - \eta_{\infty})[1 + (\lambda\dot{\gamma})^2]^{(n-1)/2}`
 - **Cross**: :math:`\eta = \eta_{\infty} + (\eta_0 - \eta_{\infty})[1 + (\lambda\dot{\gamma})^m]^{-1}`
 
-When :math:`m = 2` and :math:`n = 0` (extreme shear-thinning), the models become equivalent in the power-law region. The choice between them often depends on:
+When :math:`m = 1 - n`, the models have the same slope in the power-law region. The choice between them often depends on:
 
 - Historical preference in the application area
 - Which functional form better fits the specific data
@@ -91,7 +91,7 @@ The Cross model captures flow behavior arising from shear-induced structural cha
    - Shear flow begins to orient particles/chains
    - Aggregates or entanglements break up
    - Layers of particles slide past each other more easily
-   - Viscosity decreases following :math:`\eta \propto \dot{\gamma}^{-m/(1+m\cdot\text{const})}` approximately
+   - Viscosity decreases following :math:`\eta \propto \dot{\gamma}^{-m}` while :math:`\eta \gg \eta_{\infty}`
 
 **At high shear rates** (:math:`\eta \approx \eta_{\infty}`):
    - Particles/chains are fully aligned with flow

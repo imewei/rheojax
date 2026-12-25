@@ -6,7 +6,7 @@ Quick Reference
 
 - **Use when:** Multi-timescale thixotropy, stretched-exponential relaxation, distributed structure kinetics
 
-- **Parameters:** 7N+1 (per_mode) or 6+3N (weighted_sum)
+- **Parameters:** 7N+2 (per_mode) or 8+3N (weighted_sum)
 
 - **Key equation:** :math:`\sigma_y = \sigma_{y,0} + k_3 \sum_{i=1}^{N} w_i \lambda_i` (weighted-sum) or :math:`\sigma_{total} = \sum_{i=1}^{N} \sigma_i + \eta_{\infty} \dot{\gamma}` (per-mode)
 
@@ -336,7 +336,7 @@ The ML-IKH model relates to the MIKH model exactly as the Generalized Maxwell Mo
      - Stretched exponential / multi-exponential
    * - Parameters
      - 11
-     - 7N+1 (per_mode) or 6+3N (weighted_sum)
+     - 7N+2 (per_mode) or 8+3N (weighted_sum)
 
 
 Physical Interpretation
@@ -357,10 +357,10 @@ Generalized Maxwell Model:
 
 ::
 
-   Mode 1: [Spring G_1] ─ [Dashpot] ─ [Yield σ_y,1(λ_1)] ─ [Hardening α_1]
-   Mode 2: [Spring G_2] ─ [Dashpot] ─ [Yield σ_y,2(λ_2)] ─ [Hardening α_2]
+   Mode 1: [Spring G_1] ─ [Yield σ_y,1(λ_1)] ─ [Hardening α_1]
+   Mode 2: [Spring G_2] ─ [Yield σ_y,2(λ_2)] ─ [Hardening α_2]
    ...
-   Mode N: [Spring G_N] ─ [Dashpot] ─ [Yield σ_y,N(λ_N)] ─ [Hardening α_N]
+   Mode N: [Spring G_N] ─ [Yield σ_y,N(λ_N)] ─ [Hardening α_N]
    ─────────────────────────────────────────────────────────────────────
    + [Solvent viscosity η_∞]
 
@@ -386,7 +386,7 @@ This represents **distributed kinetics** affecting a single yield mechanism:
 
 ::
 
-   Single mechanical element: [Spring G] ─ [Dashpot] ─ [Yield σ_y(λ_1...λ_N)] ─ [Hardening α]
+   Single mechanical element: [Spring G] ─ [Yield σ_y(λ_1...λ_N)] ─ [Hardening α]
 
    With structure from multiple populations:
    λ_1 (fast): τ_1 ~ 0.1 s     ─┐
@@ -425,9 +425,10 @@ Each mode has an **independent yield surface**. Total stress is the sum of mode 
 
    \sigma_{total} = \sum_{i=1}^{N} \sigma_i + \eta_{\infty} \dot{\gamma}
 
-Each mode follows independent MIKH equations.
+Each mode follows independent MIKH equations without the Maxwell dashpot (:math:`\eta \to \infty`)
+and with :math:`m = 1`.
 
-- **Parameters:** 7 per mode + 1 global = 7N + 1 total
+- **Parameters:** 7 per mode + 2 global (``eta_inf``, ``mu_p``) = 7N + 2 total
 
 Weighted-Sum Yield
 ~~~~~~~~~~~~~~~~~~
@@ -444,7 +445,7 @@ Weighted-Sum Yield
 - You want parsimonious model with fewer parameters
 - Physical intuition suggests "average" structure controls yielding
 
-- **Parameters:** 6 global + 3 per mode = 6 + 3N total
+- **Parameters:** 8 global + 3 per mode = 8 + 3N total
 
 
 Mathematical Formulation
@@ -553,7 +554,7 @@ All :math:`\lambda_i` reach steady state with the global plastic strain rate:
 
    \lambda_{ss,i} = \frac{1/\tau_{thix,i}}{1/\tau_{thix,i} + \Gamma_i |\dot{\gamma}^p|}
 
-Including the global backstress saturation :math:`\alpha_{sat} = C / \gamma_{dyn}`,
+Including the global backstress saturation :math:`\alpha_{sat} = (C / \gamma_{dyn})^{1/m}`,
 the total stress becomes:
 
 .. math::
@@ -924,6 +925,8 @@ Per-Mode Parameters (yield_mode='per_mode')
      - Mode i breakdown coefficient [-]
    * - ``eta_inf``
      - Global high-shear viscosity [Pa·s]
+   * - ``mu_p``
+     - Global plastic (Perzyna) viscosity [Pa·s]
 
 Weighted-Sum Parameters (yield_mode='weighted_sum')
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -954,6 +957,8 @@ Weighted-Sum Parameters (yield_mode='weighted_sum')
      - Mode i structure weight [-]
    * - ``eta_inf``
      - Global high-shear viscosity [Pa·s]
+   * - ``mu_p``
+     - Global plastic (Perzyna) viscosity [Pa·s]
 
 
 Fitting Guidance
@@ -1012,8 +1017,8 @@ Per-Mode vs Weighted-Sum Selection
      - –
      - ✓ Better
    * - Parameter economy
-     - More params (7N+1)
-     - Fewer params (6+3N)
+     - More params (7N+2)
+     - Fewer params (8+3N)
    * - Physical interpretation
      - Parallel elements
      - Distributed kinetics
@@ -1333,142 +1338,41 @@ Bayesian inference provides uncertainty quantification for mode parameters:
 - Multimodal posterior indicates consider reducing :math:`N` or using ordered parameterization
 
 
-JAX-First Numerical Implementation
------------------------------------
+Numerical Implementation
+------------------------
 
-The ML-IKH model uses a JAX-accelerated ODE integration strategy for all protocols.
-This section describes the internal state vector structure and numerical approach.
+State Vector
+~~~~~~~~~~~~
 
-State Vector Structure
-~~~~~~~~~~~~~~~~~~~~~~
-
-For ML-IKH with N modes, the state vector is:
+The backstress :math:`\alpha` is a state variable in Pa.
 
 .. code-block:: text
 
-   y = [σ, A, λ_1, λ_2, ..., λ_N]
+   Relaxation, weighted_sum:  y = [σ, α, λ_1, ..., λ_N]                              (2 + N)
+   Relaxation, per_mode:      y = [σ_1..σ_N, α_1..α_N, λ_1..λ_N]                     (3N)
+   Creep, weighted_sum:       y = [γ_in, α, λ_1, ..., λ_N]                           (2 + N)
+   Creep, per_mode:           y = [γ, σ_1..σ_N, α_1..α_N, λ_1..λ_N]                  (1 + 3N)
 
-   Dimension: 2 + N
-   ─────────────────
-   y[0] = σ       : deviatoric stress [Pa]
-   y[1] = A       : backstress internal variable (α = C·A) [-]
-   y[2:2+N] = λ_r : structure parameters for modes 1...N [-]
-
-For the **per_mode** formulation with N independent yield surfaces:
-
-.. code-block:: text
-
-   y = [σ_1, σ_2, ..., σ_N, A_1, A_2, ..., A_N, λ_1, λ_2, ..., λ_N]
-
-   Dimension: 3N
-   ─────────────────
-   y[0:N]     = σ_i : stress for each mode [Pa]
-   y[N:2N]    = A_i : backstress variable for each mode [-]
-   y[2N:3N]   = λ_i : structure parameter for each mode [-]
-
-ODE System (Rate-Controlled)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The governing equations for the weighted-sum formulation:
-
-.. code-block:: python
-
-   def rhs_mlikh(t, y, gdot, params):
-       """ML-IKH right-hand side for ODE integration.
-
-       Args:
-           t: Current time
-           y: State vector [σ, A, λ_1, ..., λ_N]
-           gdot: Applied shear rate γ̇(t)
-           params: Model parameters (G, η, C, q, m, k3, w, k1, k2)
-
-       Returns:
-           dy/dt: Time derivatives of state vector
-       """
-       sigma = y[0]
-       A = y[1]
-       lam = y[2:]  # Shape: (N,)
-
-       # Backstress and effective stress
-       sigma_back = params.C * A
-       sigma_eff = sigma - sigma_back
-
-       # Weighted yield stress from all modes
-       sigma_y = params.k3 * jnp.sum(params.w * lam)
-
-       # Plastic flow rate (Perzyna regularization)
-       overstress = jnp.maximum(jnp.abs(sigma_eff) - sigma_y, 0.0)
-       gdot_p = (overstress / params.mu_p) * jnp.sign(sigma_eff)
-
-       # Stress evolution (Maxwell element)
-       dsigma = params.G * (gdot - gdot_p) - (params.G / params.eta) * sigma
-
-       # Backstress evolution (Armstrong-Frederick)
-       fA = (params.q * jnp.abs(A))**params.m * jnp.sign(A)
-       dA = gdot_p - fA * jnp.abs(gdot_p)
-
-       # Structure evolution (each mode independent)
-       dlam = params.k1 * (1.0 - lam) - params.k2 * lam * jnp.abs(gdot_p)
-
-       return jnp.concatenate([jnp.array([dsigma, dA]), dlam])
-
-Integration Strategy
-~~~~~~~~~~~~~~~~~~~~
-
-The model uses **RK4** integration with ``jax.lax.scan`` for efficient compilation:
-
-.. code-block:: python
-
-   @jax.jit
-   def simulate_rate_control(rhs, t, u_t, y0, params):
-       """Integrate ML-IKH under rate control using scan.
-
-       Args:
-           rhs: Right-hand side function
-           t: Time array
-           u_t: Shear rate history γ̇(t)
-           y0: Initial state [σ_0, A_0, λ_1,0, ..., λ_N,0]
-           params: Model parameters
-
-       Returns:
-           y_hist: State history, shape (len(t), 2+N)
-       """
-       dt = t[1] - t[0]
-
-       def step(carry, inputs):
-           ti, ui = inputs
-           y_next = rk4_step(rhs, ti, carry, dt, ui, params)
-           return y_next, y_next
-
-       _, y_hist = jax.lax.scan(step, y0, (t, u_t))
-       return y_hist
-
-**Key advantages of JAX implementation:**
-
-1. **JIT compilation**: First call compiles, subsequent calls are fast
-2. **Automatic differentiation**: Enables gradient-based fitting and Bayesian inference
-3. **Vectorization via vmap**: Efficient batch processing over multiple shear rates
-4. **GPU acceleration**: Seamless transfer to GPU for large-scale computations
-
-Protocol-Specific Notes
-~~~~~~~~~~~~~~~~~~~~~~~
+Methods by Protocol
+~~~~~~~~~~~~~~~~~~~
 
 .. list-table::
-   :widths: 20 80
+   :widths: 25 75
    :header-rows: 1
 
    * - Protocol
-     - Implementation Notes
+     - Method
    * - Flow curve
-     - For each :math:`\dot{\gamma}`, set ``u_t = gamma_dot * ones_like(t)``, integrate to steady state
-   * - Startup
-     - Set ``u_t = gamma_dot_0 * ones_like(t)``, track full :math:`\sigma(t)` for overshoot
+     - Closed-form steady state; no time integration
+   * - Startup, LAOS
+     - Return mapping (elastic predictor, plastic corrector) along the strain history
    * - Relaxation
-     - Initial ``sigma_0 = G * gamma_0`` from step strain, set ``u_t = 0``
+     - Diffrax ODE with the implicit ``Kvaerno5`` solver and adaptive steps
    * - Creep
-     - Use stress-controlled wrapper with feedback: :math:`\dot{\gamma}_{n+1} = \dot{\gamma}_n + \kappa(\sigma_0 - \sigma_n)`
-   * - LAOS
-     - Set ``u_t = gamma_0 * omega * cos(omega * t)``, extract harmonics from steady-state cycles
+     - Diffrax ODE at constant applied stress: ``Kvaerno5`` for per_mode, ``Tsit5`` for weighted_sum
+
+The compiled ODE solve is cached per model instance, so repeated calls during a fit do not
+recompile.
 
 
 Usage
@@ -1616,7 +1520,8 @@ The sum of N exponentials can approximate stretched exponential recovery for
 Relation to MIKH
 ----------------
 
-ML-IKH with N=1 modes is equivalent to MIKH for the per_mode formulation.
+ML-IKH with N=1 modes in the per_mode formulation is MIKH with :math:`\eta \to \infty` and
+:math:`m = 1`. It has no Maxwell dashpot, so stress below yield does not relax.
 For weighted_sum, the mapping is:
 
 - ``sigma_y0`` (ML-IKH) ↔ ``sigma_y0`` (MIKH)

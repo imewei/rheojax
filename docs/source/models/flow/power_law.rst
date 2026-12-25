@@ -213,7 +213,7 @@ Parameter Interpretation
    The consistency index sets the overall viscosity level:
 
    - **Physical meaning**: :math:`K` equals the apparent viscosity at
-     :math:`\dot{\gamma} = 1` s\ :sup:`-1` (only for :math:`n=1`).
+     :math:`\dot{\gamma} = 1` s\ :sup:`-1`.
 
    - **Concentration dependence**: For polymer solutions,
      :math:`K \propto c^{[\eta]M_w}` where :math:`c` is concentration and
@@ -290,8 +290,9 @@ is pipe radius.
 - For :math:`n > 1`: More peaked profile
 
 *For practitioners*: Shear-thinning fluids (:math:`n < 1`) require less pumping
-power than equivalent Newtonian fluids. The power saving scales as
-:math:`(3n+1)/(4n)` relative to Newtonian flow at the same flow rate.
+power than equivalent Newtonian fluids. At a given flow rate the
+wall shear rate is :math:`(3n+1)/(4n)` times the Newtonian value, and the pressure drop follows
+from the wall stress :math:`K\dot{\gamma}_w^n`.
 
 Process Window Estimation
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -536,11 +537,11 @@ The Power-Law model is fully JIT-compiled for optimal performance:
 Numerical Considerations
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-1. **Log-space fitting**: For numerical stability, the model internally works in
-   log-space: :math:`\log(\eta) = \log(K) + (n-1)\log(\dot{\gamma})`.
+1. **Residuals**: ``fit`` uses linear-scale residuals by default. Log-scale residuals
+   (``use_log_residuals=True``) are chosen automatically only for data spanning many decades.
 
 2. **Bounds**: Default bounds are :math:`K \in [10^{-6}, 10^{6}]` and
-   :math:`n \in [0.01, 3.0]` to ensure physical results.
+   :math:`n \in [0.01, 2.0]` to ensure physical results.
 
 3. **Initialization**: Smart initialization uses linear regression on log-log
    data, providing excellent starting points for optimization.

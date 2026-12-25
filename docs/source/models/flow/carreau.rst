@@ -242,7 +242,7 @@ Limiting Cases
      - Newtonian plateau
    * - Critical
      - :math:`\lambda\dot{\gamma} = 1`
-     - :math:`\approx 0.5(\eta_0 + \eta_{\infty})` for :math:`n=0.5`
+     - :math:`\eta_{\infty} + 2^{(n-1)/2}(\eta_0 - \eta_{\infty})`; :math:`\approx 0.84\,\eta_0` for :math:`n=0.5`
      - Transition point
    * - Power-law
      - :math:`1 \ll \lambda\dot{\gamma} \ll \lambda\dot{\gamma}_{max}`
@@ -299,7 +299,7 @@ Parameters
      - :math:`\eta_{\infty}`
      - Pa·s
      - :math:`10^{-6} - 10^{6}`
-     - Infinite-shear viscosity; often set to 0 or small value
+     - Infinite-shear viscosity; often small
    * - ``lambda_``
      - :math:`\lambda`
      - s
@@ -345,7 +345,7 @@ Parameter Interpretation
       - :math:`n = 1`: Newtonian
       - :math:`n = 0.5`: Moderate thinning (typical for monodisperse melts)
       - :math:`n = 0.2`: Strong thinning (broad MWD, rigid chains)
-      - :math:`n > 1`: Shear-thickening (rare, cornstarch suspensions)
+      - :math:`n > 1` (shear-thickening) is outside the RheoJAX bounds
 
 ----
 
@@ -662,10 +662,10 @@ Parameter Initialization
    :math:`\eta_0 \approx \eta(\dot{\gamma} \to 0)`
 
 **Step 2**: Estimate :math:`\eta_{\infty}` from high-shear plateau (if visible)
-   :math:`\eta_{\infty} \approx \eta(\dot{\gamma} \to \infty)`, or set to 0
+   :math:`\eta_{\infty} \approx \eta(\dot{\gamma} \to \infty)`, or a small positive value
 
 **Step 3**: Find transition point where :math:`\eta` drops to :math:`0.5(\eta_0 + \eta_{\infty})`
-   :math:`\lambda \approx 1 / \dot{\gamma}_{1/2}`
+   :math:`\lambda = \sqrt{2^{2/(1-n)} - 1}\, / \dot{\gamma}_{1/2}` (:math:`\approx 3.9/\dot{\gamma}_{1/2}` for :math:`n = 0.5`)
 
 **Step 4**: Estimate :math:`n` from power-law slope
    Fit :math:`\log\eta = \log K + (n-1)\log\dot{\gamma}` in mid-range
@@ -712,7 +712,7 @@ Troubleshooting
      - Extend to lower shear rates, more averages
    * - :math:`\eta_{\infty}` at upper bound
      - High-shear plateau not reached
-     - Fix :math:`\eta_{\infty} = 0` or extend :math:`\dot{\gamma}` range
+     - Lower the upper bound of :math:`\eta_{\infty}` or extend :math:`\dot{\gamma}` range
    * - :math:`\lambda` outside data range
      - Transition not captured
      - Adjust shear rate sweep to bracket :math:`1/\lambda`

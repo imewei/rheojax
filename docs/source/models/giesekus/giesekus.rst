@@ -224,9 +224,9 @@ frame-invariant time derivative:
 
 .. math::
 
-   \overset{\nabla}{\mathbf{A}} = \frac{D\mathbf{A}}{Dt} - (\nabla\mathbf{v})^T \cdot \mathbf{A} - \mathbf{A} \cdot (\nabla\mathbf{v})
+   \overset{\nabla}{\mathbf{A}} = \frac{D\mathbf{A}}{Dt} - (\nabla\mathbf{v}) \cdot \mathbf{A} - \mathbf{A} \cdot (\nabla\mathbf{v})^T
 
-where :math:`D/Dt = \partial_t + \mathbf{v} \cdot \nabla` is the material derivative.
+where :math:`(\nabla\mathbf{v})_{ij} = \partial v_i/\partial x_j` and :math:`D/Dt = \partial_t + \mathbf{v} \cdot \nabla` is the material derivative.
 For homogeneous flows (spatially uniform stress), the convective term
 :math:`\mathbf{v} \cdot \nabla\boldsymbol{\tau}` vanishes and the material derivative
 reduces to the ordinary time derivative.
@@ -441,8 +441,9 @@ Newton–Raphson iteration.
 
    \frac{N_2}{N_1} \approx -\frac{\alpha}{2} \quad (\text{at low Wi})
 
-This ratio is approximately independent of shear rate, making it the primary
-experimental route to determine :math:`\alpha` [10]_ [11]_.
+The low-Wi value is the primary experimental route to determine :math:`\alpha`
+[10]_ [11]_. The magnitude of the ratio falls as Wi grows: for :math:`\alpha = 0.3`
+it is −0.150, −0.134, −0.073 and −0.028 at Wi → 0, 1, 10 and 100.
 
 Startup of Steady Shear
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -486,13 +487,20 @@ where :math:`H(t)` is the Heaviside step function.
 
 **Overshoot characteristics:**
 
-- **Peak strain**: :math:`\gamma_{\text{peak}} \sim 2\text{–}3` strain units (depends on Wi and :math:`\alpha`)
+- **Peak strain**: :math:`\gamma_{\text{peak}} \sim 2\text{–}6` strain units for Wi ≈ 1–10; it grows with Wi and falls with :math:`\alpha`
 - **Overshoot ratio**: :math:`\sigma_{\text{peak}}/\sigma_{\text{ss}}` increases with Wi
-- Higher :math:`\alpha` gives smaller overshoot (stronger nonlinear damping)
-- **High-Wi scaling**: :math:`\gamma_{\text{peak}} \sim \text{const}` (2–3), :math:`\sigma_{\text{peak}}/\sigma_{\text{ss}} \sim \text{Wi}^{1/2}`
+- Higher :math:`\alpha` gives a larger overshoot ratio, because the steady stress falls more than the peak (at Wi = 10: 1.45, 1.74 and 2.03 for :math:`\alpha` = 0.1, 0.3 and 0.5)
+- **High-Wi scaling**: both :math:`\gamma_{\text{peak}}` and :math:`\sigma_{\text{peak}}/\sigma_{\text{ss}}` grow approximately as :math:`\text{Wi}^{1/3}`
 
 Stress Relaxation
 ~~~~~~~~~~~~~~~~~
+
+.. note::
+
+   This section gives the step-strain theory. RheoJAX ``relaxation`` mode and
+   ``simulate_relaxation`` solve the same ODEs for **cessation of steady shear**: they start
+   from the steady state at ``gamma_dot`` and return the decaying stress, not
+   :math:`G(t, \gamma_0)`.
 
 **Protocol:** Apply instantaneous step strain :math:`\gamma_0` at :math:`t = 0`, then
 :math:`\dot{\gamma}(t > 0) = 0`.
@@ -505,7 +513,7 @@ Stress Relaxation
 
 .. math::
 
-   \tau_{xx}(0^+) = 2\,G\,\gamma_0^2
+   \tau_{xx}(0^+) = G\,\gamma_0^2
 
 .. math::
 
@@ -897,7 +905,7 @@ Parameters
    * - :math:`\eta_p`
      - :math:`\eta_p`
      - Pa·s
-     - (1e-3, 1e6)
+     - (1e-3, 1e10)
      - Polymer zero-shear viscosity
    * - :math:`\lambda`
      - :math:`\lambda`
@@ -914,6 +922,11 @@ Parameters
      - Pa·s
      - [0, 1e4)
      - Solvent/Newtonian viscosity
+   * - ``beta_cc``
+     - :math:`\beta_{cc}`
+     - —
+     - (0.1, 1)
+     - Cole-Cole broadening exponent; used in SAOS only (1 = Maxwell)
 
 Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1026,7 +1039,7 @@ Limitations
 ~~~~~~~~~~~
 
 1. **Single relaxation time**: Real polymers have spectra (use multi-mode)
-2. **No extensional hardening**: Underpredicts extensional viscosity
+2. **Bounded extensional hardening**: The uniaxial Trouton ratio :math:`\eta_E/\eta_p` rises from 3 to only :math:`2/\alpha`
 3. A single mobility parameter couples the steady normal stresses
 4. **Numerical stiffness**: High Wi may require adaptive solvers
 
@@ -1162,7 +1175,7 @@ From Normal Stress Measurements
 
 .. math::
 
-   \alpha = -\frac{2\,N_2}{N_1}
+   \alpha = -\frac{2\,N_2}{N_1} \quad (\text{Wi} \ll 1)
 
 **What this reveals:**
 
@@ -1176,7 +1189,7 @@ From Startup Flow
 **Primary outputs:**
 
 - **Overshoot ratio** :math:`\sigma_{\text{max}}/\sigma_{\text{ss}}`: Increases with Wi, quantifies nonlinear viscoelastic character
-- **Strain at peak**: :math:`\gamma_{\text{peak}} \sim 2\text{–}3` — network deformation scale
+- **Strain at peak**: :math:`\gamma_{\text{peak}} \sim 2\text{–}6` for Wi ≈ 1–10 — network deformation scale
 - **Time to steady state**: :math:`\sim 3\text{–}5\lambda` — validates relaxation time
 - **Initial slope**: :math:`d\sigma/d\gamma|_{t \to 0} = G` — instantaneous elastic modulus
 
@@ -1186,7 +1199,7 @@ From Stress Relaxation
 **Primary outputs:**
 
 - **Exponential vs. faster-than-exponential decay**: Faster initial decay confirms :math:`\alpha > 0`
-- **Relaxation modulus**: :math:`G(t) = \tau_{xy}(t)/\gamma_0` — full time-dependent response
+- **Relaxation modulus** (step-strain data): :math:`G(t) = \tau_{xy}(t)/\gamma_0` — full time-dependent response
 - **Damping function** :math:`h(\gamma_0)`: Quantifies nonlinear strain effects (strain thinning)
 - **Time-strain separability**: Whether :math:`G(t, \gamma_0) \approx G(t) \cdot h(\gamma_0)` holds
 
@@ -1297,7 +1310,7 @@ Decision Tree
 ::
 
    Is N_2 measurable (negative)?
-   ├── YES → Giesekus captures N_2/N_1 = -α/2
+   ├── YES → Giesekus captures N_2/N_1 = -α/2 (low Wi)
    │
    └── NO → Is only shear-thinning needed?
        ├── YES → Consider simpler Carreau/Cross
@@ -1351,7 +1364,7 @@ RheoJAX Implementation
 The Giesekus model in RheoJAX uses:
 
 - **JAX acceleration**: JIT-compiled kernels for fast predictions
-- **diffrax integration**: Adaptive ODE solvers (Tsit5) for transients
+- **diffrax integration**: Adaptive ODE solvers for transients (Tsit5; Kvaerno5 for creep)
 - **Analytical solutions**: Where available (steady shear, SAOS)
 - **Float64 precision**: Essential for accurate stress calculations
 
@@ -1367,7 +1380,7 @@ Architecture
    │
    └── GiesekusMultiMode
        ├── SAOS superposition (analytical)
-       └── Extended state vector ODE
+       └── Extended state vector ODE (startup only)
 
 Numerical Considerations
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1380,7 +1393,7 @@ Numerical Considerations
 
 **ODE integration:**
 
-- Tsit5 (Runge-Kutta 5(4)) for accuracy
+- Tsit5 (Runge-Kutta 5(4)); implicit Kvaerno5 for creep
 - Adaptive step size with PIDController
 - rtol=1e-6, atol=1e-8 default tolerances
 
@@ -1421,12 +1434,12 @@ Initial Parameter Estimates
 
 .. code-block:: python
 
-   # From normal stresses (if available)
+   # From normal stresses at low Wi (if available)
    alpha = -2 * N2 / N1
 
    # From thinning slope (rough estimate)
    # High-Wi slope of η vs γ̇ in log-log ≈ (n-1)
-   # For Giesekus: n ≈ 0.5 at alpha = 0.5
+   # For Giesekus n → 0 at high Wi for every alpha > 0 (0.07 at Wi = 10, alpha = 0.5)
 
 **From transient data:**
 
@@ -1439,7 +1452,7 @@ Initial Parameter Estimates
    * - Time to steady state
      - :math:`\lambda \approx t_{\text{ss}} / (3\text{–}5)`
    * - Overshoot magnitude
-     - Higher :math:`\alpha` gives smaller overshoot
+     - Higher :math:`\alpha` gives a larger overshoot ratio
    * - Initial slope in startup
      - :math:`G = \eta_p/\lambda` from :math:`d\sigma/d\gamma|_0`
 
@@ -1652,7 +1665,7 @@ vs. Upper-Convected Maxwell (UCM)
      - Zero
      - Negative
    * - Startup
-     - Overshoot (weak)
+     - No overshoot
      - Overshoot (strong)
    * - Relaxation
      - Exponential
@@ -1672,7 +1685,7 @@ vs. Phan-Thien–Tanner (PTT)
      - Anisotropic drag
      - Network destruction
    * - :math:`N_2/N_1`
-     - Fixed = :math:`-\alpha/2`
+     - :math:`-\alpha/2` at low Wi
      - Adjustable
    * - Extensional
      - Bounded

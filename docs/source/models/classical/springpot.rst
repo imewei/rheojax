@@ -277,13 +277,13 @@ Material Classification
      - Polymer melts near T\ :sub:`g`
 
 **Winter-Chambon Gel Point Criterion:**
-   At gelation, :math:`\alpha = 0.5` exactly and :math:`\tan\delta = 1` (:math:`G' = G''`).
+   At gelation :math:`\tan\delta = \tan(\pi\alpha/2)` is independent of frequency, for any
+   :math:`0 < \alpha < 1`. The value :math:`\alpha = 0.5` (:math:`G' = G''`) is a common special case, not a requirement.
 
    To verify gel point:
       1. Fit SpringPot to frequency sweep
-      2. Check :math:`\alpha \approx 0.5` (within :math:`\pm 0.05`)
-      3. Verify :math:`\tan\delta` is frequency-independent
-      4. Confirm :math:`G' \approx G''` across decades
+      2. Verify that the measured :math:`\tan\delta` is frequency-independent across decades
+      3. Confirm that it equals :math:`\tan(\pi\alpha/2)` for the fitted :math:`\alpha`
 
 Diagnostic Indicators
 ~~~~~~~~~~~~~~~~~~~~~
@@ -515,8 +515,9 @@ Basic Fitting Example
    print(f"c_alpha = {c_alpha:.2e} Pa·s^{alpha:.3f}")
    print(f"alpha = {alpha:.3f}")
 
-   # Verify gel point (alpha should be ~0.5)
-   if abs(alpha - 0.5) < 0.05:
+   # Verify gel point: tan(delta) must not depend on frequency (any 0 < alpha < 1)
+   tan_delta = G_star.imag / G_star.real
+   if jnp.ptp(tan_delta) < 0.1 * jnp.mean(tan_delta):
        print("Material is at gel point (Winter-Chambon criterion satisfied)")
 
 Advanced: Slope Verification

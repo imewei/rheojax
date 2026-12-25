@@ -82,7 +82,7 @@ Notation Guide
      - s
    * - :math:`a`
      - Breakdown rate coefficient
-     - dimensionless
+     - s\ :sup:`c`
    * - :math:`c`
      - Breakdown rate exponent
      - dimensionless
@@ -132,8 +132,8 @@ element in parallel with a Newtonian element**. This yields the classical Jeffre
    \tau_1(\lambda)\dot{\sigma} + \sigma = \eta(\lambda)\left(\dot{\gamma} + \tau_2(\lambda)\ddot{\gamma}\right)
 
 where the relaxation time :math:`\tau_1(\lambda)` and retardation time :math:`\tau_2(\lambda)`
-depend on the structure parameter. This formulation is numerically equivalent to the
-Maxwell-in-parallel representation used in RheoJAX:
+depend on the structure parameter. For constant :math:`\lambda` this formulation is equivalent
+to a Maxwell element in parallel with a viscosity :math:`\eta_s`:
 
 .. math::
 
@@ -144,6 +144,15 @@ Maxwell-in-parallel representation used in RheoJAX:
    \dot{\sigma}_M + \frac{\sigma_M}{\tau_1(\lambda)} = G(\lambda)\dot{\gamma}
 
 This form avoids :math:`\ddot{\gamma}` and is ideal for protocol replay and fitting.
+
+.. important::
+
+   In RheoJAX only ``predict_saos`` includes the parallel term, with
+   :math:`\eta_s = \eta_\infty`. Startup, relaxation, creep and LAOS use a single Maxwell
+   element, :math:`\sigma = \sigma_M` with :math:`\tau_1 = \eta(\lambda)/G(\lambda)`: read the
+   transient equations on this page with :math:`\eta_s = 0`. At high frequency the
+   small-amplitude limit of ``simulate_laos`` therefore lacks the
+   :math:`\eta_\infty\omega` part of the SAOS :math:`G''`.
 
 Evolution from Simple Thixotropy
 --------------------------------
@@ -359,13 +368,16 @@ by rapid acceleration when the structure can no longer support the applied stres
 Connection to Herschel-Bulkley
 ------------------------------
 
-In the limit of fast thixotropic kinetics (:math:`t_{eq} \to 0`), the DMT model
+Without structural breakdown (:math:`a \to 0`, so :math:`\lambda = 1`), the steady state of the DMT model
 with Herschel-Bulkley closure recovers the classical Herschel-Bulkley constitutive
 equation:
 
 .. math::
 
    \sigma = \tau_y + K|\dot{\gamma}|^n \quad \text{for } \sigma > \tau_y
+
+The steady-state flow curve does not depend on :math:`t_{eq}`, which only sets how fast
+the steady state is reached.
 
 The key difference is that DMT predicts **time-dependent** transitions between
 solid and liquid states, while HB assumes instantaneous equilibrium.
@@ -601,7 +613,7 @@ Structure Kinetics Parameters
      - [0.1, 1e4]
    * - ``a``
      - Breakdown rate coefficient
-     - —
+     - s\ :sup:`c`
      - 1.0
      - [1e-3, 1e2]
    * - ``c``
@@ -652,14 +664,17 @@ for oscillation, :math:`1/\dot{\gamma}` for steady shear).
 Weissenberg Number (Wi)
 -----------------------
 
-Characterizes the structure breakdown rate:
+Compares the shear rate with the structure recovery time:
 
 .. math::
 
    Wi = \dot{\gamma} \cdot t_{eq}
 
-- :math:`Wi \gg 1`: Strong breakdown, :math:`\lambda \to 0`
-- :math:`Wi \ll 1`: Structure preserved, :math:`\lambda \to 1`
+- :math:`Wi \gg 1`: The structure cannot follow changes in the flow (strong transients)
+- :math:`Wi \ll 1`: The structure stays close to equilibrium
+
+The amount of breakdown at steady state depends on :math:`a|\dot{\gamma}|^c`, not on
+:math:`t_{eq}`: :math:`\lambda_{eq} = 1/(1 + a|\dot{\gamma}|^c)`.
 
 Structure Number (Sn)
 ---------------------
@@ -1068,7 +1083,8 @@ Rearranging:
 
    \frac{d\lambda}{dt} = \frac{1 - \lambda}{t_{eq}} - \frac{a \lambda |\dot{\gamma}(t)|^c}{t_{eq}}
 
-The Maxwell variant adds an **initial elastic jump**:
+RheoJAX uses no parallel solvent term in creep (:math:`\eta_s = 0`), so the applied stress is
+carried by the Maxwell element and there is an **initial elastic jump**:
 
 .. math::
 
@@ -1153,8 +1169,9 @@ where :math:`\tau_1 = \tau_1(\lambda_0)`.
 
 For fully structured material (:math:`\lambda_0 = 1`):
 
-- :math:`G'(\omega \to 0) \to G_0` (solid-like plateau)
-- :math:`G''` shows a minimum (liquid-like at very low :math:`\omega`, solid-like at intermediate :math:`\omega`)
+- :math:`G' \approx G_0` for :math:`\omega \gg 1/\tau_1(1)`. Because :math:`\tau_1(1) = \eta_0/G_0` is long
+  (1000 s with the default parameters), this plateau can fill the whole experimental window
+- :math:`G''` has a minimum between the Maxwell peak at :math:`1/\tau_1` and the :math:`\eta_s\omega` rise
 
 LAOS (Large Amplitude Oscillatory Shear)
 ----------------------------------------
@@ -1219,7 +1236,7 @@ An alternative representation using Chebyshev polynomials of the first kind:
 
 .. math::
 
-   \sigma'(\gamma, \dot{\gamma}) = \gamma_0 \sum_n \left[ e_n T_n(x) + v_n T_n(y) \right]
+   \sigma(\gamma, \dot{\gamma}) = \gamma_0 \sum_n e_n T_n(x) + \dot{\gamma}_{max} \sum_n v_n T_n(y)
 
 where :math:`x = \gamma/\gamma_0` and :math:`y = \dot{\gamma}/\dot{\gamma}_{max}`.
 
@@ -1610,7 +1627,7 @@ The fluidity-based kinetics:
 
    \frac{\partial \phi}{\partial t} = -\frac{\phi - \phi_{min}}{t_{age}} + c |\dot{\gamma}|^m (\phi_{max} - \phi) + D_\phi \nabla^2 \phi
 
-is mathematically equivalent to the :math:`\lambda`-form after appropriate transformation.
+is a related but different model: it is not an exact transformation of the :math:`\lambda`-form.
 
 Industrial Applications
 =======================
@@ -1843,7 +1860,7 @@ Typical Parameter Ranges
      - Longer for strong gels
    * - :math:`a`
      - 0.01 - 100
-     - —
+     - s\ :sup:`c`
      - Breakdown intensity
    * - :math:`c`
      - 0.5 - 2.0
@@ -1928,8 +1945,9 @@ Pure viscous flow: :math:`\gamma(t) = \int_0^t \sigma_0 / \eta(\lambda(s)) \, ds
        lam_init=1.0  # Start from aged state
    )
 
-   # Observe delayed yielding: initial slow creep, then acceleration
-   # as structure breaks down
+   # The rate accelerates as the structure breaks down. A stress just above the
+   # critical value shows a slow initial creep (delayed yielding); a larger stress
+   # flows from the start.
 
 **Maxwell Variant** (``include_elasticity=True``):
 
@@ -2052,27 +2070,35 @@ This intra-cycle variation produces:
 
    # Extract harmonics
    harmonics = model.extract_harmonics(result, n_harmonics=5)
-   # harmonics["G1_prime"], harmonics["G3_prime"], etc.
+   # Keys: "sigma_prime", "sigma_double_prime", "I_n_1" (odd harmonics)
 
 Shear Banding with Nonlocal Model
 ---------------------------------
 
 .. code-block:: python
 
+   import numpy as np
    from rheojax.models import DMTNonlocal
 
    model = DMTNonlocal(
        closure="exponential",
-       include_elasticity=True,
        n_points=101,
        gap_width=1e-3  # 1 mm gap
    )
 
+   # Bands need a cooperativity length sqrt(D_lambda * t_eq) well below the gap.
+   # The defaults give 10 mm; this value gives 0.1 mm.
+   model.parameters.set_value('D_lambda', 1e-10)
+
+   # Bands also need a non-uniform initial structure to grow from
+   lam_init = np.where(np.arange(101) < 20, 0.1, 0.95)
+
    # Simulate steady shear
    result = model.simulate_steady_shear(
-       gamma_dot_avg=10.0,  # Average shear rate
+       gamma_dot_avg=1.0,  # Average shear rate
        t_end=500.0,
-       dt=1.0
+       dt=1.0,
+       lam_init=lam_init
    )
 
    # Detect banding
@@ -2128,7 +2154,7 @@ For numerical stability, the Herschel-Bulkley yield stress is regularized:
 
    \sigma = \tau_y \left(1 - e^{-m|\dot{\gamma}|}\right) + K|\dot{\gamma}|^n + \eta_\infty\dot{\gamma}
 
-where :math:`m` is a large regularization parameter (default: 1000).
+where :math:`m` is a large regularization parameter (default: :math:`10^6`).
 
 Literature References
 =====================

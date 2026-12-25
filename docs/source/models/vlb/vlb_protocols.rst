@@ -133,8 +133,8 @@ This is a linear ODE whose solution gives:
 - :math:`\sigma_{12}(\infty) = G_0\dot{\gamma}/k_d = \eta_0\dot{\gamma}` (steady state)
 - :math:`\sigma_{12}(t)` is monotonically increasing (no overshoot for constant :math:`k_d`)
 - Time to reach 63% of steady state: :math:`t_{63\%} = 1/k_d = t_R`
-- :math:`N_1(t)` can be non-monotonic for :math:`\text{Wi} = \dot{\gamma}/k_d > 1`
-  (the :math:`t \, e^{-k_d t}` term creates a transient undershoot)
+- :math:`N_1(t)` also increases monotonically, because
+  :math:`\dot{N}_1 = 2 G_0 \dot{\gamma}^2 \, t \, e^{-k_d t} \geq 0`
 
 
 .. _vlb-relaxation:
@@ -228,7 +228,7 @@ where the retardation time is:
 - Bounded creep (solid-like behavior due to :math:`G_e > 0`)
 
 **General multi-network creep** requires ODE integration because the stress
-constraint :math:`\sigma_0 = \sum G_I \mu_{xy,I} + \eta_s \dot{\gamma}`
+constraint :math:`\sigma_0 = \sum G_I \mu_{xy,I} + G_e \gamma + \eta_s \dot{\gamma}`
 creates implicit coupling between modes.  RheoJAX solves this via
 ``diffrax`` with fixed-point stress balance at each time step.
 
@@ -335,10 +335,18 @@ quantities and therefore contains :math:`2\omega` harmonics:
 
 **RheoJAX implementation:**
 
-- Simulates :math:`n` complete cycles (default 10)
-- Discards first 5 cycles (transient decay)
-- Returns :math:`\sigma_{12}(t)`, :math:`N_1(t)`, and FFT harmonics
-- Verifies linearity via :math:`I_3/I_1` ratio for :math:`\sigma_{12}`
+- ``VLBLocal.simulate_laos(t, gamma_0, omega)`` needs a time array and returns
+  :math:`\sigma_{12}(t)` and :math:`N_1(t)`
+- ``VLBVariant.simulate_laos`` accepts ``t=None`` and then simulates ``n_cycles`` cycles
+  (default 10); it does not return :math:`N_1`
+- ``extract_laos_harmonics`` is a separate call. It uses the last 2 cycles (``VLBLocal``) or
+  the last cycle (``VLBVariant``)
+
+.. warning::
+
+   ``VLBLocal.extract_laos_harmonics`` takes the frequency from an earlier ``fit`` or
+   ``predict`` call with ``omega``. After ``simulate_laos`` alone it assumes a period of 1 s,
+   which gives wrong harmonics unless :math:`\omega = 2\pi`.
 
 
 .. _vlb-extension:
@@ -375,7 +383,7 @@ Uniaxial Extension
 .. math::
 
    \sigma_E = G_0(\mu_{11}^{ss} - \mu_{22}^{ss})
-   = G_0\dot{\varepsilon}\left(\frac{1}{k_d - 2\dot{\varepsilon}}
+   = G_0\dot{\varepsilon}\left(\frac{2}{k_d - 2\dot{\varepsilon}}
    + \frac{1}{k_d + \dot{\varepsilon}}\right)
 
 **Transient response** from equilibrium:
@@ -509,7 +517,7 @@ stretch-compression asymmetry within each cycle.
 **Key features:**
 
 - :math:`N_1` oscillates at :math:`2\omega` (not :math:`\omega`)
-- Nonzero mean :math:`\overline{N}_1 = 2G_0 \gamma_0^2 \omega^2 / (k_d^2 + \omega^2)^2 \cdot k_d^2`
+- Nonzero mean :math:`\overline{N}_1 = G_0 \gamma_0^2 \omega^2 / (k_d^2 + \omega^2)`
 - No higher harmonics (:math:`4\omega, 6\omega, \ldots`) for constant :math:`k_d`
 - Amplitude grows as :math:`\gamma_0^2` — quadratic in strain amplitude
 
@@ -526,7 +534,7 @@ the constant-:math:`k_d` assumption.
 **Validation methodology:**
 
 1. **Numerical integration:** Simulate LAOS via the ODE system for 10+ cycles
-   using ``diffrax.Tsit5`` with tight tolerances (``rtol=1e-8``, ``atol=1e-10``)
+   using ``diffrax.Tsit5`` (``rtol=1e-6``, ``atol=1e-8``)
 2. **Transient removal:** Discard the first 5 cycles to eliminate initial
    transients
 3. **FFT analysis:** Compute the Fourier spectrum of :math:`\sigma_{12}(t)`
@@ -536,7 +544,7 @@ the constant-:math:`k_d` assumption.
 
 **Expected results:**
 
-- :math:`I_3/I_1 < 10^{-10}` (machine precision) for constant :math:`k_d`
+- :math:`I_3/I_1 \lesssim 10^{-8}` (solver tolerance) for constant :math:`k_d`
 - :math:`I_3/I_1 \sim 10^{-3}` to :math:`10^{-1}` for Bell :math:`k_d`
   with moderate :math:`\nu`
 
@@ -578,12 +586,13 @@ no physical steady-state interpretation.
 1. **FENE-P** (``VLBVariant(stress_type="fene")``): Bounds stress via
    :math:`f = L_{\max}^2/(L_{\max}^2 - \text{tr}(\boldsymbol{\mu}) + 3)`,
    which diverges at finite :math:`\text{tr}(\boldsymbol{\mu}) = L_{\max}^2 + 3`
-   rather than at :math:`\text{Wi}_{ext} = 0.5`
+   rather than at :math:`\text{Wi}_{ext} = 0.5`. In RheoJAX this bound works in extension
+   only together with ``breakage="bell"`` (see the warning in :doc:`vlb_variant`)
 2. **Bell breakage** (``VLBVariant(breakage="bell")``): Enhanced breakage at
    high stretch softens the singularity but does not fully remove it
 
-For extensional rheology applications, the FENE-P variant is strongly
-recommended.
+For extensional rheology applications, use both options together
+(``VLBVariant(breakage="bell", stress_type="fene")``).
 
 
 Multi-Network Protocol Summary
@@ -601,7 +610,7 @@ Multi-Network Protocol Summary
      - :math:`\sigma = (\sum G_I/k_{d,I} + \eta_s)\dot{\gamma}`
    * - Startup
      - Analytical
-     - :math:`\sigma(t) = \sum \frac{G_I\dot{\gamma}}{k_{d,I}}(1-e^{-k_{d,I}t}) + \eta_s\dot{\gamma}`
+     - :math:`\sigma(t) = \sum \frac{G_I\dot{\gamma}}{k_{d,I}}(1-e^{-k_{d,I}t}) + G_e\dot{\gamma}t + \eta_s\dot{\gamma}`
    * - Relaxation
      - Analytical
      - :math:`G(t) = G_e + \sum G_I e^{-k_{d,I}t}`

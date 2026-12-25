@@ -1,4 +1,4 @@
-"""Nonlocal VLB model with tensor diffusion for shear banding.
+"""Nonlocal VLB model with tensor diffusion.
 
 This module implements `VLBNonlocal`, a spatially-resolved (1D) extension
 of the VLB framework where the distribution tensor mu varies across the
@@ -11,9 +11,9 @@ The PDE governing the distribution tensor is:
 where D_mu is the distribution tensor diffusivity (m²/s), a material
 constant that sets the cooperativity length xi = sqrt(D_mu / k_d_0).
 
-Shear banding arises when the Bell breakage rate creates a non-monotonic
-constitutive curve (S-shaped sigma vs gamma_dot). The nonlocal diffusion
-term regularizes the banding interface and sets its width.
+The homogeneous flow curve is monotonic for constant and Bell breakage, so
+steady profiles are uniform and the model does not shear band. The diffusion
+term smooths spatial variations over the length xi.
 
 Parameters
 ----------
@@ -91,15 +91,15 @@ StressType = Literal["linear", "fene"]
     simulation_only=True,
 )
 class VLBNonlocal(VLBBase):
-    """Nonlocal VLB with tensor diffusion for shear banding.
+    """Nonlocal VLB with tensor diffusion.
 
     Solves a 1D PDE across the gap of a Couette cell. The state at each
     spatial point is (mu_xx, mu_yy, mu_zz, mu_xy), plus a single wall
     stress Sigma (spatially uniform at low Reynolds number).
 
-    Shear banding occurs when the Bell breakage rate creates a non-monotonic
-    flow curve. The diffusion term D_mu * nabla^2(mu) regularizes the
-    interface with width ~ xi = sqrt(D_mu / k_d_0).
+    The flow curve is monotonic for constant and Bell breakage, so steady
+    profiles do not shear band. The diffusion term D_mu * nabla^2(mu) smooths
+    spatial variations over xi = sqrt(D_mu / k_d_0).
 
     Parameters
     ----------

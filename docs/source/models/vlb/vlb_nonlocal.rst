@@ -65,7 +65,16 @@ breakage, with linear or FENE-P stress, so steady profiles are uniform.  With
    \mathrm{tr}\,\boldsymbol{\mu} = \frac{3 + 2w^2}{f}, \quad
    \dot\gamma = w f k_d(\mathrm{tr}\,\boldsymbol{\mu})
 
-(:math:`f = 1` for linear stress).  For :math:`\nu \ge 0` every factor of
+(:math:`f = 1` for linear stress).
+
+.. warning::
+
+   The ``VLBNonlocal`` solver applies :math:`f` to the stress but not to the relaxation term
+   :math:`k_d(\mathbf{I} - f\boldsymbol{\mu})`. With ``stress_type="fene"`` its steady stress
+   is therefore above this formula and above ``VLBVariant``: 10050 Pa against 3872 Pa for
+   :math:`G_0 = 1000` Pa, :math:`k_d = 1` s\ :sup:`-1`, :math:`L_{\max} = 10` at 5 s\ :sup:`-1`.
+
+For :math:`\nu \ge 0` every factor of
 :math:`\dot\gamma` is non-decreasing in :math:`w`, so :math:`\sigma` increases
 with :math:`\dot\gamma`.  The diffusion term smooths spatial variations over the
 cooperativity length:

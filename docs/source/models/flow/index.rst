@@ -25,7 +25,7 @@ Quick Reference
      - 5 (+a)
      - Sharper transition region control
    * - :doc:`cross`
-     - 4 (:math:`\eta_0, \eta_{\infty}`, K, n)
+     - 4 (:math:`\eta_0, \eta_{\infty}, \lambda, m`)
      - Alternative to Carreau, different transition
    * - :doc:`bingham`
      - 2 (:math:`\sigma_y`, :math:`\eta_p`)
@@ -76,7 +76,7 @@ Model Hierarchy
    │   │   └── Adjustable transition sharpness
    │   │
    │   └── Cross
-   │       └── η = η∞ + (η_0-η∞)/[1+(Kγ̇)^n]
+   │       └── η = η∞ + (η_0-η∞)/[1+(λγ̇)^m]
    │       └── Different transition shape
    │
    └── Yield Stress Models
@@ -135,7 +135,7 @@ When to Use Which Model
      - ✗
      - Fixed
      - ✓
-     - Fixed
+     - Tied to slope
      - N/A
      - N/A
    * - Simple fitting

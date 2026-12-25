@@ -46,9 +46,9 @@ Notation Guide
    * - :math:`n_{dy}`
      - Dynamic yield exponent
      - —
-   * - :math:`\eta_\infty`
-     - Infinite-shear viscosity
-     - Pa·s
+   * - :math:`K_{\text{flow}}`
+     - Flow consistency (Herschel-Bulkley)
+     - Pa·s\ :math:`^n`
    * - :math:`n`
      - Power-law flow index
      - —
@@ -305,14 +305,15 @@ For comparison, a purely viscous power-law fluid :math:`\sigma = K |\dot{\gamma}
 shows characteristic SPP behavior that lacks the yield-stress sequence:
 
 **SPP Predictions:**
-   - :math:`G'_t = 0` everywhere (no elasticity)
+   - :math:`G'_t = 0` everywhere only for :math:`n = 1`. For :math:`n \neq 1` it is non-zero and changes sign
+     within the cycle, because the osculating plane tilts with the curvature of :math:`\sigma(\dot{\gamma})`
    - :math:`G''_t` varies with shear rate as :math:`\sim |\dot{\gamma}|^{n-1}`
    - No cage modulus can be defined (:math:`d\sigma/d\gamma|_{\sigma=0}` is undefined)
-   - Cole-Cole trajectory collapses to the :math:`G''_t` axis
+   - Cole-Cole trajectory collapses to a point on the :math:`G''_t` axis for :math:`n = 1`
 
 **Diagnostic Implication:**
    If experimental SPP shows negligible :math:`G'_t` values, the material may not be
-   a yield stress fluid but rather a shear-thinning viscous material.
+   a yield stress fluid but rather a nearly Newtonian viscous material.
 
 Validating Experimental Data
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -333,7 +334,7 @@ Use these benchmarks to assess experimental SPP results:
      - Giesekus-like
      - Viscoelastic yield stress, elastic recoil
    * - :math:`G'_t \approx 0` throughout cycle
-     - Power-law
+     - Newtonian or weakly nonlinear viscous
      - Viscous fluid, no yield stress
    * - Partial matches
      - Hybrid
@@ -357,11 +358,9 @@ For amplitude sweep analysis with strain amplitude :math:`\gamma_0`:
 
    \sigma_{dy}(\gamma_0) = \text{sigma\_dy\_scale} \cdot |\gamma_0|^{\text{sigma\_dy\_exp}}
 
-The cage modulus at small amplitude approximates:
-
-.. math::
-
-   G_{cage} \approx \frac{\sigma_{sy}(\gamma_0)}{\gamma_0} \quad (\gamma_0 \to 0)
+The cage modulus relates to this scaling only if ``sigma_sy_exp`` = 1, where
+:math:`G_{cage} = \sigma_{sy}(\gamma_0)/\gamma_0`. For smaller exponents the ratio grows without
+bound as :math:`\gamma_0 \to 0`.
 
 Rotation Mode (Steady Shear)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -370,7 +369,7 @@ For steady shear flow at rate :math:`\dot{\gamma}`, the model uses a Herschel-Bu
 
 .. math::
 
-   \sigma(\dot{\gamma}) = \sigma_{dy} + \eta_\infty |\dot{\gamma}|^n
+   \sigma(\dot{\gamma}) = \sigma_{dy} + K_{flow} |\dot{\gamma}|^n
 
 This connects the dynamic yield stress from LAOS to steady-shear flow curves,
 enabling validation between oscillatory and continuous shear measurements.
@@ -412,13 +411,8 @@ The cage modulus represents the instantaneous elastic stiffness at zero stress:
 
    G_{\text{cage}} = \left. \frac{d\sigma}{d\gamma} \right|_{\sigma=0}
 
-In the small-amplitude limit:
-
-.. math::
-
-   \lim_{\gamma_0 \to 0} G_{\text{cage}} = \lim_{\gamma_0 \to 0} \frac{\sigma_{sy}(\gamma_0)}{\gamma_0}
-
-This connects the cage modulus to the static yield stress scaling.
+In the linear regime this equals :math:`\sigma_{sy}(\gamma_0)/\gamma_0`, which requires a static
+yield stress exponent of 1.
 
 Steady-Shear Flow Curve (Rotation Mode)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -427,11 +421,11 @@ For steady shear at rate :math:`\dot{\gamma}`, the model uses a Herschel-Bulkley
 
 .. math::
 
-   \sigma(\dot{\gamma}) = \sigma_{dy} + \eta_\infty |\dot{\gamma}|^n
+   \sigma(\dot{\gamma}) = \sigma_{dy} + K_{flow} |\dot{\gamma}|^n
 
 where:
-   - :math:`\sigma_{dy}` is the dynamic yield stress extrapolated to zero amplitude
-   - :math:`\eta_\infty` is the high-shear viscosity
+   - :math:`\sigma_{dy}` is the parameter ``sigma_dy_scale`` (the dynamic yield stress at :math:`\gamma_0 = 1`)
+   - :math:`K_{flow}` is the consistency (Pa·s\ :sup:`n`)
    - :math:`n` is the power-law flow index (:math:`n < 1` for shear-thinning)
 
 This form enables cross-validation between LAOS (amplitude sweeps) and steady-shear (rotation) measurements.
@@ -444,7 +438,7 @@ What You Can Learn
 Physical Insights from SPP Yield Stress Parameters
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Cage Modulus (:math:`G_{\text{cage}}`) --- Microstructural Stiffness:**
+**Cage Modulus (**\ :math:`G_{\text{cage}}`\ **) --- Microstructural Stiffness:**
 
 The cage modulus quantifies the elastic strength of the confining microstructural cage:
 
@@ -503,7 +497,7 @@ Material Characterization Capabilities
 
 **From Steady-Shear Flow Curves:**
    - Dynamic yield stress :math:`\sigma_{dy}` (Herschel-Bulkley intercept)
-   - High-shear viscosity :math:`\eta_\infty`
+   - Flow consistency :math:`K_{\text{flow}}`
    - Flow power-law index :math:`n`
    - Cross-validation with LAOS-derived :math:`\sigma_{dy}`
 
@@ -703,7 +697,7 @@ Basic NLSQ Fitting (Amplitude Sweep)
 
    # View fitted parameters
    print(model)
-   # SPPYieldStress(G_cage=5.00e+02, σ_sy=1.00e+02, σ_dy=5.00e+01, n=0.50)
+   # G_cage ≈ 4.0e+02 Pa, σ_sy ≈ 1.95e+02 Pa. A static fit leaves σ_dy and n at their defaults
 
    # Predict at new amplitudes
    gamma_0_pred = np.logspace(-2, 1, 50)

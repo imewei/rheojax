@@ -17,6 +17,19 @@ materials showing glass transition behavior
 
 - **Material examples:** PMMA colloids, emulsions, carbopol gels, concentrated polymer solutions
 
+.. important::
+
+   **Limits of the RheoJAX implementation.** This page describes ITT-MCT theory. The code uses a
+   fixed finite-time Prony kernel instead of a self-consistent solution of the memory equation,
+   so its correlator decays to zero even for :math:`\varepsilon > 0`. Its predictions therefore have:
+
+   - no true yield stress: the flow curve falls towards zero at low rates
+   - no low-frequency plateau in :math:`G'` and no residual stress after cessation
+   - no stress overshoot: the startup stress rises monotonically
+   - no viscosity bifurcation in creep: :math:`J(t)` does not change at the yield stress
+
+   Do not use a fitted :math:`\varepsilon` alone to decide whether a material has a yield stress.
+
 Notation Guide
 --------------
 
@@ -97,9 +110,10 @@ motion. The "cage" of nearest neighbors slows down diffusion:
 
 .. math::
 
-   D_{\text{long}} = D_0 / S(0)
+   D_{\text{coll}} = D_0 / S(0)
 
-where S(0) is the zero-wavevector structure factor (compressibility).
+where S(0) is the zero-wavevector structure factor (compressibility). This is the *collective*
+diffusion coefficient. It exceeds :math:`D_0` in dense suspensions, where :math:`S(0) \ll 1`.
 
 As :math:`\phi \to \phi_g \approx 0.516`, the cage becomes so strong that particles cannot escape on
 any experimental timescale - the system is a glass.
@@ -373,13 +387,13 @@ The stress under shear is given by a generalized Green-Kubo formula:
 
 .. math::
 
-   \sigma(t) = \dot{\gamma}(t) \int_0^t G(t,t') dt' + \int_0^t \dot{\gamma}(t') G(t,t') dt'
+   \sigma(t) = \int_0^t \dot{\gamma}(t') G(t,t') dt'
 
 where the time-dependent modulus:
 
 .. math::
 
-   G(t,t') = G_\infty \Phi(t,t')
+   G(t,t') = G_\infty \Phi(t,t')^2
 
 Memory Kernel Forms
 ~~~~~~~~~~~~~~~~~~~
@@ -387,14 +401,14 @@ Memory Kernel Forms
 The memory kernel can be computed in two forms, controlled by the ``memory_form``
 parameter:
 
-**Simplified (default):** Single strain decorrelation
+**Simplified (default):** No strain decorrelation in the kernel
 
 .. math::
 
-   m(\Phi) = h[\gamma_{\text{acc}}] \times (v_1 \Phi + v_2 \Phi^2)
+   m(\Phi) = v_1 \Phi + v_2 \Phi^2
 
-Here, a single decorrelation factor :math:`h[\gamma_{\text{acc}}]` accounts for
-all strain-induced cage breaking since flow started.
+Strain-induced cage breaking then enters only through the factor :math:`h(\gamma)^2` in the
+stress integral.
 
 **Full:** Two-time strain decorrelation (Fuchs & Cates 2002)
 
@@ -402,7 +416,8 @@ all strain-induced cage breaking since flow started.
 
    m(t,s,t_0) = h[\gamma(t,t_0)] \times h[\gamma(t,s)] \times (v_1 \Phi + v_2 \Phi^2)
 
-The full form includes two decorrelation factors:
+The theory includes two decorrelation factors. The code applies one factor
+:math:`h(\dot{\gamma}\tau_i)` per Prony mode, and does not apply :math:`h[\gamma(t,t_0)]`:
 
 - :math:`h[\gamma(t,t_0)]`: How much the cage has broken since flow started
 - :math:`h[\gamma(t,s)]`: How much the cage breaks during the memory integral (from time s to t)
@@ -433,7 +448,7 @@ parameter:
 
 .. math::
 
-   \sigma = G_\infty \dot{\gamma} \int_0^t \Phi(t')^2 \, h(\gamma) \, dt'
+   \sigma = G_\infty \dot{\gamma} \int_0^t \Phi(t')^2 \, h(\dot{\gamma} t')^2 \, dt'
 
 This gives physically reasonable results with the single modulus parameter
 :math:`G_\infty`.
@@ -459,12 +474,15 @@ predictions in physical units when the volume fraction is known.
        epsilon=0.05,
        stress_form="microscopic",
        phi_volume=0.5,      # Volume fraction for S(k)
-       k_BT=4.11e-21,       # Room temperature in Joules (optional)
+       k_BT=4.11e-21,       # Room temperature in joules (default 1.0)
+       sigma_particle=1e-6, # Particle diameter in metres (default 1.0)
    )
 
 **Note:** When ``stress_form="microscopic"``, the ``phi_volume`` parameter is
 required. This is the colloidal volume fraction used to compute :math:`S(k)` via the
-Percus-Yevick approximation.
+Percus-Yevick approximation. Set ``k_BT`` and ``sigma_particle`` as well: the stress scales as
+:math:`k_B T/\sigma^3`, so the unit defaults give meaningless magnitudes. Only the flow curve uses
+the microscopic form; the other protocols still use :math:`G_\infty`.
 
 **When to use microscopic form:** Use microscopic stress when you need
 quantitative stress predictions tied to physical parameters (temperature,
@@ -486,6 +504,7 @@ Both forms can be combined for maximum physical accuracy:
        stress_form="microscopic",
        phi_volume=0.55,
        k_BT=4.11e-21,
+       sigma_particle=1e-6,
    )
 
    # Predict flow curve
@@ -564,10 +583,12 @@ Starting from rest with constant :math:`\dot{\gamma}`:
 
 .. math::
 
-   \sigma(t) = \dot{\gamma} \int_0^t G(t-s) \cdot h(\dot{\gamma}(t-s)) ds
+   \sigma(t) = \dot{\gamma} \int_0^t G(t-s) \cdot h(\dot{\gamma}(t-s))^2 ds
 
-This shows a characteristic **stress overshoot** when :math:`\dot{\gamma} \tau_{\alpha} > 1`, where :math:`\tau_{\alpha}`
-is the structural relaxation time.
+The integrand is never negative, so this schematic form rises monotonically to its steady state.
+The full ITT-MCT theory, with a wavevector-dependent vertex that can change sign, predicts a
+**stress overshoot** when :math:`\dot{\gamma} \tau_{\alpha} > 1`, where :math:`\tau_{\alpha}` is
+the structural relaxation time.
 
 Creep
 ~~~~~
@@ -578,11 +599,11 @@ At constant applied stress :math:`\sigma_0`, the strain rate adjusts to maintain
 
    \sigma_0 = \int_0^t \dot{\gamma}(t') G(t,t') dt'
 
-In the glass state (:math:`\sigma_0 < \sigma_y`): bounded deformation (solid-like).
+In theory, in the glass state (:math:`\sigma_0 < \sigma_y`): bounded deformation (solid-like).
 Above yield (:math:`\sigma_0 > \sigma_y`): continuous flow (fluidization).
 
 This leads to **viscosity bifurcation** - a sharp transition between solid
-and fluid behavior at the yield stress.
+and fluid behavior at the yield stress. The RheoJAX creep prediction does not show it.
 
 Stress Relaxation
 ~~~~~~~~~~~~~~~~~
@@ -593,7 +614,7 @@ After cessation of flow at :math:`t = 0`:
 
    \sigma(t) = G_\infty \gamma_{\text{pre}} \, \Phi_{\text{relax}}(t)^2
 
-In the glass state, stress does not fully relax:
+In theory, stress does not fully relax in the glass state (the RheoJAX prediction does decay to zero):
 
 .. math::
 
@@ -724,16 +745,16 @@ Parameter Interpretation
 :math:`\varepsilon` **(Separation Parameter)**:
    The distance from the glass transition, defined as :math:`\varepsilon = (v_2 - v_{2,c})/v_{2,c}` where :math:`v_{2,c}=4` on the :math:`v_1=0` line.
 
-   *For graduate students*: :math:`\varepsilon` is the control parameter in the MCT bifurcation analysis. At :math:`\varepsilon = 0`, the self-consistent equation :math:`f = v_1 f + v_2 f^2` undergoes a fold bifurcation, creating a non-zero long-time limit :math:`f > 0` for :math:`\varepsilon > 0`. The :math:`\alpha`-relaxation time diverges as :math:`\tau_\alpha \sim |\varepsilon|^{-\gamma}` with :math:`\gamma \approx 2.5` (MCT universal exponent). The power-law exponents :math:`a` and :math:`b` for :math:`\beta`-relaxation and :math:`\alpha`-relaxation are determined by the exponent parameter :math:`\lambda = \Gamma(1-a)^2 / \Gamma(1-2a)`.
+   *For graduate students*: :math:`\varepsilon` is the control parameter in the MCT bifurcation analysis. At :math:`\varepsilon = 0`, the self-consistent equation :math:`f/(1-f) = v_1 f + v_2 f^2` undergoes a fold bifurcation, creating a non-zero long-time limit :math:`f > 0` for :math:`\varepsilon > 0`. The :math:`\alpha`-relaxation time diverges as :math:`\tau_\alpha \sim |\varepsilon|^{-\gamma}` with an exponent :math:`\gamma = 1/(2a) + 1/(2b)` that depends on :math:`\lambda` (:math:`\gamma \approx 1.76` for :math:`v_1 = 0`, about 2.5 for hard spheres). The power-law exponents :math:`a` and :math:`b` for :math:`\beta`-relaxation and :math:`\alpha`-relaxation are determined by the exponent parameter :math:`\lambda = \Gamma(1-a)^2 / \Gamma(1-2a)`.
 
-   *For practitioners*: :math:`\varepsilon < 0` means fluid (full relaxation), :math:`\varepsilon > 0` means glass (permanent caging). Fitting :math:`\varepsilon` from oscillatory or flow curve data immediately tells you if the material has a yield stress. :math:`\varepsilon \approx 0.1` is a typical moderately strong glass, :math:`\varepsilon \approx 0.5` is a very strong glass. Near :math:`\varepsilon = 0`, expect extreme slowing down and sensitivity to temperature or concentration.
+   *For practitioners*: :math:`\varepsilon < 0` means fluid (full relaxation), :math:`\varepsilon > 0` means glass (permanent caging). In RheoJAX the low-rate predictions for small positive and negative :math:`\varepsilon` are similar, so check for a yield stress directly in the data. :math:`\varepsilon \approx 0.1` is a typical moderately strong glass, :math:`\varepsilon \approx 0.5` is a very strong glass. Near :math:`\varepsilon = 0`, expect extreme slowing down and sensitivity to temperature or concentration.
 
 :math:`\gamma_c` **(Critical Strain)**:
    The strain scale at which the cage structure is destroyed by shear.
 
    *For graduate students*: :math:`\gamma_c` appears in the strain decorrelation function :math:`h(\gamma) = \exp[-(\gamma/\gamma_c)^2]`, which describes how accumulated strain breaks down density correlations. Physically, :math:`\gamma_c` is related to the Lindemann criterion: when a particle is displaced by :math:`{\sim}\gamma_c` times the cage size (:math:`\approx` particle diameter), the cage loses memory of its initial configuration. For hard spheres, :math:`\gamma_c \approx 0.05\text{--}0.1` corresponds to the amplitude of thermal vibrations in the cage.
 
-   *For practitioners*: :math:`\gamma_c` controls the onset of shear thinning in flow curves. Smaller :math:`\gamma_c` means the material yields more easily under strain. Fitting :math:`\gamma_c` from the crossover shear rate :math:`\dot{\gamma}^*` (where viscosity drops) via :math:`\dot{\gamma}^* \approx 1/(\tau_\alpha \gamma_c)` reveals the cage stiffness.
+   *For practitioners*: :math:`\gamma_c` controls the onset of shear thinning in flow curves. Smaller :math:`\gamma_c` means the material yields more easily under strain. Fitting :math:`\gamma_c` from the crossover shear rate :math:`\dot{\gamma}^*` (where viscosity drops) via :math:`\dot{\gamma}^* \approx \gamma_c/\tau_\alpha` reveals the cage stiffness.
 
 :math:`v_1, v_2` **(Vertex Coefficients)**:
    The mode-coupling constants determining the memory kernel :math:`m(\Phi) = v_1 \Phi + v_2 \Phi^2`.
@@ -872,7 +893,7 @@ Fluid State (:math:`\varepsilon < 0`)
 
 - Long-time correlator: :math:`\Phi(\infty) = 0`
 - Zero yield stress
-- Terminal viscosity: :math:`\eta_0 = G_\infty / \Gamma`
+- Terminal viscosity: :math:`\eta_0 = G_\infty \int_0^\infty \Phi(t)^2 dt`, of order :math:`G_\infty / \Gamma` (0.66 of it at :math:`\varepsilon = -0.8`, 1.34 at :math:`\varepsilon = -0.1`)
 - Newtonian at low rates, shear-thinning at high rates
 
 Glass State (:math:`\varepsilon > 0`)
@@ -882,8 +903,7 @@ Glass State (:math:`\varepsilon > 0`)
 - Yield stress: :math:`\sigma_y = c_h G_\infty \gamma_c f^2`
 - Plateau modulus (idealised): :math:`G'(\omega \to 0) \to G_\infty f^2` (not reached by the
   current oscillation prediction, see SAOS above)
-- Stress overshoot in startup
-- Residual stress in relaxation
+- Residual stress in relaxation (idealised; not reached by the current implementation)
 
 Critical Point (:math:`\varepsilon = 0`)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -929,8 +949,8 @@ Troubleshooting
 
 **Problem: No stress overshoot in startup**
 
-- Solution: Increase :math:`\dot{\gamma}` or reduce :math:`\varepsilon`
-- Overshoot requires :math:`Wi = \dot{\gamma} \tau_{\alpha} > 1`
+- This model cannot produce an overshoot for any parameters. Use a thixotropic or
+  elasto-plastic model (for example IKH, STZ or DMT) if the data show one.
 
 Model Comparison
 ----------------
@@ -1005,8 +1025,8 @@ Basic Flow Curve
    gamma_dot = np.logspace(-3, 3, 50)
    sigma = model.predict(gamma_dot, test_mode='flow_curve')
 
-   # Shows yield stress at low rates
-   print(f"Yield stress ≈ {sigma[0]:.1f} Pa")
+   # The stress at the lowest rate is not a yield stress: it keeps falling with the rate
+   print(f"Stress at {gamma_dot[0]:.0e} 1/s: {sigma[0]:.1f} Pa")
 
 Linear Viscoelasticity
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -1023,11 +1043,11 @@ Linear Viscoelasticity
    G_prime = G_components[:, 0]
    G_double_prime = G_components[:, 1]
 
-   # Glass plateau
-   print(f"G'(ω→0) ≈ {G_prime[0]:.1f} Pa")
+   # High-frequency plateau (there is no low-frequency plateau, see the note at the top)
+   print(f"G'(ω→∞) ≈ {G_prime[-1]:.1f} Pa")
 
-Startup with Overshoot
-~~~~~~~~~~~~~~~~~~~~~~
+Startup
+~~~~~~~
 
 .. code-block:: python
 
@@ -1037,10 +1057,8 @@ Startup with Overshoot
 
    sigma = model.predict(t, test_mode='startup', gamma_dot=gamma_dot)
 
-   # Find overshoot
-   i_max = np.argmax(sigma)
-   print(f"Overshoot at t = {t[i_max]:.2f} s")
-   print(f"Overshoot ratio = {sigma[i_max]/sigma[-1]:.2f}")
+   # The stress rises monotonically to the steady state
+   print(f"Steady stress = {sigma[-1]:.1f} Pa")
 
 LAOS Harmonics
 ~~~~~~~~~~~~~~
@@ -1119,8 +1137,8 @@ benchmarks, use the ``precompile()`` method to trigger compilation upfront:
    print(f"Prediction took {time.time() - start:.2f}s")  # < 1s
 
 **Note:** Precompilation only affects the diffrax-based flow curve solver.
-Other protocols (oscillation, startup, creep, relaxation, LAOS) use scipy
-and don't require precompilation.
+Other protocols (oscillation, startup, creep, relaxation, LAOS) are not
+affected by it.
 
 Prony Decomposition
 ~~~~~~~~~~~~~~~~~~~

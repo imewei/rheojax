@@ -208,7 +208,9 @@ how SPP captures yielding without requiring explicit yield criteria.
 
 **Equilibrium Strain** :math:`\gamma_{eq}(t)`:
    The position of zero elastic extension, which can shift during deformation.
-   In linear viscoelasticity, :math:`\gamma_{eq} = 0` at all times. For yield stress
+   In linear viscoelasticity, :math:`\gamma_{eq} = 0` at all times. The RheoJAX output
+   ``eq_strain_est`` is :math:`\gamma - \sigma_d/|G'_t|` instead, which equals
+   :math:`\gamma(t)` for a linear response. For yield stress
    materials, :math:`\gamma_{eq}` shifts as cages rupture and reform.
 
 **Physical Interpretation**:
@@ -281,6 +283,12 @@ The cage modulus is defined as the instantaneous slope at zero stress:
 
    G_{\text{cage}} \equiv \left. \frac{d\sigma}{d\gamma} \right|_{\sigma=0}
 
+.. note::
+
+   The ``G_cage`` output of ``SPPDecomposer`` is a different quantity: the time series
+   :math:`\sigma(t)\,\text{sgn}(\gamma)/\gamma_0`. For a purely elastic material with modulus
+   :math:`G` its peak is :math:`G` and its mean over a cycle is :math:`2G/\pi`.
+
 In the small phase angle, small-amplitude limit:
 
 .. math::
@@ -301,6 +309,12 @@ Yield Stress Definitions
 .. math::
 
    \sigma_{y,\text{dynamic}} = \sigma(t)\big|_{\dot{\gamma}=\pm\dot{\gamma}_0}
+
+.. warning::
+
+   ``SPPDecomposer`` evaluates ``sigma_sy`` at :math:`|\gamma| = \gamma_0` and ``sigma_dy`` at
+   :math:`\dot{\gamma} = 0`. For sinusoidal strain these are the same instants, so the two
+   outputs are equal and their ratio is 1. Do not read a static/dynamic difference from them.
 
 Both yield stresses exhibit power-law rate dependence with identical exponents (~0.2):
 
@@ -463,7 +477,7 @@ of odd harmonics before computing derivatives:
 
 - **Parameters:**
 
-- ``n_harmonics`` (M): Number of harmonics for reconstruction (default: 39, must be odd)
+- ``n_harmonics`` (M): Highest harmonic order used in the reconstruction (default: 39; use an odd value)
 - ``n_periods`` (p): Number of oscillation periods in the data
 
 **When to use:**
@@ -635,7 +649,7 @@ SPP distinguishes two physically distinct yield stresses:
    - Scales as :math:`\sigma_{y,\text{static}} \propto \gamma_0^{0.2}` (typical for colloids)
 
 **Dynamic yield stress** :math:`\sigma_{y,\text{dynamic}}`:
-   - Measured at **rate reversal** (:math:`\dot{\gamma} = 0, \gamma \neq 0`)
+   - Defined at **maximum rate** (:math:`\dot{\gamma} = \pm\dot{\gamma}_0`)
    - Represents the stress during **continuous flow**
    - Connects to steady-shear yield stress extrapolation
    - Scales as :math:`\sigma_{y,\text{dynamic}} \propto \gamma_0^{0.2}` with same exponent
@@ -726,7 +740,7 @@ correspond to the output variables in the MATLAB SPPplus v2.1 implementation.
      - :math:`G''_t / G'_t`
    * - :math:`\delta_t(t)`
      - Time-dependent phase angle
-     - Range: :math:`[-\pi/2, 3\pi/2]`
+     - Range: :math:`(-\pi, \pi]`
    * - :math:`\sigma_d(t)`
      - Displacement stress
      - Osculating plane position
@@ -744,7 +758,7 @@ correspond to the output variables in the MATLAB SPPplus v2.1 implementation.
      - Rate of modulus change
    * - :math:`\tilde{\dot{\delta}}_t(t)`
      - Normalized phase angle velocity
-     - Assumes sinusoidal strain
+     - Assumes sinusoidal strain. The output ``delta_t_dot`` equals :math:`-(1 + \dot{\delta}_t/\omega)`: −1, not 0, for a linear response
 
 .. list-table:: Extended SPP Output (TNB frame vectors)
    :header-rows: 1
@@ -779,7 +793,7 @@ The SPP decomposer extracts the following physical parameters:
    * - ``G_cage``
      - :math:`G_{\text{cage}}`
      - Pa
-     - Apparent cage modulus; elastic strength of microstructure
+     - Apparent cage modulus :math:`\sigma\,\text{sgn}(\gamma)/\gamma_0` (time series)
    * - ``sigma_sy``
      - :math:`\sigma_{y,\text{static}}`
      - Pa
@@ -787,11 +801,7 @@ The SPP decomposer extracts the following physical parameters:
    * - ``sigma_dy``
      - :math:`\sigma_{y,\text{dynamic}}`
      - Pa
-     - Dynamic yield stress; stress at cage reformation
-   * - ``gamma_y``
-     - :math:`\gamma_y`
-     - —
-     - Yield strain; strain at cage rupture
+     - Stress at rate reversal; equal to ``sigma_sy`` for sinusoidal strain
    * - ``I3_I1_ratio``
      - :math:`I_3/I_1`
      - —
@@ -833,8 +843,8 @@ Parameter Interpretation
 
 **S, T (Stiffening/Thickening Factors)**:
    Dimensionless factors quantifying intracycle strain stiffening (S) and shear thickening (T).
-   *For graduate students*: Defined via rates :math:`dG'_t/d\gamma` (S-factor) and :math:`dG''_t/d(\dot{\gamma}/\omega)` (T-factor) per Rogers (2017). Positive values indicate stiffening/thickening, negative indicate softening/thinning. Transitions between regimes reveal yielding sequence.
-   *For practitioners*: Use S and T to identify intracycle phases: elastic extension (:math:`S \approx 0`, :math:`T \approx 0`), yielding (:math:`S < 0`, T changes sign), flow (:math:`S \approx 0`, :math:`T < 0`), reformation (:math:`S > 0`, :math:`T > 0`).
+   *For graduate students*: Computed from the Lissajous curves as :math:`S = (G_L - G_M)/G_L` and :math:`T = (\eta_L - \eta_M)/\eta_L`, where L is the large-strain (large-rate) and M the minimum-strain (minimum-rate) value. They are one number per cycle; use :math:`\dot{G}'_t` and :math:`\dot{G}''_t` for the change within a cycle. Positive values indicate stiffening/thickening, negative indicate softening/thinning. Transitions between regimes reveal yielding sequence.
+   *For practitioners*: The same signs of :math:`\dot{G}'_t` (S) and :math:`\dot{G}''_t` (T) identify intracycle phases: elastic extension (:math:`S \approx 0`, :math:`T \approx 0`), yielding (:math:`S < 0`, T changes sign), flow (:math:`S \approx 0`, :math:`T < 0`), reformation (:math:`S > 0`, :math:`T > 0`).
 
 Material Classification
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -1059,17 +1069,16 @@ Basic SPP Analysis
    sigma_dy = spp_results['sigma_dy']
    I3_I1 = spp_results['I3_I1_ratio']
 
-   print(f"Mean cage modulus: {np.mean(G_cage):.1f} Pa")  # G_cage is a time series
-   print(f"Static yield stress: {sigma_sy:.1f} Pa")
-   print(f"Dynamic yield stress: {sigma_dy:.1f} Pa")
-   print(f"Yield stress ratio: {sigma_sy/sigma_dy:.2f}")
+   # G_cage is a time series; its peak is the elastic modulus for an elastic material
+   print(f"Peak apparent cage modulus: {np.max(G_cage):.1f} Pa")
+   print(f"Stress at maximum strain: {sigma_sy:.1f} Pa")  # sigma_dy is the same here
 
 Cycle Selection
 ~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-   # Skip startup transients (cycles 0-1), analyze cycles 2-5
+   # Skip startup transients (cycles 0-1), analyze cycles 2-4 (end_cycle is exclusive)
    decomposer = SPPDecomposer(
        omega=1.0,
        gamma_0=1.0,

@@ -137,7 +137,7 @@ Key Parameters
    * - Fractional order
      - :math:`\alpha`
      - —
-     - 0 = elastic, 1 = viscous, 0.5 = critical gel
+     - 0 = elastic, 1 = viscous
 
 
 Quick Start

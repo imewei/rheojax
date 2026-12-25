@@ -185,7 +185,7 @@ When to Use Giesekus
 ::
 
    Is N_2 measurable (negative)?
-   ├── YES → Giesekus captures N_2/N_1 = -α/2
+   ├── YES → Giesekus captures N_2/N_1 = -α/2 (low Wi)
    │
    └── NO → Is only shear-thinning needed?
        ├── YES → Consider simpler Carreau/Cross

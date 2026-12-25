@@ -298,7 +298,7 @@ Mathematical Significance
 
 **Rational function form**: The complex modulus is a **first-order rational function** (ratio of polynomials), characteristic of single-relaxation-time models.
 
-**Loss tangent minimum**: Unlike Maxwell model (monotonic tan :math:`\delta`), Zener exhibits a **minimum** in loss tangent:
+**Loss tangent maximum**: Unlike Maxwell model (monotonic tan :math:`\delta`), Zener exhibits a **maximum** in loss tangent:
 
 .. math::
 
@@ -459,7 +459,7 @@ Limiting Cases
 
    G'(\omega) \to G_s \quad (\text{equilibrium plateau})
 
-   G''(\omega) \approx \frac{G_p \eta_p}{G_s^2} \omega \sim \omega
+   G''(\omega) \approx \eta_p\, \omega
 
 **Interpretation**: Elastic solid-like (:math:`G' > G''`), but with residual dissipation from Maxwell arm.
 
@@ -518,7 +518,7 @@ Special Cases (Parameter Limits)
 
    :math:`G(t) = G_s + G_p` (purely elastic, no relaxation)
 
-**Case 3**: :math:`G_p \to 0` (remove Maxwell spring)
+**Case 3**: :math:`G_p \to \infty` (Maxwell spring becomes rigid)
    Zener → **Kelvin-Voigt model** (spring + dashpot in parallel)
 
    Good for creep but poor for relaxation (doesn't capture instantaneous response)
@@ -529,7 +529,7 @@ Special Cases (Parameter Limits)
 Diagnostic Signatures
 ~~~~~~~~~~~~~~~~~~~~~
 
-**1. Loss tangent minimum**:
+**1. Loss tangent maximum**:
    Unlike Maxwell (monotonic decrease), Zener exhibits tan :math:`\delta` **peak** then **decrease** at high :math:`\omega`.
 
 **2. Two plateaus in** :math:`G'(\omega)`:
@@ -537,13 +537,13 @@ Diagnostic Signatures
    - High-frequency: :math:`G' \approx G_s + G_p`
 
 **3. Creep recovery**:
-   After removing stress, material **partially recovers**:
+   After removing stress, the material **recovers fully**, partly at once and partly with a delay:
 
    .. math::
 
-      \gamma_{\text{recovered}} = \gamma_{\text{total}} \cdot \frac{G_p}{G_s + G_p}
+      \gamma_{\text{delayed}} = \gamma_{\text{total}} \cdot \frac{G_p}{G_s + G_p}
 
-   Fraction recovered = :math:`G_p / (G_s + G_p)`
+   Delayed fraction = :math:`G_p / (G_s + G_p)` for creep that reached equilibrium; the rest recovers instantaneously
 
 What You Can Learn
 ------------------
@@ -575,7 +575,7 @@ Parameter Interpretation
    - **Moderate** :math:`G_p/G_s` **(0.5-2)**: Balanced network (permanent + transient)
    - **High** :math:`G_p/G_s` **(>2)**: Weak permanent structure, strong transient bonds
 
-   *For researchers*: :math:`G_p/(G_s + G_p)` = fraction of strain recovered in creep-recovery test
+   *For researchers*: :math:`G_p/(G_s + G_p)` = fraction of strain that recovers with a delay in a creep-recovery test
 
    *For practitioners*: High :math:`G_p` means strong viscous dissipation (damping), useful for vibration isolation
 
@@ -635,17 +635,17 @@ Example: PDMS with :math:`G_s = 5 \times 10^4` Pa at 298 K, :math:`\rho = 965` k
 
    M_c = \frac{965 \times 8.314 \times 298}{2 \times 5 \times 10^4} \approx 24000 \text{ g/mol}
 
-**Creep recovery fraction:**
+**Delayed recovery fraction** (total recovery is 100%):
 
 .. math::
 
-   \text{Recovery} = \frac{G_p}{G_s + G_p}
+   \text{Delayed recovery} = \frac{G_p}{G_s + G_p}
 
 Example: :math:`G_s = 5 \times 10^4` Pa, :math:`G_p = 2 \times 10^5` Pa:
 
 .. math::
 
-   \text{Recovery} = \frac{2 \times 10^5}{5 \times 10^4 + 2 \times 10^5} = 0.80 = 80\%
+   \text{Delayed recovery} = \frac{2 \times 10^5}{5 \times 10^4 + 2 \times 10^5} = 0.80 = 80\%
 
 Diagnostic Indicators
 ~~~~~~~~~~~~~~~~~~~~~
@@ -685,7 +685,7 @@ Application Examples
 **Failure Prediction:**
    - Low :math:`G_s` indicates weak network → creep failure risk
    - High :math:`\tau_\epsilon` indicates stress accumulation → relaxation cracking risk
-   - Recovery fraction < 50% suggests permanent deformation under load
+   - Total recovery below 100% means permanent deformation, which the Zener model cannot describe
 
 Experimental Design
 -------------------
@@ -710,7 +710,7 @@ Recommended Test Modes
 **Expected features**:
    - :math:`G'` levels off at low :math:`\omega` (plateau = :math:`G_s`)
    - :math:`G''` shows **clear peak** at :math:`\omega \approx 1/\tau_\epsilon`
-   - :math:`G' > G''` across all frequencies (solid-like, tan :math:`\delta` < 1)
+   - :math:`G' > G''` across all frequencies if :math:`G_p/G_s < 4.83`; otherwise tan :math:`\delta` exceeds 1 near its peak
 
 **2. Stress Relaxation Test**
 
@@ -734,7 +734,7 @@ Recommended Test Modes
 
 **Why useful for Zener**:
    - **Gold standard** for determining equilibrium compliance :math:`J_e = 1/G_s`
-   - Recovery phase quantifies :math:`G_p / (G_s + G_p)` ratio
+   - Delayed recovery quantifies the :math:`G_p / (G_s + G_p)` ratio
    - Excellent for viscoelastic solids
 
 **Protocol**:
@@ -744,7 +744,7 @@ Recommended Test Modes
 
    - **Recovery phase**: Remove stress, measure strain recovery
       - Duration: :math:`5-10\tau_\sigma` (same timescale as creep)
-      - Recovered strain / total strain = :math:`G_p / (G_s + G_p)`
+      - Delayed recovered strain / total strain = :math:`G_p / (G_s + G_p)`
 
 **Advantages**:
    - Very sensitive to network structure (cross-links)
@@ -999,8 +999,8 @@ When to Use Zener vs Alternatives
    * - **Single** relaxation time
      - **Broad** relaxation spectrum
      - FZSS, Generalized Maxwell
-   * - **Creep recovery** observed
-     - **No recovery** (pure flow)
+   * - **Full creep recovery**
+     - **Only elastic recoil** :math:`\sigma_0/G`, then no recovery
      - Maxwell (liquid)
    * - **Exponential** :math:`G(t)` decay to plateau
      - **Power-law** relaxation
@@ -1045,18 +1045,19 @@ Diagnostic Tests to Discriminate Models
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Test 1: Creep-recovery**
-   - **Full recovery** → Purely elastic (Hookean spring, not Zener)
-   - **Partial recovery** → Zener (or FZSS)
-   - **No recovery** → Maxwell (liquid)
+   - **Full, instantaneous recovery** → Purely elastic (Hookean spring, not Zener)
+   - **Full recovery, partly delayed** → Zener (or FZSS)
+   - **Partial, partly delayed recovery** → Burgers (viscoelastic liquid)
+   - **Only instantaneous recoil** :math:`\sigma_0/G` → Maxwell (liquid)
 
 **Test 2: Plot log** :math:`G(t) - G_s` **vs** :math:`t`
    - **Linear** → Zener (exponential relaxation)
-   - **Curved** (concave down) → Multi-mode or fractional
+   - **Curved** (concave up) → Multi-mode or fractional
 
 **Test 3: Loss tangent vs frequency**
    - **Peak then decrease** → Zener
    - **Monotonic decrease** → Maxwell
-   - **Flat (constant)** → Critical gel (FMG)
+   - **Flat (constant)** → Critical gel (SpringPot)
 
 **Test 4: Low-frequency** :math:`G'` **behavior**
    - **Plateau** (:math:`G' \to G_s`) → Zener
@@ -1070,15 +1071,15 @@ Connection to Advanced Models
    For Zener, time-temperature superposition (TTS) requires **single shift factor** :math:`a_T` if material is thermorheologically simple. If :math:`G_s` and :math:`\eta_p` have different temperature dependences, material is **thermorheologically complex** → need fractional models or multi-mode.
 
 **Relationship to fractional models**:
-   Fractional Zener (FZSS) generalizes Zener by replacing springs with SpringPots:
+   Fractional Zener (FZSS) generalizes Zener by replacing the dashpot with a SpringPot:
 
    .. math::
 
       \text{Zener: } G(t) = G_s + G_p e^{-t/\tau}
 
-      \text{FZSS: } G(t) = G_s E_{\alpha_s}(-(t/\tau)^{\alpha_s}) + G_p E_{\alpha_p}(-(t/\tau)^{\alpha_p})
+      \text{FZSS: } G(t) = G_s + G_p E_{\alpha}(-(t/\tau)^{\alpha})
 
-   where :math:`E_\alpha` is Mittag-Leffler function. Zener is special case with :math:`\alpha_s = 0`, :math:`\alpha_p = 1`.
+   where :math:`E_\alpha` is Mittag-Leffler function. Zener is the special case :math:`\alpha = 1`.
 
 **Percolation and gel point**:
    At the **gel point** (incipient infinite network), Winter-Chambon criterion predicts power-law behavior inconsistent with Zener. Use FMG or FZSS near gel point.

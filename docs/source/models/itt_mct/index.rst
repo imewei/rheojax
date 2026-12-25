@@ -59,13 +59,15 @@ Model Selection Guide
 Supported Protocols
 -------------------
 
-Both models support all six standard rheological protocols:
+Both models support all six standard rheological protocols. The features marked (theory) are
+not reproduced by either model. Those marked (isotropic only) are not reproduced by
+``ITTMCTSchematic``; see :ref:`model-itt-mct-schematic`.
 
-1. **Flow curve** (steady shear): :math:`\sigma(\dot{\gamma})` - shows yield stress and shear thinning
-2. **SAOS** (oscillation): :math:`G'(\omega)`, :math:`G''(\omega)` - shows glass plateau and loss peak
-3. **Startup**: :math:`\sigma(t)` at constant :math:`\dot{\gamma}` - shows stress overshoot
-4. **Creep**: :math:`J(t)` at constant :math:`\sigma` - shows viscosity bifurcation
-5. **Relaxation**: :math:`\sigma(t)` after cessation - shows residual stress in glass
+1. **Flow curve** (steady shear): :math:`\sigma(\dot{\gamma})` - shows shear thinning; yield stress (isotropic only)
+2. **SAOS** (oscillation): :math:`G'(\omega)`, :math:`G''(\omega)` - shows loss peak; low-frequency glass plateau (isotropic only)
+3. **Startup**: :math:`\sigma(t)` at constant :math:`\dot{\gamma}` - stress overshoot (theory)
+4. **Creep**: :math:`J(t)` at constant :math:`\sigma` - viscosity bifurcation (theory)
+5. **Relaxation**: :math:`\sigma(t)` after cessation - residual stress in glass (isotropic only)
 6. **LAOS**: :math:`\sigma(t)` for :math:`\gamma = \gamma_0 \sin(\omega t)` - shows nonlinear harmonics
 
 For detailed mathematical formulation of each protocol including governing

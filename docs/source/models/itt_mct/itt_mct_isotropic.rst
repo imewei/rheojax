@@ -20,6 +20,12 @@ PMMA colloids, concentrated emulsions
 
 **Data required:** Structure factor :math:`S(k)` from experiment or Percus-Yevick
 
+.. note::
+
+   In the glass state the RheoJAX model has a yield stress, a low-frequency plateau in :math:`G'`
+   and a residual stress after cessation. It has no stress overshoot in startup, and its creep
+   compliance is linear: :math:`J(t)` does not depend on the applied stress, so it never yields.
+
 Notation Guide
 --------------
 
@@ -299,7 +305,9 @@ input need not be singular at a dynamical glass transition.
 Microscopic Stress Formula Detail
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The full generalized Green-Kubo expression for the shear modulus is:
+The full generalized Green-Kubo expression for the shear modulus is given below. The code does
+not use it: it evaluates the surrogate above, with weight :math:`q^4 S(q)^2` and no
+:math:`S'(k)` factor.
 
 .. math::
 
@@ -325,8 +333,9 @@ The full generalized Green-Kubo expression for the shear modulus is:
 
 **Quantitative predictions without adjustable modulus**: Unlike the schematic
 model where :math:`G_\infty` is fitted, ISM computes the stress magnitude
-directly from :math:`k_B T`, :math:`S(k)`, and :math:`\Phi_k`. This provides a
-first-principles prediction of yield stress and flow curves.
+directly from :math:`k_B T`, :math:`S(k)`, and :math:`\Phi_k`. This
+is an estimate, not a first-principles MCT result: :math:`f_q` is an empirical formula and the
+predictions do not solve the MCT memory equation.
 
 Equilibrium vs Driven Correlators
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -364,7 +373,7 @@ This microscopic stress formula requires:
 - :math:`\Phi(k,\tau)` for all :math:`k` (from solving the :math:`k`-resolved MCT equations)
 - :math:`h(\dot{\gamma}\tau)` (strain decorrelation function)
 
-The integral weights contributions by :math:`k^4 S(k)^2 [S'(k)]^2`, meaning:
+The implemented integral weights contributions by :math:`k^4 S(k)^2`, meaning:
 
 - Modes near the :math:`S(k)` peak contribute most
 - Both large :math:`S(k)` and large :math:`S'(k)` enhance stress contribution
@@ -406,7 +415,7 @@ Parameter Interpretation
 :math:`\phi` **(Volume Fraction)**:
    The packing fraction of particles, controlling the glass transition.
 
-   *For graduate students*: :math:`\phi` is the order parameter for the jamming/glass transition in hard spheres. The MCT glass transition occurs at :math:`\phi_{MCT} \approx 0.516`, slightly below the random close packing :math:`\phi_{RCP} \approx 0.64`. The Percus-Yevick structure factor :math:`S(k; \phi)` becomes singular at :math:`\phi_{MCT}`, where the self-consistent MCT equation develops a non-zero long-time limit :math:`f(k) > 0`. The separation from the transition scales as :math:`\varepsilon \sim (\phi - \phi_g)/\phi_g`.
+   *For graduate students*: :math:`\phi` is the order parameter for the jamming/glass transition in hard spheres. The MCT glass transition occurs at :math:`\phi_{MCT} \approx 0.516`, slightly below the random close packing :math:`\phi_{RCP} \approx 0.64`. The Percus-Yevick structure factor :math:`S(k; \phi)` stays regular at :math:`\phi_{MCT}`; there the self-consistent MCT equation develops a non-zero long-time limit :math:`f(k) > 0`. The separation from the transition scales as :math:`\varepsilon \sim (\phi - \phi_g)/\phi_g`.
 
    *For practitioners*: :math:`\phi < 0.4` is dilute (fluid), :math:`0.4 < \phi < 0.516` is dense fluid (slow but ergodic), :math:`\phi > 0.516` is glass (yield stress). Fitting :math:`\phi` from rheology requires knowing the particle size :math:`\sigma_d` to convert number density to volume fraction. Typical calibration: measure :math:`\phi` gravimetrically or via osmotic pressure.
 
@@ -420,7 +429,7 @@ Parameter Interpretation
 :math:`D_0` **(Bare Diffusion Coefficient)**:
    The short-time (non-interacting) diffusion coefficient, :math:`D_0 = k_B T/(6\pi \eta_s a)` for Stokes-Einstein.
 
-   *For graduate students*: :math:`D_0` sets the bare relaxation rate :math:`\Gamma(k) = k^2 D_0/S(k)`. At high :math:`k` (short wavelengths), :math:`S(k) \to 1` and :math:`\Gamma(k) \approx k^2 D_0` (free diffusion). At the :math:`S(k)` peak, :math:`\Gamma(k)` is strongly suppressed by the large :math:`S(k)`, leading to slow collective relaxation. The long-time diffusion coefficient :math:`D_L = D_0/S(0)` accounts for thermodynamic slowing.
+   *For graduate students*: :math:`D_0` sets the bare relaxation rate :math:`\Gamma(k) = k^2 D_0/S(k)`. At high :math:`k` (short wavelengths), :math:`S(k) \to 1` and :math:`\Gamma(k) \approx k^2 D_0` (free diffusion). At the :math:`S(k)` peak, :math:`\Gamma(k)` is strongly suppressed by the large :math:`S(k)`, leading to slow collective relaxation. The collective diffusion coefficient :math:`D_0/S(0)` exceeds :math:`D_0` in dense suspensions, where :math:`S(0) \ll 1`.
 
    *For practitioners*: Measure :math:`D_0` from dilute suspension DLS (:math:`\phi \to 0` limit) or calculate from Stokes-Einstein using solvent viscosity :math:`\eta_s`. Typical values: :math:`10^{-12}` -- :math:`10^{-9}` m\ :sup:`2`/s for colloids in water.
 
@@ -488,8 +497,8 @@ at multiple :math:`k`, fit the ISM model to all :math:`k` simultaneously to vali
 Quantitative Stress Predictions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Unlike :math:`F_{12}` (which has a fitted modulus :math:`G_\infty`), ISM predicts stress
-from first principles given:
+Unlike :math:`F_{12}` (which has a fitted modulus :math:`G_\infty`), ISM estimates the stress
+scale from:
 
 - Volume fraction :math:`\phi`
 - Particle size :math:`\sigma_d`
@@ -514,7 +523,7 @@ reveals:
 
 - :math:`S(k)` **peak position**: Nearest-neighbor distance :math:`2\pi / k_{\text{peak}}`
 - :math:`S(k)` **peak height**: Strength of structural correlations (higher = stronger caging)
-- :math:`S(0)`: Compressibility (diverges at jamming in hard spheres)
+- :math:`S(0)`: Compressibility (small in dense hard-sphere fluids; it decreases as :math:`\phi` increases)
 
 **Connection to** :math:`\phi_g`: The glass transition volume fraction :math:`\phi_g \approx 0.516` is where
 :math:`S(k)` becomes so large that :math:`\Phi(k, t \to \infty) > 0` for some :math:`k`.
@@ -542,11 +551,19 @@ If you have a well-characterized colloidal suspension:
    model.parameters.set_value('sigma_d', sigma_d)
    model.parameters.set_value('D0', D0)
    model.parameters.set_value('kBT', k_BT)
+   model.update_structure_factor()  # needed after changing phi or sigma_d
 
 **Method 2: Fit to rheological data**
 
 If material properties are unknown, fit :math:`\phi` and :math:`\gamma_c` to flow curve data, keeping
 :math:`\sigma_d`, :math:`D_0`, :math:`k_B T` as physically reasonable estimates.
+
+.. warning::
+
+   Changing ``phi`` or ``sigma_d`` through ``parameters.set_value`` or during a fit does not
+   refresh :math:`S(k)`. Predictions use the old structure factor until
+   ``update_structure_factor()`` is called, so a fit of :math:`\phi` uses the :math:`S(k)` of the
+   initial value.
 
 Troubleshooting
 ~~~~~~~~~~~~~~~
@@ -563,7 +580,7 @@ Troubleshooting
 
 **Problem: Slow computation**
 
-- Solution: Reduce :math:`k`-grid resolution (``n_k_points`` parameter) or use :math:`F_{12}` schematic
+- Solution: Reduce :math:`k`-grid resolution (``n_k`` parameter) or use :math:`F_{12}` schematic
   for initial exploration.
 
 Usage

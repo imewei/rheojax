@@ -147,7 +147,8 @@ For other TEvp materials:
 Thermokinematic Memory (FIKH Framework)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The **Fractal IKH (FIKH)** framework (Geri et al. 2017) extends the MIKH model
+The **Fractal IKH** framework (Geri et al. 2017) extends the MIKH model (the RheoJAX
+``FIKH`` class is a different, *fractional* IKH model; see :doc:`../fikh/index`)
 to account for temperature-dependent microstructure. This is critical for
 materials like waxy crude oils where thermal history determines the precipitated
 wax content.
@@ -236,7 +237,7 @@ Near the percolation threshold, the network connectivity follows:
 
    \xi \propto (p - p_c)^\beta
 
-where :math:`p` is the bond occupation probability and :math:`p_c \approx 0.5` for 3D networks.
+where :math:`p` is the bond occupation probability and :math:`p_c \approx 0.25` for bond percolation on a 3D simple cubic lattice.
 The critical exponent :math:`\beta` depends on network topology.
 
 
@@ -315,9 +316,9 @@ As plastic deformation accumulates, :math:`\alpha` evolves according to the Arms
 
 .. math::
 
-   \alpha_{ss} = \frac{C}{\gamma_{dyn}} \cdot \text{sign}(\dot{\gamma}^p)
+   \alpha_{ss} = \left(\frac{C}{\gamma_{dyn}}\right)^{1/m} \cdot \text{sign}(\dot{\gamma}^p)
 
-The ratio :math:`C / \gamma_{\text{dyn}}` determines the maximum backstress magnitude.
+The ratio :math:`C / \gamma_{\text{dyn}}`, with the exponent :math:`m`, determines the maximum backstress magnitude.
 
 .. note::
 
@@ -497,7 +498,7 @@ where :math:`k_1 = 1/\tau_{\text{thix}}` and :math:`k_2 = \Gamma`.
 
 .. math::
 
-   \alpha_{sat} = \frac{C}{\gamma_{dyn}}
+   \alpha_{sat} = \left(\frac{C}{\gamma_{dyn}}\right)^{1/m}
 
 **Steady-state stress** (Dimitriou & McKinley 2014, Eq. 28):
 
@@ -510,6 +511,17 @@ Substituting the structure balance:
 .. math::
 
    \sigma_{ss}(\dot{\gamma}) = \frac{C}{\gamma_{dyn}} + \sigma_{y,0} + \frac{\Delta\sigma_y}{1 + \Gamma\tau_{thix}|\dot{\gamma}|} + \eta_{\infty}|\dot{\gamma}|
+
+The last two expressions are written for :math:`m = 1`; for other values replace
+:math:`C/\gamma_{dyn}` with :math:`\alpha_{sat}`.
+
+.. note::
+
+   This closed form, used by ``test_mode='flow_curve'``, and the return mapping used by
+   ``fit`` and ``predict`` for startup contain no :math:`\mu_p` term. ``predict_startup``
+   integrates the Perzyna ODE instead, so its steady stress is higher by about
+   :math:`\mu_p\dot{\gamma}`. The difference is negligible for the default
+   :math:`\mu_p = 10^{-3}` Pa·s.
 
 This produces the characteristic shear-thinning flow curve:
 
@@ -582,13 +594,13 @@ Parameter Interpretation
    *For practitioners*: Extract from rest-time dependent startup tests or step-strain recovery. Fast aging (:math:`\tau_{\text{thix}} < 10` s) vs slow aging (:math:`\tau_{\text{thix}} > 100` s). Critical for pumping restart protocols.
 
 :math:`\Gamma` **(Breakdown Coefficient)**:
-   Efficiency of shear-induced destructuring (units: inverse shear rate).
-   *For graduate students*: Controls shear-thinning: :math:`\lambda_{\text{ss}} = 1/(1 + \Gamma \tau_{\text{thix}} |\dot{\gamma}|)`. High :math:`\Gamma` means rapid breakdown, low :math:`\Gamma` means persistent structure. Connects to flow curve via :math:`\sigma_{\text{ss}}(\dot{\gamma}) = \sigma_{y,0} + \Delta\sigma_y / (1 + \Gamma \tau_{\text{thix}} |\dot{\gamma}|) + \eta_\infty |\dot{\gamma}|`.
+   Efficiency of shear-induced destructuring (dimensionless).
+   *For graduate students*: Controls shear-thinning: :math:`\lambda_{\text{ss}} = 1/(1 + \Gamma \tau_{\text{thix}} |\dot{\gamma}|)`. High :math:`\Gamma` means rapid breakdown, low :math:`\Gamma` means persistent structure. Connects to flow curve via :math:`\sigma_{\text{ss}}(\dot{\gamma}) = \alpha_{\text{sat}} + \sigma_{y,0} + \Delta\sigma_y / (1 + \Gamma \tau_{\text{thix}} |\dot{\gamma}|) + \eta_\infty |\dot{\gamma}|`.
    *For practitioners*: Fit from flow curve curvature. :math:`\Gamma \tau_{\text{thix}} \sim 1` at characteristic shear rate where structure is half-broken.
 
 **C,** :math:`\gamma_{\text{dyn}}` **, m (Kinematic Hardening Parameters)**:
    Control backstress evolution and Bauschinger effect magnitude.
-   *For graduate students*: :math:`C` is hardening modulus, :math:`\gamma_{\text{dyn}}` is dynamic recovery rate, :math:`m` is recovery exponent (:math:`m = 1` linear, :math:`m > 1` nonlinear). Armstrong-Frederick model with :math:`m = 1` widely used. Steady :math:`\alpha_{\text{ss}} = C / \gamma_{\text{dyn}}` independent of :math:`m`.
+   *For graduate students*: :math:`C` is hardening modulus, :math:`\gamma_{\text{dyn}}` is dynamic recovery rate, :math:`m` is recovery exponent (:math:`m = 1` linear, :math:`m > 1` nonlinear). Armstrong-Frederick model with :math:`m = 1` widely used. Steady :math:`\alpha_{\text{ss}} = (C / \gamma_{\text{dyn}})^{1/m}`.
    *For practitioners*: Identify from cyclic loading or reverse flow tests. :math:`C / \gamma_{\text{dyn}}` sets saturation backstress (typ. 10-50% of :math:`\sigma_y`).
 
 Material Classification
@@ -673,7 +685,7 @@ Ratio of yield stress to viscous stress. :math:`\text{Bi} \gg 1` means yield-dom
 
 .. math::
 
-   Sn = \Gamma \tau_{thix}
+   Sn = \Gamma \tau_{thix} |\dot{\gamma}|
 
 Relative efficiency of breakdown versus buildup. :math:`\text{Sn} \gg 1` means structure
 breaks down efficiently under shear.
@@ -821,8 +833,8 @@ particle flocculation.
      - Low :math:`\tau_{\text{thix}}`, high :math:`\Gamma`
      - Fast breakdown, moderate recovery
    * - Vertical surfaces
-     - High :math:`\tau_{\text{thix}}`, moderate :math:`\Gamma`
-     - Slow breakdown, strong recovery
+     - Low :math:`\tau_{\text{thix}}`, moderate :math:`\Gamma`
+     - Moderate breakdown, fast recovery
    * - 3D printing
      - Very high :math:`\sigma_{y,0} + \Delta\sigma_y`
      - Immediate yield on deposition
@@ -859,7 +871,8 @@ Parameters
      - :math:`\eta`
      - Pa·s
      - Maxwell viscosity. Relaxation time :math:`\tau = \eta / G`. Large values = elastic solid.
-       Setting :math:`\eta \to \infty` recovers rate-independent plasticity.
+       Setting :math:`\eta \to \infty` removes the viscous relaxation below yield; rate-independent
+       plasticity also needs :math:`\mu_p \to 0`.
    * - ``C``
      - C
      - Pa
@@ -869,7 +882,7 @@ Parameters
      - :math:`\gamma_{\text{dyn}}`
      - --
      - Dynamic recovery parameter. Limits backstress saturation.
-       Saturation: :math:`\alpha_{\max} = C / \gamma_{\text{dyn}}`.
+       Saturation: :math:`\alpha_{\max} = (C / \gamma_{\text{dyn}})^{1/m}`.
    * - ``m``
      - :math:`m`
      - --
@@ -879,7 +892,7 @@ Parameters
      - :math:`\sigma_{y0}`
      - Pa
      - Minimal yield stress (fully destructured state, :math:`\lambda = 0`).
-       This is the "static" yield stress after prolonged shearing.
+       This is the "dynamic" yield stress after prolonged shearing.
    * - ``delta_sigma_y``
      - :math:`\Delta\sigma_y`
      - Pa
@@ -949,9 +962,9 @@ Troubleshooting
    * - Poor flow curve fit
      - Check :math:`\sigma_{y0}` initialization; ensure :math:`\dot{\gamma}` range spans structure transition
    * - No stress overshoot
-     - Increase :math:`G` or decrease :math:`\Gamma` (maintain structure during startup)
+     - Increase :math:`\Gamma` or :math:`\Delta\sigma_y` (more structure lost between peak and steady state); check that :math:`C/\gamma_{\text{dyn}}` does not dominate the stress
    * - Overshoot too sharp
-     - Increase :math:`\mu_p` (plastic viscosity regularization)
+     - Increase :math:`\mu_p` (affects ``predict_startup`` only, not startup fits)
    * - No Bauschinger effect
      - Increase :math:`C` (hardening) or decrease :math:`\gamma_{\text{dyn}}` (less recovery)
    * - Stress doesn't relax
@@ -985,8 +998,10 @@ From flow curve data :math:`\sigma(\dot{\gamma})`, fit the steady-state paramete
 
    model = MIKH()
 
-   # Fix elastic/hardening params, fit thixotropic
-   for name in ['G', 'C', 'gamma_dyn', 'eta', 'mu_p']:
+   # Fix elastic/hardening params, fit thixotropic. A flow curve determines only the
+   # sum (C/gamma_dyn)**(1/m) + sigma_y0, so sigma_y0 is right only if C, gamma_dyn
+   # and m are set to the right values first.
+   for name in ['G', 'C', 'gamma_dyn', 'm', 'eta', 'mu_p']:
        model.parameters.fix(name)
    model.fit(gamma_dot, sigma_ss, test_mode='flow_curve')
 
@@ -1107,21 +1122,7 @@ Regularization for Ill-Conditioned Problems
 
 When parameters are correlated (common for :math:`G`-:math:`C`, :math:`\tau_{\text{thix}}`-:math:`\Gamma` pairs), use:
 
-**1. Tikhonov Regularization:**
-
-Add penalty :math:`\lambda \|\theta\|^2` to objective function to stabilize optimization:
-
-.. code-block:: python
-
-   from rheojax.utils.optimization import nlsq_curve_fit
-
-   result = nlsq_curve_fit(
-       model_fn, x, y, params,
-       regularization='tikhonov',
-       lambda_reg=1e-4  # Regularization strength
-   )
-
-**2. Bounds Tightening:**
+**1. Bounds Tightening:**
 
 Physically constrain parameter ranges based on material knowledge:
 
@@ -1131,7 +1132,7 @@ Physically constrain parameter ranges based on material knowledge:
    model.parameters.set_bounds('tau_thix', (1.0, 1000.0))  # Drilling fluid
    model.parameters.set_bounds('sigma_y0', (5.0, 50.0))   # API spec range
 
-**3. Combined Protocol Fitting:**
+**2. Combined Protocol Fitting:**
 
 Using several test modes reduces parameter correlation by providing orthogonal
 constraints. ``fit`` takes one protocol per call (there is no joint fit), so fit
@@ -1146,25 +1147,17 @@ Identify which parameters most influence predictions to guide experimental desig
 
 .. code-block:: python
 
-   import jax
-   import jax.numpy as jnp
+   from rheojax.core.jax_config import safe_import_jax
+   jax, jnp = safe_import_jax()
 
-   def compute_sensitivity(model, X, param_names):
-       """Compute local parameter sensitivities."""
-
-       def prediction_fn(param_values):
-           for name, val in zip(param_names, param_values):
-               model.parameters.set_value(name, val)
-           return model.predict(X)
-
-       # Get current parameter values
-       param_values = jnp.array([
-           model.parameters.get_value(name) for name in param_names
+   def compute_sensitivity(model, X, test_mode='flow_curve'):
+       """Jacobian ∂σ/∂θ; columns follow model.parameters.keys()."""
+       theta = jnp.array([
+           model.parameters.get_value(name) for name in model.parameters.keys()
        ])
-
-       # Compute Jacobian: ∂σ/∂θ
-       jacobian = jax.jacobian(prediction_fn)(param_values)
-       return jacobian
+       return jax.jacobian(
+           lambda p: model.model_function(X, p, test_mode=test_mode)
+       )(theta)
 
 **Sensitivity interpretation:**
 
@@ -1300,9 +1293,9 @@ Relation to Other Models
 
    * - Model
      - Relationship to MIKH
-   * - Herschel-Bulkley
-     - MIKH reduces to HB at steady state without kinematic hardening (:math:`C = 0`)
-       and with power-law :math:`\eta_\infty`
+   * - Bingham
+     - MIKH reduces to Bingham at steady state without kinematic hardening (:math:`C = 0`)
+       and without structure (:math:`\Delta\sigma_y = 0`)
    * - Saramito EVP
      - Similar framework but without kinematic hardening; uses Oldroyd-B
        instead of Maxwell for viscoelasticity

@@ -311,10 +311,10 @@ The mechanical dissipation rate is:
 
 .. math::
 
-   \mathcal{D} = G_0 k_d \bigl[\text{tr}(\boldsymbol{\mu}) - 3
-   - \ln \det(\boldsymbol{\mu})\bigr] \geq 0
+   \mathcal{D} = \tfrac{1}{2} G_0 k_d \, \text{tr}\bigl(\boldsymbol{\mu}
+   + \boldsymbol{\mu}^{-1} - 2\mathbf{I}\bigr) \geq 0
 
-which is non-negative by the convexity of :math:`f(x) = x - \ln x - 1` for
+which is non-negative because :math:`x + 1/x \geq 2` for each eigenvalue
 :math:`x > 0`, guaranteeing thermodynamic consistency.
 
 
@@ -403,7 +403,7 @@ For M transient modes:
      - Units
      - Description
    * - :math:`G_I`
-     - log-spaced
+     - 1000/M
      - (1, 10\ :sup:`8`)
      - Pa
      - Network modulus for mode I (I = 0..M-1)
@@ -453,9 +453,9 @@ The VLB model reduces to several well-known models under special conditions:
    * - M modes + :math:`\eta_s`
      - **Generalized Maxwell** (Prony series)
      - :math:`G(t) = \eta_s \delta(t) + \sum G_I e^{-k_{d,I} t}`
-   * - M modes + :math:`G_e` + :math:`\eta_s`
-     - **Oldroyd-B** (M=1)
-     - Solvent + single viscoelastic mode + equilibrium
+   * - M = 1 mode + :math:`\eta_s`, :math:`G_e = 0`
+     - **Oldroyd-B**
+     - Solvent + single viscoelastic mode
 
 
 UCM Equivalence
@@ -507,7 +507,7 @@ For complete step-by-step derivations including the full ODE solutions, see
      - :math:`\sigma = \bigl(\sum G_I/k_{d,I} + \eta_s\bigr)\dot{\gamma}`
    * - :ref:`Startup <vlb-startup>`
      - :math:`\sigma_{12}(t) = \frac{G_0 \dot{\gamma}}{k_d}(1-e^{-k_d t})`
-     - Superposition of exponentials + :math:`\eta_s \dot{\gamma}`
+     - Superposition of exponentials + :math:`G_e \dot{\gamma} t` + :math:`\eta_s \dot{\gamma}`
    * - :ref:`Relaxation <vlb-relaxation>`
      - :math:`G(t) = G_0 e^{-k_d t}` (single exponential)
      - :math:`G(t) = G_e + \sum G_I e^{-k_{d,I} t}`
@@ -522,7 +522,7 @@ For complete step-by-step derivations including the full ODE solutions, see
      - ODE integration required
    * - :ref:`Extension <vlb-extension>`
      - Singularity at :math:`\dot{\varepsilon} = k_d/2`; :math:`\text{Tr} \to 3` at low rate
-     - Sum over modes
+     - No extension method
 
 **Key signatures of constant** :math:`k_d`:
 

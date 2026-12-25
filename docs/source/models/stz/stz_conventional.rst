@@ -194,8 +194,8 @@ The MD simulations provided quantitative validation of STZ predictions:
 
 The **STZ Conventional** model (:class:`rheojax.models.stz.conventional.STZConventional`) implements the effective temperature formulation developed by Langer, Falk, and Bouchbinder (Langer 2008). It captures key nonlinear rheological phenomena including:
 
-*   **Yield Stress**: Emergence of a dynamic yield stress from structural disorder.
-*   **Aging & Rejuvenation**: Time-dependent evolution of the structural state (effective temperature).
+*   **Rate-dependent flow stress**: Logarithmic at high rates and Newtonian at low rates.
+*   **Rejuvenation**: Evolution of the structural state (effective temperature) with plastic work. Aging at rest is not implemented.
 *   **Transient Overshoot**: Stress peaks during startup flow.
 *   **Shear Banding**: (In spatial implementations) Instabilities arising from effective temperature gradients.
 
@@ -215,11 +215,11 @@ The implementation supports three complexity levels suitable for different appli
    * - **Minimal**
      - :math:`s, \chi`
      - Low
-     - Steady-state flow curves, simple yield stress fluids.
+     - Steady-state flow curves.
    * - **Standard**
      - :math:`s, \chi, \Lambda`
      - Medium
-     - **Default**. Aging, thixotropy, stress overshoot, transients.
+     - **Default**. Stress overshoot, transients.
    * - **Full**
      - :math:`s, \chi, \Lambda, m`
      - High
@@ -306,8 +306,8 @@ constraint uniquely determines the coupling between stress and STZ dynamics.
 
 At steady state, the mechanical work is partitioned as:
 
-- **Fraction to heat**: :math:`\approx 1 - \chi/\chi_\infty` (most work → heat at low :math:`\chi`)
-- **Fraction to disorder**: :math:`\approx \chi/\chi_\infty` (more stored at high :math:`\chi`)
+- **Fraction to disorder**: :math:`\approx 1 - \chi/\chi_\infty` (more stored at low :math:`\chi`)
+- **Fraction to heat**: :math:`\approx \chi/\chi_\infty` (most work → heat as :math:`\chi \to \chi_\infty`)
 
 This explains why rejuvenation is self-limiting: as :math:`\chi \to \chi_\infty`, all
 additional work goes to heat rather than further increasing disorder.
@@ -342,7 +342,7 @@ where:
 
 *   :math:`\Lambda(\chi) = e^{-e_Z/\chi}` is the **STZ Density**.
 *   :math:`\mathcal{C}(s) = \cosh(s/\sigma_y)` is the **Rate Factor** (activation).
-*   :math:`\mathcal{T}(s) = \tanh(s/\sigma_y)` is the **Transition Bias**.
+*   :math:`\mathcal{T}(s) = \tanh(s/\sigma_y)` is the **Transition Bias** (:math:`\tanh(s/\sigma_y) - m` in the Full variant).
 *   :math:`s` is the deviatoric stress.
 *   :math:`\sigma_y` is the yield stress scale.
 
@@ -350,13 +350,13 @@ State Evolution Equations
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 1. **Effective Temperature Dynamics** (:math:`\chi`)
-   Driven by plastic work (rejuvenation) and thermal relaxation (aging):
+   Driven by plastic work (rejuvenation):
 
    .. math::
 
-      \dot{\chi} = \frac{s \dot{\varepsilon}^{pl}}{c_0 \sigma_y} (\chi_\infty - \chi) + \text{Aging}(\chi)
+      \dot{\chi} = \frac{s \dot{\varepsilon}^{pl}}{c_0 \sigma_y} (\chi_\infty - \chi)
 
-   The term :math:`s \dot{\varepsilon}^{pl}` represents the rate of energy dissipation. :math:`\chi_\infty` is the steady-state effective temperature at high drive.
+   The term :math:`s \dot{\varepsilon}^{pl}` represents the rate of energy dissipation. :math:`\chi_\infty` is the steady-state effective temperature. The implementation has no aging term: :math:`\chi` is constant at rest, and :math:`\chi = \chi_\infty` in every steady flow.
 
 2. **STZ Density Dynamics** (:math:`\Lambda`)
    (Standard/Full variants) Relaxes toward the equilibrium value :math:`e^{-e_Z/\chi}`:
@@ -429,6 +429,12 @@ Yield Stress and Dynamic Stability
 A key insight from thermodynamic analysis [Langer2003]_ is that the **yield stress
 emerges from an exchange of dynamic stability** between jammed and flowing states.
 
+.. note::
+
+   In RheoJAX the steady stress is
+   :math:`\sigma = \sigma_y \sinh^{-1}\!\left[\dot{\gamma}\tau_0 e^{e_Z/\chi_\infty}/(2\varepsilon_0)\right]`.
+   It has no jammed branch and no yield stress: it is Newtonian as :math:`\dot{\gamma} \to 0`.
+
 **Jammed State (Low** :math:`\chi` **)**
 
 For :math:`\chi < \chi_c` (critical effective temperature), the system is dynamically
@@ -464,8 +470,8 @@ Typical values: :math:`\chi_c \approx 0.3-0.5` for metallic glasses.
 The transition between jammed and flowing states exhibits:
 
 - **Startup**: At fixed :math:`\dot{\gamma}`, stress overshoots then relaxes to steady state
-- **Cessation**: Upon stopping flow, :math:`\chi` decreases (aging) and system re-jams
-- **Hysteresis**: Start-up yield stress differs from cessation yield stress
+- **Cessation**: Upon stopping flow, :math:`\chi` decreases (aging) and system re-jams (not implemented)
+- **Hysteresis**: Start-up yield stress differs from cessation yield stress (needs aging; not implemented)
 
 This bifurcation structure explains phenomena like **thixotropic yielding** and
 **viscosity bifurcation** in stress-controlled experiments.
@@ -520,9 +526,10 @@ At low stress and strain rate, the STZ model recovers Newtonian viscosity:
 
 .. math::
 
-   \eta = G_0 \tau_R = G_0 \tau_0 \exp\left(\frac{E_Z}{k_B T}\right)
+   \eta = \frac{\sigma_y \tau_0}{2\varepsilon_0} \exp\left(\frac{e_Z}{\chi_\infty}\right)
 
-The temperature dependence of viscosity is thus controlled by the STZ activation energy.
+The viscosity is thus controlled by the STZ formation energy and the effective temperature. The
+model has no bath-temperature parameter.
 
 Memory Effects and Bauschinger Effect
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -595,7 +602,7 @@ Validity and Assumptions
 
 - No spatial coupling (homogeneous model; use nonlocal variants for shear banding)
 - Assumes scalar effective temperature (no tensorial disorder)
-- No explicit aging kinetics beyond :math:`\chi` relaxation
+- No aging kinetics: :math:`\chi` changes only through plastic work
 - Steady-state plasticity may differ from real activated hopping
 
 **Data Requirements:**
@@ -617,7 +624,7 @@ Parameter Interpretation
 
    *For graduate students*: :math:`\chi = T_{\text{eff}}/T_g` is the ratio of the effective configurational temperature to the glass transition temperature :math:`T_g`. Unlike thermal temperature :math:`T`, :math:`\chi` quantifies the disorder in the inherent structure (energy landscape minima). In equilibrium, :math:`\chi \to k_B T/T_g`. Under flow, plastic dissipation drives :math:`\chi` above its equilibrium value (rejuvenation). The STZ density :math:`\Lambda = \exp(-e_Z/\chi) \approx \exp(-1/\chi)` controls the rate of plastic events. At :math:`\chi = 1`, the system is at the glass transition; :math:`\chi < 1` is glassy (arrested), :math:`\chi > 1` is liquid-like.
 
-   *For practitioners*: :math:`\chi < 0.5` means deeply annealed glass (high yield stress, brittle), :math:`0.5 < \chi < 1.0` means moderately annealed (moderate yield stress, ductile), :math:`\chi > 1.0` means rejuvenated or liquid-like (low or no yield stress). Fitting :math:`\chi_0` from startup overshoot magnitude and :math:`\chi_{\infty}` from steady-state shear thinning reveals the material's structural evolution under flow.
+   *For practitioners*: :math:`\chi < 0.5` means deeply annealed glass (high yield stress, brittle), :math:`0.5 < \chi < 1.0` means moderately annealed (moderate yield stress, ductile), :math:`\chi > 1.0` means rejuvenated or liquid-like (low or no yield stress). Fit :math:`\chi_{\infty}` from the steady-state flow curve. The initial value :math:`\chi_0` is not a RheoJAX parameter: it is fixed at 0.05 for startup and creep, and at :math:`\chi_\infty` for relaxation and LAOS.
 
 :math:`\sigma_y` **(Yield Stress Scale)**:
    The stress scale for STZ activation, not the macroscopic yield stress.
@@ -652,7 +659,7 @@ Parameter Interpretation
 
    *For graduate students*: :math:`e_Z` appears in the equilibrium STZ density :math:`\Lambda_{\text{eq}} = \exp(-e_Z/\chi)`. It represents the free energy cost of introducing a local rearrangeable region. In the Standard/Full variants, :math:`d\Lambda/dt = -(\Lambda - \exp(-e_Z/\chi))/\tau_\beta` describes the relaxation toward equilibrium. Typical values :math:`e_Z \approx 0.5\text{--}2`.
 
-   *For practitioners*: :math:`e_Z` controls the equilibrium STZ density and thus the long-time aging behavior. Higher :math:`e_Z` means fewer equilibrium STZs and slower aging. Usually fitted from aging experiments (stress growth at rest).
+   *For practitioners*: :math:`e_Z` controls the equilibrium STZ density. Higher :math:`e_Z` means fewer equilibrium STZs and a higher viscosity. The steady flow curve depends only on :math:`e_Z/\chi_\infty`, so fix one of the two when fitting it.
 
 Material Classification
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -689,7 +696,7 @@ Material Classification
 Connection to Aging and Rejuvenation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Aging (Quiescent Evolution)**: In the absence of flow, :math:`\chi` decreases via:
+**Aging (Quiescent Evolution; theory, not implemented)**: In the absence of flow, :math:`\chi` decreases via:
 
 .. math::
 
@@ -709,11 +716,7 @@ Connection to Aging and Rejuvenation
 - Higher shear rates → faster rejuvenation → lower effective viscosity
 - Explains shear thinning and stress overshoot in startup
 
-**Balance at Steady State**: Flow-induced heating balances structural relaxation
-
-.. math::
-
-   \chi_{ss} = \chi_\infty \left( 1 - e^{-s \dot{\varepsilon}^{pl} / (\text{aging rate})} \right)
+**Steady State**: Without an aging term, :math:`\chi_{ss} = \chi_\infty` at every shear rate.
 
 Yield Stress from Structural Disorder
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -723,7 +726,8 @@ the yield stress to microscopic parameters:
 
 .. math::
 
-   \sigma_y^{\text{eff}} \sim \sigma_y \sqrt{\Lambda(\chi)} \sim \sigma_y \exp(-1/2\chi)
+   \sigma_y^{\text{eff}}(\dot{\gamma}) = \sigma_y \sinh^{-1}\!\left[\frac{\dot{\gamma}\tau_0}{2\varepsilon_0 \Lambda(\chi)}\right]
+   \approx \sigma_y \left[\frac{e_Z}{\chi} + \ln\frac{\dot{\gamma}\tau_0}{\varepsilon_0}\right]
 
 **Physical interpretation:**
 
@@ -745,13 +749,17 @@ The stress overshoot in startup flow arises from competition between:
 2. **Structural evolution**: :math:`\chi` increases due to plastic dissipation
 3. **Accelerating plasticity**: Higher :math:`\chi` → higher :math:`\Lambda` → faster :math:`\dot{\varepsilon}^{pl}`
 
-**Peak stress location**: Occurs when :math:`d\sigma/dt = 0`, typically at strain :math:`\gamma \sim 0.1\text{--}0.3`
+**Peak stress location**: Occurs when :math:`d\sigma/dt = 0`, at :math:`\gamma \sim 0.1\text{--}0.3` in MD simulations. In the model the peak strain depends on the parameters and can be much smaller
 
-**Overshoot magnitude**: :math:`\sigma_{\text{peak}} / \sigma_{ss}` increases with:
+**Overshoot magnitude**: In the default (Standard) variant,
 
-- Lower initial :math:`\chi` (more annealed)
-- Higher shear rate (:math:`\text{Wi} > 1`)
-- Lower :math:`c_0` (slower :math:`\chi` evolution)
+- The peak stress increases with shear rate, but the ratio
+  :math:`\sigma_{\text{peak}} / \sigma_{ss}` decreases, because :math:`\sigma_{ss}` grows faster
+  (from 77 at 1 s\ :sup:`-1` to 4.2 at 100 s\ :sup:`-1` with :math:`\tau_0 = 10^{-6}` s and the
+  other parameters at their defaults)
+- :math:`c_0` hardly changes the peak (less than 1% for :math:`c_0 = 0.1\text{--}10`). A higher
+  :math:`c_0` slows the decay to the steady state
+- In the theory, a lower initial :math:`\chi` (more annealed) gives a larger overshoot
 
 Fitting Strategy
 ~~~~~~~~~~~~~~~~
@@ -759,16 +767,14 @@ Fitting Strategy
 From steady-state flow curves, extract:
 
 1. :math:`\sigma_y`: Scale of the arcsinh flow law
-2. **Shear thinning slope**: Related to :math:`\chi_{\infty}` and :math:`c_0`
+2. **Onset of shear thinning**: :math:`\dot{\gamma}^* \approx 2\varepsilon_0 e^{-e_Z/\chi_\infty}/\tau_0` (:math:`c_0` has no effect on the steady state)
 
 From startup transients, extract:
 
-3. :math:`\chi_0` **(initial state)**: Controls overshoot magnitude
-4. :math:`\tau_\beta` or :math:`c_0`: Controls overshoot timing
+3. :math:`\tau_\beta` or :math:`c_0`: Controls the decay after the overshoot
 
-From aging experiments, extract:
-
-5. **Aging timescale**: Related to :math:`e_Z` and thermal relaxation
+The initial state :math:`\chi_0` also controls the overshoot magnitude, but it is fixed in the
+code (0.05 for startup) and cannot be fitted.
 
 Numerical Implementation
 ------------------------
@@ -776,7 +782,7 @@ Numerical Implementation
 This implementation leverages **JAX** and **Diffrax** for high-performance simulation:
 
 *   **JIT Compilation**: All physics kernels are JIT-compiled for speed.
-*   **Stiff Solvers**: Uses implicit ODE solvers (e.g., Kvaerno5, Tsit5) to handle the fast timescales of STZ flips vs. slow aging.
+*   **Stiff Solvers**: Uses the implicit ODE solver Kvaerno5 to handle the fast timescales of STZ flips.
 *   **Protocol Support**:
     *   **Steady Shear**: Algebraic solution (instantaneous).
     *   **Transient**: ODE integration for startup, relaxation, and creep.
@@ -845,13 +851,12 @@ Parameter Initialization
 Fit :math:`\sigma(\dot{\gamma})` to extract:
 
 - :math:`\sigma_y`: Use the stress scale of the flow transition and verify identifiability against the other steady combinations
-- :math:`\chi_{\infty}`: From shear thinning slope (higher slope → higher :math:`\chi_{\infty}`)
+- :math:`\chi_{\infty}`: From the onset rate of shear thinning (higher onset rate → higher :math:`\chi_{\infty}`)
 
 **Step 2: From startup overshoot**
 
 Fit :math:`\sigma(t)` at constant :math:`\dot{\gamma}` to extract:
 
-- :math:`\chi_0` (initial :math:`\chi`): Controls overshoot height
 - :math:`c_0` or :math:`\tau_\beta`: Controls overshoot width
 
 **Step 3: From LAOS (optional, Full variant)**
@@ -870,9 +875,6 @@ Typical Parameter Ranges
    * - Parameter
      - Typical Range
      - Notes
-   * - :math:`\chi_0`
-     - 0.3-1.0
-     - Initial effective temperature (lower = more annealed)
    * - :math:`\chi_{\infty}`
      - 0.5-2.0
      - Steady-state at high drive (higher = more rejuvenated)
@@ -894,8 +896,8 @@ Troubleshooting
 
 **Problem: No stress overshoot in startup**
 
-- **Solution**: Increase initial :math:`\chi` contrast (lower :math:`\chi_0` or higher :math:`\chi_{\infty}`)
-- Or increase shear rate (need :math:`\text{Wi} = \dot{\gamma} \tau_\alpha > 1`)
+- **Solution**: Increase the :math:`\chi` contrast (higher :math:`\chi_{\infty}`; :math:`\chi_0` is fixed at 0.05)
+- Or reduce the shear rate: the ratio of peak to steady stress falls as the rate increases
 
 **Problem: Overshoot too sharp/broad**
 
@@ -1000,7 +1002,7 @@ the STZ transition rate:
 
 **Simple Aging Kinetics**
 
-The model includes relaxation toward equilibrium via :math:`\dot{\chi} \propto
+The theory includes relaxation toward equilibrium (not implemented in RheoJAX) via :math:`\dot{\chi} \propto
 -(\chi - \chi_{\text{eq}})`, but real aging can be:
 
 - Logarithmic in time (not exponential)

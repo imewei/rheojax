@@ -46,11 +46,11 @@ Model Hierarchy
    │   └── Exponential recovery
    │
    └── ML-IKH (Multi-Mode)
-       ├── Per-Mode Yield: 7N+1 parameters
+       ├── Per-Mode Yield: 7N+2 parameters
        │   └── N independent yield surfaces
        │   └── Parallel mechanical connection
        │
-       └── Weighted-Sum Yield: 6+3N parameters
+       └── Weighted-Sum Yield: 8+3N parameters
            └── Single global yield surface
            └── Distributed kinetics
 

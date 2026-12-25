@@ -103,8 +103,8 @@ a **semi-implicit exponential integrator** is recommended:
 .. math::
 
    \boldsymbol{\mu}^* = \boldsymbol{\mu}^n
-   + \Delta t \bigl(\mathbf{D} \cdot \boldsymbol{\mu}^n
-   + \boldsymbol{\mu}^n \cdot \mathbf{D}\bigr)
+   + \Delta t \bigl(\mathbf{L} \cdot \boldsymbol{\mu}^n
+   + \boldsymbol{\mu}^n \cdot \mathbf{L}^T\bigr)
 
 **Step 2 — Exponential kinetic decay:**
 
@@ -232,7 +232,7 @@ where:
 
 - :math:`\nu = 0`: recovers constant :math:`k_d`
 - :math:`\nu \sim 1` - 5: moderate force sensitivity
-- :math:`\nu > 10`: strong force weakening (catch-bond to slip-bond transition)
+- :math:`\nu > 10`: strong force weakening (slip bond; this rate law has no catch-bond regime)
 
 **Evolution equation becomes nonlinear:**
 
@@ -322,8 +322,9 @@ where :math:`f` is a strain-amplification (FENE-like) function:
 
 **Comparison with TNT FENE-P:**
 
-The Langevin/FENE-P stress modification is identical to the FENE variant of
-:class:`~rheojax.models.tnt.TNTSingleMode`.  The VLB formulation with the
+The FENE-P stress modification has the same form as the FENE variant of
+:class:`~rheojax.models.tnt.TNTSingleMode` but a different normalization:
+:math:`(L^2 - 3)/(L^2 - \text{tr})` there, :math:`L^2/(L^2 - \text{tr} + 3)` here.  The VLB formulation with the
 distribution tensor provides a more natural route to combining FENE with
 force-dependent :math:`k_d`.
 
@@ -423,7 +424,10 @@ Williams-Landel-Ferry (WLF) or Vogel-Fulcher-Tammann (VFT) form:
 
 .. math::
 
-   \log \frac{k_d(T)}{k_d(T_r)} = \frac{-C_1(T - T_r)}{C_2 + T - T_r}
+   \log \frac{k_d(T)}{k_d(T_r)} = \frac{C_1(T - T_r)}{C_2 + T - T_r}
+
+The sign is opposite to that of :math:`\log a_T`, because :math:`k_d \propto 1/a_T`. RheoJAX
+implements only the Arrhenius form.
 
 
 Connection to Finite Elements
@@ -482,8 +486,8 @@ Summary of Extensions
      - Gap-resolved profiles
      - Implemented (:class:`~rheojax.models.vlb.VLBNonlocal`)
    * - Temperature
-     - :math:`E_a` or :math:`C_1, C_2, T_r`
-     - TTS, Arrhenius/WLF
+     - :math:`E_a, T_r`
+     - TTS, Arrhenius
      - Implemented (:class:`~rheojax.models.vlb.VLBVariant`)
    * - Catch-bond
      - :math:`k_s, k_c, \delta_s, \delta_c`

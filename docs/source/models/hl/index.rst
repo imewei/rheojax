@@ -60,7 +60,8 @@ characterized by local stress :math:`\sigma_{el}`. Elements:
 
 1. **Load elastically**: :math:`d\sigma_{el}/dt = G \cdot \dot{\gamma}` under macroscopic shear
 2. **Yield plastically**: Reset to :math:`\sigma_{el} = 0` when :math:`|\sigma_{el}| > \sigma_c`
-3. **Relax via noise**: Activated hopping with rate :math:`\sim \exp(-U/D)` where :math:`D` is noise
+3. **Diffuse via noise**: Yield events elsewhere spread the local stress with diffusivity
+   :math:`D = \alpha \sigma_c^2 \Gamma`
 
 **Stress Distribution:**
 
@@ -75,7 +76,7 @@ Fokker-Planck equation with:
 
 .. math::
 
-   \sigma = \int_{-\sigma_c}^{\sigma_c} \sigma_{el} \, P(\sigma_{el}, t) \, d\sigma_{el}
+   \sigma = \int_{-\infty}^{\infty} \sigma_{el} \, P(\sigma_{el}, t) \, d\sigma_{el}
 
 
 Key Parameters

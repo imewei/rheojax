@@ -9,7 +9,7 @@ Quick Reference
 - **Use when:** Yield stress fluids (pastes, gels, foams), shear-thinning after yielding
 - **Parameters:** 3 (:math:`\sigma_y`, :math:`K`, :math:`n`)
 - **Key equation:** :math:`\sigma = \sigma_y + K \dot{\gamma}^n` for :math:`\sigma > \sigma_y`
-- **Test modes:** Flow curve (Steady Shear), Stress Ramp
+- **Test modes:** Flow curve (Steady Shear)
 - **Material examples:** Toothpaste, mayonnaise, drilling muds, fresh concrete, paints
 
 Overview

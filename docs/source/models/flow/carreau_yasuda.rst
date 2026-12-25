@@ -27,7 +27,7 @@ The model is particularly valuable when:
 3. High-fidelity modeling of the transition curvature is required for process simulation
 
 Setting :math:`a = 2` recovers the original Carreau model, while :math:`a < 2` produces
-sharper transitions and :math:`a > 2` produces more gradual ones.
+more gradual transitions. RheoJAX bounds :math:`a` to :math:`[0.1, 2]`.
 
 Notation Guide
 --------------
@@ -166,7 +166,7 @@ Parameters
    * - ``n``
      - :math:`n`
      - –
-     - Power-law index. < 1 for thinning, = 1 for Newtonian, > 1 for thickening.
+     - Power-law index. < 1 for thinning, = 1 for Newtonian. Values > 1 (thickening) are outside the bounds.
    * - ``a``
      - :math:`a`
      - –
@@ -227,25 +227,25 @@ Material Behavior Guide
      - 100–10000
      - 0.1–10
      - 0.3–0.6
-     - 1.5–2.5
+     - 1.5–2.0
      - Narrow MWD: a ≈ 2
    * - **Branched Polymers**
      - 1000–100000
      - 1–100
      - 0.4–0.7
-     - 2.0–3.5
+     - < 1.5
      - Long-chain branching broadens transition
    * - **Highly Filled Systems**
      - 10–1000
      - 0.1–10
      - 0.2–0.5
-     - 1.5–2.5
+     - 1.5–2.0
      - Particle alignment under shear
    * - **Blood/Biofluids**
      - 0.01–0.1
      - 0.003–0.005
      - 0.3–0.5
-     - 2.0–2.5
+     - ≤ 2.0
      - RBC aggregation/deformation
 
 Validity and Assumptions
@@ -306,23 +306,23 @@ Parameter Interpretation
 **Yasuda Exponent (a)**:
    The Yasuda exponent reveals the breadth of relaxation time distribution:
 
-   - **a < 1.5**: Sharp transition indicating a narrow relaxation spectrum. Common
-     in wormlike micelles and associative polymers where cooperative structural
-     breakdown occurs at a critical shear rate.
+   - **a < 1.5**: Broad transition suggesting a wide relaxation time distribution.
+     Common in branched polymers and materials with multiple structural components.
 
    - **a ≈ 2.0**: Standard Carreau behavior. Typical for well-characterized
      polymer solutions with moderate polydispersity.
 
-   - **a > 2.5**: Broad transition suggesting wide relaxation time distribution.
-     Common in branched polymers and materials with multiple structural components.
+   - **a at the upper bound (2.0)**: The transition may be sharper than this model
+     allows, which indicates a narrow relaxation spectrum. Check for structural
+     breakdown at a critical shear rate (wormlike micelles, associative polymers).
 
    *For graduate students*: The Yasuda exponent connects to the Cole-Davidson
    parameter in dielectric relaxation and the stretched exponential :math:`\beta` in KWW
-   relaxation. Lower :math:`a` corresponds to more exponential (single-mode)
-   relaxation; higher :math:`a` corresponds to stretched relaxation.
+   relaxation. Lower :math:`a` corresponds to stretched relaxation; higher
+   :math:`a` corresponds to more exponential (single-mode) relaxation.
 
-   *For practitioners*: Sharp transitions (low :math:`a`) can cause processing
-   instabilities. If :math:`a < 1.5`, consider whether sudden viscosity drops
+   *For practitioners*: Sharp transitions (high :math:`a`) can cause processing
+   instabilities. If :math:`a` reaches its upper bound, consider whether sudden viscosity drops
    might cause flow instabilities or poor coating uniformity.
 
 **Relaxation Time (** :math:`\lambda` **)**:
@@ -359,7 +359,7 @@ Material Classification
      - Material Behavior
      - Typical Materials
      - Processing Implications
-   * - Low a, high :math:`\eta_0/\eta_\infty`
+   * - a at upper bound, high :math:`\eta_0/\eta_\infty`
      - Sharp transition, breakable network
      - Wormlike micelles, associative gels
      - Shear-banding risk, flow instabilities
@@ -367,7 +367,7 @@ Material Classification
      - Standard polymer behavior
      - Linear polymer solutions, melts
      - Predictable processing, stable flow
-   * - High a, high :math:`\eta_0`
+   * - Low a, high :math:`\eta_0`
      - Broad relaxation spectrum
      - Branched polymers, blends
      - Wide processing window, forgiving
@@ -504,11 +504,11 @@ Troubleshooting
      - Possible Cause
      - Solution
    * - a → 0 (lower bound)
-     - Near-yield behavior
+     - Very broad transition
      - Try Herschel-Bulkley; check for yield stress
-   * - a → upper bound
-     - Effectively Newtonian
-     - Use Carreau or simpler model
+   * - a → 2 (upper bound)
+     - Carreau limit, or a sharper transition
+     - Use Carreau (one parameter fewer)
    * - :math:`\lambda` poorly constrained
      - Transition outside data range
      - Extend shear rate range
@@ -627,13 +627,8 @@ The model is fully JIT-compiled:
 Numerical Stability
 ~~~~~~~~~~~~~~~~~~~
 
-1. **Exponent limiting**: The term :math:`(n-1)/a` is bounded to prevent overflow
-   when :math:`a` is very small.
-
-2. **Log-space fitting**: Internal optimization uses :math:`\log(\eta_0)`,
-   :math:`\log(\eta_\infty)`, :math:`\log(\lambda)` for numerical stability.
-
-3. **Gradient clipping**: JAX gradients are clipped to prevent NaN propagation
+The parameter bounds (:math:`a \geq 0.1`, :math:`n \leq 1`) keep the exponent
+:math:`(n-1)/a` finite. Parameters are fitted on their linear scale.
 
 See Also
 --------

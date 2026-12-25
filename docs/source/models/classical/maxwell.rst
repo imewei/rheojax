@@ -308,7 +308,7 @@ Validity and Assumptions
 - Linear viscoelasticity: yes
 - Small amplitude: yes
 - Isothermal: yes
-- Data/test modes: relaxation, oscillation
+- Data/test modes: relaxation, creep, oscillation, flow curve
 - Additional assumptions: single relaxation time
 
 Limitations
@@ -322,7 +322,7 @@ For creep compliance :math:`J(t) = \gamma(t)/\sigma_0` under constant stress :ma
 
    J(t) = \frac{1}{G} + \frac{t}{\eta} \quad \to \infty \text{ as } t \to \infty
 
-The Maxwell model predicts **linear viscous flow** with no creep recovery, making it:
+The Maxwell model predicts **linear viscous flow**. After unloading only the elastic strain :math:`\sigma_0/G` recovers, making it:
    - **Inappropriate** for viscoelastic solids (rubbers, gels)
    - **Appropriate** for viscoelastic liquids (polymer melts, dilute solutions)
 
@@ -398,7 +398,7 @@ Diagnostic Signatures
 
 - **Peak in** :math:`G''` **at** :math:`\omega \approx 1/\tau`: Characteristic signature of single relaxation time
 - **Slope of log** :math:`G'` **vs log** :math:`\omega` **= 2 at low** :math:`\omega`: Terminal behavior of viscoelastic liquids
-- **Loss tangent**: :math:`\tan\delta = 1/(\omega\tau)` is **monotonically decreasing** (unlike Zener model with minimum)
+- **Loss tangent**: :math:`\tan\delta = 1/(\omega\tau)` is **monotonically decreasing** (unlike the Zener model, which has a maximum)
 
 ----
 
@@ -817,7 +817,7 @@ Model Hierarchy (Simpler → More Complex)
 
 **Level 5: Fractional Maxwell Gel (FMG)**
    - 3 parameters
-   - Power-law relaxation **without** terminal flow (gel-like)
+   - Power-law (gel-like) relaxation at short times, terminal flow at long times (dashpot in series)
    - See :doc:`../fractional/fractional_maxwell_gel`
 
 Diagnostic Tests to Discriminate Models
@@ -833,14 +833,15 @@ Diagnostic Tests to Discriminate Models
    - **Linear slope** (:math:`\alpha < 1`) → Fractional (SpringPot)
 
 **Test 3: Creep-recovery test**
-   - **No recovery** → Maxwell (pure liquid)
-   - **Partial recovery** → Zener, Burgers (viscoelastic solid)
+   - **Only instantaneous recoil** :math:`\sigma_0/G` → Maxwell (liquid)
+   - **Partial, partly delayed recovery** → Burgers (viscoelastic liquid)
+   - **Full recovery, partly delayed** → Zener (viscoelastic solid)
    - **Power-law creep** → Fractional models
 
 **Test 4: Tan** :math:`\delta` **behavior**
    - **Monotonic decrease** with :math:`\omega` → Maxwell
-   - **Minimum** in tan :math:`\delta` → Zener
-   - **Constant** tan :math:`\delta` → Critical gel (FMG with :math:`\alpha \approx 0.5`)
+   - **Maximum** in tan :math:`\delta` → Zener
+   - **Constant** tan :math:`\delta` → Critical gel (SpringPot)
 
 Connection to Advanced Models
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -951,13 +952,13 @@ Time-Temperature Superposition
    from rheojax.models import Maxwell
    from rheojax.transforms import Mastercurve
 
-   # Create master curve at reference temperature
-   mc = Mastercurve(reference_temp=170, method='wlf', C1=17.44, C2=51.6)
+   # Create master curve at reference temperature (kelvin)
+   mc = Mastercurve(reference_temp=443.15, method='wlf', C1=17.44, C2=51.6)
    master_data, shifts = mc.transform(multi_temp_datasets)
 
    # Fit Maxwell to extended frequency range
    model = Maxwell()
-   model.fit(master_data.omega, master_data.G_star)
+   model.fit(master_data.x, master_data.y, test_mode='oscillation')
 
 See Also
 --------

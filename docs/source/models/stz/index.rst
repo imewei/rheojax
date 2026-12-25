@@ -19,7 +19,7 @@ Quick Reference
      - Parameters
      - Use Case
    * - :doc:`stz_conventional`
-     - 5-7 (G, :math:`\sigma_y`, :math:`\chi`, :math:`\tau_0`, :math:`\varepsilon_0`, ...)
+     - 7 (minimal), 8 (standard) or 10 (full) (G, :math:`\sigma_y`, :math:`\chi`, :math:`\tau_0`, :math:`\varepsilon_0`, ...)
      - Amorphous solids, metallic glasses, granular materials
 
 
@@ -38,7 +38,7 @@ Zones—that rearrange cooperatively under stress.
 - **Two-state model**: STZs exist in (+) and (-) orientations relative to shear
 - **Effective temperature**: Configurational disorder tracked by :math:`\chi` (chi)
 - **Rate-dependent**: Thermal activation + mechanical driving
-- **Disorder dynamics**: :math:`\chi` evolves with plastic strain and aging
+- **Disorder dynamics**: :math:`\chi` evolves with plastic work
 
 **Materials described by STZ:**
 
@@ -78,23 +78,22 @@ where :math:`\Gamma` is the transition rate and :math:`\varepsilon_0` is strain 
 The configurational disorder is characterized by an effective temperature :math:`\chi` that:
 
 - **Increases** under plastic deformation (disorder created by rearrangements)
-- **Decreases** during aging (structural relaxation toward equilibrium)
+- **Decreases** during aging in the theory (not implemented: :math:`\chi` is constant at rest)
 - **Governs STZ density**: More STZs at higher :math:`\chi` (more disordered states)
 
 The evolution of :math:`\chi` is governed by:
 
 .. math::
 
-   \dot{\chi} = \frac{\chi_{ss}(\dot{\gamma}) - \chi}{\tau_\chi} + \frac{\text{energy from STZ flips}}{\text{specific heat}}
+   \dot{\chi} = \frac{\sigma \dot{\varepsilon}^{pl}}{c_0 \sigma_y} (\chi_\infty - \chi)
 
 **Steady-State Flow:**
 
 At steady state, the STZ model predicts:
 
-- **Yield stress**: :math:`\sigma_y` emerges from the competition between creation and
-  annihilation of STZs
-- **Rate dependence**: Logarithmic or power-law depending on regime
-- **Temperature sensitivity**: Arrhenius activation for thermal STZ flips
+- **No true yield stress**: the stress is Newtonian as :math:`\dot{\gamma} \to 0`;
+  :math:`\sigma_y` sets the stress scale
+- **Rate dependence**: :math:`\sinh^{-1}` law, logarithmic at high rates
 
 
 Key Parameters
@@ -112,10 +111,10 @@ Key Parameters
      - G0
      - Pa
      - Elastic stiffness
-   * - Yield stress
+   * - Yield stress scale
      - :math:`\sigma_y`
      - Pa
-     - Threshold for plastic flow
+     - Stress scale of the :math:`\sinh^{-1}` flow law
    * - Effective temp.
      - :math:`\chi`
      - —
@@ -139,11 +138,11 @@ Model Predictions
 
 **Flow Curve:**
 
-The STZ model predicts rate-dependent yield stress behavior:
+The steady stress is
+:math:`\sigma = \sigma_y \sinh^{-1}[\dot{\gamma}\tau_0 e^{e_Z/\chi_\infty}/(2\varepsilon_0)]`:
 
-- **Low rates**: Yield stress :math:`\sigma_y` (athermal limit)
-- **Intermediate rates**: Logarithmic strengthening :math:`\sigma \sim \sigma_y + A \cdot \ln(\dot{\gamma})`
-- **High rates**: Power-law or saturation
+- **Low rates**: Newtonian, :math:`\sigma \propto \dot{\gamma}`
+- **High rates**: Logarithmic strengthening, :math:`\sigma \sim \sigma_y \ln(\dot{\gamma})`
 
 **Transient Response:**
 

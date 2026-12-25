@@ -184,9 +184,16 @@ nonlinear stress response.
 
 **Physical effects:**
 
-- **Bounded extensional viscosity:** The Trouton ratio remains finite even
-  at high extension rates (resolves the Hookean singularity at
+- **Bounded extensional viscosity:** In these equations the Trouton ratio remains
+  finite at high extension rates (no Hookean singularity at
   :math:`\dot\varepsilon = k_d/2`)
+
+  .. warning::
+
+     ``predict_uniaxial_extension`` is bounded only for ``breakage="bell"`` with
+     ``stress_type="fene"``. With constant breakage it applies :math:`f` to the Hookean
+     steady state, which still diverges at :math:`\dot\varepsilon = k_d/2`.
+
 - **Strain hardening:** Stress increases super-linearly with strain
 - **Large** :math:`L_{\max}` **recovers linear:** At :math:`L_{\max} \to \infty`,
   FENE-P reduces to the linear Hookean model
