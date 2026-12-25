@@ -203,6 +203,8 @@ Files: `rheojax/utils/spp_kernels.py`, `rheojax/transforms/spp_decomposer.py`,
 - A reversal is a change of sign of the rate, counted once, also when it falls
   on a sample, on a run of zeros or on the closing sample. A zero without a
   change of sign is not one. `dynamic_yield_stress` follows this too. **[call]**
+- The harmonics follow the accumulated drive phase, since the numerical path
+  accepts a frequency per sample. **[call]**
 - The fit uses at most one unknown per two samples, so that the noise can be
   measured on short records. **[call]**
 - `G_cage` becomes a number. The old per-sample array is kept under the new key
@@ -278,9 +280,11 @@ and at 10.04 when it is 0.15 (flow curve 10.05).
   `nu = (sqrt(w^2 + 4d) + w)/2` in units of `sigma_c`, with `d <= alpha`. Use at
   least `sigma_c*(1 + 12*nu)`, following the creep rule (`creep_sigma_max`). LAOS
   uses the peak rate.
-- Step: startup, relaxation, LAOS and creep keep `C + 2N <= 0.9`, where `C` is the
-  Courant number and `N = D*dt_sub/ds^2`. Separate limits are not enough:
-  prototype runs with `C + 2N` of 1.10 and 1.22 blew up. **[call]**
+- Step: startup, relaxation, LAOS and creep keep `C + 3N <= 0.9`, where `C` is
+  the Courant number and `N = D*dt_sub/ds^2`. Separate limits are not enough,
+  and the tail flux below can double the exchange at a face. **[call]**
+- SAOS raises when the step cap leaves fewer than 100 steps per period, because
+  the moduli would be aliased. **[call]**
 - Yield sink: apply transport first, then yielding as a separate stage that
   removes the exact fraction `1 - exp(-dt_sub/tau)` and reinjects it. The
   activity uses a matching factor, chosen so that the split step keeps the
