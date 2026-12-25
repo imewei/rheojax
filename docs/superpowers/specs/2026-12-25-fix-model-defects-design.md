@@ -71,11 +71,12 @@ Law, the one SAOS already uses:
   `sigma_M(0+)`. The `eta_inf*gdot` part has already vanished. **[call]**
 - Creep: `gdot = (sigma_0 - sigma_M)/eta_inf`, with `sigma_M(0) = 0`. The strain
   starts at 0 and reaches the elastic strain over the retardation time, instead
-  of jumping. The step must be implicit in `sigma_M`, because the equation is
-  stiff for small `eta_inf`. Structure is driven by the total rate, as in
-  startup, integrated within the step so that the fast initial transient counts
-  even when the step is longer than it. This replaces the present creep law, which tracks `sigma_0/G(lam)`
-  separately and drives structure by the viscous rate. **[call]**
+  of jumping. The equation is
+  stiff for small `eta_inf`, so an implicit adaptive ODE solver integrates
+  stress, structure and strain together, for both closures and any sign of
+  the load. Structure is driven by the total rate, as in startup. This replaces
+  the present creep law, which tracks `sigma_0/G(lam)` separately and drives
+  structure by the viscous rate. Creep fits get slower. **[call]**
 - Consequence for the docs: with `c > 1` and small `eta_inf`, the fast initial
   strain itself breaks structure down (as `eta_inf^(1-c)`), just as a fast
   startup does.
@@ -199,6 +200,11 @@ Files: `rheojax/utils/spp_kernels.py`, `rheojax/transforms/spp_decomposer.py`,
   noise: read it from a fit with a constant and all harmonics that stand out
   from the residual, because the existing reconstruction keeps odd harmonics
   only. Use the measured strain and rate when the data has them.
+- A reversal is a change of sign of the rate, counted once, also when it falls
+  on a sample, on a run of zeros or on the closing sample. A zero without a
+  change of sign is not one. `dynamic_yield_stress` follows this too. **[call]**
+- The fit uses at most one unknown per two samples, so that the noise can be
+  measured on short records. **[call]**
 - `G_cage` becomes a number. The old per-sample array is kept under the new key
   `G_apparent`, and the plotter uses that key. This is a breaking change to the
   output. **[call]**
@@ -300,6 +306,9 @@ and at 10.04 when it is 0.15 (flow curve 10.05).
     `r = (sqrt(4*alpha - 1) - 1)/2` and `d = r^2`, the density is proportional
     to `r + 1 - |s|` for `|s| <= 1` and to `r*exp(-(|s| - 1)/r)` beyond.
   - `alpha <= 0.5`: the present narrow, frozen state.
+- Known limit: the grid does not hold the resting state for `alpha` just above
+  0.5; activity decays when the drive is zero or slow. `predict` warns for
+  `0.5 < alpha < 0.65`, and the docs say so. Unresolved. **[call]**
 - Consequence: the starting state jumps at `alpha = 0.5`, so transient fits that
   cross it see a kink. The docs say so. Reference data in `tests/models/hl` are
   regenerated only where this change explains the difference.
@@ -347,8 +356,9 @@ Solve for the strain that keeps the stress at `sigma_0`:
   `G_inf*gamma_c*sqrt(pi)/2 = 0.0806 Pa`, and a maximum of
   `G(0)*gamma_c*sqrt(pi)/2 = 38.4 Pa`. At or above the maximum no solution
   exists, so raise `ValueError` stating the limit.
-- During a fit such a trial point is a rejected point, not a crash. The creep
-  residual in `rheojax/models/itt_mct/_base.py` handles this.
+- During a fit such a trial point must not crash or distort the derivatives.
+  The creep residual in `rheojax/models/itt_mct/_base.py` continues smoothly
+  past the limit; the fitted result must be below it.
 - The default `sigma_applied = 1.0 Pa` is above yield at default parameters, so
   default creep results change. This is a breaking change.
 
