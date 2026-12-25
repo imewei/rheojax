@@ -193,7 +193,8 @@ Files: `rheojax/utils/spp_kernels.py`, `rheojax/transforms/spp_decomposer.py`,
 
 - Average each over the half cycles between flow reversals. The peak is the
   largest |stress|; the slope is taken at the first zero crossing along the flow. The peak must not be biased upward by
-  noise, for example by reading it from the harmonic reconstruction.
+  noise: read it from a fit with a constant and all harmonics, because the
+  existing reconstruction keeps odd harmonics only.
 - `G_cage` becomes a number. The old per-sample array is kept under the new key
   `G_apparent`, and the plotter uses that key. This is a breaking change to the
   output. **[call]**
@@ -231,7 +232,8 @@ Files: `rheojax/models/itt_mct/schematic.py`, `_kernels.py`,
 - Remove `solve_laos_trajectory`, `f12_volterra_laos_rhs` and `laos_max_step`
   once nothing uses them, including the call in `precompile`.
 - One helper returns the stress prefactor (`G_inf` or the microscopic value),
-  and every protocol uses it, SAOS included.
+  and every protocol uses it, SAOS included. With the microscopic value, `G_inf`
+  has no effect, so fits hold it. **[call]**
 
 Acceptance: small-amplitude LAOS matches SAOS within 1%; a direct quadrature of
 the integral agrees within 1% at strain amplitudes of 1 and 5 times `gamma_c`;
@@ -266,7 +268,7 @@ and at 10.04 when it is 0.15 (flow curve 10.05).
   `nu = (sqrt(w^2 + 4d) + w)/2` in units of `sigma_c`, with `d <= alpha`. Use at
   least `sigma_c*(1 + 12*nu)`, following the creep rule (`creep_sigma_max`). LAOS
   uses the peak rate.
-- Step: startup, relaxation and LAOS keep `C + 2N <= 0.9`, where `C` is the
+- Step: startup, relaxation, LAOS and creep keep `C + 2N <= 0.9`, where `C` is the
   Courant number and `N = D*dt_sub/ds^2`. Separate limits are not enough:
   prototype runs with `C + 2N` of 1.10 and 1.22 blew up. **[call]**
 - Yield sink: apply transport first, then yielding as a separate stage that
