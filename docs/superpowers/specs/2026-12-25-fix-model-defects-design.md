@@ -205,7 +205,9 @@ Files: `rheojax/utils/spp_kernels.py`, `rheojax/transforms/spp_decomposer.py`,
   change of sign is not one. `dynamic_yield_stress` follows this too. **[call]**
 - The harmonics follow the accumulated drive phase, since the numerical path
   accepts a frequency per sample. When it varies, each cycle is fitted on its
-  own and the metrics are averaged. **[call]**
+  own and the metrics are averaged. When it changes by more than 1% within a
+  cycle, the yield stress at reversal and `G_cage` are undefined: NaN and a
+  warning. **[call]**
 - The fit uses at most one unknown per two samples, so that the noise can be
   measured on short records. **[call]**
 - `G_cage` becomes a number. The old per-sample array is kept under the new key
