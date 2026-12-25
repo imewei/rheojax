@@ -204,7 +204,8 @@ Files: `rheojax/utils/spp_kernels.py`, `rheojax/transforms/spp_decomposer.py`,
   on a sample, on a run of zeros or on the closing sample. A zero without a
   change of sign is not one. `dynamic_yield_stress` follows this too. **[call]**
 - The harmonics follow the accumulated drive phase, since the numerical path
-  accepts a frequency per sample. **[call]**
+  accepts a frequency per sample. When it varies, each cycle is fitted on its
+  own and the metrics are averaged. **[call]**
 - The fit uses at most one unknown per two samples, so that the noise can be
   measured on short records. **[call]**
 - `G_cage` becomes a number. The old per-sample array is kept under the new key
