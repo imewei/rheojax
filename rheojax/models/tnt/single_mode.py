@@ -682,8 +682,10 @@ class TNTSingleMode(TNTBase):
             return self._variant_flow_curve_internal(X_jax, G, tau_b, eta_s, vp)
 
         elif mode == "oscillation":
-            # All TNT variants linearize to Maxwell in SAOS
-            G_prime, G_double_prime = tnt_saos_moduli_vec(X_jax, G, tau_b, eta_s)
+            # All TNT variants linearize to Maxwell in SAOS; slip scales the modulus
+            G_prime, G_double_prime = tnt_saos_moduli_vec(
+                X_jax, G * (1.0 - self._xi), tau_b, eta_s
+            )
             return jnp.column_stack([G_prime, G_double_prime])
 
         elif mode == "startup":
@@ -925,8 +927,8 @@ class TNTSingleMode(TNTBase):
         """Predict SAOS storage and loss moduli.
 
         In the linear regime, TNT reduces to single-mode Maxwell:
-        G'(ω) = G·(ωτ_b)²/(1+(ωτ_b)²)
-        G''(ω) = G·(ωτ_b)/(1+(ωτ_b)²) + η_s·ω
+        G'(ω) = G·(1-ξ)·(ωτ_b)²/(1+(ωτ_b)²)
+        G''(ω) = G·(1-ξ)·(ωτ_b)/(1+(ωτ_b)²) + η_s·ω
 
         Parameters
         ----------
@@ -941,7 +943,9 @@ class TNTSingleMode(TNTBase):
             (G', G'') if return_components=True, else |G*|
         """
         w = jnp.asarray(omega, dtype=jnp.float64)
-        G_prime, G_double_prime = tnt_saos_moduli_vec(w, self.G, self.tau_b, self.eta_s)
+        G_prime, G_double_prime = tnt_saos_moduli_vec(
+            w, self.G * (1.0 - self._xi), self.tau_b, self.eta_s
+        )
 
         if return_components:
             return np.asarray(G_prime), np.asarray(G_double_prime)
@@ -1841,7 +1845,7 @@ class TNTSingleMode(TNTBase):
     ) -> tuple[np.ndarray, np.ndarray]:
         """Get relaxation modulus G(t).
 
-        For single-mode TNT: G(t) = G·exp(-t/τ_b)
+        For single-mode TNT: G(t) = G·(1-ξ)·exp(-t/τ_b)
 
         Parameters
         ----------
@@ -1862,7 +1866,7 @@ class TNTSingleMode(TNTBase):
                 n_points,
             )
 
-        G_t = self.G * np.exp(-t / self.tau_b)
+        G_t = self.G * (1.0 - self._xi) * np.exp(-t / self.tau_b)
         return t, G_t
 
     def extract_laos_harmonics(

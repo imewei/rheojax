@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `GeneralizedMaxwell.fit_bayesian`: the convergence warning now suggests fewer modes when more than one mode is sampled.
 
+### Fixed
+
+- `TNTSingleMode` with slip (`xi > 0`): SAOS predictions and fits and `get_relaxation_spectrum` now use the linear modulus `G*(1 - xi)`, consistent with the flow curve, startup and relaxation. A modulus fitted to SAOS data with `xi > 0` is now larger by `1/(1 - xi)`. Results with `xi = 0` do not change.
+
 ## [0.7.2] - 2026-12-24
 
 ### Added

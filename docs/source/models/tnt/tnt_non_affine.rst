@@ -44,7 +44,7 @@ Quick Reference
   - Non-zero second normal stress difference :math:`N_2 \neq 0` (negative for :math:`\xi > 0`)
   - Normal stress ratio: :math:`N_2/N_1 = -\xi/2` (Johnson-Segalman relation)
   - Shear-thinning flow curve for :math:`\xi > 0`, even with constant breakage
-  - Linear response scaled by :math:`1-\xi` in theory; the RheoJAX SAOS prediction omits this factor (see `SAOS Response`_)
+  - Linear response scaled by :math:`1-\xi` (see `SAOS Response`_)
   - Slip parameter controls degree of non-affine deformation
 
 **Notation Guide:**
@@ -497,14 +497,13 @@ of the constitutive equation are therefore the base TNT moduli multiplied by :ma
 
    G''(\omega) &= G(1-\xi) \frac{\omega\tau_b}{1 + (\omega\tau_b)^2} + \eta_s \omega
 
-.. warning::
+SAOS data alone determine only the product :math:`G(1-\xi)`. With :math:`\xi` set in the
+constructor, a RheoJAX fit returns :math:`G` itself.
 
-   **The RheoJAX SAOS prediction omits the factor** :math:`1-\xi`. ``predict_saos`` and
-   ``test_mode='oscillation'`` use the base TNT formula for every :math:`\xi`, whereas the flow
-   curve, startup, creep, relaxation and LAOS calculations include the slip. For :math:`\xi > 0`
-   the predicted :math:`|\eta^*|` at low frequency is therefore larger than the predicted
-   zero-shear viscosity. A modulus :math:`G_{SAOS}` fitted to SAOS data corresponds to
-   :math:`G(1-\xi)`: use :math:`G = G_{SAOS}/(1-\xi)` in the other protocols.
+.. versionchanged:: 0.7.3
+   ``predict_saos``, ``test_mode='oscillation'`` and ``get_relaxation_spectrum`` include the
+   factor :math:`1-\xi`. Earlier versions omitted it, so a modulus fitted to SAOS data with
+   :math:`\xi > 0` was too small by that factor.
 
 Relaxation
 ~~~~~~~~~~
@@ -667,7 +666,7 @@ Regimes and Behavior
 3. **Compression in gradient direction**: :math:`S_{yy} < 1` at steady state
 4. **Shear thinning and startup overshoot**: Both absent for :math:`\xi = 0`
 5. **Same relaxation time**: Stress decays with :math:`\tau_b` after cessation
-6. **Same SAOS (in RheoJAX implementation only)**: Moduli use the base TNT formula
+6. **Lower SAOS moduli**: Reduced by the factor :math:`1-\xi`, with the same frequency dependence
 
 What You Can Learn
 ------------------
@@ -688,7 +687,7 @@ Fitting the TNT Non-Affine model to experimental data provides:
 **From SAOS (** :math:`G', G''` **vs.** :math:`\omega` **):**
 
 1. **Bond lifetime (τ_b)**: Same interpretation as base TNT
-2. **Network modulus**: The fitted value corresponds to :math:`G(1-\xi)`, because the RheoJAX SAOS formula omits the slip
+2. **Network modulus**: The fit gives :math:`G` for the chosen :math:`\xi`; the data determine only :math:`G(1-\xi)`
 
 **From startup and creep:**
 
@@ -762,7 +761,7 @@ Create TNT Non-Affine model by setting :math:`\xi > 0`:
 
 All 6 protocols are supported:
 
-- **OSCILLATION**: Uses base TNT formula (ξ-independent in current implementation)
+- **OSCILLATION**: Analytical, with modulus :math:`G(1-\xi)`
 - **RELAXATION**: ODE integration from the steady pre-shear state
 - **STARTUP**: ODE integration with Gordon-Schowalter derivative
 - **FLOW_CURVE**: Steady state of the slip equations (shear thinning for :math:`\xi > 0`)
@@ -799,7 +798,7 @@ Fitting Guidance
 
       model = TNTSingleMode(xi=0.0)  # Start with ξ=0
       model.fit(omega, G_star, test_mode='oscillation')
-      G_saos = model.G  # corresponds to G*(1 - xi)
+      G_linear = model.G  # equals G*(1 - xi), because this fit uses xi=0
       tau_b_init = model.tau_b
       eta_s_init = model.eta_s
 
@@ -810,7 +809,7 @@ Fitting Guidance
    .. code-block:: python
 
       xi_estimate = -2 * np.mean(N2 / N1)  # Average over Wi > 1
-      G_init = G_saos / (1 - xi_estimate)
+      G_init = G_linear / (1 - xi_estimate)
 
 3. **Step 3: Fit with fixed ξ or let ξ vary**
 
@@ -1185,8 +1184,7 @@ to the same data:
 
    (G\tau_b)^{(\xi > 0)} = \frac{(G\tau_b)^{(\xi = 0)}}{1-\xi}
 
-Keep this in mind when comparing parameters from different model variants. It does not apply
-to RheoJAX SAOS fits, which omit the slip (see `SAOS Response`_).
+Keep this in mind when comparing parameters from different model variants.
 
 Failure Mode: Wall Slip
 -----------------------
