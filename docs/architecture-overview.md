@@ -206,7 +206,7 @@ Models handle three input formats:
 | `spp_decomposer` | SPP LAOS decomposition |
 | `prony_conversion` | Spectrum → Prony (Generalized Maxwell) |
 | `spectrum_inversion` | Inverse Laplace → relaxation spectrum |
-| `srfs` | Stress Relaxation From SAOS |
+| `srfs` | Strain-Rate Frequency Superposition |
 | `cox_merz` | Cox-Merz superposition (SAOS → flow) |
 | `lve_envelope` | Linear viscoelastic envelope |
 | `mutation_number` | TTT diagram mutation numbers |

@@ -546,10 +546,10 @@ The 2 IKH Models
    - Structure builds up at rest, breaks down under shear
    - Use for: Drilling muds, waxy crude oils
 
-2. **MLIKH** (ML-enhanced IKH) — Machine learning augmented
+2. **MLIKH** (Multi-Lambda IKH) — Several thixotropic timescales
 
-   - Neural network-enhanced constitutive relations
-   - Use for: Complex thixotropic behavior
+   - Parallel modes, each with its own structure parameter
+   - Use for: Thixotropic materials with a spectrum of restructuring times
 
 **For detailed equations**: :doc:`/models/ikh/mikh`
 
@@ -683,10 +683,10 @@ The 2 FIKH Models
    - Power-law memory captures long-time relaxation tails
    - Use for: Waxy crude oils, drilling muds with complex aging
 
-2. **FMLIKH Local** — Fractional Modified Leonov IKH
+2. **FMLIKH Local** — Fractional Multi-Layer IKH
 
-   - Extended fractional variant with Leonov constitutive equation
-   - Use for: Highly nonlinear thixotropic materials
+   - Several viscoelastic modes with shared yield and thixotropy parameters
+   - Use for: Materials with a relaxation spectrum and power-law structural memory
 
 **For detailed equations**: :doc:`/models/fikh/fmlikh`
 

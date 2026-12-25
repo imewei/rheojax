@@ -79,7 +79,7 @@ Key Skills You'll Develop
    # Inspect results
    print(f"G0 = {model.parameters.get_value('G0'):.3e} Pa")
    print(f"eta = {model.parameters.get_value('eta'):.3e} Pa·s")
-   print(f"tau = {model.parameters.get_value('G0') / model.parameters.get_value('eta'):.2f} s")
+   print(f"tau = {model.parameters.get_value('eta') / model.parameters.get_value('G0'):.2f} s")
 
 **2. Model Selection Decision Tree**
 

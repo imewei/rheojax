@@ -30,10 +30,9 @@ Telechelic polymers with two distinct chain populations:
 
 **Key Characteristics:**
 
-- Non-monotonic viscosity with shear rate
-- Shear thickening at moderate rates (loop-to-bridge conversion)
-- Shear thinning at high rates (bridge breakage dominates)
-- Stress overshoot in startup flows with possible initial thickening
+- Zero-shear viscosity plateau, then shear thinning (force-dependent bridge breakage)
+- No shear thickening: the bridge fraction never exceeds its rest value in shear
+- Stress overshoot in startup flows at high rates
 
 **Parameters (6):**
 
@@ -74,8 +73,8 @@ Telechelic polymers with two distinct chain populations:
 
 All six protocols supported:
 
-- ``FLOW_CURVE``: Non-monotonic viscosity with thickening then thinning
-- ``STARTUP``: Stress overshoot with transient thickening
+- ``FLOW_CURVE``: Viscosity plateau, then shear thinning
+- ``STARTUP``: Stress overshoot at high rates
 - ``CREEP``: Population evolution under constant stress
 - ``RELAXATION``: Bridge-to-loop conversion during stress decay
 - ``OSCILLATION``: Linear viscoelasticity (SAOS)
@@ -198,8 +197,8 @@ the stress relaxation of the bridges.
 Under flow, this balance is perturbed:
 
 - **Flow convection** stretches bridges, increasing :math:`k_{off}` (force-dependent detachment)
-- **Strain** can promote loop-to-bridge conversion (geometric effect)
-- **Non-monotonic viscosity** results: thickening at moderate rates (more bridges), thinning at high rates (bridge breakage dominates)
+- **Association** stays at the constant rate :math:`1/\tau_a`, so the bridge fraction can only fall
+- **Shear thinning** results, from fewer bridges and faster conformation relaxation
 
 Historical Context
 -----------------------------------------------------------
@@ -214,9 +213,9 @@ The model was introduced by:
 
 The model is particularly important for understanding:
 
-- Shear thickening in associating polymers (e.g., paint thickeners)
-- Flow-induced structuring in telechelic networks
-- Stress overshoot and transient thickening
+- Shear thinning in associating polymers (e.g., paint thickeners)
+- Flow-induced loss of bridges in telechelic networks
+- Stress overshoot in startup
 - Nonlinear rheology of flower micelle networks
 
 Key Features
@@ -248,13 +247,11 @@ Population kinetics and conformation evolution are fully coupled:
 - :math:`\mathbf{S}` controls :math:`k_{off}` (through force dependence)
 - Both evolve simultaneously under flow
 
-**Non-Monotonic Viscosity:**
+**Shear-Thinning Viscosity:**
 
-At low rates: :math:`\dot{\gamma} \tau_a \sim 1` promotes loop-to-bridge conversion → viscosity increases.
+At low rates the viscosity is constant, :math:`\eta_0 = G f_{B,eq}\tau_b + \eta_s`.
 
-At high rates: :math:`\dot{\gamma} \tau_b \sim 1` and :math:`\text{tr}(\mathbf{S}) \gg 3` → bridge breakage dominates → viscosity decreases.
-
-The viscosity maximum occurs at :math:`\dot{\gamma}^* \sim \frac{1}{\nu \tau_b}`.
+Above :math:`\dot{\gamma}^* \sim \frac{1}{\nu \tau_b}`, bridges stretch and break faster → viscosity decreases.
 
 ----
 
@@ -344,17 +341,20 @@ where:
 
 Solvent contributes Newtonian viscosity :math:`2\eta_s \mathbf{D}`.
 
-Shear-Induced Association
+Effect of Flow on the Bridge Fraction
 -----------------------------------------------------------
 
-Flow stretches bridges, which has two effects:
+Flow stretches bridges, so :math:`\text{tr}(\mathbf{S})` rises and :math:`k_{off}`
+increases exponentially (Bell's theory). The association rate :math:`1/\tau_a` is
+constant. In shear the Bell factor satisfies :math:`b(\mathbf{S}) \ge 1`, so
+:math:`f_B \le f_{B,eq}` at every rate: flow can only deplete bridges.
 
-1. **Force-dependent detachment**: High :math:`\text{tr}(\mathbf{S})` increases :math:`k_{off}` exponentially (Bell's theory)
-2. **Geometric promotion of bridging**: Shear separates micelles, increasing the probability that a detached chain reattaches to a different micelle (not yet captured in mean-field model)
+.. note::
 
-At moderate Weissenberg numbers (:math:`\dot{\gamma} \tau_a \sim 1`), the second effect dominates → :math:`f_B` increases above :math:`f_{B,eq}` → shear thickening.
-
-At high Weissenberg numbers (:math:`\dot{\gamma} \tau_b \sim 1` and :math:`\text{tr}(\mathbf{S}) \gg 3`), force-dependent detachment dominates → :math:`f_B` decreases → shear thinning.
+   **The model does not predict shear thickening.** Real telechelic solutions can
+   thicken at moderate rates, for example because shear separates micelles and turns
+   loops into bridges. That mechanism needs an association rate that increases with
+   flow, which this mean-field model does not include.
 
 Force-Dependent Dissociation (Bell Theory)
 -----------------------------------------------------------
@@ -576,11 +576,18 @@ Viscosity is:
 
    \eta(\dot{\gamma}) = \frac{\sigma_{xy}^{ss}}{\dot{\gamma}} = \frac{G f_B^{ss} S_{xy}^{ss}}{\dot{\gamma}} + \eta_s
 
-**Non-monotonic behavior:**
+Substituting :math:`k_{off,0} = (1 - f_{B,eq})/(f_{B,eq}\tau_a)` into the first equation gives
 
-- Low :math:`\dot{\gamma}`: :math:`f_B^{ss} > f_{B,eq}` (shear thickening)
-- High :math:`\dot{\gamma}`: :math:`f_B^{ss} < f_{B,eq}` (shear thinning from force-dependent detachment)
-- Maximum at :math:`\dot{\gamma}^* \sim \frac{1}{\nu \tau_b}`
+.. math::
+
+   f_B^{ss} = \frac{f_{B,eq}}{f_{B,eq} + (1 - f_{B,eq})\, b(\mathbf{S}^{ss})} \le f_{B,eq}
+
+**Behavior:**
+
+- :math:`b \ge 1` in shear, so the viscosity never exceeds :math:`\eta_0` (no shear thickening)
+- Low :math:`\dot{\gamma}`: :math:`f_B^{ss} \approx f_{B,eq}`, Newtonian plateau
+- High :math:`\dot{\gamma}`: :math:`f_B^{ss} < f_{B,eq}`, shear thinning from force-dependent detachment
+- :math:`\tau_a` cancels: the flow curve carries no information about it
 
 Startup Transient
 -----------------------------------------------------------
@@ -593,9 +600,8 @@ For step strain rate :math:`\dot{\gamma}` applied at :math:`t = 0`:
 
 **Stress overshoot:** Occurs when :math:`d\sigma_{xy}/dt = 0` before steady state.
 
-**Transient thickening:** If :math:`f_B(t)` increases faster than :math:`S_{xy}(t)` initially, stress can exceed the final steady-state value before the overshoot.
-
-This is a signature of loop-to-bridge conversion under flow.
+It comes from accelerated detachment (:math:`b > 1`) and the resulting loss of bridges.
+:math:`f_B(t)` falls from :math:`f_{B,eq}` and never rises above it.
 
 Bridge Recovery During Relaxation
 -----------------------------------------------------------
@@ -748,12 +754,9 @@ Controlled by:
 - Micelle density (higher → shorter :math:`\tau_a`)
 - Chain flexibility (stiffer → longer :math:`\tau_a`)
 
-**Fitting:** Determines the rate of shear thickening. Compare transient startup at different :math:`\dot{\gamma}`:
-
-- If thickening occurs at :math:`t \sim \tau_a`, association is being probed
-- Faster thickening → shorter :math:`\tau_a`
-
-Also affects the width of the thickening regime in the flow curve.
+**Fitting:** Needs nonlinear transients: startup at :math:`\dot{\gamma}\tau_b \gtrsim 1`,
+or recovery after strong shear. :math:`\tau_a` cancels from the steady flow curve and
+from SAOS, so neither can determine it.
 
 **Typical values:**
 
@@ -787,7 +790,7 @@ where :math:`a` is the monomer size.
 **Fitting:** Controls the onset of shear thinning:
 
 - High :math:`\nu` → steep increase in :math:`k_{off}` with extension → early thinning
-- Low :math:`\nu` → weak force dependence → extended thickening regime
+- Low :math:`\nu` → weak force dependence → extended Newtonian plateau
 
 **Experimental signature:** Slope of :math:`\log(\eta)` vs :math:`\log(\dot{\gamma})` in the thinning regime:
 
@@ -936,11 +939,12 @@ Force-dependent detachment follows exponential form. Neglects:
 - HEUR solutions in dilute to semi-dilute regime
 - Telechelic ionomers with well-defined end-groups
 - Flower micelle networks with two-state kinetics
-- Shear thickening followed by thinning in flow curves
+- Newtonian plateau followed by shear thinning in flow curves
 - Stress overshoot in startup flows
 
 **When NOT to Use:**
 
+- Shear thickening in the data → need a flow-enhanced association rate
 - High extensions (:math:`\text{tr}(\mathbf{S}) > 20`) → need finite extensibility (FENE-type)
 - Shear banding → need spatial (1D) model
 - Multiple relaxation processes → need more species or modes
@@ -968,29 +972,12 @@ Linear Viscoelastic Regime (:math:`\text{Wi} \ll 1`)
 
 **Key prediction:** Storage modulus plateau at high frequency reflects the equilibrium bridge fraction.
 
-Shear Thickening Regime (:math:`\text{Wi}_a \sim 1`, :math:`\text{Wi}_b < 1`)
+Onset of Shear Thinning (:math:`\dot{\gamma}^*`)
 -----------------------------------------------------------
 
-**Conditions:** :math:`\dot{\gamma} \tau_a \sim 1`, extensions are still moderate.
-
-**Mechanism:** Flow promotes loop-to-bridge conversion faster than force-dependent detachment.
-
-**Bridge fraction:** :math:`f_B > f_{B,eq}` (excess bridges).
-
-**Viscosity:** Increases above zero-shear value:
-
-.. math::
-
-   \eta(\dot{\gamma}) > \eta_0 = G f_{B,eq} \tau_b + \eta_s
-
-**Experimental signature:** Positive slope in :math:`\log \eta` vs :math:`\log \dot{\gamma}` plot.
-
-**Material examples:** HEUR at 5-10 wt%, moderate shear rates (10-100 1/s).
-
-Critical Shear Rate (:math:`\dot{\gamma}^*`)
------------------------------------------------------------
-
-**Definition:** Shear rate at which viscosity is maximum.
+**Definition:** Shear rate at which the viscosity falls clearly below :math:`\eta_0`.
+There is no viscosity maximum: :math:`\eta(\dot{\gamma})` never exceeds
+:math:`\eta_0 = G f_{B,eq} \tau_b + \eta_s`.
 
 **Scaling estimate:**
 
@@ -998,17 +985,11 @@ Critical Shear Rate (:math:`\dot{\gamma}^*`)
 
    \dot{\gamma}^* \sim \frac{1}{\nu \tau_b}
 
-**Physical picture:** Balance between:
-
-- Thickening (loop-to-bridge conversion, rate :math:`\sim 1/\tau_a`)
-- Thinning (force-dependent detachment, rate :math:`\sim k_{off,0}\, b(\mathbf{S})`)
-
-At :math:`\dot{\gamma}^*`, extensions are :math:`\text{tr}(\mathbf{S}) \sim 5` to :math:`10`.
-
 **Parameter dependence:**
 
 - Large :math:`\nu` → low :math:`\dot{\gamma}^*` (early onset of thinning)
-- Large :math:`\tau_b` → low :math:`\dot{\gamma}^*` (longer-lived bridges are more sensitive to force)
+- Large :math:`\tau_b` → low :math:`\dot{\gamma}^*` (longer-lived bridges stretch more at a given rate)
+- :math:`\nu \to 0` → Newtonian (no thinning)
 
 Shear Thinning Regime (:math:`\text{Wi}_b \gg 1`)
 -----------------------------------------------------------
@@ -1025,9 +1006,11 @@ Shear Thinning Regime (:math:`\text{Wi}_b \gg 1`)
 
    \eta(\dot{\gamma}) \sim \dot{\gamma}^{-p}
 
-where :math:`p \sim 0.5` to :math:`1` (depends on :math:`\nu`).
+where :math:`p` depends on :math:`\nu`. With the default parameters and
+:math:`\eta_s = 0`, :math:`p > 1` above roughly :math:`\dot{\gamma}\tau_b = 3`, so the
+steady stress passes through a maximum and then decreases.
 
-**Experimental signature:** Negative slope in :math:`\log \eta` vs :math:`\log \dot{\gamma}`, stress plateau or weak increase.
+**Experimental signature:** Negative slope in :math:`\log \eta` vs :math:`\log \dot{\gamma}`; stress maximum if :math:`\eta_s` is small.
 
 **Material examples:** HEUR at high shear (>1000 1/s), approaching :math:`\eta_s`.
 
@@ -1038,15 +1021,16 @@ Startup Transient Behavior
 
 **Overshoot time:** :math:`t_{\text{peak}} \sim \tau_b` (bridge relaxation).
 
-**Overshoot magnitude:** Depends on :math:`\text{Wi}_a`:
+**Overshoot magnitude:** Grows with :math:`\text{Wi}_b = \dot{\gamma}\tau_b`. With the default parameters:
 
-- Low :math:`\text{Wi}_a` (:math:`< 0.1`): Weak overshoot, :math:`\sigma_{\text{peak}} \approx 1.1 \sigma_{ss}`
-- Moderate :math:`\text{Wi}_a` (:math:`\sim 1`): Strong overshoot with transient thickening, :math:`\sigma_{\text{peak}} > 1.5 \sigma_{ss}`
-- High :math:`\text{Wi}_a` (:math:`> 10`): Overshoot returns to steady-state thinning
+- :math:`\text{Wi}_b \le 0.3`: negligible, :math:`\sigma_{\text{peak}} \approx \sigma_{ss}`
+- :math:`\text{Wi}_b = 1`: :math:`\sigma_{\text{peak}} \approx 1.1 \sigma_{ss}`
+- :math:`\text{Wi}_b = 3`: :math:`\sigma_{\text{peak}} \approx 1.6 \sigma_{ss}`
+- :math:`\text{Wi}_b = 10`: :math:`\sigma_{\text{peak}} \approx 3.1 \sigma_{ss}`
 
-**Transient thickening:** If :math:`f_B(t)` increases faster than :math:`S_{xy}(t)` grows, stress can exceed the final value before relaxing to steady state.
-
-This is a signature of loop-to-bridge conversion and distinguishes telechelic networks from simple Maxwell models.
+The stress never exceeds the linear viscoelastic startup curve
+:math:`G f_{B,eq}\tau_b\dot{\gamma}(1 - e^{-t/\tau_b}) + \eta_s\dot{\gamma}`, so there is no
+transient strain hardening or thickening.
 
 Creep Compliance
 -----------------------------------------------------------
@@ -1118,16 +1102,15 @@ Equilibrium Bridge Fraction
 Bridge Lifetime and Association Time
 -----------------------------------------------------------
 
-**From:** Terminal relaxation frequency :math:`\omega_c` (where :math:`G' = G''`) and flow curve thickening regime.
+**From:** Terminal relaxation frequency :math:`\omega_c` (where :math:`G' = G''`) and nonlinear startup or recovery transients.
 
 **Relations:**
 
 .. math::
 
-   \tau_b &\sim \frac{1}{\omega_c} \\
-   \tau_a &\sim \frac{1}{\dot{\gamma}_{\text{thick}}}
+   \tau_b = \frac{1}{\omega_c} \quad (\eta_s = 0)
 
-where :math:`\dot{\gamma}_{\text{thick}}` is the shear rate where thickening begins.
+:math:`\tau_a` has no simple estimate from SAOS or the flow curve; fit it to the transients.
 
 **Interpretation:**
 
@@ -1152,32 +1135,10 @@ Force Sensitivity (Bell Exponent)
 
 **Application:** Predicting failure under high-rate deformation (e.g., extrusion, spraying).
 
-Shear Thickening Amplitude
------------------------------------------------------------
-
-**From:** Maximum viscosity :math:`\eta_{\text{max}}` compared to zero-shear :math:`\eta_0`.
-
-**Relation:**
-
-.. math::
-
-   \frac{\eta_{\text{max}}}{\eta_0} \propto \frac{f_{B,\text{max}}}{f_{B,eq}}
-
-where :math:`f_{B,\text{max}}` is the peak bridge fraction.
-
-**Interpretation:** Amount of excess bridging achievable under flow.
-
-**Dependence:**
-
-- Small :math:`f_{B,eq}` → more loops (:math:`1 - f_{B,eq}`) available for conversion
-- Small :math:`\nu` → sustained thickening (weak force dependence)
-
-**Application:** Optimizing thickening efficiency in coatings, adhesives.
-
 Onset of Shear Thinning
 -----------------------------------------------------------
 
-**From:** Critical shear rate :math:`\dot{\gamma}^*` where :math:`\eta(\dot{\gamma})` is maximum.
+**From:** Critical shear rate :math:`\dot{\gamma}^*` where :math:`\eta(\dot{\gamma})` falls below its plateau.
 
 **Relation:**
 
@@ -1185,11 +1146,11 @@ Onset of Shear Thinning
 
    \dot{\gamma}^* \sim \frac{1}{\nu \tau_b}
 
-**Interpretation:** Transition from association-dominated to detachment-dominated regime.
+**Interpretation:** Rate at which force-dependent detachment becomes significant.
 
 **Application:** Processing windows for molding, extrusion (avoid thinning).
 
-Stress Overshoot and Transient Thickening
+Stress Overshoot
 -----------------------------------------------------------
 
 **From:** Startup experiments at various :math:`\dot{\gamma}`.
@@ -1198,12 +1159,8 @@ Stress Overshoot and Transient Thickening
 
 - Overshoot magnitude: :math:`\sigma_{\text{peak}} / \sigma_{ss}`
 - Overshoot time: :math:`t_{\text{peak}}`
-- Transient thickening: Does :math:`\sigma(t) > \sigma_{ss}` occur?
 
-**Interpretation:**
-
-- Large overshoot → significant population redistribution
-- Transient thickening → loop-to-bridge conversion is fast relative to conformation evolution
+**Interpretation:** A larger overshoot means stronger force-dependent detachment and bridge depletion.
 
 **Application:** Predicting behavior in rapid deformations (printing, dispensing).
 
@@ -1261,8 +1218,8 @@ Steady Shear Flow Curve
 
 **Objective:** Measure :math:`\sigma(\dot{\gamma})` or :math:`\eta(\dot{\gamma})` to observe:
 
-- Shear thickening at moderate :math:`\dot{\gamma}`
-- Viscosity maximum at :math:`\dot{\gamma}^*`
+- Zero-shear plateau
+- Onset of shear thinning at :math:`\dot{\gamma}^*`
 - Shear thinning at high :math:`\dot{\gamma}`
 
 **Protocol:**
@@ -1274,7 +1231,7 @@ Steady Shear Flow Curve
 **Expected features:**
 
 - Zero-shear plateau :math:`\eta_0` at low :math:`\dot{\gamma}`
-- Viscosity peak at :math:`\dot{\gamma}^*`
+- Onset of thinning at :math:`\dot{\gamma}^*`
 - Power-law thinning at high :math:`\dot{\gamma}`
 - High-shear plateau :math:`\eta_\infty = \eta_s`
 
@@ -1290,7 +1247,6 @@ Startup Shear Flow
 **Objective:** Measure transient :math:`\sigma(t)` after step :math:`\dot{\gamma}` to extract:
 
 - Stress overshoot magnitude and time
-- Transient thickening (if :math:`\sigma(t) > \sigma_{ss}` before overshoot)
 - Approach to steady state
 
 **Protocol:**
@@ -1298,12 +1254,11 @@ Startup Shear Flow
 1. Pre-shear at low :math:`\dot{\gamma}` to equilibrate
 2. Rest for time :math:`> 10 \tau_b` (return to :math:`f_B = f_{B,eq}`)
 3. Step to target :math:`\dot{\gamma}`, measure :math:`\sigma(t)` for :math:`t = 0` to :math:`10 \tau_b`
-4. Repeat for multiple :math:`\dot{\gamma}` spanning thickening and thinning regimes
+4. Repeat for multiple :math:`\dot{\gamma}` spanning the plateau and thinning regimes
 
 **Expected features:**
 
-- Overshoot at :math:`t \sim \tau_b`
-- Transient thickening for :math:`\dot{\gamma} \sim 1/\tau_a`
+- Overshoot at :math:`t \sim \tau_b` when :math:`\dot{\gamma}\tau_b \gtrsim 1`
 - Steady-state approach as :math:`\sigma(t) \to \sigma_{ss}`
 
 **Data quality:**
@@ -1346,7 +1301,7 @@ Large-Amplitude Oscillatory Shear (LAOS)
 
 - Population cycling :math:`f_B(t)`
 - Nonlinear force-dependent detachment
-- Intracycle shear thickening-thinning
+- Intracycle shear thinning
 
 **Protocol:**
 
@@ -1359,7 +1314,7 @@ Large-Amplitude Oscillatory Shear (LAOS)
 
 - Odd harmonics dominate (material symmetry)
 - Third harmonic :math:`G_3'` increases with :math:`\gamma_0` (nonlinear elastic response)
-- Intracycle thickening-thinning visible in Lissajous plots
+- Intracycle thinning visible in Lissajous plots
 
 **Data quality:**
 
@@ -1522,7 +1477,7 @@ For flow curve, solve :math:`dy/dt = 0` using Newton-Raphson:
    y_guess = jnp.array([f_B_eq, 1.0, 1.0, 1.0, 0.0])
    y_ss = steady_state(y_guess, gamma_dot, params)
 
-**Bracketing:** For non-monotonic viscosity, root-finding may fail. Use continuation from low to high :math:`\dot{\gamma}`, using previous solution as initial guess.
+**Continuation:** At high rates or large :math:`\nu`, root-finding may fail. Use continuation from low to high :math:`\dot{\gamma}`, using previous solution as initial guess.
 
 SAOS Linearization
 -----------------------------------------------------------
@@ -1638,7 +1593,8 @@ Fitting Strategy (Hierarchical)
 
 **Stage 1: SAOS only** (fix :math:`\nu`, :math:`\eta_s = 0`)
 
-Fit :math:`G`, :math:`\tau_b`, :math:`\tau_a` (or :math:`f_{B,eq}`) to :math:`G'(\omega)`, :math:`G''(\omega)`.
+Fit the product :math:`G f_{B,eq}` and :math:`\tau_b` to :math:`G'(\omega)`, :math:`G''(\omega)`
+(hold :math:`f_{B,eq}` fixed). SAOS does not depend on :math:`\tau_a` or :math:`\nu`.
 
 **Objective:** Minimize
 
@@ -1647,9 +1603,10 @@ Fit :math:`G`, :math:`\tau_b`, :math:`\tau_a` (or :math:`f_{B,eq}`) to :math:`G'
    \chi^2 = \sum_i \left[\frac{G'_{\text{pred}}(\omega_i) - G'_{\text{data}}(\omega_i)}{\sigma_{G'}}\right]^2
    + \sum_i \left[\frac{G''_{\text{pred}}(\omega_i) - G''_{\text{data}}(\omega_i)}{\sigma_{G''}}\right]^2
 
-**Stage 2: Add flow curve** (release :math:`\nu`)
+**Stage 2: Add flow curve** (release :math:`\nu` and :math:`f_{B,eq}`)
 
-Fix :math:`G`, :math:`\tau_b`, :math:`\tau_a` from Stage 1. Fit :math:`\nu` to :math:`\eta(\dot{\gamma})`.
+Fix :math:`G f_{B,eq}` and :math:`\tau_b` from Stage 1. Fit :math:`\nu` and :math:`f_{B,eq}` to
+:math:`\eta(\dot{\gamma})`. The flow curve does not depend on :math:`\tau_a` either.
 
 **Objective:** Minimize
 
@@ -1657,15 +1614,14 @@ Fix :math:`G`, :math:`\tau_b`, :math:`\tau_a` from Stage 1. Fit :math:`\nu` to :
 
    \chi^2 = \sum_j \left[\frac{\eta_{\text{pred}}(\dot{\gamma}_j) - \eta_{\text{data}}(\dot{\gamma}_j)}{\sigma_{\eta}}\right]^2
 
-**Stage 3: Global refinement** (all parameters)
+**Stage 3: Global refinement** (all parameters except :math:`\tau_a`)
 
-Use Stage 1-2 results as initial guess. Fit all parameters simultaneously to SAOS + flow curve.
+Use Stage 1-2 results as initial guess. Fit them simultaneously to SAOS + flow curve, with :math:`\tau_a` held fixed.
 
-**Stage 4: Add transient data** (validate)
+**Stage 4: Add transient data** (release :math:`\tau_a`)
 
-Fix all parameters from Stage 3. Predict startup :math:`\sigma(t)` and compare to data (no fitting).
-
-If discrepancies exist, refine :math:`\tau_a` or :math:`\nu` slightly.
+Fix all other parameters from Stage 3 and fit :math:`\tau_a` to nonlinear startup :math:`\sigma(t)`.
+Validate on a shear rate that was not used in the fit.
 
 Parameter Bounds
 -----------------------------------------------------------
@@ -1735,7 +1691,7 @@ Compare :math:`\tau_{pop} = f_{B,eq}\tau_a` (population exchange) with :math:`\t
 
 **4. Critical shear rate:**
 
-Check :math:`\dot{\gamma}^* \sim 1 / (\nu \tau_b)` matches observed viscosity maximum.
+Check :math:`\dot{\gamma}^* \sim 1 / (\nu \tau_b)` matches the observed onset of shear thinning.
 
 Common Pitfalls
 -----------------------------------------------------------
@@ -1754,7 +1710,7 @@ If high-shear viscosity does not plateau at :math:`\eta_s \approx 0`, :math:`\et
 
 **4. Non-unique solutions:**
 
-Non-monotonic viscosity can have multiple parameter sets giving similar fits. Use physical constraints (e.g., :math:`f_{B,eq} < 0.9` for loop-dominated systems).
+A shear-thinning curve can have multiple parameter sets giving similar fits. Use physical constraints (e.g., :math:`f_{B,eq} < 0.9` for loop-dominated systems).
 
 Recommended Optimization Algorithm
 -----------------------------------------------------------
@@ -1807,7 +1763,7 @@ Example 1: Basic SAOS Prediction
    plt.grid(True, alpha=0.3)
    plt.show()
 
-Example 2: Flow Curve with Non-Monotonic Viscosity
+Example 2: Flow Curve with Shear Thinning
 -----------------------------------------------------------
 
 .. code-block:: python
@@ -1825,14 +1781,14 @@ Example 2: Flow Curve with Non-Monotonic Viscosity
    plt.grid(True, alpha=0.3)
    plt.show()
 
-Example 3: Startup with Transient Thickening
+Example 3: Startup with Stress Overshoot
 -----------------------------------------------------------
 
 .. code-block:: python
 
    # Startup at moderate shear rate
    t = jnp.linspace(0, 20, 500)
-   gamma_dot = 1.0  # Wi_a ~ 0.1
+   gamma_dot = 1.0
 
    stress = model.predict(t, test_mode='startup', gamma_dot=gamma_dot)
 
@@ -1986,9 +1942,9 @@ of the stress-bearing network.
    * - Test Mode
      - Description
    * - ``FLOW_CURVE``
-     - Steady shear: :math:`\eta(\dot{\gamma})` with non-monotonic behavior
+     - Steady shear: :math:`\eta(\dot{\gamma})` with shear thinning
    * - ``STARTUP``
-     - Transient shear: :math:`\sigma(t)` with overshoot and possible thickening
+     - Transient shear: :math:`\sigma(t)` with overshoot at high rates
    * - ``CREEP``
      - Constant stress: :math:`\gamma(t)` with retardation and flow
    * - ``RELAXATION``

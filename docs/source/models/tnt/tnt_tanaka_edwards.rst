@@ -42,7 +42,7 @@ Quick Reference
   - Newtonian steady-state flow (no shear thinning without variants)
   - Quadratic normal stress difference: :math:`N_1 \propto \dot{\gamma}^2`
   - Single exponential stress relaxation
-  - Stress overshoot in startup flow
+  - Monotonic stress growth in startup flow (no overshoot)
   - Maxwell-type SAOS response
 
 Notation Guide
@@ -122,7 +122,7 @@ The model predicts:
   :math:`G' \sim \omega^2` and :math:`G'' \sim \omega` at low frequencies
 - **Steady-state flow**: Newtonian behavior (constant viscosity :math:`\eta_0`)
 - **Normal stresses**: Quadratic in shear rate (:math:`N_1 = 2G(\tau_b \dot{\gamma})^2`)
-- **Transient response**: Stress overshoot in startup flow, single exponential relaxation
+- **Transient response**: Monotonic startup without stress overshoot, single exponential relaxation
 - **LAOS**: Nonlinear harmonics from conformation tensor evolution
 
 Despite its simplicity (only 3 parameters), the Tanaka-Edwards model provides the
@@ -650,9 +650,10 @@ The analytical solution for :math:`N_1(t)` involves both :math:`S_{xx}` and :mat
 
    N_1(t) = 2 G (\tau_b \dot{\gamma})^2 [1 - e^{-t/\tau_b} - \frac{t}{\tau_b} e^{-t/\tau_b}]
 
-The normal stress exhibits a **transient overshoot** before approaching the steady-state
-value :math:`N_1^{ss} = 2 G (\tau_b \dot{\gamma})^2`. The overshoot occurs at
-:math:`t_{max} \approx 2 \tau_b`.
+The normal stress increases **monotonically** to the steady-state value
+:math:`N_1^{ss} = 2 G (\tau_b \dot{\gamma})^2`, since
+:math:`dN_1/dt = 2 G \dot{\gamma}^2\, t\, e^{-t/\tau_b} \ge 0`. It starts quadratically in
+time, so it lags the shear stress.
 
 Creep
 ~~~~~
