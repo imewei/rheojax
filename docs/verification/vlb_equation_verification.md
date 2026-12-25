@@ -206,7 +206,7 @@ G_prime = G0 * wt2 / denom        # = G0·ω²/(ω² + k_d²)
 G_double_prime = G0 * wt / denom   # = G0·ω·k_d/(ω² + k_d²)  [since wt/denom = ωτ/(1+ω²τ²)]
 ```
 
-Wait — let me verify: `wt/denom = (ω/k_d)/(1 + ω²/k_d²) = ω·k_d/(k_d² + ω²)`.
+Check: `wt/denom = (ω/k_d)/(1 + ω²/k_d²) = ω·k_d/(k_d² + ω²)`.
 So `G'' = G₀·ω·k_d/(ω² + k_d²)`. But we can also write this as `G₀·ω/(k_d + ω²/k_d)`.
 
 The formula `G''(ω) = G₀·ω·k_d/(ω² + k_d²)` matches the standard Maxwell form.

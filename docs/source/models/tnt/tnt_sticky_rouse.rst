@@ -426,19 +426,23 @@ For step strain :math:`\gamma_0`, the relaxation modulus is:
 
    G(t) = \sum_{k=1}^{N} G_k \exp\left(-\frac{t}{\tau_{eff,k}}\right)
 
-**Flow Curve (Approximate):**
+**Flow Curve:**
 
-At steady shear rate :math:`\dot{\gamma}`, assuming mode decoupling:
+Each mode is upper-convected with a constant relaxation time, so the steady stress is linear in rate:
 
 .. math::
 
-   \eta(\dot{\gamma}) \approx \sum_{k=1}^{N} \frac{G_k \tau_{eff,k}}{1 + (\tau_{eff,1} \dot{\gamma})^2} + \eta_s
+   \eta(\dot{\gamma}) = \sum_{k=1}^{N} G_k \tau_{eff,k} + \eta_s = \eta_0
 
-(Note: This neglects nonlinear coupling; full solution requires ODE integration.)
+The model is **Newtonian** at all rates. It does not predict shear thinning.
 
 **Startup Shear:**
 
-Requires numerical integration of the multi-mode ODE system with initial condition :math:`\mathbf{y}(0) = \mathbf{y}_{eq}`.
+.. math::
+
+   \sigma(t) = \dot{\gamma} \sum_{k=1}^{N} G_k \tau_{eff,k} \left(1 - e^{-t/\tau_{eff,k}}\right) + \eta_s \dot{\gamma}
+
+The stress rises monotonically; there is no overshoot.
 
 **Creep:**
 
@@ -446,7 +450,7 @@ For constant stress :math:`\sigma_0`, strain evolution requires coupled ODE solu
 
 **LAOS:**
 
-For :math:`\gamma(t) = \gamma_0 \sin(\omega t)` with large :math:`\gamma_0`, full nonlinear ODE integration is necessary; harmonics extracted via Fourier analysis.
+For :math:`\gamma(t) = \gamma_0 \sin(\omega t)` the shear stress stays sinusoidal at every :math:`\gamma_0`, with the SAOS moduli. Only :math:`N_1` depends nonlinearly on strain.
 
 ----
 
@@ -808,8 +812,8 @@ Time-Domain Signatures
 For constant :math:`\dot{\gamma}`, stress grows as:
 
 1. Initial elastic response (fast modes)
-2. Stress overshoot if :math:`\dot{\gamma} \tau_s > 1` (sticker network stretches before yielding)
-3. Steady-state flow at :math:`\sigma_{ss} = \eta(\dot{\gamma}) \dot{\gamma}`
+2. Monotonic approach to steady state as successive modes saturate (no overshoot)
+3. Steady-state flow at :math:`\sigma_{ss} = \eta_0 \dot{\gamma}`
 
 **Creep under Constant Stress:**
 
@@ -843,9 +847,9 @@ Define Weissenberg number for mode :math:`k`:
    * - :math:`Wi_1 \ll 1`
      - Linear viscoelastic (Newtonian plateau); :math:`\eta \approx \eta_0`
    * - :math:`Wi_1 \sim 1`
-     - Longest mode becomes nonlinear; stress overshoot in startup
+     - Normal stresses become comparable to the shear stress; viscosity still :math:`\eta_0`
    * - :math:`Wi_1 \gg 1`
-     - Shear thinning; :math:`\eta \sim \dot{\gamma}^{-1}` (power-law from mode superposition)
+     - :math:`N_1 = 2\dot{\gamma}^2 \sum_k G_k \tau_{eff,k}^2` dominates; viscosity still :math:`\eta_0`
 
 **LAOS Nonlinearity:**
 
@@ -872,7 +876,7 @@ For oscillatory strain :math:`\gamma_0 \sin(\omega t)`:
      - Elastic regime; :math:`G' \gg G''`
    * - Any
      - :math:`> 1`
-     - Nonlinear LAOS; higher harmonics appear; chain stretching
+     - Chain stretching appears in :math:`N_1`; the shear stress has no higher harmonics
 
 Sticky vs. Rouse Crossover
 ---------------------------
@@ -1015,8 +1019,8 @@ Discriminating Material Classes
      - Sticky network
      - Chemical gel: permanent plateau
    * - Stress overshoot in startup
-     - Sticker stretching (:math:`Wi_1 > 1`)
-     - Shear banding, yield stress (no overshoot)
+     - Not predicted
+     - Force-dependent breakage, finite extensibility, non-affine slip
    * - Multi-exponential :math:`G(t)`
      - Multiple modes
      - Single Maxwell: mono-exponential
@@ -1051,8 +1055,8 @@ Step strain :math:`\gamma_0 = 0.1-0.5`, measure :math:`G(t)` from :math:`10^{-2}
 
 Measure :math:`\eta(\dot{\gamma})` from :math:`10^{-3}` to :math:`10^2` 1/s:
 
-- Probes nonlinear regime (:math:`Wi_1 > 1`)
-- Validates shear thinning predictions
+- Tests the constant-viscosity prediction, :math:`\eta = \eta_0`
+- Shear thinning in the data rules out this model; use a Bell, FENE-P or non-affine variant
 - Tests multi-mode consistency (must match SAOS via Cox-Merz rule at low :math:`\dot{\gamma}`)
 
 **Advanced: LAOS**
@@ -1061,7 +1065,7 @@ Strain sweeps at fixed :math:`\omega` (e.g., :math:`\omega = 1/\tau_s`):
 
 - :math:`\gamma_0` from 0.1 to 10
 - Extract :math:`G'_1, G''_1` (fundamental), :math:`G'_3, G''_3` (third harmonic)
-- Quantifies nonlinear elasticity (chain stretching effects)
+- The model predicts no third harmonic; a measured one shows physics beyond it
 
 Time-Temperature Superposition
 -------------------------------

@@ -123,7 +123,7 @@ The model predicts:
 - **Steady-state flow**: Newtonian behavior (constant viscosity :math:`\eta_0`)
 - **Normal stresses**: Quadratic in shear rate (:math:`N_1 = 2G(\tau_b \dot{\gamma})^2`)
 - **Transient response**: Monotonic startup without stress overshoot, single exponential relaxation
-- **LAOS**: Nonlinear harmonics from conformation tensor evolution
+- **LAOS**: Shear stress stays sinusoidal; only normal stresses are nonlinear in strain
 
 Despite its simplicity (only 3 parameters), the Tanaka-Edwards model provides the
 molecular foundation for understanding more complex transient network materials and serves
@@ -788,6 +788,7 @@ Plots of :math:`\sigma` vs. :math:`\gamma` (elastic Lissajous) and :math:`\sigma
 
 - **Linear regime** (:math:`\gamma_0 \ll 1`): Elliptical curves
 - **Nonlinear regime** (:math:`\gamma_0 \sim 1`): Distorted ellipses with higher harmonics
+  in the TNT variants; the base model stays elliptical at every :math:`\gamma_0` (see below)
 
 **Numerical solution:**
 
@@ -1116,12 +1117,11 @@ insights:
 
 **From LAOS (harmonics vs. γ_0):**
 
-1. **Onset of nonlinearity**: Strain amplitude :math:`\gamma_0` at which higher harmonics
-   become significant. For the Tanaka-Edwards model, nonlinearity appears at
-   :math:`\gamma_0 \sim 1` (order-unity strain).
+1. **Model check**: The Tanaka-Edwards shear stress has no higher harmonics at any
+   :math:`\gamma_0`. Measured harmonics rule out the base model.
 
-2. **Nonlinear parameter space**: Odd harmonics :math:`G'_3, G''_3, \ldots` characterize
-   the shape of the stress-strain response.
+2. **Variant selection**: Odd harmonics :math:`G'_3, G''_3, \ldots` point to force-dependent
+   breakage, finite extensibility or non-affine slip.
 
 **Temperature dependence:**
 

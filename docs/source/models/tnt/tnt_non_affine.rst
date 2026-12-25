@@ -42,9 +42,9 @@ Quick Reference
 
 **Key characteristics:**
   - Non-zero second normal stress difference :math:`N_2 \neq 0` (negative for :math:`\xi > 0`)
-  - Reduced normal stress ratio: :math:`N_2/N_1 \approx -\xi/2` (Johnson-Segalman relation)
-  - Still Newtonian flow curve for constant breakage (shear thinning requires Bell variant)
-  - SAOS identical to base TNT (linearization eliminates :math:`\xi` effects)
+  - Normal stress ratio: :math:`N_2/N_1 = -\xi/2` (Johnson-Segalman relation)
+  - Shear-thinning flow curve for :math:`\xi > 0`, even with constant breakage
+  - Linear response scaled by :math:`1-\xi` in theory; the RheoJAX SAOS prediction omits this factor (see `SAOS Response`_)
   - Slip parameter controls degree of non-affine deformation
 
 **Notation Guide:**
@@ -109,7 +109,7 @@ This can equivalently be written as:
    \frac{d\mathbf{S}}{dt}_{\text{GS}} = \mathbf{W} \cdot \mathbf{S} - \mathbf{S} \cdot \mathbf{W}
    + a(\mathbf{D} \cdot \mathbf{S} + \mathbf{S} \cdot \mathbf{D})
 
-where :math:`a = 1 - 2\xi` is the **slip coefficient**.
+where :math:`a = 1 - \xi` is the **slip coefficient**.
 
 **Physical Interpretation of ξ:**
 
@@ -119,21 +119,16 @@ where :math:`a = 1 - 2\xi` is the **slip coefficient**.
   :math:`d\mathbf{S}/dt = \boldsymbol{\kappa} \cdot \mathbf{S} + \mathbf{S} \cdot \boldsymbol{\kappa}^T - (\mathbf{S} - \mathbf{I})/\tau_b`.
   This gives the standard Tanaka-Edwards (UCM) model.
 
-- :math:`\xi = 0.5`: **Corotational** (Jaumann derivative)
+- :math:`0 < \xi < 1`: **Partial slip**
+
+  Chains rotate with the flow but stretch with reduced coupling :math:`1-\xi`. This is the
+  usual regime for polymer solutions with hydrodynamic interaction. Typical values: :math:`\xi = 0.1-0.3`.
+
+- :math:`\xi = 1`: **Corotational** (Jaumann derivative)
 
   Chains rotate with the fluid vorticity but do not stretch with the rate of deformation.
-  The conformation tensor rotates as :math:`d\mathbf{S}/dt = \mathbf{W} \cdot \mathbf{S} - \mathbf{S} \cdot \mathbf{W} - (\mathbf{S} - \mathbf{I})/\tau_b`.
-  Appropriate for rigid rod-like structures.
-
-- :math:`\xi = 1`: **Lower-convected** (rarely used)
-
-  Chains deform in the opposite sense to the flow gradient. This is generally unphysical
-  for polymer chains but may apply to certain colloidal systems.
-
-- :math:`0 < \xi < 0.5`: **Partial slip**
-
-  Chains deform affinely but with reduced coupling to the flow. This is the most common
-  regime for polymer solutions with hydrodynamic interaction. Typical values: :math:`\xi = 0.1-0.3`.
+  The conformation tensor evolves as :math:`d\mathbf{S}/dt = \mathbf{W} \cdot \mathbf{S} - \mathbf{S} \cdot \mathbf{W} - (\mathbf{S} - \mathbf{I})/\tau_b`.
+  Starting from :math:`\mathbf{S} = \mathbf{I}`, the network carries no stress.
 
 **Key Prediction: Non-Zero N₂:**
 
@@ -143,9 +138,9 @@ model (ξ=0) predicts :math:`N_2 = 0`, whereas the Gordon-Schowalter model predi
 
 .. math::
 
-   N_2 \approx -\frac{\xi}{2} N_1 \quad \text{(Johnson-Segalman relation)}
+   N_2 = -\frac{\xi}{2} N_1 \quad \text{(Johnson-Segalman relation)}
 
-This relation is approximate and holds for small to moderate :math:`Wi`. Experimental
+In simple shear started from rest, this model obeys the relation at every :math:`Wi`. Experimental
 measurement of :math:`N_2/N_1` provides a direct estimate of the slip parameter :math:`\xi`.
 
 **Historical Context:**
@@ -164,10 +159,9 @@ This framework was later incorporated into constitutive models by:
   theory*, J. Non-Newtonian Fluid Mech. 2:353-365. (PTT model with Gordon-Schowalter derivative)
 
 The Johnson-Segalman model is mathematically equivalent to TNT with Gordon-Schowalter
-derivative and constant breakage. However, it is known to exhibit **shear banding instability**
-at high :math:`\xi` (typically :math:`\xi > 0.5-0.7`) due to non-monotonic flow curves
-in the :math:`\sigma`-:math:`\dot{\gamma}` plane. This is a **Hadamard instability**
-(ill-posed PDE for spatial perturbations).
+derivative and constant breakage. Its steady flow curve is **non-monotonic** when the
+solvent viscosity is small, :math:`\eta_s < G\tau_b(1-\xi)/8`, for any :math:`0 < \xi < 1`.
+Homogeneous flow on the decreasing branch is unstable, which leads to **shear banding**.
 
 **When to Use This Model:**
 
@@ -178,9 +172,8 @@ Use TNT Non-Affine when:
 3. Polymer solutions with significant solvent content (hydrodynamic interactions important)
 4. Networks with imperfect crosslinks or partial entanglements
 
-Do not use when :math:`\xi` would be :math:`> 0.5-0.7`, as this can lead to numerical
-instability and unphysical oscillations. In such cases, consider alternative models
-(e.g., Giesekus, PTT) that have built-in stabilization mechanisms.
+If the measured flow curve is monotonic but the fitted model is not, add solvent viscosity
+(see `Steady-State Solutions`_) or consider an alternative model (e.g., Giesekus, PTT).
 
 Physical Foundations
 --------------------
@@ -257,7 +250,7 @@ Physically, the conformation tensor :math:`\mathbf{S}` evolves as if the end-to-
    \frac{d\mathbf{S}}{dt}_{\text{GS}} = a(\mathbf{D} \cdot \mathbf{S} + \mathbf{S} \cdot \mathbf{D})
    + (\mathbf{W} \cdot \mathbf{S} - \mathbf{S} \cdot \mathbf{W})
 
-where :math:`a = 1 - 2\xi`. The straining contribution is **reduced by factor** :math:`a`,
+where :math:`a = 1 - \xi`. The straining contribution is **reduced by factor** :math:`a`,
 while the rotation is unchanged. This represents chains that:
 
 - Rotate with the fluid vorticity :math:`\mathbf{W}` (full coupling)
@@ -366,7 +359,7 @@ The full evolution equation for the conformation tensor with Gordon-Schowalter d
    + \xi(\mathbf{W} \cdot \mathbf{S} - \mathbf{S} \cdot \mathbf{W})
    - \frac{\mathbf{S} - \mathbf{I}}{\tau_b}
 
-Alternatively, using :math:`a = 1 - 2\xi`:
+Alternatively, using :math:`a = 1 - \xi`:
 
 .. math::
 
@@ -466,348 +459,37 @@ Rearranging:
 
    \Rightarrow S_{xy} = \frac{\tau_b \dot{\gamma} (1 - \xi)}{1 + \xi (2-\xi) (\tau_b \dot{\gamma})^2}
 
-Wait, this suggests shear thinning even with constant breakage! Let me recalculate more carefully.
-
-Actually, for constant breakage (no force-dependent kinetics), the steady-state shear stress
-with Gordon-Schowalter derivative is still **Newtonian** for most values of :math:`\xi`,
-but the algebra is more complex. The key is that the system of equations for
-:math:`S_{xx}, S_{yy}, S_{xy}` is coupled.
-
-**Simplified approach (following kernel implementation):**
-
-From the code in `_kernels.py`, the Gordon-Schowalter contribution for simple shear is:
+With :math:`Wi = \tau_b \dot{\gamma}`, the steady-state results are exact for constant breakage:
 
 .. math::
 
-   \text{conv}_{xx} &= (2-\xi) \dot{\gamma} S_{xy}
+   \sigma_{xy} &= \frac{G (1-\xi)\, Wi}{1 + \xi(2-\xi)\, Wi^2} + \eta_s \dot{\gamma}
 
-   \text{conv}_{yy} &= -\xi \dot{\gamma} S_{xy}
+   N_1 &= \frac{2 G (1-\xi)\, Wi^2}{1 + \xi(2-\xi)\, Wi^2}
 
-   \text{conv}_{xy} &= \dot{\gamma} S_{yy} - \frac{\xi}{2} \dot{\gamma} (S_{xx} + S_{yy})
+   N_2 &= -\frac{\xi}{2} N_1
 
-Let me solve numerically by setting up the steady-state equations and solving for small :math:`Wi`.
+**Consequences:**
 
-**Small Wi expansion** (perturbation in :math:`Wi = \tau_b \dot{\gamma}`):
-
-To lowest order in :math:`Wi`:
-
-- :math:`S_{xy} = \tau_b \dot{\gamma} + O(Wi^2)`
-- :math:`S_{yy} = 1 - \xi \tau_b \dot{\gamma} S_{xy} + O(Wi^3) = 1 - \xi (\tau_b \dot{\gamma})^2 + O(Wi^3)`
-- :math:`S_{xx} = 1 + (2-\xi) \tau_b \dot{\gamma} S_{xy} + O(Wi^3) = 1 + (2-\xi)(\tau_b \dot{\gamma})^2 + O(Wi^3)`
-
-**Shear stress:**
-
-.. math::
-
-   \sigma_{xy} = G S_{xy} + \eta_s \dot{\gamma} \approx G \tau_b \dot{\gamma} + \eta_s \dot{\gamma}
-   = (G \tau_b + \eta_s) \dot{\gamma} = \eta_0 \dot{\gamma}
-
-So to leading order, the flow curve is still **Newtonian** with :math:`\eta_0 = G\tau_b + \eta_s`,
-independent of :math:`\xi`. This confirms that constant breakage + Gordon-Schowalter does
-not introduce shear thinning.
-
-**Normal stress differences (to leading order):**
-
-.. math::
-
-   N_1 &= G(S_{xx} - S_{yy}) \approx G \left[(2-\xi)(\tau_b \dot{\gamma})^2 - (-\xi(\tau_b \dot{\gamma})^2)\right] \\
-       &= G(2-\xi + \xi)(\tau_b \dot{\gamma})^2 = 2G(\tau_b \dot{\gamma})^2
-
-Since :math:`S_{yy} = 1 - \xi (\tau_b \dot{\gamma})^2`, i.e. :math:`S_{yy} - 1 = -\xi (\tau_b \dot{\gamma})^2`:
-
-.. math::
-
-   N_1 &= G(S_{xx} - S_{yy}) = G\left[(2-\xi)(\tau_b \dot{\gamma})^2 - (-\xi (\tau_b \dot{\gamma})^2)\right] \\
-       &= G(2-\xi + \xi)(\tau_b \dot{\gamma})^2 = 2G(\tau_b \dot{\gamma})^2
-
-So :math:`N_1` is **unchanged** to :math:`O(Wi^2)`. This is correct: the slip parameter
-affects :math:`N_2` but not :math:`N_1` at leading order.
-
-.. math::
-
-   N_2 = G(S_{yy} - S_{zz}) = G(S_{yy} - 1) = -G \xi (\tau_b \dot{\gamma})^2
-
-So:
-
-.. math::
-
-   \frac{N_2}{N_1} = \frac{-G \xi (\tau_b \dot{\gamma})^2}{2G(\tau_b \dot{\gamma})^2} = -\frac{\xi}{2}
-
-This is the **Johnson-Segalman relation**: :math:`N_2/N_1 = -\xi/2`.
-
-**Summary of steady-state results:**
-
-.. math::
-
-   \sigma_{xy} &\approx \eta_0 \dot{\gamma} \quad \text{(Newtonian)}
-
-   N_1 &\approx 2G(\tau_b \dot{\gamma})^2 \quad \text{(same as UCM)}
-
-   N_2 &\approx -G \xi (\tau_b \dot{\gamma})^2 = -\frac{\xi}{2} N_1 \quad \text{(non-zero!)}
-
-**Important caveat**: These are perturbative results valid for small :math:`Wi`. At large
-:math:`Wi` and large :math:`\xi`, the flow curve can become **non-monotonic**, leading
-to shear banding instability. This is the Hadamard instability of the Johnson-Segalman
-model.
+- The zero-shear viscosity is :math:`\eta_0 = G\tau_b(1-\xi) + \eta_s`, so it depends on :math:`\xi`.
+- The model **shear thins** for :math:`0 < \xi < 1`, even with constant breakage. Only
+  :math:`\xi = 0` is Newtonian.
+- The network stress has a maximum at :math:`Wi = 1/\sqrt{\xi(2-\xi)}`. The total stress stays
+  monotonic only if :math:`\eta_s \ge G\tau_b(1-\xi)/8`. With the default :math:`\eta_s = 0`,
+  the flow curve is always non-monotonic for :math:`0 < \xi < 1`, and shear banding can occur.
+- :math:`N_1` is quadratic at low rates and levels off at :math:`2G(1-\xi)/[\xi(2-\xi)]`.
 
 SAOS Response
 ~~~~~~~~~~~~~
 
-For small-amplitude oscillatory shear (SAOS), we linearize around equilibrium :math:`\mathbf{S} = \mathbf{I}`:
+Linearizing about :math:`\mathbf{S} = \mathbf{I}`, the shear component obeys
 
 .. math::
 
-   \mathbf{S} = \mathbf{I} + \delta \mathbf{S} e^{i\omega t}
+   \frac{dS_{xy}}{dt} = (1-\xi)\dot{\gamma} - \frac{S_{xy}}{\tau_b}
 
-The Gordon-Schowalter term becomes:
-
-.. math::
-
-   (1-\xi)(\boldsymbol{\kappa} \cdot \mathbf{S} + \mathbf{S} \cdot \boldsymbol{\kappa}^T)
-   + \xi(\mathbf{W} \cdot \mathbf{S} - \mathbf{S} \cdot \mathbf{W})
-
-At linear order (ignoring :math:`\delta \mathbf{S} \cdot \boldsymbol{\kappa}` products):
-
-.. math::
-
-   \approx (1-\xi)(\boldsymbol{\kappa} \cdot \mathbf{I} + \mathbf{I} \cdot \boldsymbol{\kappa}^T)
-   + \xi(\mathbf{W} \cdot \mathbf{I} - \mathbf{I} \cdot \mathbf{W})
-
-But :math:`\boldsymbol{\kappa} \cdot \mathbf{I} = \boldsymbol{\kappa}` and
-:math:`\mathbf{I} \cdot \boldsymbol{\kappa}^T = \boldsymbol{\kappa}^T`, and
-:math:`\mathbf{W} \cdot \mathbf{I} = \mathbf{W}`, so:
-
-.. math::
-
-   = (1-\xi)(\boldsymbol{\kappa} + \boldsymbol{\kappa}^T) + \xi(\mathbf{W} - \mathbf{W}) = 0
-
-Wait, that can't be right. Let me reconsider.
-
-Actually, when linearizing, we should substitute :math:`\mathbf{S} = \mathbf{I} + \delta \mathbf{S}`:
-
-.. math::
-
-   (1-\xi)[(\boldsymbol{\kappa} \cdot (\mathbf{I} + \delta \mathbf{S}) + (\mathbf{I} + \delta \mathbf{S}) \cdot \boldsymbol{\kappa}^T)]
-   + \xi[(\mathbf{W} \cdot (\mathbf{I} + \delta \mathbf{S}) - (\mathbf{I} + \delta \mathbf{S}) \cdot \mathbf{W})]
-
-Linear in :math:`\delta \mathbf{S}`:
-
-.. math::
-
-   (1-\xi)(\boldsymbol{\kappa} + \boldsymbol{\kappa}^T) + \xi(\mathbf{W} - \mathbf{W})
-   + (1-\xi)(\boldsymbol{\kappa} \cdot \delta \mathbf{S} + \delta \mathbf{S} \cdot \boldsymbol{\kappa}^T)
-   + \xi(\mathbf{W} \cdot \delta \mathbf{S} - \delta \mathbf{S} \cdot \mathbf{W})
-
-The first two terms involve only :math:`\boldsymbol{\kappa}` and :math:`\mathbf{W}` acting
-on :math:`\mathbf{I}`, which gives:
-
-.. math::
-
-   (1-\xi)(\boldsymbol{\kappa} + \boldsymbol{\kappa}^T) = (1-\xi) \cdot 2\mathbf{D} = 2(1-\xi)\mathbf{D}
-
-and :math:`\mathbf{W} - \mathbf{W} = 0`.
-
-So the convective term at linear order is:
-
-.. math::
-
-   2(1-\xi)\mathbf{D} + (1-\xi)(\boldsymbol{\kappa} \cdot \delta \mathbf{S} + \delta \mathbf{S} \cdot \boldsymbol{\kappa}^T)
-   + \xi(\mathbf{W} \cdot \delta \mathbf{S} - \delta \mathbf{S} \cdot \mathbf{W})
-
-But the :math:`2(1-\xi)\mathbf{D}` term is **not balanced** by the relaxation term
-:math:`-(\mathbf{S} - \mathbf{I})/\tau_b = -\delta \mathbf{S}/\tau_b` at linear order
-unless :math:`\delta \mathbf{S}` has a component proportional to :math:`\mathbf{D}`.
-
-Actually, let me re-examine this. For SAOS with :math:`\gamma(t) = \gamma_0 \sin(\omega t)`,
-we have :math:`\dot{\gamma}(t) = \gamma_0 \omega \cos(\omega t)`. The linearization assumes
-:math:`\gamma_0 \ll 1`, so :math:`\mathbf{S}` remains close to :math:`\mathbf{I}`.
-
-The key is that in SAOS, the perturbation :math:`\delta \mathbf{S}` oscillates, and we
-solve for the complex response. The Gordon-Schowalter terms involving :math:`\delta \mathbf{S}`
-contribute at :math:`O(\gamma_0)`, same as the upper-convected case.
-
-Actually, the **SAOS moduli are identical for all :math:`\xi`** in the TNT model with
-constant breakage. This is because the linearization around :math:`\mathbf{S} = \mathbf{I}`
-makes the Gordon-Schowalter derivative equivalent to the upper-convected derivative at
-first order in strain amplitude.
-
-**Proof:**
-
-The evolution equation linearized is:
-
-.. math::
-
-   \frac{d(\delta \mathbf{S})}{dt} = \text{conv}(\delta \mathbf{S}, \dot{\gamma}) - \frac{\delta \mathbf{S}}{\tau_b}
-
-For upper-convected:
-
-.. math::
-
-   \text{conv}_{\text{UC}} = \boldsymbol{\kappa} \cdot \delta \mathbf{S} + \delta \mathbf{S} \cdot \boldsymbol{\kappa}^T
-
-For Gordon-Schowalter:
-
-.. math::
-
-   \text{conv}_{\text{GS}} = (1-\xi)(\boldsymbol{\kappa} \cdot \delta \mathbf{S} + \delta \mathbf{S} \cdot \boldsymbol{\kappa}^T)
-   + \xi(\mathbf{W} \cdot \delta \mathbf{S} - \delta \mathbf{S} \cdot \mathbf{W})
-
-But :math:`\boldsymbol{\kappa} = \mathbf{D} + \mathbf{W}`, so:
-
-.. math::
-
-   \text{conv}_{\text{GS}} &= (1-\xi)[(\mathbf{D} + \mathbf{W}) \cdot \delta \mathbf{S} + \delta \mathbf{S} \cdot (\mathbf{D} - \mathbf{W})]
-   + \xi[\mathbf{W} \cdot \delta \mathbf{S} - \delta \mathbf{S} \cdot \mathbf{W}] \\
-   &= (1-\xi)[\mathbf{D} \cdot \delta \mathbf{S} + \delta \mathbf{S} \cdot \mathbf{D}
-   + \mathbf{W} \cdot \delta \mathbf{S} - \delta \mathbf{S} \cdot \mathbf{W}]
-   + \xi[\mathbf{W} \cdot \delta \mathbf{S} - \delta \mathbf{S} \cdot \mathbf{W}] \\
-   &= (1-\xi)[\mathbf{D} \cdot \delta \mathbf{S} + \delta \mathbf{S} \cdot \mathbf{D}]
-   + [(1-\xi) + \xi][\mathbf{W} \cdot \delta \mathbf{S} - \delta \mathbf{S} \cdot \mathbf{W}] \\
-   &= (1-\xi)[\mathbf{D} \cdot \delta \mathbf{S} + \delta \mathbf{S} \cdot \mathbf{D}]
-   + [\mathbf{W} \cdot \delta \mathbf{S} - \delta \mathbf{S} \cdot \mathbf{W}]
-
-For upper-convected:
-
-.. math::
-
-   \text{conv}_{\text{UC}} = \mathbf{D} \cdot \delta \mathbf{S} + \delta \mathbf{S} \cdot \mathbf{D}
-   + \mathbf{W} \cdot \delta \mathbf{S} - \delta \mathbf{S} \cdot \mathbf{W}
-
-The difference is the factor :math:`(1-\xi)` on the :math:`\mathbf{D}` term. However,
-for SAOS, the strain amplitude is infinitesimal, and the response is determined by the
-linearized equations. The vorticity terms :math:`\mathbf{W} \cdot \delta \mathbf{S} - \delta \mathbf{S} \cdot \mathbf{W}`
-contribute to rotation but not to stress generation at first order.
-
-Actually, let me reconsider again. For simple shear SAOS, :math:`S_{xy}` is the only
-non-zero perturbation component to first order, and its evolution is:
-
-.. math::
-
-   \frac{dS_{xy}}{dt} = \dot{\gamma} S_{yy} - \frac{\xi}{2} \dot{\gamma}(S_{xx} + S_{yy}) - \frac{S_{xy}}{\tau_b}
-
-At linear order, :math:`S_{yy} = 1 + O(\gamma_0)` and :math:`S_{xx} = 1 + O(\gamma_0)`, so:
-
-.. math::
-
-   \frac{dS_{xy}}{dt} \approx \dot{\gamma} \cdot 1 - \frac{\xi}{2} \dot{\gamma} \cdot 2 - \frac{S_{xy}}{\tau_b}
-   = \dot{\gamma}(1 - \xi) - \frac{S_{xy}}{\tau_b}
-
-Wait, that's different from the upper-convected case! For :math:`\xi = 0`:
-
-.. math::
-
-   \frac{dS_{xy}}{dt} = \dot{\gamma} - \frac{S_{xy}}{\tau_b}
-
-For :math:`\xi > 0`:
-
-.. math::
-
-   \frac{dS_{xy}}{dt} = \dot{\gamma}(1-\xi) - \frac{S_{xy}}{\tau_b}
-
-So the effective "creation rate" is reduced by :math:`(1-\xi)`. This means the SAOS moduli
-**do depend on** :math:`\xi`!
-
-Let me solve for the complex modulus. For :math:`\dot{\gamma}(t) = \gamma_0 \omega \cos(\omega t) = \gamma_0 \omega \text{Re}[i e^{i\omega t}]`,
-we have :math:`S_{xy}(t) = \text{Re}[S_{xy}^* e^{i\omega t}]`. Substituting:
-
-.. math::
-
-   i\omega S_{xy}^* = \gamma_0 \omega (1-\xi) - \frac{S_{xy}^*}{\tau_b}
-
-   \Rightarrow S_{xy}^* = \frac{\gamma_0 \omega (1-\xi)}{i\omega + 1/\tau_b} = \frac{\gamma_0 (1-\xi)}{i + 1/(\omega \tau_b)}
-
-Wait, but we want the relationship between stress and strain, not strain rate.
-
-Actually, for SAOS with :math:`\gamma(t) = \gamma_0 \sin(\omega t)`, the complex modulus is:
-
-.. math::
-
-   G^*(\omega) = \frac{\sigma_{xy}^*}{\gamma_0}
-
-where :math:`\sigma_{xy}(t) = \text{Re}[\sigma_{xy}^* e^{i\omega t}]` and
-:math:`\sigma_{xy}^* = G S_{xy}^* + \eta_s i\omega \gamma_0`.
-
-From the linearized evolution:
-
-.. math::
-
-   i\omega S_{xy}^* = i\omega \gamma_0 (1-\xi) - \frac{S_{xy}^*}{\tau_b}
-
-   \Rightarrow S_{xy}^* \left(i\omega + \frac{1}{\tau_b}\right) = i\omega \gamma_0 (1-\xi)
-
-   \Rightarrow S_{xy}^* = \frac{i\omega \gamma_0 (1-\xi)}{i\omega + 1/\tau_b}
-
-So:
-
-.. math::
-
-   \sigma_{xy}^* = G \cdot \frac{i\omega \gamma_0 (1-\xi)}{i\omega + 1/\tau_b} + \eta_s i\omega \gamma_0
-
-   = \gamma_0 \left[\frac{G i\omega (1-\xi)}{i\omega + 1/\tau_b} + \eta_s i\omega\right]
-
-   = \gamma_0 \left[\frac{G i\omega (1-\xi)}{i\omega + 1/\tau_b} + \eta_s i\omega\right]
-
-Hmm, this suggests :math:`G^*` does depend on :math:`\xi`. But wait, let me double-check
-the linearization.
-
-Actually, I think I made an error. Let me reconsider the :math:`S_{xy}` equation at equilibrium.
-
-At :math:`\mathbf{S} = \mathbf{I}`, with small oscillatory :math:`\dot{\gamma}(t)`:
-
-.. math::
-
-   \frac{dS_{xy}}{dt} = \dot{\gamma} S_{yy} - \frac{\xi}{2}\dot{\gamma}(S_{xx} + S_{yy}) - \frac{S_{xy}}{\tau_b}
-
-With :math:`S_{yy} = 1`, :math:`S_{xx} = 1` (equilibrium for all other components):
-
-.. math::
-
-   \frac{dS_{xy}}{dt} = \dot{\gamma} \cdot 1 - \frac{\xi}{2}\dot{\gamma}(1 + 1) - \frac{S_{xy}}{\tau_b}
-   = \dot{\gamma}(1 - \xi) - \frac{S_{xy}}{\tau_b}
-
-So yes, the driving term is reduced by :math:`(1-\xi)`. But actually, this is at
-:math:`O(\gamma_0)`, and we need to check if there are corrections from :math:`S_{xx}, S_{yy}`
-perturbations.
-
-Let me write :math:`S_{yy} = 1 + \delta S_{yy}`, etc. Then:
-
-.. math::
-
-   \frac{d(S_{xy})}{dt} = \dot{\gamma}(1 + \delta S_{yy}) - \frac{\xi}{2}\dot{\gamma}(2 + \delta S_{xx} + \delta S_{yy})
-   - \frac{S_{xy}}{\tau_b}
-
-   = \dot{\gamma}(1 - \xi) + \dot{\gamma}\delta S_{yy} - \frac{\xi}{2}\dot{\gamma}(\delta S_{xx} + \delta S_{yy})
-   - \frac{S_{xy}}{\tau_b}
-
-   = \dot{\gamma}(1-\xi) + \dot{\gamma}(1 - \frac{\xi}{2})\delta S_{yy} - \frac{\xi}{2}\dot{\gamma}\delta S_{xx} - \frac{S_{xy}}{\tau_b}
-
-At linear order, :math:`\delta S_{yy}` and :math:`\delta S_{xx}` are :math:`O(\gamma_0)`,
-same as :math:`S_{xy}`, so the terms :math:`\dot{\gamma} \delta S_{yy}` are :math:`O(\gamma_0^2)`
-and can be neglected in SAOS.
-
-Therefore, the linearized equation is:
-
-.. math::
-
-   \frac{dS_{xy}}{dt} = \dot{\gamma}(1-\xi) - \frac{S_{xy}}{\tau_b}
-
-And the complex modulus becomes:
-
-.. math::
-
-   G^*(\omega) = \frac{G i\omega \tau_b (1-\xi)}{1 + i\omega\tau_b} + i\omega\eta_s
-
-Hmm, so :math:`G^*` does scale by :math:`(1-\xi)`! Let me separate into storage and loss:
-
-.. math::
-
-   G^*(\omega) = G(1-\xi) \frac{i\omega\tau_b}{1 + i\omega\tau_b} + i\omega\eta_s
-
-   = G(1-\xi) \frac{i\omega\tau_b (1 - i\omega\tau_b)}{1 + (\omega\tau_b)^2} + i\omega\eta_s
-
-   = G(1-\xi) \frac{(\omega\tau_b)^2 + i\omega\tau_b}{1 + (\omega\tau_b)^2} + i\omega\eta_s
-
-So:
+because :math:`S_{xx} - 1` and :math:`S_{yy} - 1` are second order in strain. The linear moduli
+of the constitutive equation are therefore the base TNT moduli multiplied by :math:`1-\xi`:
 
 .. math::
 
@@ -815,38 +497,14 @@ So:
 
    G''(\omega) &= G(1-\xi) \frac{\omega\tau_b}{1 + (\omega\tau_b)^2} + \eta_s \omega
 
-Wait, this suggests that SAOS moduli **do decrease** with :math:`\xi`! But this contradicts
-the statement in the template that "SAOS is the same as base TNT".
+.. warning::
 
-Let me check the code implementation. Looking at `single_mode.py`, the `predict_saos` method
-uses `tnt_saos_moduli_vec` which is defined in `_kernels.py`. The function signature is:
-
-.. code-block:: python
-
-   def tnt_saos_moduli(omega: float, G: float, tau_b: float, eta_s: float)
-
-It doesn't take :math:`\xi` as an argument! So the implementation assumes SAOS is independent
-of :math:`\xi`. But my linearization suggests otherwise.
-
-Let me reconsider the physics. Actually, I think the issue is that the Gordon-Schowalter
-derivative **does affect SAOS**, but the model documentation may state otherwise as an
-approximation or based on a different convention.
-
-Actually, looking more carefully at the literature (Johnson-Segalman 1977), they state
-that in SAOS, the Gordon-Schowalter model **does have different moduli** than UCM, with
-the effective modulus reduced by :math:`(1-\xi)`.
-
-However, in the RheoJAX implementation, it appears that for simplicity, **SAOS is computed
-using the base (UCM) formula** for all TNT variants. This is likely a simplification, as
-the :math:`\xi` effect in SAOS is typically small and experimentally difficult to measure
-compared to the effect on :math:`N_2` in steady shear.
-
-For the handbook, I will note that **theoretically** SAOS depends on :math:`\xi`, but
-**in the RheoJAX implementation**, SAOS uses the base formula (independent of :math:`\xi`)
-as a practical approximation. The primary diagnostic for :math:`\xi` is the :math:`N_2/N_1`
-ratio in steady shear, not SAOS.
-
-Let me proceed with this understanding.
+   **The RheoJAX SAOS prediction omits the factor** :math:`1-\xi`. ``predict_saos`` and
+   ``test_mode='oscillation'`` use the base TNT formula for every :math:`\xi`, whereas the flow
+   curve, startup, creep, relaxation and LAOS calculations include the slip. For :math:`\xi > 0`
+   the predicted :math:`|\eta^*|` at low frequency is therefore larger than the predicted
+   zero-shear viscosity. A modulus :math:`G_{SAOS}` fitted to SAOS data corresponds to
+   :math:`G(1-\xi)`: use :math:`G = G_{SAOS}/(1-\xi)` in the other protocols.
 
 Relaxation
 ~~~~~~~~~~
@@ -864,16 +522,15 @@ when :math:`\boldsymbol{\kappa} = \mathbf{0}`. Therefore:
 
    \mathbf{S}(t) = \mathbf{I} + [\mathbf{S}(0) - \mathbf{I}] e^{-t/\tau_b}
 
-For simple shear with initial :math:`S_{xy}(0) = \gamma_0`:
+For cessation of steady shear, the network stress is
 
 .. math::
 
-   S_{xy}(t) = \gamma_0 e^{-t/\tau_b}
+   \sigma(t) = \sigma(0)\, e^{-t/\tau_b}, \qquad
+   \sigma(0) = \frac{G(1-\xi)\,\tau_b\dot{\gamma}}{1 + \xi(2-\xi)(\tau_b\dot{\gamma})^2}
 
-   \sigma(t) = G S_{xy}(t) = G \gamma_0 e^{-t/\tau_b}
-
-**Relaxation is independent of ξ**, as the slip parameter only affects deformation-dependent
-terms.
+**The relaxation time is independent of ξ**, but the initial stress is not, because the slip
+parameter affects the flow before cessation.
 
 Parameters
 ----------
@@ -911,7 +568,7 @@ Parameters
      - 0.0
      - (0, 1)
      - dimensionless
-     - Slip parameter (0=affine UCM, 0.5=corotational, 1=lower-convected)
+     - Slip parameter (0=affine UCM, 1=corotational)
 
 Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -922,8 +579,8 @@ The slip parameter :math:`\xi \in [0, 1]` controls the degree of non-affine defo
 
 - :math:`\xi = 0`: **Affine (upper-convected)** — Chains deform as material line elements
 - :math:`\xi = 0.1-0.3`: **Weak slip** — Typical for polymer solutions with hydrodynamic interaction
-- :math:`\xi = 0.5`: **Corotational** — Chains rotate but do not stretch
-- :math:`\xi > 0.5`: **Unphysical regime** — May lead to shear banding instability
+- :math:`\xi > 0.5`: **Strong slip** — Unusual for polymer networks; check for wall slip
+- :math:`\xi = 1`: **Corotational** — Chains rotate but do not stretch; no network stress
 
 **Experimental determination:**
 
@@ -931,7 +588,7 @@ The most direct method to measure :math:`\xi` is from the **second normal stress
 
 .. math::
 
-   \xi \approx -2 \frac{N_2}{N_1}
+   \xi = -2 \frac{N_2}{N_1}
 
 This requires simultaneous measurement of :math:`N_1` and :math:`N_2` using cone-plate
 or cone-partitioned plate rheometry.
@@ -953,16 +610,15 @@ Validity and Assumptions
 
 The TNT Non-Affine model is valid under the following conditions:
 
-**1. Small to moderate slip (ξ < 0.5-0.7):**
+**1. Monotonic flow curve:**
 
-For :math:`\xi > 0.5-0.7`, the Johnson-Segalman model exhibits **Hadamard instability**,
-leading to shear banding and non-unique solutions. In practice, use :math:`\xi < 0.5`
-for numerical stability.
+For :math:`0 < \xi < 1` and :math:`\eta_s < G\tau_b(1-\xi)/8` the flow curve has a maximum. The
+homogeneous solution is then not observable on the decreasing branch.
 
 **2. Constant breakage rate:**
 
 Same as base TNT: bond lifetime :math:`\tau_b` is independent of chain stretch. For
-shear-thinning materials, combine with Bell breakage: ``TNTSingleMode(breakage="bell", xi=0.2)``.
+force-dependent breakage, combine with the Bell variant: ``TNTSingleMode(breakage="bell", xi=0.2)``.
 
 **3. Affine vs. non-affine deformation:**
 
@@ -971,8 +627,8 @@ hydrodynamic slip may vary with flow rate.
 
 **4. Homogeneous flow:**
 
-No spatial gradients or shear banding. For :math:`\xi > 0.5`, inhomogeneous flow may
-develop spontaneously.
+No spatial gradients or shear banding. Inhomogeneous flow may develop spontaneously where
+the flow curve decreases.
 
 **5. Linear stress formula:**
 
@@ -989,29 +645,29 @@ Regimes and Behavior
 
 **Low Wi (Wi << 1):**
 
-- Viscous-dominated, :math:`\sigma \approx \eta_0 \dot{\gamma}`
+- Viscous-dominated, :math:`\sigma \approx \eta_0 \dot{\gamma}` with :math:`\eta_0 = G\tau_b(1-\xi) + \eta_s`
 - :math:`N_1` and :math:`N_2` both negligible
-- Effect of :math:`\xi` is small
+- :math:`\xi` only rescales the stress by :math:`1-\xi`
 
 **Moderate Wi** (:math:`\text{Wi} \sim 1`):
 
-- :math:`N_1 \sim G (\tau_b \dot{\gamma})^2`
-- :math:`N_2 \approx -(\xi/2) N_1` becomes measurable
-- Slip effects are most prominent
+- Shear thinning begins; stress overshoot appears in startup
+- :math:`N_2 = -(\xi/2) N_1` becomes measurable
 
 **High Wi (Wi >> 1):**
 
-- Elastic-dominated, :math:`N_1 \gg \sigma`
-- :math:`N_2/N_1 \to -\xi/2` (Johnson-Segalman relation)
-- For :math:`\xi > 0.5-0.7`: risk of shear banding
+- Network shear stress decreases as :math:`1/\dot{\gamma}`; :math:`N_1` levels off
+- :math:`N_2/N_1 = -\xi/2` still holds
+- Shear banding is possible if the solvent viscosity is small
 
 **Key behavioral differences from UCM (ξ=0):**
 
 1. **Non-zero N₂**: The primary experimental signature
 2. **Reduced chain stretching**: :math:`S_{xx}` grows more slowly with :math:`Wi`
 3. **Compression in gradient direction**: :math:`S_{yy} < 1` at steady state
-4. **Same relaxation**: No effect of :math:`\xi` in cessation experiments
-5. **Same SAOS (in RheoJAX implementation)**: Moduli use base TNT formula
+4. **Shear thinning and startup overshoot**: Both absent for :math:`\xi = 0`
+5. **Same relaxation time**: Stress decays with :math:`\tau_b` after cessation
+6. **Same SAOS (in RheoJAX implementation only)**: Moduli use the base TNT formula
 
 What You Can Learn
 ------------------
@@ -1020,24 +676,25 @@ Fitting the TNT Non-Affine model to experimental data provides:
 
 **From normal stress measurements (N₁, N₂ vs. γ̇):**
 
-1. **Slip parameter (ξ)**: Directly from :math:`N_2/N_1 \approx -\xi/2`
+1. **Slip parameter (ξ)**: Directly from :math:`N_2/N_1 = -\xi/2`
 2. **Degree of hydrodynamic interaction**: Larger :math:`\xi` indicates stronger slip
 3. **Chain-flow coupling**: :math:`\xi = 0` means perfect coupling, :math:`\xi > 0` means imperfect
 
 **From flow curve (σ vs. γ̇):**
 
-1. **Zero-shear viscosity (η₀)**: Same as base TNT, independent of :math:`\xi`
-2. **Model validation**: Constant :math:`\eta` confirms constant breakage assumption
+1. **Zero-shear viscosity (η₀)**: Gives :math:`G\tau_b(1-\xi) + \eta_s`
+2. **Slip parameter**: The onset of thinning, :math:`\dot{\gamma} \approx 1/(\tau_b\sqrt{\xi(2-\xi)})`, constrains :math:`\xi` if :math:`\tau_b` is known
 
 **From SAOS (** :math:`G', G''` **vs.** :math:`\omega` **):**
 
-1. **Network modulus (G)** and **bond lifetime (τ_b)**: Same interpretation as base TNT
-2. **Note**: RheoJAX implementation uses base TNT formula (ξ-independent) for SAOS
+1. **Bond lifetime (τ_b)**: Same interpretation as base TNT
+2. **Network modulus**: The fitted value corresponds to :math:`G(1-\xi)`, because the RheoJAX SAOS formula omits the slip
 
 **From startup and creep:**
 
-Transient responses are qualitatively similar to base TNT but with modified conformation
-tensor evolution. Quantitative differences are subtle and difficult to measure experimentally.
+Startup differs qualitatively from base TNT: the stress **overshoots** at :math:`Wi \gtrsim 1`.
+For :math:`\xi = 0.3` and :math:`\eta_s = 0`, the peak is about 1.1 times the steady stress at
+:math:`Wi = 1` and 6.7 times at :math:`Wi = 10`.
 
 **Temperature dependence:**
 
@@ -1056,14 +713,14 @@ Experimental Design
 
 2. **Normal stress measurements (essential for ξ):**
 
-   - **Cone-plate geometry**: Both :math:`N_1` and :math:`N_2` can be measured
+   - **Cone-plate geometry**: Gives :math:`N_1`; :math:`N_2` needs one of the methods listed below
    - Shear rate range: :math:`10^{-2}` to :math:`10^2` s\ :sup:`-1`
-   - Check: Plot :math:`N_2/N_1` vs. :math:`\dot{\gamma}` — should approach :math:`-\xi/2` at high :math:`Wi`
+   - Check: Plot :math:`N_2/N_1` vs. :math:`\dot{\gamma}` — should be constant at :math:`-\xi/2`
 
 3. **Steady-state flow (validation):**
 
-   - Confirm Newtonian behavior (constant :math:`\eta_0`)
-   - If shear thinning observed: switch to ``breakage="bell"``
+   - Check that the observed thinning matches :math:`\eta \propto 1/[1 + \xi(2-\xi)Wi^2]`
+   - If it does not, add force-dependent breakage: ``breakage="bell"``
 
 4. **Stress relaxation (optional):**
 
@@ -1076,10 +733,10 @@ Measurement of :math:`N_2` requires specialized rheometry:
 
 - **Cone-partitioned plate (CPP)**: Separates :math:`N_1` and :math:`N_2` contributions
 - **Cone-plate with edge geometry analysis**: Advanced technique
-- **Parallel plate**: Cannot directly measure :math:`N_2` (only :math:`N_1`)
+- **Parallel plate**: Gives only the combination :math:`N_1 - N_2`; combine with cone-plate :math:`N_1`
 
-If :math:`N_2` cannot be measured, :math:`\xi` cannot be determined from steady shear alone.
-In this case, use :math:`\xi = 0` (base TNT) or estimate from literature values for similar
+If :math:`N_2` cannot be measured, :math:`\xi` can only be inferred indirectly, from shear thinning
+or startup overshoot, and other mechanisms produce both. In this case, use :math:`\xi = 0` (base TNT) or estimate from literature values for similar
 materials.
 
 Computational Implementation
@@ -1106,9 +763,9 @@ Create TNT Non-Affine model by setting :math:`\xi > 0`:
 All 6 protocols are supported:
 
 - **OSCILLATION**: Uses base TNT formula (ξ-independent in current implementation)
-- **RELAXATION**: Independent of :math:`\xi` (analytical)
+- **RELAXATION**: ODE integration from the steady pre-shear state
 - **STARTUP**: ODE integration with Gordon-Schowalter derivative
-- **FLOW_CURVE**: ODE-to-steady-state (for constant breakage, still Newtonian)
+- **FLOW_CURVE**: Steady state of the slip equations (shear thinning for :math:`\xi > 0`)
 - **CREEP**: ODE integration with stress constraint
 - **LAOS**: ODE integration over multiple cycles
 
@@ -1127,26 +784,9 @@ from `_kernels.py`:
 
 This is called within the ODE RHS builder ``build_tnt_ode_rhs(breakage_type, use_fene, use_gs=True)``.
 
-**Numerical stability:**
+**ODE solver settings:**
 
-For :math:`\xi < 0.5`, the ODE is stable and uses ``Tsit5`` or ``Dopri5`` (5th-order
-explicit Runge-Kutta) with adaptive time stepping.
-
-For :math:`\xi > 0.5`, numerical oscillations may appear. Reduce tolerances or use
-smaller time steps:
-
-.. code-block:: python
-
-   # For large ξ, may need tighter tolerances
-   model = TNTSingleMode(xi=0.6)
-   # Internal solver will use rtol=1e-6, atol=1e-8 (default)
-   # If unstable, the diffrax solver auto-reduces dt
-
-**Performance:**
-
-- **Analytical protocols** (SAOS, RELAXATION): ~0.1-1 ms for 100 points
-- **ODE protocols** (STARTUP, CREEP, LAOS): ~10-50 ms for 1000 points (GPU)
-- **Flow curve** (constant breakage): ~1-5 ms (analytical Newtonian for ξ variants)
+The time-dependent protocols use adaptive explicit Runge-Kutta steps (``Tsit5``).
 
 Fitting Guidance
 ----------------
@@ -1159,7 +799,7 @@ Fitting Guidance
 
       model = TNTSingleMode(xi=0.0)  # Start with ξ=0
       model.fit(omega, G_star, test_mode='oscillation')
-      G_init = model.G
+      G_saos = model.G  # corresponds to G*(1 - xi)
       tau_b_init = model.tau_b
       eta_s_init = model.eta_s
 
@@ -1170,6 +810,7 @@ Fitting Guidance
    .. code-block:: python
 
       xi_estimate = -2 * np.mean(N2 / N1)  # Average over Wi > 1
+      G_init = G_saos / (1 - xi_estimate)
 
 3. **Step 3: Fit with fixed ξ or let ξ vary**
 
@@ -1204,11 +845,11 @@ Fitting Guidance
    experimental noise makes :math:`\xi` estimation difficult. Average over multiple
    measurements or use high-precision rheometry.
 
-2. **ξ too large (>0.5)**: May lead to numerical issues. Check if flow curve is monotonic.
-   If non-monotonic, consider alternative model (Giesekus, PTT).
+2. **Non-monotonic flow curve**: Expected for small :math:`\eta_s`. If the data are monotonic, fit
+   :math:`\eta_s` or consider an alternative model (Giesekus, PTT).
 
-3. **Flow curve shows shear thinning**: Constant breakage + Gordon-Schowalter still gives
-   Newtonian flow. Use ``breakage="bell"`` for shear thinning.
+3. **Measured thinning is not captured**: Slip fixes the thinning shape. Add
+   ``breakage="bell"`` if the data require a different one.
 
 Usage
 -----
@@ -1327,7 +968,7 @@ Usage
    model_bell_gs.parameters.set_value('eta_s', 0.0)
    model_bell_gs.parameters['nu'].value = 2.0  # Force sensitivity
 
-   # Flow curve now shows shear thinning
+   # Slip and force-dependent breakage both cause shear thinning
    gamma_dot = np.logspace(-2, 2, 50)
    sigma = model_bell_gs.predict(gamma_dot, test_mode='flow_curve')
    eta = sigma / gamma_dot
@@ -1464,7 +1105,7 @@ Lodge-Meissner identity.  After a step strain :math:`\gamma_0`:
 
    \frac{\sigma_{xy}(t)}{\gamma_0} \neq \frac{N_1(t)}{\gamma_0^2}
 
-The departure is proportional to :math:`\xi`.  Define the *Lodge-Meissner ratio*:
+Define the *Lodge-Meissner ratio*:
 
 .. math::
 
@@ -1472,12 +1113,14 @@ The departure is proportional to :math:`\xi`.  Define the *Lodge-Meissner ratio*
    \frac{\sigma_{xy}(t) / \gamma_0}{N_1(t) / \gamma_0^2}
 
 For the affine limit (:math:`\xi = 0`) one has :math:`\mathcal{R}_{\mathrm{LM}} = 1`
-at all times.  For :math:`\xi > 0` the ratio deviates from unity by an amount that
-depends on :math:`\xi` and on the strain amplitude :math:`\gamma_0`:
+at all times.  For :math:`\xi > 0`, with :math:`w = \sqrt{\xi(2-\xi)}`,
 
 .. math::
 
-   \mathcal{R}_{\mathrm{LM}} = 1 + O(\xi \gamma_0)
+   \mathcal{R}_{\mathrm{LM}} = \frac{w\gamma_0}{2}\cot\!\left(\frac{w\gamma_0}{2}\right)
+   = 1 - \frac{\xi(2-\xi)\gamma_0^2}{12} + O(\gamma_0^4)
+
+The ratio does not depend on time, and the departure is quadratic in the strain amplitude.
 
 **Experimental protocol.**
 Measure both shear stress :math:`\sigma_{xy}(t)` and first normal stress difference
@@ -1508,19 +1151,18 @@ where the amplitudes :math:`N_{i,2}` and phases :math:`\delta_i` depend on
 :math:`\gamma_0`, :math:`\omega`, :math:`G`, :math:`\tau_b`, and :math:`\xi`.
 
 **Johnson-Segalman relation in LAOS.**
-The ratio of the second to first normal stress difference amplitudes obeys the
-approximate relation:
+For shear started from rest, the ratio of the second to first normal stress difference obeys
 
 .. math::
 
-   \frac{N_2(t)}{N_1(t)} \approx -\frac{\xi}{2}
+   \frac{N_2(t)}{N_1(t)} = -\frac{\xi}{2}
 
 even in the nonlinear regime.  The sign of :math:`N_2` is opposite to :math:`N_1`
 (i.e., :math:`N_2 < 0` when :math:`N_1 > 0` for :math:`\xi > 0`).
 
 **Why LAOS is a robust route to** :math:`\xi`:
 
-1. The ratio :math:`N_2/N_1` is **relatively insensitive to strain amplitude**
+1. The ratio :math:`N_2/N_1` is **independent of strain amplitude**
    :math:`\gamma_0`, making it a robust observable.
 2. :math:`N_2` can be measured via **cone-partitioned plate** rheometry or
    **flow birefringence**, both of which are compatible with oscillatory protocols.
@@ -1528,49 +1170,23 @@ even in the nonlinear regime.  The sign of :math:`N_2` is opposite to :math:`N_1
    it depends only on :math:`\xi`.  This makes it particularly useful when other
    parameters are uncertain or when the sample is available in limited quantities.
 
-Effective Relaxation Under Slip
--------------------------------
+Effect of Slip on Fitted Parameters
+-----------------------------------
 
-Non-affine motion effectively **accelerates** the relaxation of stress by reducing the
-elastic energy that chains accumulate during flow.
-
-**Rate-dependent effective relaxation time.**
-Under flow at Weissenberg number :math:`Wi = \tau_b \dot{\gamma}`, the apparent
-relaxation time decreases according to:
-
-.. math::
-
-   \tau_{\mathrm{eff}} = \frac{\tau_b}{1 + \xi \, f(Wi)}
-
-where :math:`f(Wi)` is a geometry- and rate-dependent function of order unity.
-
-**Simple shear at moderate rates.**
-For steady simple shear at moderate :math:`Wi`, the effective relaxation time is
-approximately:
-
-.. math::
-
-   \tau_{\mathrm{eff}} \approx \frac{\tau_b}{1 + \xi}
-
-**Physical interpretation.**
-Chains that slip relative to the flow accumulate less elastic (conformational) energy
-per unit time than affinely-deforming chains.  The reduced stored energy means that the
-Maxwellian relaxation term :math:`-(\mathbf{S} - \mathbf{I})/\tau_b` returns the
-conformation tensor to equilibrium more rapidly relative to the (slower) elastic build-up.
+Slip does not change the relaxation time: after cessation of flow, the stress decays with
+:math:`\tau_b` for every :math:`\xi`. It lowers the stress that the flow generates. In the linear
+regime the response is that of a base TNT model with modulus :math:`G(1-\xi)`.
 
 **Consequence for parameter estimation.**
-Fitting a non-affine model with :math:`\xi > 0` to experimental data will yield a
-**larger** :math:`\tau_b` than fitting the affine (:math:`\xi = 0`) model to the same
-data.  This is because the non-affine model needs a longer intrinsic bond lifetime to
-compensate for the slip-induced acceleration of relaxation.  The relationship is
-approximately:
+A non-affine fit (:math:`\xi > 0`) to low-rate data needs a larger :math:`G\tau_b` than an affine fit
+to the same data:
 
 .. math::
 
-   \tau_b^{(\xi > 0)} \approx (1 + \xi)\,\tau_b^{(\xi = 0)}
+   (G\tau_b)^{(\xi > 0)} = \frac{(G\tau_b)^{(\xi = 0)}}{1-\xi}
 
-This should be kept in mind when comparing :math:`\tau_b` values obtained from different
-model variants.
+Keep this in mind when comparing parameters from different model variants. It does not apply
+to RheoJAX SAOS fits, which omit the slip (see `SAOS Response`_).
 
 Failure Mode: Wall Slip
 -----------------------

@@ -363,7 +363,7 @@ extensions). This matrix summarizes which nonlinear phenomena each variant can c
      - \-
      - (high :math:`\nu`)
      - \-
-     - (high :math:`\xi`)
+     - (low :math:`\eta_s`)
      - \-
      - \-
      - \-

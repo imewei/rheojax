@@ -580,12 +580,8 @@ def tnt_base_steady_conformation(
 ) -> tuple[float, float, float, float]:
     """Steady-state conformation tensor for basic TNT (UCM-like).
 
-    At steady state dS/dt = 0 with constant breakage β = 1/τ_b::
-
-        S_xx = 1 + 2(τ_b·γ̇)²/(1 + (τ_b·γ̇)²)     ... wait, let me derive correctly.
-
-    Actually for UCM network with upper-convected derivative and constant
-    breakage/creation (g₀ = β = 1/τ_b):
+    With the upper-convected derivative and constant breakage/creation
+    (g₀ = β = 1/τ_b), dS/dt = 0 gives::
 
         conv + g₀·I - β·S = 0
 

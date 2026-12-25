@@ -340,15 +340,15 @@ FENE gives upturn at high :math:`\dot{\gamma}`.
 Non-Affine Slip (TNTNonAffine)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The Gordon-Schowalter derivative replaces :math:`\boldsymbol{\kappa}` with:
+The Gordon-Schowalter derivative replaces :math:`\boldsymbol{\kappa}` with the effective gradient:
 
 .. math::
-   \boldsymbol{\kappa}_{GS} = \boldsymbol{\kappa} - \xi (\mathbf{D} \cdot \mathbf{S} + \mathbf{S} \cdot \mathbf{D})
+   \boldsymbol{\kappa}_{GS} = \boldsymbol{\kappa} - \xi \mathbf{D}
 
 where :math:`0 \leq \xi \leq 1` is the slip parameter:
 
 - :math:`\xi = 0`: Upper-convected (affine)
-- :math:`\xi = 1`: Lower-convected (significant slip)
+- :math:`\xi = 1`: Corotational (no stretching)
 
 **Effect**: Slip reduces chain stretching → reduces :math:`S_{xx}` → **shear thinning**
 in steady state even with constant :math:`\tau_b`.

@@ -71,12 +71,21 @@ steady state).
 
 **Step 2 -- Exchangeable and interphase at steady state:**
 
-Both have evolving natural states, so at true steady state
-:math:`\mu^E = \mu^{E,nat}` and :math:`\mu^I = \mu^{I,nat}`:
+Each natural state lags its network. The differences
+:math:`\Delta^E = \mu^E_{xy} - \mu^{E,nat}_{xy}` and
+:math:`\Delta^I = \mu^I_{xy} - \mu^{I,nat}_{xy}` obey (see :ref:`hvm-flow-curve`)
 
 .. math::
 
-   \sigma_E^{ss} = 0, \quad \sigma_I^{ss} = 0
+   \dot{\Delta}^E = \dot{\gamma} - 2 k_m \Delta^E, \quad
+   \dot{\Delta}^I = X_I \dot{\gamma} - 2 k_I \Delta^I
+
+and tend to constant, nonzero values, so both networks carry viscous stress:
+
+.. math::
+
+   \sigma_E^{ss} = \frac{G_E}{2 k_m} \dot{\gamma}, \quad
+   \sigma_I^{ss} = (1-D_{int}) \frac{G_{I,eff} X_I}{2 k_I} \dot{\gamma}
 
 **Step 3 -- Dissociative network** (unchanged from HVM):
 
@@ -88,22 +97,25 @@ Both have evolving natural states, so at true steady state
 
 .. math::
 
-   \boxed{\sigma_{12}^{ss} = \eta_D \dot{\gamma}}
+   \boxed{\sigma_{12}^{ss} = \left(\frac{G_E}{2 k_m} + \frac{G_D}{k_D}
+   + (1-D_{int}) \frac{G_{I,eff} X_I}{2 k_I}\right) \dot{\gamma}}
 
 .. admonition:: Key result
 
-   Both the exchangeable and interphase networks carry **zero stress at true
-   steady state** -- their natural states fully track the deformation.  Only
-   the dissociative network contributes viscous stress.
+   The exchangeable and interphase stresses stay **finite under steady flow** and
+   decay to zero only after the flow stops. The public flow curve uses the
+   zero-stress exchange rates :math:`k_m` and :math:`k_I` and excludes the
+   permanent network, whose stress grows with strain.
 
-**Intermediate quasi-steady state:** On timescales :math:`t \gg \hat{\tau}_m`
-but :math:`t \ll \hat{\tau}_I`, the matrix BER has relaxed but the interphase
-has not equilibrated:
+**Intermediate quasi-steady state:** On timescales :math:`t \gg \hat{\tau}_m, \tau_D`
+but :math:`t \ll \hat{\tau}_I`, the matrix networks have reached their viscous
+stress while the interphase is still elastic:
 
 .. math::
 
    \sigma_{12}^{qs} \approx (1-D)\tilde{G}_P \dot{\gamma} t
-   + (1-D_{int}) G_{I,eff} X_I \dot{\gamma} \hat{\tau}_I + \eta_D \dot{\gamma}
+   + (1-D_{int}) G_{I,eff} X_I \dot{\gamma} t
+   + \left(\frac{G_E}{2 k_m} + \eta_D\right) \dot{\gamma}
 
 
 .. _hvnm-startup:
@@ -530,8 +542,8 @@ Protocol Comparison: HVNM vs HVM
      - HVM (P + E + D)
      - HVNM addition (I-network)
    * - Flow curve
-     - :math:`\sigma_E = 0` at SS
-     - :math:`\sigma_I = 0` at SS; intermediate quasi-steady
+     - :math:`\sigma_E = G_E\dot{\gamma}/(2k_m)` at SS
+     - :math:`\sigma_I = (1-D_{int})G_{I,eff}X_I\dot{\gamma}/(2k_I)` at SS; intermediate quasi-steady
    * - SAOS
      - Two Maxwell modes + :math:`G_P`
      - Third mode + amplified :math:`G_P X`; three :math:`G''` peaks

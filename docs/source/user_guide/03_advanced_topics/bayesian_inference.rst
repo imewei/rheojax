@@ -1115,6 +1115,10 @@ reveal the error. ``fit_bayesian`` emits a ``RuntimeWarning`` in this case.
    if any(e < 400 for e in ess.values()):
        print("WARNING: Low ESS, increase num_samples")
 
+For ``GeneralizedMaxwell``, a high R-hat often means that the model has more modes than the
+data can resolve. More warmup does not fix this: refit with a smaller ``n_modes``. The
+convergence warning suggests it when more than one mode is sampled.
+
 3. Insufficient Samples
 -----------------------
 

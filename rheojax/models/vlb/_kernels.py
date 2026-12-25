@@ -62,27 +62,9 @@ def vlb_mu_rhs_shear(
     """ODE RHS for distribution tensor under simple shear.
 
     Simple shear velocity gradient: L_xy = gamma_dot, all others zero.
-    Rate of deformation: D_xy = D_yx = gamma_dot / 2.
-
-    dmu_xx/dt = k_d*(1 - mu_xx) + gamma_dot * mu_xy
-    dmu_yy/dt = k_d*(1 - mu_yy) + gamma_dot * mu_xy  (correction: 0 from D for yy)
-    dmu_zz/dt = k_d*(1 - mu_zz)
-    dmu_xy/dt = k_d*(0 - mu_xy) + gamma_dot/2 * (mu_xx + mu_yy)
 
     Note: In simple shear, L = [[0, gamma_dot, 0], [0, 0, 0], [0, 0, 0]].
-    D = (L + L^T)/2 = [[0, gdot/2, 0], [gdot/2, 0, 0], [0, 0, 0]].
-    D.mu + mu.D contributes:
-      (D.mu)_xx = D_xy * mu_yx = (gdot/2)*mu_xy
-      (mu.D)_xx = mu_xy * D_yx = mu_xy*(gdot/2)
-      -> d(mu_xx) from deformation = gamma_dot * mu_xy
-
-      (D.mu)_yy = D_yx * mu_xy = (gdot/2)*mu_xy
-      (mu.D)_yy = mu_yx * D_xy = mu_xy*(gdot/2)
-      -> d(mu_yy) from deformation = gamma_dot * mu_xy
-
-    Wait, that's wrong for shear. Let me re-derive carefully.
-
-    Actually for the VLB model with velocity gradient L (not just D):
+    The model uses the full velocity gradient L, not only its symmetric part D:
     dmu/dt = k_d(I - mu) + L.mu + mu.L^T
 
     With L_12 = gamma_dot (1-2 index = xy):
@@ -95,12 +77,9 @@ def vlb_mu_rhs_shear(
 
     (L.mu)_12 = L_12 * mu_22 = gamma_dot * mu_yy
     (mu.L^T)_12 = mu_11 * L^T_12 = 0  (L^T_12 = L_21 = 0)
-    Wait, L^T_12 = L_21 = 0 in simple shear.
-    Actually (mu.L^T)_12 = mu_11 * (L^T)_12 + mu_12 * (L^T)_22 + mu_13 * (L^T)_32
-    L^T = [[0,0,0],[gdot,0,0],[0,0,0]]
-    (mu.L^T)_12 = mu_11 * 0 + mu_12 * 0 + mu_13 * 0 = 0
+    -> contribution to mu_xy: gamma_dot * mu_yy
 
-    So for the FULL velocity gradient (not symmetric D):
+    So:
     dmu_xx/dt = k_d*(1 - mu_xx) + 2*gamma_dot*mu_xy
     dmu_yy/dt = k_d*(1 - mu_yy)
     dmu_zz/dt = k_d*(1 - mu_zz)
@@ -870,8 +849,7 @@ vlb_uniaxial_transient_vec = jax.jit(
 def vlb_trouton_ratio(eps_dot: float, G0: float, k_d: float) -> float:
     """Trouton ratio eta_E / eta_0.
 
-    eta_E = sigma_E / (3 * eps_dot)  [engineering convention for uniaxial]
-    Actually, eta_E = sigma_E / eps_dot for uniaxial.
+    eta_E = sigma_E / eps_dot (uniaxial extensional viscosity)
     eta_0 = G0 / k_d (zero-shear viscosity)
 
     Trouton ratio Tr = eta_E / eta_0

@@ -194,8 +194,8 @@ the I-network stress relaxes with :math:`\tau_I = 1/(2k_{BER,0}^{int})`.
 - **P-network**: modulus amplified by :math:`X(\phi)` — rigid inclusions
   increase effective strain
 - **I-network**: entirely new fourth subnetwork with independent TST kinetics
-- **Steady state**: both :math:`\sigma_E = 0` and :math:`\sigma_I = 0`
-  (all natural states track deformation)
+- **Steady flow**: :math:`\sigma_E` and :math:`\sigma_I` both stay finite and proportional
+  to the shear rate; they vanish only after the flow stops
 - **SAOS**: three Maxwell modes instead of two (E, D, I) plus amplified plateau
 - **Parameter count**: 15-25 vs HVM's 6-10
 - **Damage**: optional interfacial damage :math:`D_{int}` with self-healing

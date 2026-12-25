@@ -159,7 +159,7 @@ Install with: `make install-jax-gpu` (auto-detects CUDA version) or `uv sync --e
 | `make quick` | `ruff format + ruff check + smoke` | Fast quality check |
 | `make lint` | `ruff check .` | Lint only |
 | `make type` | `mypy .` | Type checking |
-| `make docs` | `sphinx-build docs docs/_build` | Build HTML docs |
+| `make docs` | `cd docs && make html` (output in `docs/build/html`) | Build HTML docs |
 | `make clean` | Remove artifacts | Preserves .venv/, .claude/ |
 | `make gpu-check` | `python -c "import jax..."` | Verify GPU backend |
 | `make gpu-diagnose` | Plugin conflict check | Debug GPU issues |
