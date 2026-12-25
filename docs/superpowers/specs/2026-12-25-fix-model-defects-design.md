@@ -193,8 +193,9 @@ Files: `rheojax/utils/spp_kernels.py`, `rheojax/transforms/spp_decomposer.py`,
 
 - Average each over the half cycles between flow reversals. The peak is the
   largest |stress|; the slope is taken at the first zero crossing along the flow. The peak must not be biased upward by
-  noise: read it from a fit with a constant and all harmonics, because the
-  existing reconstruction keeps odd harmonics only.
+  noise: read it from a fit with a constant and all harmonics that stand out
+  from the residual, because the existing reconstruction keeps odd harmonics
+  only. Use the measured strain and rate when the data has them.
 - `G_cage` becomes a number. The old per-sample array is kept under the new key
   `G_apparent`, and the plotter uses that key. This is a breaking change to the
   output. **[call]**
@@ -286,8 +287,10 @@ and at 10.04 when it is 0.15 (flow curve 10.05).
   `ds` above `0.1*sigma_c`, it is repeated once from there, then warns. `predict`
   warns under the same condition and when more than 1e-3 of the reinjected
   probability came from the grid edge. Never truncate silently.
-- Predict, fit and `model_function` use the same rule, including the grid that a
-  fit stores.
+- Predict, fit and `model_function` use the same rule, applied to the times of
+  each call. Only creep still stores a grid with the fit, because a stored
+  schedule would end at the last fitted time. LAOS and SAOS keep at least 100
+  steps per period. **[call]**
 - Resting state, one helper for relaxation, startup, creep, LAOS and SAOS
   **[call]**:
   - `alpha > 0.5`: the exact quiescent solution. With `s = stress/sigma_c`,
