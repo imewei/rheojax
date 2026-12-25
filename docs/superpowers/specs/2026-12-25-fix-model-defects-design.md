@@ -104,7 +104,8 @@ give 543.4 Pa.
 - MLIKH: per-mode yield applies the term in each mode; the weighted-sum form has
   one yield surface and applies it once. **[call]** It has no `eta` parameter and
   gains none.
-- Fitting **[call]**: `mu_p` is estimated from startup and LAOS. A
+- Fitting **[call]**: `mu_p` is estimated from startup, LAOS and time-domain
+  oscillation, which share one law. A
   flow-curve-only fit holds it at its current value and logs that, because the
   data determine only `mu_p + eta_inf`.
 - Bayesian **[call]**: `mu_p` is sampled like any free parameter, with no change
@@ -262,10 +263,20 @@ and at 10.04 when it is 0.15 (flow curve 10.05).
   `nu = (sqrt(w^2 + 4d) + w)/2` in units of `sigma_c`, with `d <= alpha`. Use at
   least `sigma_c*(1 + 12*nu)`, following the creep rule (`creep_sigma_max`). LAOS
   uses the peak rate.
-- Step: apply the diffusion limit to startup, relaxation and LAOS as creep does
-  (`creep_stable_dt`), together with the advection limit.
-- Resolution: keep `ds <= 0.1*sigma_c`. If the cost cap prevents this, or more
-  than 1e-3 of the probability leaves the grid, warn. Never truncate silently.
+- Step: startup, relaxation and LAOS keep `C + 2N <= 0.9`, where `C` is the
+  Courant number and `N = D*dt_sub/ds^2`. Separate limits are not enough:
+  prototype runs with `C + 2N` of 1.10 and 1.22 blew up. **[call]**
+- Resolution: target `ds = sigma_c/20.5` with an odd bin count, so that a cell
+  face lies at `sigma_c`. `ds = 0.1*sigma_c` misses the 1% target (up to 2.7%
+  low). **[call]**
+- Fit and Bayesian trial points move `alpha`, `tau` and `sigma_c` while the bin
+  and step counts are fixed. The kernel therefore computes `ds` from the trial
+  values, as the largest of the target, the width and the stability spacing. A
+  trial point can be coarse but is never unstable or truncated. **[call]**
+- After a fit, the schedule is rebuilt at the fitted values. If the fit used
+  `ds` above `0.1*sigma_c`, it is repeated once from there, then warns. `predict`
+  warns under the same condition and when more than 1e-3 of the probability
+  leaves the grid. Never truncate silently.
 - Predict, fit and `model_function` use the same rule, including the grid that a
   fit stores.
 - Resting state, one helper for relaxation, startup, creep, LAOS and SAOS
@@ -320,7 +331,8 @@ Solve for the strain that keeps the stress at `sigma_0`:
   `G_inf*gamma_c*sqrt(pi)/2 = 0.0806 Pa`, and a maximum of
   `G(0)*gamma_c*sqrt(pi)/2 = 38.4 Pa`. At or above the maximum no solution
   exists, so raise `ValueError` stating the limit.
-- During a fit such a trial point is a rejected point, not a crash.
+- During a fit such a trial point is a rejected point, not a crash. The creep
+  residual in `rheojax/models/itt_mct/_base.py` handles this.
 - The default `sigma_applied = 1.0 Pa` is above yield at default parameters, so
   default creep results change. This is a breaking change.
 
@@ -336,7 +348,7 @@ stress integral returns `sigma_0` within 1%.
 | 1 | `models/dmt/dmt.rst` |
 | 2 | `models/ikh/mikh.rst`, `ml_ikh.rst` |
 | 3-6 | `models/vlb/`: `vlb_variant.rst`, `vlb_nonlocal.rst`, `vlb_protocols.rst`, `vlb.rst`, `vlb_advanced.rst` |
-| 7 | `models/spp/`, `transforms/spp.rst`, `user_guide/03_advanced_topics/spp_analysis.rst`, and the two SPP example notebooks |
+| 7 | `models/spp/`, `transforms/spp.rst`, `user_guide/03_advanced_topics/` (`spp_analysis.rst`, `thixotropy_yielding.rst`), `api/models.rst`, and the four notebooks that use these outputs |
 | 8, 9, 12 | `models/itt_mct/` (schematic, isotropic, protocols) |
 | 10 | `models/hl/hebraud_lequeux.rst` |
 | 11 | `models/stz/stz_conventional.rst` |
