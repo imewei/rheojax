@@ -159,9 +159,9 @@ within 1% (today 10050 against 3872 Pa, where the floor adds only 50 Pa).
 
 File: `rheojax/models/vlb/local.py`.
 
-- `extract_laos_harmonics` takes the frequency from the simulation result.
-  `simulate_laos` records it. With no known frequency it raises instead of
-  assuming a period of 1. **[call]**
+- `extract_laos_harmonics` takes the frequency from the result it is given.
+  `simulate_laos` records it. A result without one raises, instead of assuming a
+  period of 1 or using the frequency of an earlier simulation. **[call]**
 - Use the true sample spacing and a window of whole cycles.
 - VLBVariant falls back to `omega = 1.0`; give it the same rule.
 
@@ -191,8 +191,8 @@ Files: `rheojax/utils/spp_kernels.py`, `rheojax/transforms/spp_decomposer.py`,
 | `sigma_dy` | \|stress\| at flow reversal (rate = 0) | G'·gamma_0 |
 | `G_cage` | d(stress)/d(strain) where stress = 0 | \|G*\|²/G' |
 
-- Average each over the half cycles between flow reversals. In each, the peak and
-  the first zero crossing are taken along the flow direction. The peak must not be biased upward by
+- Average each over the half cycles between flow reversals. The peak is the
+  largest |stress|; the slope is taken at the first zero crossing along the flow. The peak must not be biased upward by
   noise, for example by reading it from the harmonic reconstruction.
 - `G_cage` becomes a number. The old per-sample array is kept under the new key
   `G_apparent`, and the plotter uses that key. This is a breaking change to the
@@ -269,9 +269,9 @@ and at 10.04 when it is 0.15 (flow curve 10.05).
 - Step: startup, relaxation and LAOS keep `C + 2N <= 0.9`, where `C` is the
   Courant number and `N = D*dt_sub/ds^2`. Separate limits are not enough:
   prototype runs with `C + 2N` of 1.10 and 1.22 blew up. **[call]**
-- Yield sink: integrate it exactly over the sub-step, with the rate
-  `(1 - exp(-dt_sub/tau))/dt_sub` in place of `1/tau` in the sink, the
-  reinjection and the activity. The explicit form is unstable for
+- Yield sink: apply transport first, then yielding as a separate stage that
+  removes the exact fraction `1 - exp(-dt_sub/tau)` and reinjects it. The
+  activity uses the same fraction. The explicit form is unstable for
   `dt_sub > tau`, whatever the grid. **[call]**
 - Resolution: target `ds = sigma_c/20.5` with an odd bin count, so that a cell
   face lies at `sigma_c`. `ds = 0.1*sigma_c` misses the 1% target (up to 2.7%
