@@ -70,7 +70,8 @@ Law, the one SAOS already uses:
   starts at 0 and reaches the elastic strain over the retardation time, instead
   of jumping. The step must be implicit in `sigma_M`, because the equation is
   stiff for small `eta_inf`. Structure is driven by the total rate, as in
-  startup. This replaces the present creep law, which tracks `sigma_0/G(lam)`
+  startup, integrated within the step so that the fast initial transient counts
+  even when the step is longer than it. This replaces the present creep law, which tracks `sigma_0/G(lam)`
   separately and drives structure by the viscous rate. **[call]**
 - Consequence for the docs: with `c > 1` and small `eta_inf`, the fast initial
   strain itself breaks structure down (as `eta_inf^(1-c)`), just as a fast
@@ -132,7 +133,8 @@ breakage types:
 Solve for the steady state directly, or integrate and check that the solve
 succeeded. A failure raises or logs; it is never returned as a number.
 
-Acceptance: finite and increasing from `1e-3*k_d` to `1e3*k_d`; trace of `mu`
+Acceptance: finite and increasing from `1e-3*k_d` to `1e3*k_d`; negative rates
+(compression) stay regular with positive `mu`; trace of `mu`
 stays below `L_max^2 + 3`; low rates give `3*eta*rate`; large `L_max` at low
 rate matches the Gaussian result. The `linear` output is unchanged.
 
@@ -189,7 +191,8 @@ Files: `rheojax/utils/spp_kernels.py`, `rheojax/transforms/spp_decomposer.py`,
 | `sigma_dy` | \|stress\| at flow reversal (rate = 0) | G'·gamma_0 |
 | `G_cage` | d(stress)/d(strain) where stress = 0 | \|G*\|²/G' |
 
-- Average each over the half cycles. The peak must not be biased upward by
+- Average each over the half cycles between flow reversals. In each, the peak and
+  the first zero crossing are taken along the flow direction. The peak must not be biased upward by
   noise, for example by reading it from the harmonic reconstruction.
 - `G_cage` becomes a number. The old per-sample array is kept under the new key
   `G_apparent`, and the plotter uses that key. This is a breaking change to the
@@ -266,6 +269,10 @@ and at 10.04 when it is 0.15 (flow curve 10.05).
 - Step: startup, relaxation and LAOS keep `C + 2N <= 0.9`, where `C` is the
   Courant number and `N = D*dt_sub/ds^2`. Separate limits are not enough:
   prototype runs with `C + 2N` of 1.10 and 1.22 blew up. **[call]**
+- Yield sink: integrate it exactly over the sub-step, with the rate
+  `(1 - exp(-dt_sub/tau))/dt_sub` in place of `1/tau` in the sink, the
+  reinjection and the activity. The explicit form is unstable for
+  `dt_sub > tau`, whatever the grid. **[call]**
 - Resolution: target `ds = sigma_c/20.5` with an odd bin count, so that a cell
   face lies at `sigma_c`. `ds = 0.1*sigma_c` misses the 1% target (up to 2.7%
   low). **[call]**
@@ -275,8 +282,8 @@ and at 10.04 when it is 0.15 (flow curve 10.05).
   trial point can be coarse but is never unstable or truncated. **[call]**
 - After a fit, the schedule is rebuilt at the fitted values. If the fit used
   `ds` above `0.1*sigma_c`, it is repeated once from there, then warns. `predict`
-  warns under the same condition and when more than 1e-3 of the probability
-  leaves the grid. Never truncate silently.
+  warns under the same condition and when more than 1e-3 of the reinjected
+  probability came from the grid edge. Never truncate silently.
 - Predict, fit and `model_function` use the same rule, including the grid that a
   fit stores.
 - Resting state, one helper for relaxation, startup, creep, LAOS and SAOS
@@ -325,7 +332,8 @@ Solve for the strain that keeps the stress at `sigma_0`:
 
 - The strain includes the elastic jump at t = 0, which satisfies
   `sigma_0 = G(0)*gamma_c*sqrt(pi)/2*erf(gamma_0/gamma_c)`.
-- Return `J = gamma/sigma_0`. The step grid must cover both the fastest mode and
+- Return `J = gamma/sigma_0`, which is even in stress; at zero stress return the
+  linear compliance. The limits below apply to `|sigma_0|`. The step grid must cover both the fastest mode and
   the requested times. The scheme is left to the builder.
 - Stress limits at default parameters: static yield
   `G_inf*gamma_c*sqrt(pi)/2 = 0.0806 Pa`, and a maximum of
