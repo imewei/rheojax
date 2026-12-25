@@ -1067,7 +1067,7 @@ What You Can Learn
 Fitting the Tanaka-Edwards model to experimental data provides the following physical
 insights:
 
-**From SAOS (:math:`G'`, :math:`G''` vs. ω):**
+**From SAOS (**\ :math:`G'`\ **,** :math:`G''` **vs. ω):**
 
 1. **Network modulus (G)**: High-frequency plateau of :math:`G'` gives :math:`G` directly.
    This is related to chain density via :math:`G \approx n_{chains} k_B T`, allowing

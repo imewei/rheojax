@@ -1209,7 +1209,7 @@ Bayesian Inference
    model.parameters['L_max'].prior = {'type': 'lognormal', 'loc': np.log(10.0), 'scale': 0.5}  # median 10
    model.parameters['eta_s'].prior = {'type': 'halfnormal', 'scale': 1e2}
 
-**Why LogNormal for :math:`L_{\text{max}}`:**
+**Why LogNormal for** :math:`L_{\text{max}}`\ **:**
 
 - Ensures :math:`L_{\text{max}} > 0`
 - Allows wide range (e.g., 5-20) while concentrating prior mass near typical values

@@ -918,7 +918,7 @@ Indicators of validity:
 When the Model Breaks Down
 ---------------------------
 
-**1. Slow breaking (:math:`\zeta \gtrsim 1`):** Multi-mode spectrum.
+**1. Slow breaking (**\ :math:`\zeta \gtrsim 1`\ **):** Multi-mode spectrum.
 
 **2. Branching:** Y-junctions change topology.
 

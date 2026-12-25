@@ -898,14 +898,14 @@ The GENERIC formulation of SGR extends all insights from the conventional model 
 Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-**:math:`x` (Effective Noise Temperature)**:
+:math:`x` **(Effective Noise Temperature)**:
    In the GENERIC framework, :math:`x` is the configurational temperature that couples energy and entropy evolution.
 
    *For graduate students*: :math:`x` appears in the free energy :math:`F = E - xS` as the Lagrange multiplier enforcing the constraint that reversible dynamics (Poisson bracket) conserve entropy while irreversible dynamics (friction matrix) conserve energy. The degeneracy conditions :math:`L \cdot \partial S/\partial z = 0` and :math:`M \cdot \partial E/\partial z = 0` ensure thermodynamic consistency. The glass transition at :math:`x = 1` is where the entropy functional :math:`S[P]` becomes unbounded, making equilibrium impossible.
 
    *For practitioners*: Same interpretation as conventional SGR (:math:`x < 1` is glass, :math:`1 < x < 2` is power-law fluid, :math:`x \geq 2` is Newtonian), but GENERIC provides additional validation: you can check that entropy production :math:`\dot{S}_{\text{prod}} \geq 0` for all deformation histories. If this fails, your fitted parameters are thermodynamically inconsistent.
 
-**:math:`G_0` (Plateau Modulus)**:
+:math:`G_0` **(Plateau Modulus)**:
    The elastic modulus scale, appearing in the energy functional :math:`E[P]`.
 
    *For graduate students*: :math:`G_0` sets the elastic strain energy contribution :math:`\frac{1}{2}k\int l^2 P(E,l)\,dE\,dl` to the total energy. In GENERIC, the Poisson bracket generates affine deformation (:math:`\partial_t l = \dot{\gamma}`), which is purely reversible (energy-conserving). The friction matrix generates yielding (:math:`l \to 0`), which is dissipative (entropy-producing).
@@ -930,19 +930,19 @@ Material Classification
      - Thermodynamic State
      - Typical Materials
      - GENERIC Diagnostics
-   * - **:math:`x < 0.5`**
+   * - :math:`x < 0.5`
      - Deep non-equilibrium glass
      - Highly aged colloidal gels, arrested emulsions, structural glasses
      - Large :math:`\dot{S}_{\text{prod}}` during flow, multiple :math:`F[P]` minima, no normalizable :math:`P_{eq}(E)`
-   * - **:math:`0.5 < x < 1`**
+   * - :math:`0.5 < x < 1`
      - Marginal non-equilibrium glass
      - Fresh colloidal suspensions, carbopol gels, foams
      - Moderate :math:`\dot{S}_{\text{prod}}`, metastable :math:`F[P]`, equilibrium exists but unreachable
-   * - **:math:`1 < x < 1.5`**
+   * - :math:`1 < x < 1.5`
      - Near-equilibrium fluid
      - Dilute emulsions, soft foams, near-critical suspensions
      - Low :math:`\dot{S}_{\text{prod}}`, single :math:`F[P]` minimum, FDT approximately satisfied
-   * - **:math:`1.5 < x < 2`**
+   * - :math:`1.5 < x < 2`
      - Equilibrium fluid
      - Surfactant solutions, polymer-colloid mixtures
      - :math:`\dot{S}_{\text{prod}} \to 0` as :math:`\dot{\gamma} \to 0`, FDT satisfied, unique equilibrium state
@@ -966,8 +966,8 @@ Thermodynamic Validation
 
 **Free Energy Landscape**: Compute the nonequilibrium free energy :math:`F = E - xS`:
 
-- **Glass phase (:math:`x < 1`)**: Multiple metastable minima (aging attracts system to deeper states)
-- **Fluid phase (:math:`x > 1`)**: Single global minimum (equilibrium state)
+- **Glass phase (**\ :math:`x < 1`\ **)**: Multiple metastable minima (aging attracts system to deeper states)
+- **Fluid phase (**\ :math:`x > 1`\ **)**: Single global minimum (equilibrium state)
 - **Barrier heights**: Quantify activation energies for structural rearrangements
 
 **Fluctuation-Dissipation Verification**: Check consistency between:

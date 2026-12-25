@@ -931,7 +931,7 @@ From stress relaxation :math:`G(t)`, fit the long-time tail:
 
 If :math:`\tau_{R,1}` known (from mode fitting), extract :math:`\tau_s = \lambda - \tau_{R,1}`.
 
-**Method 3: Peak in :math:`G''(\omega)`**
+**Method 3: Peak in** :math:`G''(\omega)`
 
 The terminal peak in :math:`G''` occurs near :math:`\omega \approx 1/\lambda`, providing another estimate of :math:`\tau_s`.
 

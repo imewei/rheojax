@@ -522,14 +522,14 @@ Parameter Interpretation
 
    *For practitioners*: Fit :math:`\sigma_{sy}` from LAOS amplitude sweep (stress at maximum strain). Fit :math:`\sigma_{dy}` from flow curve extrapolation to :math:`\dot{\gamma} \to 0` or from LAOS rate reversal. Ratio :math:`> 3` indicates strong thixotropy, requiring longer rest between measurements. Exponent :math:`n < 0.3` (hard particles) vs :math:`n > 0.5` (soft particles) guides formulation strategy.
 
-**:math:`G_{\text{cage}}` (Cage Modulus)**:
+:math:`G_{\text{cage}}` **(Cage Modulus)**:
    Instantaneous elastic stiffness of the confining microstructural cage.
 
    *For graduate students*: :math:`G_{\text{cage}} = (d\sigma/d\gamma)|_{\sigma=0}` represents the cage spring constant in colloidal glass picture. Unlike :math:`G'(\omega)`, which decreases with amplitude in nonlinear regime, :math:`G_{\text{cage}}` remains constant (amplitude-independent material property). Scales as :math:`G_{\text{cage}} \sim nk_BT/a^3` where n is number density and a is particle radius, connecting to thermal energy and cage size.
 
    *For practitioners*: Extract from linear regime :math:`G'_{\text{LVR}}` or from SPP :math:`G'_t` at :math:`\sigma = 0` crossing. Typical values: 10--100 Pa (colloidal glasses), 100--1000 Pa (microgels), >1000 Pa (polymer gels). Use for quality control and batch consistency checks.
 
-**:math:`n_{sy}`, :math:`n_{dy}` (Power-Law Exponents)**:
+:math:`n_{sy}`\ **,** :math:`n_{dy}` **(Power-Law Exponents)**:
    Amplitude-dependence exponents quantifying cage rupture mechanism.
 
    *For graduate students*: Scaling exponents in :math:`\sigma_y(\gamma_0) \sim \gamma_0^n` connect to Herschel-Bulkley flow curve exponent via stress-rate duality. Rogers (2011) universal value :math:`n \approx 0.2` for hard-sphere colloids derives from percolation/jamming scaling laws. Deviation from 0.2 indicates additional mechanisms (attractive forces, particle softness, structural hierarchy).

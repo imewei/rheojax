@@ -518,7 +518,7 @@ The relaxation is **non-exponential** and requires solving the ODE:
 
 **Numerical solution**: Use Diffrax with adaptive stepping.
 
-**Effect of :math:`\nu`**: Higher force sensitivity → faster relaxation at early times
+**Effect of** :math:`\nu`: Higher force sensitivity → faster relaxation at early times
 (chains stretched, :math:`\tau_b` small), slower at late times (approaching equilibrium).
 
 FENE Relaxation

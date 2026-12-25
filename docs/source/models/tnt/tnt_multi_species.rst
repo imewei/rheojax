@@ -641,9 +641,9 @@ Model Selection (Determining N)
 
 **Strategy:**
 
-1. **Start with :math:`N=2`** (most common, 5 parameters)
+1. **Start with** :math:`N=2` (most common, 5 parameters)
 2. Fit to wide-frequency SAOS data
-3. **Increase :math:`N`** if:
+3. **Increase** :math:`N` if:
    - Residuals show systematic structure (e.g., extra peaks)
    - BIC or AIC significantly decreases
    - Visual inspection suggests additional modes

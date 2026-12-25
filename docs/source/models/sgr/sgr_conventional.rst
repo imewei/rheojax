@@ -869,12 +869,12 @@ where :math:`\eta^* = G^*/i\omega` is the complex viscosity.
 
 **SGR predictions for Cox-Merz**:
 
-- **:math:`x > 2`** (Newtonian): Cox-Merz holds approximately
-- **:math:`1 < x < 2`** (power-law fluid): :math:`|\eta^*|` and :math:`\eta(\dot{\gamma})` diverge with
+- :math:`x > 2` (Newtonian): Cox-Merz holds approximately
+- :math:`1 < x < 2` (power-law fluid): :math:`|\eta^*|` and :math:`\eta(\dot{\gamma})` diverge with
   the same exponent, :math:`x-2`, but differ by a constant factor. In RheoJAX
   :math:`\eta(\dot{\gamma}=\omega)/|\eta^*(\omega)|` tends to about 0.66 at :math:`x=1.2` and
   0.41 at :math:`x=1.5`
-- **:math:`x < 1`** (glass): :math:`|\eta^*|` and :math:`\eta(\dot{\gamma})` both diverge, as
+- :math:`x < 1` (glass): :math:`|\eta^*|` and :math:`\eta(\dot{\gamma})` both diverge, as
   :math:`1/\omega` and :math:`1/\dot{\gamma}`. In RheoJAX :math:`|G^*| \to G_0` and
   :math:`\sigma \to \sigma_y`, so :math:`\eta(\dot{\gamma} = \omega)/|\eta^*(\omega)| \to
   (1+2x)/(1+x)^2 < 1`: Cox-Merz is violated by a constant factor
@@ -1184,7 +1184,7 @@ Parameter Interpretation
 
    *For practitioners*: :math:`x < 1` means your material behaves as a solid (yield stress, aging, thixotropic recovery). :math:`1 < x < 2` means it flows but with infinite zero-shear viscosity and power-law rheology. :math:`x > 2` means conventional Newtonian behavior. Fitting :math:`x` from the slope of :math:`\log(G')` vs :math:`\log(\omega)` immediately classifies your material's phase. For ``SGRConventional`` the flow prediction has a Newtonian viscosity plateau for :math:`x \ge 2`.
 
-**:math:`G_0` (Plateau Modulus)**:
+:math:`G_0` **(Plateau Modulus)**:
    The characteristic elastic stress scale arising from local element deformation.
 
    *For graduate students*: :math:`G_0` sets the energy scale of elastic strain energy :math:`(\frac{1}{2}kl^2)`. In the trap model, it corresponds to the spring constant :math:`k` of mesoscopic elements. For foams and emulsions, :math:`G_0 \approx \gamma/R` where :math:`\gamma` is interfacial tension and :math:`R` is bubble/droplet radius. For colloidal glasses, :math:`G_0 \approx n k_B T` where :math:`n` is number density.
@@ -1216,19 +1216,19 @@ Material Classification
      - Phase Behavior
      - Typical Materials
      - Rheological Signatures
-   * - **:math:`x < 0.5`**
+   * - :math:`x < 0.5`
      - Deep glass
      - Highly concentrated pastes, aged colloidal gels, arrested emulsions
      - Large yield stress (>100 Pa), strong aging (hours-days), brittle yielding, no flow below :math:`\sigma_y`
-   * - **:math:`0.5 < x < 1`**
+   * - :math:`0.5 < x < 1`
      - Marginal glass
      - Fresh colloidal suspensions, carbopol gels, moderately concentrated foams
      - Moderate yield stress (10-100 Pa), aging on experimental timescales, ductile yielding with overshoot
-   * - **:math:`1 < x < 1.5`**
+   * - :math:`1 < x < 1.5`
      - Weak power-law fluid
      - Dilute emulsions, soft foams, near-critical suspensions
      - No true yield stress; in equilibrium theory :math:`G', G'' \propto \omega^{x-1}` with :math:`x`-dependent prefactors (reproduced by the shipped oscillation kernel as :math:`\omega\to0`) with weak frequency dependence, constant :math:`\tan\delta=\tan((x-1)\pi/2)<1` (0.16 at :math:`x=1.1`, 0.51 at :math:`x=1.3`, 1 at :math:`x=1.5`)
-   * - **:math:`1.5 < x < 2`**
+   * - :math:`1.5 < x < 2`
      - Strong power-law fluid
      - Low-concentration surfactant solutions, polymer-colloid mixtures
      - Fluid-like (:math:`G'' > G'` at low :math:`\omega`), stronger frequency dependence, :math:`\tan(\delta) > 1` (constant), infinite viscosity but fast equilibration
@@ -1240,7 +1240,7 @@ Material Classification
 Connection to Aging and Rejuvenation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Aging (:math:`x < 1`)**: The waiting-time dependence of relaxation reveals:
+**Aging (**\ :math:`x < 1`\ **)**: The waiting-time dependence of relaxation reveals:
 
 - Characteristic timescale :math:`\tau_{\text{eff}} \sim t_w` (age-dependent)
 - Over-aging phenomenon: Large-amplitude shear can make samples appear "older"

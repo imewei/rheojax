@@ -657,7 +657,7 @@ Handling Numerical Instability
 
 If :math:`\text{tr}(S) \to \infty` (runaway creation):
 
-1. **Reduce :math:`\kappa`**: Likely unphysical value
+1. **Reduce** :math:`\kappa`: Likely unphysical value
 2. **Add saturation**: Modify :math:`k_{on}` to plateau at large stretch
 3. **Combine with FENE**: Bound chain extension
 4. **Check initial conditions**: Ensure :math:`S(0) = I` for rest
@@ -682,7 +682,7 @@ Fit base model (:math:`\kappa = 0`) to determine:
 
 Predict startup with :math:`\kappa = 0`, check agreement with data. If the stress is under-predicted, proceed to Step 3.
 
-**Step 3: Fit :math:`\kappa` from startup or flow curve**
+**Step 3: Fit** :math:`\kappa` **from startup or flow curve**
 
 With :math:`G, \tau_b, \eta_s` fixed, optimize :math:`\kappa` to match:
 
@@ -719,13 +719,13 @@ Parameter Bounds
 Common Pitfalls
 ---------------
 
-1. **Overfitting :math:`\kappa`**: Without SAOS constraint, can fit noise. Always anchor with linear data first.
+1. **Overfitting** :math:`\kappa`: Without SAOS constraint, can fit noise. Always anchor with linear data first.
 
-2. **Confusing :math:`\kappa` with FENE**: Both cause strain hardening. Check if hardening appears in extension (FENE) vs creation rate (stretch-creation).
+2. **Confusing** :math:`\kappa` **with FENE**: Both cause strain hardening. Check if hardening appears in extension (FENE) vs creation rate (stretch-creation).
 
-3. **Ignoring :math:`\eta_s`**: High-rate plateau mistaken for creation effect. Fit solvent viscosity separately.
+3. **Ignoring** :math:`\eta_s`: High-rate plateau mistaken for creation effect. Fit solvent viscosity separately.
 
-4. **Too large :math:`\kappa`**: Values above 3-5 often unphysical, may cause numerical issues.
+4. **Too large** :math:`\kappa`: Values above 3-5 often unphysical, may cause numerical issues.
 
 5. **Wrong initial guess**: Root-finding for steady state needs reasonable :math:`S` initial guess, especially large :math:`\kappa`.
 

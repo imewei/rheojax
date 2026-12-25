@@ -544,7 +544,7 @@ and industrial applications.
 Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-**:math:`G_{\text{cage}}` (Cage Modulus)**:
+:math:`G_{\text{cage}}` **(Cage Modulus)**:
    The cage modulus measures the elastic strength of the confining microstructural cage.
 
    *For graduate students*: :math:`G_\text{cage} = d\sigma/d\gamma|_{\sigma=0}` is amplitude-independent, unlike :math:`G'(\gamma_0)`.
@@ -624,7 +624,7 @@ Material Classification
 Physical Insights from SPP Decomposition
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Cage Modulus (**:math:`G_{\text{cage}}`**) --- Microstructural Stiffness:**
+**Cage Modulus (**\ :math:`G_{\text{cage}}`\ **) --- Microstructural Stiffness:**
 
 The cage modulus directly measures the elastic strength of the confining microstructural cage:
 
@@ -826,7 +826,7 @@ The SPP decomposer extracts the following physical parameters:
 Parameter Interpretation
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-**:math:`G_{\text{cage}}` (Cage Modulus)**:
+:math:`G_{\text{cage}}` **(Cage Modulus)**:
    Instantaneous elastic slope at zero stress, measuring cage stiffness independently of deformation history.
    *For graduate students*: :math:`G_{\text{cage}} = d\sigma/d\gamma|_{\sigma=0}` represents true microstructural stiffness. Unlike :math:`G'(\gamma_0)` which decreases at large amplitudes due to cage breaking, :math:`G_{\text{cage}}` remains constant. In small-amplitude limit: :math:`\lim_{\gamma_0 \to 0} G_{\text{cage}} = \lim_{\gamma_0 \to 0} G'`. Relates to plateau modulus in entangled polymers or colloidal cage elastic modulus. For hard-sphere colloids: :math:`G_{\text{cage}} \sim k_BT/(\pi a^3) \phi` where a is particle radius, :math:`\phi` is volume fraction.
    *For practitioners*: Extract from Lissajous slope at origin or SPP decomposition. Typical ranges: colloidal glasses 10-100 Pa, microgel pastes 100-1000 Pa, polymer gels 1000-10000 Pa. Higher :math:`G_{\text{cage}}` = stiffer microstructural cages.
@@ -836,7 +836,7 @@ Parameter Interpretation
    *For graduate students*: Power-law scaling: :math:`\sigma_{sy}(\gamma_0) \sim \gamma_0^{n_{sy}}`, :math:`\sigma_{dy}(\gamma_0) \sim \gamma_0^{n_{dy}}` with :math:`n \approx 0.2` typical for hard-sphere colloids (Rogers et al. 2011). Ratio :math:`\sigma_{sy}/\sigma_{dy} \sim 2\text{--}3` quantifies cage reformation kinetics during momentary rest at strain extrema. Connects to Herschel-Bulkley yield via extrapolation: :math:`\sigma_{y,HB} \approx \sigma_{dy}(\gamma_0 \to 0)`.
    *For practitioners*: Static yield (higher) = restart stress from rest. Dynamic yield (lower) = continuous flow stress. Large ratio (> 3) indicates strong thixotropy or fast cage reformation. Extract from SPP at multiple :math:`\gamma_0`.
 
-**:math:`I_3/I_1` (Third Harmonic Ratio)**:
+:math:`I_3/I_1` **(Third Harmonic Ratio)**:
    Ratio of third to first harmonic intensities, quantifying degree of nonlinearity in LAOS.
    *For graduate students*: Fourier decomposition: :math:`\sigma(t) = \sum_n I_n \sin(n\omega t + \phi_n)`. :math:`I_3/I_1` measures deviation from linear viscoelasticity. For small :math:`\gamma_0`: :math:`I_3/I_1 \sim \gamma_0^2`. Saturation at large :math:`\gamma_0` indicates full yielding. Connects to Pipkin space: :math:`I_3/I_1` contours reveal nonlinear regime boundaries.
    *For practitioners*: :math:`I_3/I_1 < 0.01` (linear regime), 0.01--0.1 (nonlinear), :math:`> 0.1` (strongly nonlinear/yielding). Use to define transition amplitude :math:`\gamma_{0,NL}` where material enters nonlinear regime.
@@ -894,12 +894,12 @@ Material Classification
      - LAOS at large :math:`\gamma_0`
      - Yielding cycle clearly observed
 
-**:math:`\sigma_{sy}/\sigma_{dy}` (Yield Stresses)**:
+:math:`\sigma_{sy}/\sigma_{dy}` **(Yield Stresses)**:
    - **Physical meaning**: Stress thresholds for cage rupture and reformation
    - **Rate dependence**: Both scale as :math:`\dot{\gamma}_0^{0.2}`
    - **Ratio**: :math:`\sigma_{y,\text{static}} / \sigma_{y,\text{dynamic}} \approx 2.75`
 
-**:math:`I_3/I_1` (Third Harmonic Ratio)**:
+:math:`I_3/I_1` **(Third Harmonic Ratio)**:
    - **Physical meaning**: Degree of nonlinearity in stress response
    - **Linear regime**: :math:`I_3/I_1 \to 0`
    - **Nonlinear regime**: :math:`I_3/I_1 \sim 0.1 - 0.3`

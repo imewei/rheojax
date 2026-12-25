@@ -187,6 +187,8 @@ When to Use Which Model
      - 1×
      - 1.5-2.5×
 
+.. _tnt-decision-tree:
+
 **Decision Tree:**
 
 1. **Is there a single dominant bond type?**
@@ -399,7 +401,7 @@ Decision Framework
 Three complementary decision trees help identify the best TNT variant. Use whichever
 matches your starting point:
 
-1. **Property-based** (above, `Decision Tree`_): Start from known material class
+1. **Property-based** (above, :ref:`Decision Tree <tnt-decision-tree>`): Start from known material class
    (e.g., "telechelic polymer" → LoopBridge). Best when the material type is known.
 
 2. **Observation-based** (:doc:`tnt_knowledge_extraction`, "Master Decision Tree"):
