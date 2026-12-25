@@ -236,6 +236,16 @@ class GeneralizedMaxwell(BaseModel):
 
         return dist.LogUniform(float(lower), float(upper))
 
+    def _convergence_hint(self) -> str:
+        """Point to surplus modes, which do not converge under any sampler setting."""
+        if self._n_modes == 1:
+            return ""
+        return (
+            f" The data may not resolve all {self._n_modes} modes: run fit() with "
+            "its default optimization_factor first, which drops surplus modes, or "
+            "use a smaller n_modes."
+        )
+
     def _fit_check_reference_fit_kwargs(self) -> dict:
         """Keep every mode in the fit check's reference fit.
 

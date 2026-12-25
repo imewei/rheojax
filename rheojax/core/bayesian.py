@@ -1611,7 +1611,7 @@ class BayesianMixin:
                         f"min ESS={min_ess:.1f} (threshold {ESS_THRESHOLD}), "
                         f"diagnostics_valid={diagnostics_valid}. Inspect "
                         "result.diagnostics and trace plots before trusting "
-                        "the posterior.",
+                        f"the posterior.{self._convergence_hint()}",
                         RuntimeWarning,
                         stacklevel=2,
                     )
@@ -1631,6 +1631,10 @@ class BayesianMixin:
                         self._bayes_protocol_kwargs = _saved_bayes_protocol
                     elif hasattr(self, "_bayes_protocol_kwargs"):
                         del self._bayes_protocol_kwargs
+
+    def _convergence_hint(self) -> str:
+        """Model-specific advice appended to the convergence warning."""
+        return ""
 
     @staticmethod
     def _prior_dict_to_dist(prior_spec: dict, dist_module):

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `GeneralizedMaxwell.fit_bayesian`: the convergence warning now suggests fewer modes when more than one mode is sampled.
+
 ## [0.7.2] - 2026-12-24
 
 ### Added

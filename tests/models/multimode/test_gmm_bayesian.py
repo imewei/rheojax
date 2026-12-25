@@ -365,3 +365,24 @@ class TestGMMBayesianPipelineBugs:
             assert name in result.posterior_samples, (
                 f"Missing {name} in posterior (n_modes={n_final})"
             )
+
+    @pytest.mark.parametrize("n_modes", [1, 3])
+    def test_convergence_warning_suggests_fewer_modes(self, n_modes):
+        """The convergence warning names surplus modes only when there are several."""
+        t = np.linspace(0.0, 2.0, 11)
+        model = GeneralizedMaxwell(n_modes=n_modes)
+        model.fit(t, np.exp(-t), test_mode="relaxation", optimization_factor=None)
+
+        # 20 draws always miss the ESS threshold, so the warning always fires
+        with pytest.warns(RuntimeWarning, match="questionable convergence") as record:
+            model.fit_bayesian(
+                t,
+                np.exp(-t),
+                test_mode="relaxation",
+                num_warmup=20,
+                num_samples=20,
+                num_chains=1,
+            )
+
+        text = " ".join(str(w.message) for w in record)
+        assert ("may not resolve all 3 modes" in text) == (n_modes == 3)
